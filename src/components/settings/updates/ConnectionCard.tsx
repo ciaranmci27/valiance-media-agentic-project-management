@@ -3,6 +3,8 @@
 import { useState, type ReactNode } from 'react';
 import { Check, ChevronDown, KeyRound, Loader2, Plug, RotateCw } from 'lucide-react';
 import { REQUIRED_TOKEN_PERMISSIONS, type ConnectionInfo, type ConnectionStatus } from '@/lib/updates/types';
+import { Pill, type PillTone } from '@/components/ui/Pill';
+import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { Button } from '@/components/ui/Button';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { OutcomeLine, type Outcome } from '@/components/settings/workspace/OutcomeLine';
@@ -14,16 +16,16 @@ import { CopyCode, ExternalButton, ExternalLinkText, Label, Mono, TechDetails } 
 
 const DESCRIPTION = 'How this app reaches your code on GitHub to install updates. You set it up once.';
 
-const CHIP: Record<ConnectionStatus, { label: string; tone: string }> = {
-  connected: { label: 'Connected', tone: 'bg-emerald-500/[0.14] text-emerald-300' },
-  secret_missing: { label: 'One step left', tone: 'bg-sky-500/[0.14] text-sky-300' },
-  not_configured: { label: 'Not set up', tone: 'bg-white/[0.06] text-zinc-300' },
-  token_invalid: { label: 'Token refused', tone: 'bg-red-500/[0.14] text-red-300' },
-  repo_unreachable: { label: 'Can\'t reach repository', tone: 'bg-red-500/[0.14] text-red-300' },
-  missing_permissions: { label: 'Needs permissions', tone: 'bg-amber-500/[0.14] text-amber-300' },
-  permissions_unconfirmed: { label: 'Check permissions', tone: 'bg-amber-500/[0.14] text-amber-300' },
-  workflow_missing: { label: 'Needs one update', tone: 'bg-amber-500/[0.14] text-amber-300' },
-  merge_commits_disabled: { label: 'Needs a setting', tone: 'bg-amber-500/[0.14] text-amber-300' },
+const CHIP: Record<ConnectionStatus, { label: string; tone: PillTone }> = {
+  connected: { label: 'Connected', tone: 'good' },
+  secret_missing: { label: 'One step left', tone: 'info' },
+  not_configured: { label: 'Not set up', tone: 'neutral' },
+  token_invalid: { label: 'Token refused', tone: 'problem' },
+  repo_unreachable: { label: 'Can\'t reach repository', tone: 'problem' },
+  missing_permissions: { label: 'Needs permissions', tone: 'waiting' },
+  permissions_unconfirmed: { label: 'Check permissions', tone: 'waiting' },
+  workflow_missing: { label: 'Needs one update', tone: 'waiting' },
+  merge_commits_disabled: { label: 'Needs a setting', tone: 'waiting' },
 };
 
 /** Steps 1 to 4 are behind the Owner once the token works and has its permissions. */
@@ -47,7 +49,12 @@ function PermissionChips({ names }: { names: string[] }) {
 
 function StatusChip({ status }: { status: ConnectionStatus }) {
   const chip = CHIP[status];
-  return <span className={`inline-flex flex-shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${chip.tone}`}>{chip.label}</span>;
+  return (
+    <>
+      <ProviderLogo provider="github" tile size="md" decorative badge={status === 'connected' ? 'done' : chip.tone === 'problem' ? 'problem' : 'waiting'} />
+      <Pill tone={chip.tone}>{chip.label}</Pill>
+    </>
+  );
 }
 
 /** What to do about the problem, beyond the one line the server sends. */

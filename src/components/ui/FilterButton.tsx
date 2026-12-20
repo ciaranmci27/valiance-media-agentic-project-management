@@ -2,6 +2,8 @@
 
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { Filter } from 'lucide-react';
+import { CountBadge } from '@/components/ui/CountBadge';
+import { IconButton } from '@/components/ui/IconButton';
 import { Popover } from '@/components/ui/Popover';
 
 /**
@@ -16,12 +18,12 @@ import { Popover } from '@/components/ui/Popover';
  *     </FilterSection>
  *   </FilterButton>
  */
-export function FilterButton({ activeCount, onClear, label = 'Filter', title = 'Filters', width = 320, align = 'end', size = 'md', iconOnly = false, focusPanel = false, children }: {
+export function FilterButton({ activeCount, onClear, label = 'Filter', title = 'Filters', width = 320, align = 'end', size = 'md', iconOnly = false, fillOnPhone = false, focusPanel = false, children }: {
   /** How many filters are on; shown on the button. */
   activeCount: number;
   /** Turns every filter off; shown in the panel while any is on. */
   onClear?: () => void;
-  /** The button's word from sm up (phones show the icon). */
+  /** Compact action rows keep this label on phones. Use iconOnly for an all-icon group. */
   label?: string;
   /** The panel's heading. */
   title?: string;
@@ -29,8 +31,10 @@ export function FilterButton({ activeCount, onClear, label = 'Filter', title = '
   align?: 'start' | 'end';
   /** Match the buttons and search field in a compact card header. */
   size?: 'sm' | 'md';
-  /** The icon alone at every width, for a narrow column's toolbar (the word stays its accessible name). */
-  iconOnly?: boolean;
+  /** Hide the label at every width. 'toolbar' matches adjacent IconButtons and overlays the count. */
+  iconOnly?: boolean | 'toolbar';
+  /** Fill an equal-width action row on phones and keep the label visible. */
+  fillOnPhone?: boolean;
   /** Move keyboard focus to the portalled options and return it on dismissal. */
   focusPanel?: boolean;
   children: ReactNode;
@@ -48,25 +52,43 @@ export function FilterButton({ activeCount, onClear, label = 'Filter', title = '
     if (focusPanel) trigger.current?.focus({ preventScroll: true });
   };
 
+  const name = active ? `${label}, ${activeCount} active` : label;
+  const triggerProps = {
+    ref: trigger,
+    onClick: () => setOpen(!open),
+    'aria-expanded': open,
+    'aria-haspopup': 'dialog' as const,
+  };
+
   return (
-    <div ref={anchorRef} className="relative">
-      <button
-        ref={trigger}
-        type="button"
-        onClick={() => setOpen(!open)}
-        aria-label={active ? `${label}, ${activeCount} active` : label}
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        className={`flex items-center rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
-          compact ? 'h-7 gap-1.5 px-2.5 text-xs font-medium' : 'h-9 gap-2 px-3 text-sm'
-        } ${
-          active ? 'bg-brand-500/15 border border-brand-500/30 text-brand-300' : 'liquid-glass text-zinc-300'
-        }`}
-      >
-        <Filter size={compact ? 15 : 16} aria-hidden="true" />
-        {!iconOnly && <span className="hidden sm:inline">{label}</span>}
-        {active && <span className="rounded-full bg-brand-600 px-1.5 py-0.5 text-xs tabular-nums text-white">{activeCount}</span>}
-      </button>
+    <div ref={anchorRef} className={iconOnly === 'toolbar' ? 'relative flex shrink-0' : 'relative'}>
+      {iconOnly === 'toolbar' ? (
+        <IconButton {...triggerProps} size={size} label={name} icon={<Filter />} />
+      ) : (
+        <button
+          {...triggerProps}
+          type="button"
+          aria-label={name}
+          className={`flex items-center rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${fillOnPhone ? 'max-sm:w-full max-sm:justify-center' : ''} ${
+            compact ? 'filter-trigger h-7 gap-1.5 px-2.5 text-xs font-medium' : 'h-9 gap-2 px-3 text-sm'
+          } ${
+            active
+              ? `bg-brand-500/15 text-brand-300 ${compact ? 'inset-ring inset-ring-brand-500/30' : 'border border-brand-500/30'}`
+              : 'liquid-glass text-zinc-300'
+          }`}
+        >
+          <Filter size={compact ? 15 : 16} aria-hidden="true" className={!compact && fillOnPhone && active && !iconOnly ? 'max-sm:hidden' : undefined} />
+          {!iconOnly && <span className={compact || fillOnPhone ? undefined : 'hidden sm:inline'}>{label}</span>}
+          {active && !compact && <span className="rounded-full bg-brand-600 px-1.5 py-0.5 text-xs tabular-nums text-white">{activeCount}</span>}
+        </button>
+      )}
+
+      {/* Compact filters stay the same width as the selection changes. */}
+      {active && (compact || iconOnly === 'toolbar') && (
+        <div aria-hidden="true" className="pointer-events-none absolute -top-1 -right-1 flex">
+          <CountBadge count={activeCount} label={name} />
+        </div>
+      )}
 
       <Popover
         anchorRef={anchorRef}
@@ -118,7 +140,7 @@ export function FilterOption({ selected, onToggle, children, className = '' }: {
       type="button"
       aria-pressed={selected}
       onClick={onToggle}
-      className={`inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-1 text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+      className={`inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-1 text-left text-xs wrap-anywhere transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
         selected
           ? 'border-brand-500/30 bg-brand-500/15 text-brand-300'
           : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:border-white/20'

@@ -1,5 +1,6 @@
 'use client';
 
+import { useOverlayHost } from './OverlayScope';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Loader2, X } from 'lucide-react';
@@ -37,6 +38,8 @@ interface ModalProps {
    * preview, a list) or draws its own steps (`StepFooter`).
    */
   primaryAction?: ModalAction;
+  /** Use while a pending change must finish before the dialog can close. */
+  preventDismiss?: boolean;
   /** "Cancel" by default; "Close" for a dialog with nothing to cancel. */
   cancelLabel?: string;
 }
@@ -46,9 +49,10 @@ export function titleWords(title: string): number {
   return title.trim().split(/\s+/).filter(Boolean).length;
 }
 
-export default function Modal({ isOpen, onClose, title, children, size = 'md', primaryAction, cancelLabel = 'Cancel' }: ModalProps) {
+export default function Modal({ isOpen, onClose, title, children, size = 'md', primaryAction, preventDismiss = false, cancelLabel = 'Cancel' }: ModalProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const overlayHost = useOverlayHost();
   const titleId = useId();
 
   useEffect(() => {
@@ -60,7 +64,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', p
       const open = document.querySelectorAll('[aria-modal="true"]');
       if (open[open.length - 1] !== dialogRef.current) return;
       e.preventDefault();
-      onClose();
+      if (!preventDismiss) onClose();
     };
 
     if (!isOpen) return;
@@ -71,7 +75,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', p
       document.removeEventListener('keydown', handleEscape);
       release();
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, preventDismiss]);
   useDialogOpen(isOpen);
 
   if (!isOpen || typeof document === 'undefined') return null;
@@ -94,7 +98,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', p
     <div
       ref={overlayRef}
       className="fixed inset-0 z-(--z-dialog) flex items-center justify-center p-4"
-      onClick={(e) => e.target === overlayRef.current && onClose()}
+      onClick={(e) => !preventDismiss && e.target === overlayRef.current && onClose()}
     >
       {/* Backdrop */}
       <div className="absolute inset-0 bg-black/60 animate-fadeIn" />
@@ -113,8 +117,9 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', p
           <button
             type="button"
             onClick={onClose}
+            disabled={preventDismiss}
             aria-label="Close"
-            className="shrink-0 p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors"
+            className="shrink-0 p-1 rounded-lg text-zinc-400 disabled:cursor-not-allowed disabled:opacity-50 hover:text-white hover:bg-white/[0.06] transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -128,7 +133,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', p
         {/* One primary action beside Cancel, on the right (Rule 15) */}
         {primaryAction && (
           <div className="flex flex-shrink-0 flex-wrap-reverse items-center justify-end gap-3 border-t border-white/[0.08] px-4 py-3 sm:px-6">
-            <Button type="button" variant="secondary" onClick={onClose}>{cancelLabel}</Button>
+            <Button type="button" variant="secondary" disabled={preventDismiss} onClick={onClose}>{cancelLabel}</Button>
             <Button
               type={primaryAction.form ? 'submit' : 'button'}
               form={primaryAction.form}
@@ -167,7 +172,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', p
         }
       `}</style>
     </div>,
-    document.body,
+    overlayHost ?? document.body,
   );
 }
 
@@ -178,11 +183,13 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', p
  */
 export function ModalAdvanced({ children, label = 'Advanced', defaultOpen = false }: { children: ReactNode; label?: string; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
+  const [previousDefault, setPreviousDefault] = useState(defaultOpen);
   const id = useId();
   // A field inside that gains a value or an error later (a save that failed) opens the fold.
-  useEffect(() => {
+  if (previousDefault !== defaultOpen) {
+    setPreviousDefault(defaultOpen);
     if (defaultOpen) setOpen(true);
-  }, [defaultOpen]);
+  }
   return (
     <div>
       <button

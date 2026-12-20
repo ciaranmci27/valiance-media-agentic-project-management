@@ -99,7 +99,7 @@ export const WORK_TOOLS: PmTool[] = [
   // Agents
   routeTool({
     name: 'list_agent_roles',
-    lead: 'List the roles an agent can be hired into.',
+    lead: 'List the roles available for a new agent.',
     progressLabel: 'Listing agent roles',
     detail: 'Each role value with its plain label and what it is for, the ones in use first. Pass a value as agent_role on hire_agent or update_agent.',
     input: z.object({}).strict(),

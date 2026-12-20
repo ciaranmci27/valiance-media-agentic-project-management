@@ -7,12 +7,15 @@
  *   npm run -s test:agent-analytics
  */
 import {
-  DEFAULT_TILE_CAP, METRIC_KEYS, MIXED_LABEL, RUN_METRICS, SCOPE_QUESTIONS, SCOPE_TASKS, SCOPE_TIME, SUM_KINDS, UNPRICED_LABEL, UNSPLIT_MODEL,
-  arrangeTiles, breakdown, buildAgentAnalytics, clipOverlaps, collapseRepeats, costLabel, costText, dailyByAgent,
+  reportCoverage, DEFAULT_TILE_CAP, METRIC_KEYS, MIXED_LABEL, RUN_METRICS, SCOPE_QUESTIONS, SCOPE_TASKS, SCOPE_TIME, SUM_KINDS, UNPRICED_LABEL, UNSPLIT_MODEL,
+  arrangeTiles, breakdown, buildAgentAnalytics, clipOverlaps, collapseRepeats, costLabel, costText, dailyByAgent, dailyTotals,
   groupOf, metricValue, moneyVisibility, profitCaveat, providerOf, rangeDays, rankRows, resolveSelectedMetric, runsFromTurns,
   runOutcomeLine, scopeNotes, successRate, tileStates, unionMs, analyticsRunRows, changeMetrics, metricHasData, periodChange, previousRange,
   runRowFromFeed, runsListHref, type AgentAnalyticsInput, type Dimension, type Fact, type MetricKey, type RunRow, type Sums,
 } from '@/lib/agent-analytics-model';
+import { analyticsScope, allowedPrefs, type AnalyticsPrefs } from '@/lib/agent-analytics-prefs';
+import type { AccessContext } from '@/lib/access-control';
+import { canCompareMetric, periodBuckets, reportMetrics } from '@/lib/agent-analytics-series';
 import { activitiesFromWindow, runStatsFromAnswer, type AnalyticsWindowPayload } from '@/lib/agent-analytics-window';
 import { keysetPages, type PageCursor } from '@/lib/agent-analytics-paging';
 import { computeFinanceAttribution } from '@/lib/finance/summary';
@@ -20,6 +23,7 @@ import { agentsTabFrom, AGENTS_TAB_LABELS } from '@/lib/agents-tab';
 import type { AgentActivity, Project, TeamMember, TimeEntry } from '@/lib/types';
 import { demoRunFeedPage } from '@/lib/demo-agents-home';
 import { NO_RUN_FILTERS, runFeedQuery } from '@/lib/agents-tab';
+import { PRESET_OPTIONS, recentActivityStart, resolveRange } from '@/lib/agent-range';
 import { toDateKey } from '@/lib/finance/vesting';
 
 let passed = 0;
@@ -27,6 +31,32 @@ const failures: string[] = [];
 function check(label: string, ok: boolean, detail?: unknown) {
   if (ok) passed++;
   else failures.push(detail === undefined ? label : `${label}: ${JSON.stringify(detail)}`);
+}
+
+{
+  const access: AccessContext = {
+    member_id: 'member', role: 'member', status: 'active', app_permissions: ['projects.read'],
+    api_permissions: [], project_ids: ['allowed', 'archived', 'absent'],
+  };
+  const scope = analyticsScope('viewer', access, false, [
+    { id: 'allowed', status: 'completed' }, { id: 'revoked', status: 'active' }, { id: 'archived', status: 'archived' },
+  ], [{ id: 'agent', role: 'agent' }, { id: 'human', role: 'member' }])!;
+  const saved: AnalyticsPrefs = {
+    preset: '7d', customStart: '', customEnd: '', projects: ['revoked', 'allowed', 'archived', 'absent'],
+    agents: ['human', 'agent', 'removed'],
+  };
+  check('unresolved identity cannot restore filters', !analyticsScope(undefined, access, false, [], []));
+  check('analytics keys separate users, memberships, demo and unowned legacy preferences', new Set([
+    'pm:agent-analytics', scope.key, analyticsScope('other', access, false, [], [])!.key,
+    analyticsScope('viewer', { ...access, member_id: 'other' }, false, [], [])!.key,
+    analyticsScope('viewer', access, true, [], [])!.key,
+  ]).size === 5);
+  const current = allowedPrefs(saved, scope);
+  check('before reads, keep the range and only accessible picker entries',
+    current.preset === '7d' && current.projects.join() === 'allowed' && current.agents.join() === 'agent');
+  const changed = analyticsScope('viewer', { ...access, project_ids: [] }, false, scope.projects, scope.team)!;
+  check('lost project reach applies before the project list refreshes',
+    changed.key === scope.key && !allowedPrefs(saved, changed).projects.length && allowedPrefs(saved, changed).agents.join() === 'agent');
 }
 
 const BUILDER = 'a1';
@@ -74,6 +104,47 @@ const base = (over: Partial<AgentAnalyticsInput> = {}): AgentAnalyticsInput => (
 check('the tab is called Analytics', AGENTS_TAB_LABELS.analytics === 'Analytics');
 check('?tab=analytics opens Analytics', agentsTabFrom('analytics') === 'analytics');
 check('?tab=usage (old links) opens Analytics', agentsTabFrom('usage') === 'analytics');
+
+// The feed holds only the newest 100 events. Its window must not claim full coverage.
+{
+  const zone = 'Pacific/Honolulu';
+  const feed = Array.from({ length: 100 }, (_, i) => act(BUILDER, 'blocked',
+    i === 99 ? '2026-11-06T09:30:00Z' : '2026-11-07T11:00:00Z'));
+  const recent = resolveRange('all', '', '', recentActivityStart(feed, zone), '2026-11-07');
+  check('the capped feed is labelled Recent activity', PRESET_OPTIONS.find(p => p.value === 'all')?.label === 'Recent activity');
+  check('the feed starts on the viewer’s calendar day', recent.startKey === '2026-11-05' && recent.endKey === '2026-11-07', recent);
+  check('no feed covers exactly 90 calendar days', rangeDays(resolveRange('all', '', '', recentActivityStart([], zone), recent.endKey)).length === 90);
+  const report = (dates: typeof range) => buildAgentAnalytics(base({
+    range: dates, timezone: zone, activities: feed,
+    runs: [run({ agentId: BUILDER, startedAt: '2026-11-02T18:00:00Z' })],
+    questions: [{ askedBy: BUILDER, projectId: SITE, kind: 'question', createdAt: '2026-11-03T18:00:00Z', answeredAt: null }],
+    timeEntries: [entry(BUILDER, SITE, '2026-11-04T15:00:00Z', '2026-11-04T17:00:00Z')],
+  })).totals.sums;
+  const partial = report(recent);
+  const full = report(resolveRange('custom', range.startKey, range.endKey, recent.startKey, recent.endKey));
+  check('a recent window excludes older work', partial.run === 0 && partial.question === 0 && partial.revenue === 0);
+  check('custom dates recover the older run, question and two approved hours at $100', full.run === 1 && full.question === 1 && full.revenue === 200, full);
+}
+
+{
+  const requests: string[] = [];
+  const events = { failed: true, reload: () => requests.push('events') };
+  const reads = { runsFailed: false, questionsFailed: false, reload: () => requests.push('stats') };
+  const tiles = buildAgentAnalytics(base({ runs: [run({ agentId: BUILDER, startedAt: '2026-11-02T18:00:00Z' })] })).tiles;
+  const partial = reportCoverage(tiles, events, reads);
+  partial.retry();
+  check('only failed events retry when run counts are usable', requests.join() === 'events' && partial.incomplete && !partial.unavailable);
+  check('expanded stats never substitute zeros for missing events', !partial.tiles.some(t => ['prs', 'blocked', 'incidents', 'cost', 'tokens'].includes(t.key)));
+  const priced = reportCoverage(tiles, events, { ...reads, runStats: { spend: [] } });
+  check('server spend stays available independently of events', priced.tiles.some(t => t.key === 'cost'));
+  requests.length = 0;
+  const empty = buildAgentAnalytics(base()).tiles;
+  const none = reportCoverage(empty, events, { ...reads, runsFailed: true, questionsFailed: true });
+  none.retry();
+  check('no usable figures show an error and retry both reads', none.unavailable && requests.join() === 'events,stats');
+  check('failed questions are hidden even when expanded', !none.tiles.some(t => t.key === 'questions'));
+  check('a successful empty report remains empty', !reportCoverage(empty, { ...events, failed: false }, reads).unavailable);
+}
 
 // ── Billing visibility ─────────────────────────────────────────────────
 const sig = (over: Partial<{ billableValue: number; pendingValue: number; hasBillingRate: boolean }> = {}) =>
@@ -234,9 +305,13 @@ for (const kind of SUM_KINDS) {
 }
 // And the chart's days add up to the tile for every metric.
 const days = rangeDays(range);
+const chart = dailyTotals(model.facts, METRIC_KEYS, days);
 check('the range has every day', days.length === 7 && days[0] === '2026-11-01' && days[6] === '2026-11-07');
 for (const metric of METRIC_KEYS) {
-  const viaDays = dailyByAgent(model.facts, metric, days).reduce((s, d) => s + d.total, 0);
+  const values = chart.get(metric)!;
+  const reference = dailyByAgent(model.facts, metric, days);
+  check(`${metric}: every chart day matches the per-agent sum`, values.length === days.length && reference.every((day, i) => values[i] === day.total));
+  const viaDays = values.reduce((s, value) => s + value, 0);
   check(`${metric}: chart days add up to the tile`, Math.abs(viaDays - metricValue(metric, model.totals.sums)) < 1e-6, { viaDays, tile: metricValue(metric, model.totals.sums) });
 }
 
@@ -679,6 +754,38 @@ check('revenue says so without time.read_all', scopeNotes({ projectsReadAll: tru
 }
 
 function finish() {
+// Previous values use the same offsets as this period even when calendar months differ.
+{
+  const days = rangeDays({ startKey: '2028-02-28', endKey: '2028-03-02' });
+  const previous = rangeDays({ startKey: '2028-02-24', endKey: '2028-02-27' });
+  const points = periodBuckets('month', days, [2, 4, 3, 1], { days: previous, values: [1, 7, 3, 2] });
+  check('a partial month keeps its actual bounds and previous day offsets',
+    points.length === 2 && points[0].start === '2028-02-28' && points[0].end === '2028-02-29' &&
+    points[0].value === 6 && points[0].previous?.value === 8 && points[0].previous.end === '2028-02-25' &&
+    points[1].value === 4 && points[1].previous?.start === '2028-02-26' && points[1].previous.value === 5);
+  const week = periodBuckets('week', days, [2, -4, 3, -1], { days: previous, values: [1, 2, 3, 4] });
+  check('split weeks keep signed totals and sum the same number of previous days',
+    week.reduce((n, p) => n + (p.value ?? 0), 0) === 0 && week.reduce((n, p) => n + (p.previous?.value ?? 0), 0) === 10);
+  const gap = periodBuckets('day', days, [0, 0, 2, 1], undefined, new Set([days[0], days[2]]));
+  check('unpriced days are gaps, idle days stay zero, partial spend shows its priced part',
+    gap[0].value === null && gap[1].value === 0 && gap[2].value === 2 && gap[2].partial && !gap[3].partial);
+  check('incomplete prior records do not turn into zeroes', periodBuckets('day', days, [1, 2, 3, 4],
+    { days: previous, values: [5] }).every(p => !p.previous));
+  const tiles = METRIC_KEYS.map(key => ({ key, hasData: true }));
+  check('the label filter offers measures backed by labelled events only',
+    reportMetrics(tiles, true).map(t => t.key).join() === 'prs,tokens,cost,incidents,blocked');
+  check('the chart does not resurrect failed or restricted metrics',
+    reportMetrics(tiles.filter(t => t.key === 'tokens'), true).length === 1);
+  check('unfiltered reports preserve metric availability', reportMetrics(tiles, false) === tiles);
+  const priced = sums({ costUsd: 1 });
+  const partial = sums({ costUsd: 2, unpricedTokens: 1 });
+  check('cost comparison requires full prices on both sides',
+    !canCompareMetric('cost', ['cost'], priced, partial) && !canCompareMetric('cost', ['cost'], partial, priced)
+    && canCompareMetric('cost', ['cost'], priced, priced));
+  check('only comparable metrics can add a reference and a missing prior source stays missing',
+    !canCompareMetric('revenue', ['runs'], priced, priced) && !canCompareMetric('runs', ['runs'], priced, undefined));
+}
+
 if (failures.length) {
   console.error(`verify-agent-analytics: ${failures.length} failed, ${passed} passed`);
   for (const f of failures) console.error(`  FAIL ${f}`);

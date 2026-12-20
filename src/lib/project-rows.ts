@@ -2,7 +2,16 @@ import { parentsMatching, subtasksByParent } from './subtasks';
 import type { FilterState, Task } from './types';
 
 /** A matching child needs its parent for context in a List, never as a proxy for its date or permissions. */
-export function projectRows(tasks: Task[], passes: ((task: Task, parent: Task) => boolean) | null) {
+export function projectRows(
+  source: Task[],
+  passes: ((task: Task, parent: Task) => boolean) | null,
+  sections?: { sectioned: boolean; initiativeIds: readonly string[]; loading: boolean; failed: boolean },
+) {
+  // A missing map cannot distinguish a trashed section from one still loading.
+  const needsSections = sections && (sections.sectioned || sections.initiativeIds.length > 0);
+  const sectionState = needsSections && sections.loading ? 'loading'
+    : needsSections && sections.failed ? 'failed' : 'ready';
+  const tasks = sectionState === 'ready' ? source : [];
   const parents = new Map(tasks.filter(t => !t.parent_task_id).map(t => [t.id, t]));
   const calendar = tasks.filter(t => {
     const parent = t.parent_task_id ? parents.get(t.parent_task_id) : t;
@@ -10,6 +19,7 @@ export function projectRows(tasks: Task[], passes: ((task: Task, parent: Task) =
   });
   const direct = new Set(calendar.map(t => t.id));
   return {
+    sectionState,
     ...parentsMatching(tasks, passes && (t => direct.has(t.id))),
     calendar,
     children: subtasksByParent(calendar),

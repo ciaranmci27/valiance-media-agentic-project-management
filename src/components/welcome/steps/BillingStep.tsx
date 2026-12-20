@@ -6,6 +6,10 @@ import { useBrand } from '@/lib/brand/context';
 import { DEFAULT_BRAND } from '@/lib/brand';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Textarea } from '@/components/ui/inputs/Textarea';
+import { Bone, Skeleton } from '@/components/projects/TabLayout';
+import { Button } from '@/components/ui/Button';
+import { OutcomeLine } from '@/components/settings/workspace/OutcomeLine';
+import { useWizardPreview } from '../wizard-preview';
 import { StepFrame, type WizardStepProps } from '../StepFrame';
 
 /**
@@ -14,7 +18,9 @@ import { StepFrame, type WizardStepProps } from '../StepFrame';
  * details, which keeps the rest (phone, instructions, notes).
  */
 export function BillingStep({ onNext, onSkip, onBack }: WizardStepProps) {
-  const { businessSettings, updateBusinessSettings } = useApp();
+  const { businessSettings, updateBusinessSettings, loading, refreshData } = useApp();
+  const preview = useWizardPreview();
+  const [retrying, setRetrying] = useState(false);
   const brand = useBrand();
   const [name, setName] = useState<string | null>(null);
   const [email, setEmail] = useState<string | null>(null);
@@ -31,10 +37,7 @@ export function BillingStep({ onNext, onSkip, onBack }: WizardStepProps) {
   const termsValue = terms ?? businessSettings?.payment_terms ?? 'Upon Receipt';
 
   const submit = async () => {
-    if (!businessSettings) {
-      onNext();
-      return;
-    }
+    if (!businessSettings) return;
     const cleanEmail = emailValue.trim();
     if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setEmailError('Check the email address.');
@@ -73,23 +76,42 @@ export function BillingStep({ onNext, onSkip, onBack }: WizardStepProps) {
       onSubmit={() => { void submit(); }}
       onBack={onBack}
       onSkip={onSkip}
+      primaryDisabled={!businessSettings}
       busy={saving}
       error={error}
     >
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-        <TextInput label="Business name" value={nameValue} onChange={setName} placeholder="Your business or LLC name" autoComplete="organization" />
-        <TextInput label="Billing email" type="email" value={emailValue} onChange={setEmail} placeholder="billing@yourbusiness.com" autoComplete="email" error={emailError} />
-        <div className="sm:col-span-2">
-          <Textarea label="Address" value={addressValue} onChange={setAddress} placeholder={'123 Main St\nCity, State 12345'} rows={3} />
-        </div>
-        <TextInput
-          label="Payment terms"
-          value={termsValue}
-          onChange={setTerms}
-          placeholder="Upon Receipt"
-          description="For example Net 15 or Net 30."
-        />
-      </div>
+      {!preview && !businessSettings ? (
+        loading || retrying ? (
+          <Skeleton label="Loading billing details" className="space-y-5">
+            <Bone className="h-16 rounded-lg" />
+            <Bone className="h-24 rounded-lg" />
+            <Bone className="h-16 rounded-lg" />
+          </Skeleton>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <OutcomeLine outcome={{ tone: 'error', text: 'Couldn’t load billing details.' }} />
+            <Button type="button" variant="ghost" size="sm" onClick={() => {
+              setRetrying(true);
+              void refreshData(['businessSettings']).finally(() => setRetrying(false));
+            }}>Try again</Button>
+          </div>
+        )
+      ) : (
+        <fieldset disabled={saving} className="grid min-w-0 grid-cols-1 gap-5 sm:grid-cols-2">
+          <TextInput label="Business name" value={nameValue} onChange={setName} placeholder="Your business or LLC name" autoComplete="organization" />
+          <TextInput label="Billing email" type="email" value={emailValue} onChange={setEmail} placeholder="billing@yourbusiness.com" autoComplete="email" error={emailError} />
+          <div className="sm:col-span-2">
+            <Textarea label="Address" value={addressValue} onChange={setAddress} placeholder={'123 Main St\nCity, State 12345'} rows={3} />
+          </div>
+          <TextInput
+            label="Payment terms"
+            value={termsValue}
+            onChange={setTerms}
+            placeholder="Upon Receipt"
+            description="For example Net 15 or Net 30."
+          />
+        </fieldset>
+      )}
     </StepFrame>
   );
 }

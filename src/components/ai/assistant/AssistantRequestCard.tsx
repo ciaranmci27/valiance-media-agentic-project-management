@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Clock, Loader2 } from 'lucide-react';
+import { Bone, Skeleton } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { toast } from '@/components/ui/Toast';
@@ -78,7 +79,14 @@ export function AssistantRequestCard({ label }: { label: string }) {
 
   const view = request.data;
   if (request.loading && !view) {
-    return <div aria-busy="true" aria-label="Loading" className="glass-card h-40 rounded-xl motion-safe:animate-pulse" />;
+    return (
+      <Skeleton label="Checking your request" className="glass-card flex flex-col items-center gap-3 rounded-xl px-4 py-6">
+        <Bone className="h-6 w-6 rounded-full!" />
+        <Bone className="h-4 w-40 max-w-full" />
+        <Bone className="h-3 w-72 max-w-full" />
+        <Bone className="h-8 w-28 rounded-lg" />
+      </Skeleton>
+    );
   }
   if (request.failed && !view) {
     return <EmptyState framed variant="error" title="Couldn't check your request" description="Check your connection and try again." onRetry={request.reload} />;

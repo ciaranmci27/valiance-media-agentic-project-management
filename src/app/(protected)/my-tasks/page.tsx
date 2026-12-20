@@ -1,7 +1,7 @@
 'use client';
 
 import { Suspense, useMemo, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Tabs, tabId, tabPanelId } from '@/components/ui/Tabs';
 import { WorkQueue } from '@/components/tasks/WorkQueue';
 import { canSeeTeamWork } from '@/lib/work-queue';
@@ -17,12 +17,13 @@ import { useTaskWarmer } from '@/lib/reads';
 import { useNeedsYou } from '@/lib/use-needs-you';
 import { attentionRows } from '@/lib/my-attention';
 import { NeedsYouView } from '@/components/agent/NeedsYouView';
-import { Skeleton } from '@/components/projects/TabLayout';
+import { CardLink, Skeleton } from '@/components/projects/TabLayout';
 import { ShowMore, SHOW_MORE_STEP } from '@/components/ui/ShowMore';
-import Link from 'next/link';
+import { Pill } from '@/components/ui/Pill';
+import { QueueRows } from './QueueRows';
 import {
   Zap, Activity, Eye, CalendarClock,
-  Inbox, ChevronRight, Check, ClipboardList, BellRing,
+  ChevronRight, Check, ClipboardList, BellRing,
 } from 'lucide-react';
 import { Task } from '@/lib/types';
 import { TaskDates } from '@/components/tasks/TaskDates';
@@ -43,6 +44,11 @@ type Entry = { task: Task; flag: Flag };
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+const TASK_SUBTITLES = {
+  mine: 'See what needs your attention and what’s due next.',
+  team: 'Review open tasks across the team’s active projects.',
+};
+
 export default function RadarPage() {
   // useSearchParams (the open task) needs a Suspense boundary on a static page.
   return (
@@ -53,10 +59,11 @@ export default function RadarPage() {
 }
 
 function RadarPageContent() {
-  const { tasks, projects, taskSuggestions, timeEntries, addReminder } = useApp();
+  const { tasks, projects, taskSuggestions, timeEntries, addReminder, loading: storeLoading, loadErrors } = useApp();
   const { teamMemberId, access } = useAuth();
   const cardUnread = useCardUnread();
   const query = useSearchParams();
+  const router = useRouter();
   const teamAllowed = canSeeTeamWork(access);
   const view = teamAllowed && query.get('view') === 'team' ? 'team' : 'mine';
   const showView = (next: 'mine' | 'team') => {
@@ -90,6 +97,8 @@ function RadarPageContent() {
   const { items, review, dueReminders, laterReminders, doneReminders, count: needsYouCount, failed, loading } = needsState;
   const [shown, setShown] = useState(SHOW_MORE_STEP);
   const [reviewShown, setReviewShown] = useState(SHOW_MORE_STEP);
+  const tasksIncomplete = storeLoading || loadErrors.includes('tasks');
+  const remindersFailed = loadErrors.includes('reminders');
   const pendingSuggestions = isAgentsEnabled && canReviewSuggestions
     ? needsState.agents.suggestions
     : 0;
@@ -173,8 +182,9 @@ function RadarPageContent() {
             <span className="truncate">{opts.context}</span>
           </span>
         </span>
-        <span className="col-start-2 col-span-2 row-start-2 flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden @md:flex-shrink-0">
+        <span className="col-start-2 col-span-2 row-start-2 flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0 empty:hidden @md:max-w-[50%] @md:flex-shrink-0">
           <TaskDates task={opts.task} />
+          {opts.task.delayed_since && <Pill tone="waiting">Delayed</Pill>}
           {opts.showPriority && <PriorityBadge priority={opts.task.priority} />}
         </span>
         {opts.showChevron && <ChevronRight size={16} className="col-start-3 row-start-1 text-zinc-600" aria-hidden="true" />}
@@ -276,10 +286,11 @@ function RadarPageContent() {
   const band = (opts: {
     icon: typeof Zap;
     title: string;
-    hint?: string;
-    count?: number;
-    countLabel?: string;
+    hint: string;
+    count: number | undefined;
+    countLabel: string;
     emphasis?: boolean;
+    action?: React.ReactNode;
     id?: string;
     children: React.ReactNode;
   }) => (
@@ -288,8 +299,11 @@ function RadarPageContent() {
         id={opts.id ? `${opts.id}-title` : undefined}
         title={opts.title}
         icon={<opts.icon className={opts.emphasis && !!opts.count ? '!text-amber-300' : undefined} />}
-        afterTitle={opts.count && opts.countLabel ? <CountBadge count={opts.count} label={opts.countLabel} tone={opts.emphasis ? 'warning' : 'neutral'} /> : undefined}
+        afterTitle={opts.count !== undefined && (
+          <CountBadge showZero count={opts.count} label={opts.countLabel} tone={opts.emphasis && opts.count > 0 ? 'warning' : 'neutral'} />
+        )}
         description={opts.hint}
+        action={opts.action}
         className="border-b border-white/[0.06]"
       />
       <div className="divide-y divide-white/[0.04]">{opts.children}</div>
@@ -305,7 +319,7 @@ function RadarPageContent() {
     icon: BellRing,
     title: 'Reminders',
     hint: 'Next steps and follow-ups. Due ones move up to Needs you.',
-    count: laterReminders.length,
+    count: storeLoading || remindersFailed ? undefined : laterReminders.length,
     countLabel: `${plural(laterReminders.length, 'reminder')} coming up`,
     id: 'reminders',
     children: (
@@ -313,10 +327,13 @@ function RadarPageContent() {
         <div className="px-4 py-3">
           <ReminderComposer
             placeholder="Add a reminder"
-            onAdd={(draft) => void addReminder(draft)}
+            onAdd={addReminder}
           />
         </div>
-        {laterReminders.map(reminderRow)}
+        {remindersFailed && (
+          <EmptyState compact variant="error" title="Reminders may be incomplete" onRetry={needsState.retry} />
+        )}
+        <QueueRows rows={laterReminders} renderRow={reminderRow} noun="upcoming reminders" />
         {doneReminders.length > 0 && (
           <>
             <button
@@ -328,7 +345,7 @@ function RadarPageContent() {
               <ChevronRight size={12} className={`transition-transform ${showDoneReminders ? 'rotate-90' : ''}`} aria-hidden="true" />
               Done in the last 30 days ({doneReminders.length})
             </button>
-            {showDoneReminders && doneReminders.map(reminderRow)}
+            {showDoneReminders && <QueueRows rows={doneReminders} renderRow={reminderRow} noun="completed reminders" />}
           </>
         )}
       </>
@@ -339,15 +356,13 @@ function RadarPageContent() {
     <div className="animate-fadeIn min-h-screen">
       <Header
         title="My Tasks"
-        actions={hasPermission(access, 'notifications.manage_own') && access?.role !== 'guest'
-          ? <Link href="/settings/notifications" className="rounded text-sm text-zinc-300 hover:text-white focus-visible:ring-2 focus-visible:ring-brand-500">Notifications</Link>
-          : undefined}
-        subtitle={view === 'team' ? 'Open work across active projects' : undefined}
+        subtitle={TASK_SUBTITLES[view]}
+        subtitleOptions={teamAllowed ? Object.values(TASK_SUBTITLES) : undefined}
       />
 
       {/* Full width (DESIGN.md Rule 9): the queue on the left, your reminders
           in a rail beside it from lg, below it on a phone. */}
-      {teamAllowed && <div className="px-4 lg:px-6">
+      {teamAllowed && <div className="px-4 pt-4 lg:px-6 lg:pt-6">
         <Tabs label="Task views" idPrefix="tasks" active={view} onChange={showView}
           tabs={[{ key: 'mine', label: 'My work' }, { key: 'team', label: 'Team work' }]} />
       </div>}
@@ -360,19 +375,25 @@ function RadarPageContent() {
               id: 'needs-you',
               icon: Zap,
               title: 'Needs you',
+              hint: 'Blocked work, urgent tasks and due reminders.',
               count: failed || loading ? undefined : needsYouCount,
-              countLabel: `${plural(needsYouCount, 'thing')} waiting on you`,
+              countLabel: `${plural(needsYouCount, 'item')} waiting on you`,
               emphasis: true,
+              action: pendingSuggestions > 0 && (
+                <CardLink onClick={() => router.push('/ai?tab=suggestions')}>
+                  Review {plural(pendingSuggestions, 'suggestion')}
+                </CardLink>
+              ),
               children: (
                 <>
                   {failed ? (
                     <EmptyState compact variant="error" title="Some work could not load"
-                      description="Needs you and Ready for review may be incomplete." onRetry={needsState.retry} />
+                      description="Your queues may be incomplete." onRetry={needsState.retry} />
                   ) : loading ? (
                     <Skeleton label="Checking your work" className="p-4"><div className="h-8 animate-pulse rounded-lg bg-white/[0.06]" /></Skeleton>
                   ) : needsYouCount === 0 && (
                     <EmptyState compact icon={<Check />} title="Nothing needs you right now"
-                      description="Blocked work, urgent tasks and due reminders appear here." />
+                      description="Add a reminder to see it here on the day it’s due." />
                   )}
                   {urgentRows.length > 0 && (
                     <NeedsYouView items={urgentRows} limit={shown} onOpenTask={setViewingTaskId} />
@@ -387,6 +408,9 @@ function RadarPageContent() {
               id: 'ready-for-review',
               icon: Eye,
               title: 'Ready for review',
+              hint: 'Questions, approvals and finished work to check.',
+              count: failed || loading ? undefined : review.length,
+              countLabel: `${plural(review.length, 'item')} ready for review`,
               children: (
                 <>
                   {reviewRows.length > 0 && (
@@ -403,9 +427,9 @@ function RadarPageContent() {
                 icon: Activity,
                 title: 'In progress',
                 hint: 'Work you have started.',
-                count: started.length,
+                count: tasksIncomplete ? undefined : started.length,
                 countLabel: `${plural(started.length, 'task')} in progress`,
-                children: started.map(entry => taskRow(entry, true)),
+                children: <QueueRows rows={started} renderRow={entry => taskRow(entry, true)} noun="tasks in progress" />,
               })}
 
             {assigned.length > 0 &&
@@ -413,19 +437,10 @@ function RadarPageContent() {
                 icon: ClipboardList,
                 title: 'Assigned to you',
                 hint: 'Everything else in your queue, soonest due first.',
-                count: assigned.length,
+                count: tasksIncomplete ? undefined : assigned.length,
                 countLabel: `${plural(assigned.length, 'task')} assigned to you`,
-                children: assigned.map(entry => taskRow(entry, true)),
+                children: <QueueRows rows={assigned} renderRow={entry => taskRow(entry, true)} noun="assigned tasks" />,
               })}
-
-            {pendingSuggestions > 0 && (
-              <Link href="/ai?tab=suggestions"
-                className="inline-flex min-h-11 items-center gap-2 rounded-lg text-sm text-zinc-400 hover:text-white focus-visible:ring-2 focus-visible:ring-brand-500">
-                <Inbox size={16} aria-hidden="true" />
-                Review {plural(pendingSuggestions, 'suggestion')} in AI Agents
-                <ChevronRight size={14} aria-hidden="true" />
-              </Link>
-            )}
           </div>
           <div className="min-w-0 lg:sticky lg:top-6">{remindersBand}</div>
         </div>}

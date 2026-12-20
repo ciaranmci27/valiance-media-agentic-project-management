@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Copy, Quote, TextSelect } from 'lucide-react';
 import { IconButton } from '@/components/ui/IconButton';
@@ -138,5 +138,6 @@ export function ActionSheet({ text, actions, onClose }: { text: string; actions:
 /** The sheet's open state for one bubble. */
 export function useActionSheet() {
   const [open, setOpen] = useState(false);
-  return { open, show: () => setOpen(true), close: () => setOpen(false) };
+  const close = useCallback(() => setOpen(false), []);
+  return { open, show: () => setOpen(true), close };
 }

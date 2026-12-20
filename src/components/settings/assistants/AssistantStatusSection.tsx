@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Activity } from 'lucide-react';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
 import { Pill, type PillTone } from '@/components/ui/Pill';
 import { ShowMore, SHOW_MORE_STEP } from '@/components/ui/ShowMore';
@@ -65,7 +66,7 @@ export function AssistantStatusSection() {
           : 'Who has an assistant, and whether each one is working.'}
       />
       {read.loading && !read.data ? (
-        <p className="text-sm text-zinc-400" role="status">Loading</p>
+        <SkeletonRows label="Loading assistant status" action className="rounded-lg border border-white/[0.08]" />
       ) : read.failed && !read.data ? (
         <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-zinc-300">
           Could not load assistants.

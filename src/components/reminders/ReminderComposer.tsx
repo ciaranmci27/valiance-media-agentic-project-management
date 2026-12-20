@@ -1,7 +1,9 @@
 'use client';
 
-import { useState } from 'react';
-import { Plus, X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Loader2, Plus, X } from 'lucide-react';
+import type { Reminder } from '@/lib/types';
+import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { DateInput } from '@/components/ui/inputs/DateInput';
 import { TimeInput } from '@/components/ui/inputs/TimeInput';
@@ -16,8 +18,17 @@ export interface ReminderDraft {
   owner_id?: string;
 }
 
+export type AddReminder = (draft: ReminderDraft) => Promise<Reminder | undefined>;
+
+const blank = { title: '', date: '', time: '', ownerId: '' };
+
+// Each edit creates a new draft. A late confirmation only clears its own version.
+export function settleReminderDraft(current: typeof blank, submitted: typeof blank, saved: boolean) {
+  return saved && current === submitted ? blank : current;
+}
+
 interface ReminderComposerProps {
-  onAdd: (draft: ReminderDraft) => void;
+  onAdd: AddReminder;
   placeholder?: string;
   /** Start with the date row showing (the Reminders page). */
   expanded?: boolean;
@@ -34,11 +45,17 @@ interface ReminderComposerProps {
  * appears once there is text, with one-tap Today / Tomorrow / Monday.
  */
 export function ReminderComposer({ onAdd, placeholder = 'Add a reminder...', expanded = false, autoFocus = false, onCancel, ownerChoices }: ReminderComposerProps) {
-  const [title, setTitle] = useState('');
-  const [date, setDate] = useState('');
-  const [time, setTime] = useState('');
+  const [draft, setDraft] = useState(blank);
+  const { title, date, time, ownerId } = draft;
+  const [failed, setFailed] = useState<typeof blank | null>(null);
+  const [saving, setSaving] = useState(false);
+  const pending = useRef(false);
+  const edit = (patch: Partial<typeof blank>) => {
+    setDraft(current => ({ ...current, ...patch }));
+    setFailed(null);
+  };
+  const setDate = (value: string) => edit(value ? { date: value } : { date: '', time: '' });
   const me = ownerChoices?.[0]?.id ?? '';
-  const [ownerId, setOwnerId] = useState('');
   const forId = ownerId || me;
 
   const showWhen = expanded || title.trim().length > 0 || !!date;
@@ -49,19 +66,28 @@ export function ReminderComposer({ onAdd, placeholder = 'Add a reminder...', exp
     { label: 'Monday', value: nextMonday(new Date()) },
   ];
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
-    onAdd({
-      title: title.trim(),
-      remind_on: date || null,
-      remind_at: date && time ? `${time}:00` : null,
-      ...(ownerChoices && forId && forId !== me ? { owner_id: forId } : {}),
-    });
-    setTitle('');
-    setDate('');
-    setTime('');
-    setOwnerId('');
+    if (!title.trim() || pending.current) return;
+    pending.current = true;
+    setSaving(true);
+    setFailed(null);
+    let saved = false;
+    try {
+      saved = !!(await onAdd({
+        title: title.trim(),
+        remind_on: date || null,
+        remind_at: date && time ? `${time}:00` : null,
+        ...(ownerChoices && forId && forId !== me ? { owner_id: forId } : {}),
+      }));
+    } catch {
+      // Treat a rejected request like the store's unsuccessful result.
+    } finally {
+      pending.current = false;
+      setSaving(false);
+      setDraft(current => settleReminderDraft(current, draft, saved));
+      if (!saved) setFailed(draft);
+    }
   };
 
   return (
@@ -69,14 +95,14 @@ export function ReminderComposer({ onAdd, placeholder = 'Add a reminder...', exp
       <div className="flex items-center gap-2">
         <TextInput
           value={title}
-          onChange={setTitle}
+          onChange={title => edit({ title })}
           placeholder={placeholder}
           aria-label="New reminder"
           size="sm"
           className="flex-1 min-w-0"
           autoFocus={autoFocus}
           onKeyDown={(e) => {
-            if (e.key === 'Escape' && onCancel && !title.trim()) {
+            if (e.key === 'Escape' && onCancel && !saving && !title.trim()) {
               e.preventDefault();
               onCancel();
             }
@@ -84,11 +110,14 @@ export function ReminderComposer({ onAdd, placeholder = 'Add a reminder...', exp
         />
         <button
           type="submit"
-          aria-label="Add reminder"
-          disabled={!title.trim()}
+          aria-label={saving ? 'Adding reminder' : 'Add reminder'}
+          aria-busy={saving}
+          disabled={saving || !title.trim()}
           className="p-1 rounded text-zinc-500 hover:text-brand-300 hover:bg-brand-500/15 disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-zinc-500 transition-colors flex-shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
         >
-          <Plus size={16} aria-hidden="true" />
+          {saving
+            ? <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+            : <Plus size={16} aria-hidden="true" />}
         </button>
       </div>
 
@@ -111,7 +140,7 @@ export function ReminderComposer({ onAdd, placeholder = 'Add a reminder...', exp
           ))}
           <DateInput
             value={date}
-            onChange={(v) => { setDate(v); if (!v) setTime(''); }}
+            onChange={setDate}
             placeholder="Pick a date"
             ariaLabel="Reminder date"
             size="sm"
@@ -120,11 +149,11 @@ export function ReminderComposer({ onAdd, placeholder = 'Add a reminder...', exp
           />
           {date && (
             <div className="flex items-center gap-1">
-              <TimeInput value={time} onChange={setTime} placeholder="Any time" size="sm" minuteStep={15} className="w-28" />
+              <TimeInput value={time} onChange={time => edit({ time })} placeholder="Any time" size="sm" minuteStep={15} className="w-28" />
               {time && (
                 <button
                   type="button"
-                  onClick={() => setTime('')}
+                  onClick={() => edit({ time: '' })}
                   aria-label="Remove the time"
                   className="p-1 rounded text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.06] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
                 >
@@ -136,9 +165,19 @@ export function ReminderComposer({ onAdd, placeholder = 'Add a reminder...', exp
           {!date && <span className="text-xs text-zinc-500">No date: it waits on the list.</span>}
           {ownerChoices && ownerChoices.length > 1 && (
             <div className="ml-auto">
-              <ReminderOwnerPicker choices={ownerChoices} value={forId} onChange={setOwnerId} />
+              <ReminderOwnerPicker choices={ownerChoices} value={forId} onChange={ownerId => edit({ ownerId })} />
             </div>
           )}
+        </div>
+      )}
+      {failed && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-red-300">
+          {failed === draft ? (
+            <>
+              Could not add this reminder.
+              <Button type="submit" variant="secondary" size="sm">Try again</Button>
+            </>
+          ) : 'The previous reminder could not be added. Your edits are still here.'}
         </div>
       )}
     </form>

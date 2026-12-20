@@ -21,7 +21,7 @@ import { Avatar } from '@/components/ui/Avatar';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { toast } from '@/components/ui/Toast';
 import { inboxClient } from '@/lib/communications/inbox-client';
-import { INBOX_TAB_LABELS, inboxDisplayName, OWNERS_READ_PERSONAL_LINE, type InboxFilter, type InboxSummary, type InboxTab, type InboxTabCounts, type InboxThreadSummary, type ThreadHandledUndo } from '@/lib/communications/inbox-types';
+import { INBOX_TAB_LABELS, inboxDisplayName, OWNERS_READ_PERSONAL_LINE, type InboxFilter, type InboxTab, type InboxThreadSummary, type ThreadHandledUndo } from '@/lib/communications/inbox-types';
 import { CODE_PIN_MINUTES, isInboxFilter, isInboxTab, waitsOnYou } from '@/lib/communications/inbox-view';
 import { rowWaiting } from '@/lib/communications/inbox-optimistic';
 import { changeRows, changeThread, undoRows } from '@/lib/communications/inbox-actions';
@@ -29,9 +29,10 @@ import { CopyValueButton } from '@/components/settings/EmailConnectChecklist';
 import { sortIssue } from '@/lib/communications/inbox-waiting';
 import { RowStatusPill, formatMeetingTime, rowStatus } from './inbox-badges';
 import { ThreadView } from './ThreadView';
+import { appendInboxPage, currentInboxPage, type InboxPage } from './inbox-page';
 import type { InboxLatestCode, InboxThreadList } from '@/lib/communications/inbox-types';
 import { INBOX_PAGE_SIZE, inboxThreadRead, inboxThreadsRead, useIntent } from '@/lib/reads';
-import { answerSeq, beginSeq, loadRead, peekReadBase, setReadData, useOptimisticVersion, warmRead, warmReads, withOptimistic } from '@/lib/query-cache';
+import { answerSeq, beginSeq, loadRead, peekReadBase, readSession, useOptimisticVersion, warmRead, withOptimistic } from '@/lib/query-cache';
 import { SenderRulesManager } from './SenderRulesManager';
 import { InboxEmptyState } from './InboxEmptyState';
 import { useInboxUpdates } from './use-inbox-updates';
@@ -62,6 +63,7 @@ interface InboxViewProps {
   emptyState?: ReactNode;
   /** Embedded only: the host's toolbar search; the list then drops its own box. */
   searchQuery?: string;
+  onClearSearch?: () => void;
 }
 
 /** Where a link into an embedded inbox lands: a thread (and email) to open, or a task to filter by. */
@@ -109,7 +111,7 @@ const isTyping = (target: EventTarget | null) => {
  * same rule as the sidebar badge (waitsOnYou), then everything else by date.
  * There is no compose, reply, forward or New Email here, by rule.
  */
-export function InboxView({ projectId, embedded = false, emptyState, searchQuery, link }: InboxViewProps) {
+export function InboxView({ projectId, embedded = false, emptyState, searchQuery, onClearSearch, link }: InboxViewProps) {
   const { isDemoMode } = useDemo();
   const { projects, visibleProjects, tasks } = useApp();
   const { access } = useAuth();
@@ -134,22 +136,12 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
   const [focusMessageId, setFocusMessageId] = useState<string | null>(null);
   const [urlReady, setUrlReady] = useState(embedded);
 
-  const [inboxes, setInboxes] = useState<InboxSummary[]>([]);
-  // What the server answered, page by page; what shows is it with the person's own changes on their way laid over it (below).
-  const [loadedThreads, setThreads] = useState<InboxThreadSummary[]>([]);
-  const [loadedCounts, setCounts] = useState<InboxTabCounts | null>(null);
-  const [loadedWaiting, setWaiting] = useState<number | undefined>(undefined);
-  const [latestCode, setLatestCode] = useState<InboxLatestCode | null>(null);
-  /** A personal inbox is listed and Owners may read personal inboxes: one quiet line says so, until dismissed. */
-  const [ownersReadPersonal, setOwnersReadPersonal] = useState(false);
+  const [page, setPage] = useState<InboxPage | null>(null);
+  const ownersReadKey = access?.member_id ? `${OWNERS_READ_SEEN}:${isDemoMode ? 'demo' : 'live'}:${access.member_id}` : null;
   const [ownersReadSeen, setOwnersReadSeen] = useState(true);
-  const [loadedTotal, setTotal] = useState(0);
-  // When the list was read (its oldest page): changes whose write was in before then are already in it.
-  const [listSeq, setListSeq] = useState<number | undefined>(undefined);
-  const [loading, setLoading] = useState(true);
+  const [pending, setPending] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState('');
-  const [hasLoaded, setHasLoaded] = useState(false);
+  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
   const requestRef = useRef(0);
   /** What failed last, so Try again repeats it. */
   const failedRef = useRef<LoadOptions>({ mode: 'reset' });
@@ -165,16 +157,22 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
   const searchRef = useRef<HTMLInputElement>(null);
   /** The next URL write adds a history entry (a thread opened from the list), so Back closes it. */
   const pushNext = useRef(false);
-  useEffect(() => {
-    shownRef.current = loadedThreads.length;
-  }, [loadedThreads.length]);
+  const searchTrigger = useRef<HTMLButtonElement>(null);
+  const closeSearch = () => {
+    setSearchInput('');
+    setSearch('');
+    setSearchOpen(false);
+    requestAnimationFrame(() => searchTrigger.current?.focus());
+  };
 
   useEffect(() => {
-    try { setOwnersReadSeen(window.localStorage.getItem(OWNERS_READ_SEEN) === '1'); } catch { setOwnersReadSeen(false); }
-  }, []);
+    if (!ownersReadKey) return;
+    try { setOwnersReadSeen(window.localStorage.getItem(ownersReadKey) === '1'); } catch { setOwnersReadSeen(false); }
+  }, [ownersReadKey]);
   const dismissOwnersRead = () => {
     setOwnersReadSeen(true);
-    try { window.localStorage.setItem(OWNERS_READ_SEEN, '1'); } catch { /* this browser keeps nothing: it shows again next time */ }
+    if (!ownersReadKey) return;
+    try { window.localStorage.setItem(ownersReadKey, '1'); } catch { /* this browser keeps nothing: it shows again next time */ }
   };
 
   const lockedProject = projectId ?? null;
@@ -199,7 +197,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
     const q = params.get('q') ?? '';
     setSearchInput(q);
     setSearch(q);
-    if (q) setSearchOpen(true);
+    setSearchOpen(!!q);
     setSelectedId(params.get('thread'));
     setFocusMessageId(params.get('message'));
   }, [lockedProject]);
@@ -208,11 +206,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
     readUrl();
     setUrlReady(true);
     // Back and Forward: a thread opened from the list closes (or opens again) with the list as it was.
-    const onPop = () => {
-      const params = new URLSearchParams(window.location.search);
-      setSelectedId(params.get('thread'));
-      setFocusMessageId(params.get('message'));
-    };
+    const onPop = readUrl;
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, [embedded, readUrl]);
@@ -266,6 +260,21 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
     inboxId: inboxId || null, projectId: activeProject, taskId: taskFilter || null, tab: queryTab, state: stateFilter, search,
   }), [inboxId, activeProject, taskFilter, queryTab, stateFilter, search]);
 
+  const listKey = inboxThreadsRead(listQuery, isDemoMode).key;
+  const currentPage = currentInboxPage(page, listKey);
+  const hasLoaded = !!currentPage;
+  const error = failure?.key === listKey ? failure.message : '';
+  const loading = pending || (!hasLoaded && !error);
+  const loadedCount = currentPage?.data.threads.length ?? 0;
+  const latestCode = currentPage?.data.latest_code;
+  // Mailbox choices apply across filters, even while a new query loads or fails.
+  const inboxes = useMemo(() => page?.data.inboxes ?? [], [page]);
+  const ownersReadPersonal = currentPage?.data.owners_read_personal;
+
+  useLayoutEffect(() => {
+    shownRef.current = loadedCount;
+  }, [loadedCount]);
+
   // A new filter (a new `load`) starts over from the first page; a newer
   // request always wins, so a slow page never lands on the wrong filter.
   const load = useCallback(async (requested: LoadOptions) => {
@@ -275,27 +284,25 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
     // a fresh cached answer is left as it is.
     const force = requested.mode === 'refresh';
     const requestId = ++requestRef.current;
+    const session = readSession();
+    const current = () => requestRef.current === requestId && session === readSession();
     // The first page of every filter is a cached read (reads.ts): a filter
     // seen before, or warmed from the sidebar or the project's tab, paints
     // at once and refreshes behind itself instead of showing the skeleton.
     const firstPage = inboxThreadsRead(listQuery, isDemoMode);
     const show = (data: InboxThreadList, append: boolean, seq: number | undefined) => {
-      setListSeq((current) => (append && current !== undefined && seq !== undefined ? Math.min(current, seq) : append ? current ?? seq : seq));
-      setInboxes(data.inboxes);
-      setThreads((current) => (append ? [...current, ...data.threads.filter((t) => !current.some((c) => c.id === t.id))] : data.threads));
-      setCounts(data.counts);
-      setWaiting(data.waiting);
-      if (!append) setLatestCode(data.latest_code ?? null);
-      setOwnersReadPersonal(!!data.owners_read_personal);
-      setTotal(data.total);
-      setHasLoaded(true);
-      setError('');
+      const next = { key: firstPage.key, data, seq };
+      setPage((previous) => append ? appendInboxPage(previous, next) : next);
+      setFailure(null);
     };
     if (options.mode === 'reset') {
+      pendingPageRef.current = 0;
+      setLoadingMore(false);
+      setFailure(null);
       const cached = peekReadBase(firstPage);
       if (cached) {
         show(cached, false, answerSeq(cached));
-        setLoading(false);
+        setPending(false);
         options = { mode: 'refresh' };
       }
     }
@@ -303,53 +310,45 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
       pendingPageRef.current = PAGE_SIZE;
       setLoadingMore(true);
     } else if (options.mode === 'reset') {
-      pendingPageRef.current = 0;
-      setLoading(true);
+      setPending(true);
     }
     try {
       const limit = options.mode === 'refresh' ? Math.min(Math.max(PAGE_SIZE, shownRef.current + pendingPageRef.current), MAX_REFRESH) : PAGE_SIZE;
-      // The first page goes through the cache, so a warm in flight (or a
-      // second mount in dev) shares one request; longer lists read directly.
-      const direct = !(options.mode !== 'append' && limit === PAGE_SIZE);
-      // A page read outside the cache notes when its request started.
-      const startedAt = direct ? beginSeq() : undefined;
-      const data = !direct
-        ? await loadRead(firstPage, { force })
-        : await client.listThreads({ ...listQuery, limit, offset: options.mode === 'append' ? options.offset : 0 });
-      if (requestRef.current !== requestId) return;
+      // Let the cache own every replacement, including a long refresh.
+      // A late response after sign-out must never repopulate a cleared key.
+      const startedAt = options.mode === 'append' ? beginSeq() : undefined;
+      const data = options.mode === 'append'
+        ? await client.listThreads({ ...listQuery, limit, offset: options.offset })
+        : await loadRead(limit === PAGE_SIZE ? firstPage : {
+            ...firstPage, load: () => client.listThreads({ ...listQuery, limit, offset: 0 }),
+          }, { force });
+      if (!current()) return;
       show(data, options.mode === 'append', startedAt ?? answerSeq(data));
-      if (options.mode !== 'append') setReadData(firstPage, () => data);
     } catch (err) {
-      if (requestRef.current !== requestId) return;
+      if (!current()) return;
       failedRef.current = options;
-      setError(err instanceof Error ? err.message : 'Could not load the inbox');
+      setFailure({ key: firstPage.key, message: err instanceof Error && err.message ? err.message : 'Could not load the inbox' });
     } finally {
-      if (requestRef.current === requestId) {
+      if (current()) {
         pendingPageRef.current = 0;
-        setLoading(false);
+        setPending(false);
         setLoadingMore(false);
       }
     }
   }, [client, urlReady, listQuery, isDemoMode]);
 
-  useEffect(() => { void load({ mode: 'reset' }); }, [load]);
+  useLayoutEffect(() => {
+    // Start the new request before paint so cached tabs stay instant.
+    void load({ mode: 'reset' });
+    return () => { requestRef.current++; };
+  }, [load]);
 
-  // The other views, loaded ahead of a pick: each then paints at once and refreshes behind itself.
-  const warmTabs = useCallback((keys: readonly InboxTab[]) => {
-    if (!urlReady) return;
-    warmReads(keys.filter((key) => key !== tab).map((key) => inboxThreadsRead({ ...listQuery, tab: key }, isDemoMode)));
-  }, [urlReady, tab, listQuery, isDemoMode]);
-  // Once the list is up, the other views load in idle time; the filter's places wait for its panel.
-  useEffect(() => {
-    if (!hasLoaded || searching) return;
-    const run = () => warmTabs(NAV_VIEWS);
-    if (typeof window.requestIdleCallback === 'function') {
-      const handle = window.requestIdleCallback(run, { timeout: 3000 });
-      return () => window.cancelIdleCallback(handle);
-    }
-    const timer = window.setTimeout(run, 1500);
-    return () => window.clearTimeout(timer);
-  }, [hasLoaded, searching, warmTabs]);
+  // Match the state that switching tabs will actually keep. Reading another
+  // mailbox or typing in search must not start requests for unseen lists.
+  const warmTab = (key: InboxTab) => {
+    if (!urlReady || searching || key === tab) return;
+    void warmRead(inboxThreadsRead({ ...listQuery, tab: key, state: key === 'all' ? stateFilter : null }, isDemoMode));
+  };
 
   // Live updates, one source: realtime and actions both fire the inbox event.
   useInboxUpdates(() => { void load({ mode: 'refresh' }); });
@@ -358,26 +357,38 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
   // same frame, on this list's own copy and every page of it, as on every
   // cached read (query-cache.ts optimistic changes).
   const optimisticVersion = useOptimisticVersion();
-  const listKey = inboxThreadsRead(listQuery, isDemoMode).key;
-  const shownList = useMemo(() => withOptimistic<InboxThreadList>(listKey, {
-    inboxes: [], threads: loadedThreads, counts: loadedCounts ?? ({} as InboxTabCounts), total: loadedTotal, latest_code: null,
-    ...(loadedWaiting === undefined ? {} : { waiting: loadedWaiting }),
-  }, listSeq), [listKey, loadedThreads, loadedCounts, loadedTotal, loadedWaiting, listSeq, optimisticVersion]); // eslint-disable-line react-hooks/exhaustive-deps -- optimisticVersion: a change laid on or taken off
+  const shownList = useMemo(() => currentPage
+    ? withOptimistic<InboxThreadList>(listKey, currentPage.data, currentPage.seq)
+    : null, [listKey, currentPage, optimisticVersion]); // eslint-disable-line react-hooks/exhaustive-deps -- an optimistic change was added or removed
   // One rule decides what waits on you: the sidebar badge, this group and bold rows (inbox-view.ts).
   const waits = useCallback((row: InboxThreadSummary) => waitsOnYou(rowWaiting(row)), []);
   // What waits on you first, each part in the server's order: a row handled a moment ago (not yet re-read) joins the rest at once.
   const threads = useMemo(() => {
-    const rows = shownList.threads;
+    const rows = shownList?.threads ?? [];
     const waiting = rows.filter(waits);
     return waiting.length === 0 || waiting.length === rows.length ? rows : [...waiting, ...rows.filter((row) => !waits(row))];
-  }, [shownList.threads, waits]);
-  const counts = loadedCounts ? shownList.counts : null;
-  const total = shownList.total;
+  }, [shownList?.threads, waits]);
+  const counts = shownList?.counts;
+  const total = shownList?.total ?? 0;
   const retry = () => void load(failedRef.current);
 
-  const waitingCount = shownList.waiting ?? threads.filter(waits).length;
+  const waitingCount = shownList?.waiting ?? threads.filter(waits).length;
   const ids = useMemo(() => threads.map((t) => t.id), [threads]);
   const select = useSelectMode(ids);
+  const exitSelection = select.exit;
+  useLayoutEffect(() => {
+    exitSelection();
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [listKey, exitSelection]);
+
+  const chooseInbox = (id: string) => {
+    if (inboxId === id) return;
+    restoreScroll.current = false;
+    pushNext.current = false;
+    setSelectedId(null);
+    setFocusMessageId(null);
+    setInboxId(id);
+  };
 
   const projectColor = useCallback((id: string) => projects.find((p) => p.id === id)?.color, [projects]);
   const projectOptions = useMemo(() => visibleProjects
@@ -386,13 +397,14 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
   // One inbox needs no inbox filter; keep it while one is picked so it can be cleared.
   const showInboxFilter = inboxes.length > 1 || !!inboxId;
   const morePlace = (MORE_PLACES as readonly InboxTab[]).includes(tab) ? tab : null;
-  const activeFilters = Number(!!stateFilter) + Number(!!morePlace) + Number(!lockedProject && !!projectFilter) + Number(!!inboxId);
-  const filtersActive = activeFilters > 0 || searching || !!taskFilter;
+  const restrictions = Number(!!stateFilter) + Number(!lockedProject && !!projectFilter) + Number(!!inboxId);
+  const activeFilters = restrictions + Number(!!morePlace);
+  const filtersActive = restrictions > 0 || searching || !!taskFilter;
   const clearFilters = () => {
+    onClearSearch?.();
     setStateFilter(null);
-    if (morePlace) setTab('all');
     if (!lockedProject) setProjectFilter('');
-    setInboxId('');
+    chooseInbox('');
     setTaskFilter('');
     setSearchInput('');
     setSearch('');
@@ -421,7 +433,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
     </p>
   );
   // The whole Inbox with nothing in it yet: one setup guide instead of two empty panes.
-  const neverHadEmail = hasLoaded && threads.length === 0 && hiddenCount === 0 && !filtersActive && tab === 'all' && (counts?.everything ?? 0) === 0 && !error && (!embedded || !!emptyState);
+  const neverHadEmail = hasLoaded && threads.length === 0 && hiddenCount === 0 && !filtersActive && !selectedId && !searchOpen && !typedSearch && tab === 'all' && (counts?.everything ?? 0) === 0 && !error && (!embedded || !!emptyState);
 
   // Opening a thread from the list adds a history entry (Back closes it); the list keeps its place.
   const selectThread = useCallback((id: string | null, messageId: string | null = null) => {
@@ -462,7 +474,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
     if (selectedId !== id) return;
     const next = nextAfter(id);
     setFocusMessageId(null);
-    setSelectedId(next);
+    setSelectedId((current) => current === id ? next : current);
   }, [selectedId, nextAfter]);
 
   // ── Acting on rows: at once on every read, the write behind, Undo on the toast ──
@@ -589,7 +601,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
     if (embedded) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (isTyping(event.target)) return;
+      if (isTyping(event.target) || (event.target instanceof Element && event.target.closest('[role="dialog"]'))) return;
       if (document.querySelector('[role="dialog"][aria-modal="true"], [role="menu"]')) return;
       const key = event.key.toLowerCase();
       const inList = !!listRef.current?.contains(document.activeElement);
@@ -634,7 +646,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
   ];
 
   const toolbar = (
-    <div className="flex items-center gap-1 border-b border-white/[0.06] p-2 sm:gap-2 sm:p-3">
+    <div className="flex shrink-0 items-center gap-1 border-b border-white/[0.06] px-1 py-2 max-[360px]:gap-0.5 sm:p-3">
       {showSearchBox ? (
         <div className="min-w-0 flex-1">
           <TextInput
@@ -645,35 +657,33 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
             onChange={setSearchInput}
             placeholder="Search all email"
             leftIcon={Search}
-            size="sm"
             autoFocus={searchOpen && !searchInput}
             aria-label="Search subject, sender, project, summary and text, in every view"
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
                 event.preventDefault();
-                setSearchInput('');
-                setSearch('');
-                setSearchOpen(false);
+                closeSearch();
               }
             }}
           />
         </div>
       ) : (
-        <div className="min-w-0 flex-1 overflow-x-auto" {...intent(() => warmTabs(NAV_VIEWS))}>
+        <div className="flex min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&>div]:min-w-max">
           <SubNav
+            size="sm"
             label="Views"
             active={subNavActive}
             onChange={(key) => { setTab(key); setStateFilter((current) => (key === 'all' ? current : null)); }}
-            items={NAV_VIEWS.map((key) => ({ key, label: INBOX_TAB_LABELS[key], warm: () => warmTabs([key]) }))}
+            items={NAV_VIEWS.map((key) => ({ key, label: INBOX_TAB_LABELS[key], warm: () => warmTab(key) }))}
           />
         </div>
       )}
       {searchQuery === undefined && (showSearchBox ? (
-        <IconButton label="Close search" icon={<X />} onClick={() => { setSearchInput(''); setSearch(''); setSearchOpen(false); }} />
+        <IconButton label="Close search" icon={<X />} onClick={closeSearch} />
       ) : (
-        <IconButton label="Search all email" icon={<Search />} onClick={() => setSearchOpen(true)} />
+        <IconButton ref={searchTrigger} label="Search all email" icon={<Search />} onClick={() => setSearchOpen(true)} />
       ))}
-      <FilterButton activeCount={activeFilters} onClear={() => { setStateFilter(null); if (morePlace) setTab('all'); if (!lockedProject) setProjectFilter(''); setInboxId(''); }} iconOnly label="Filter email" title="Filter email">
+      <FilterButton activeCount={activeFilters} onClear={() => { setStateFilter(null); if (morePlace) setTab('all'); if (!lockedProject) setProjectFilter(''); chooseInbox(''); }} iconOnly="toolbar" focusPanel label="Filter email" title="Filter email">
         <FilterSection label="Show only">
           {STATE_FILTERS.filter((f) => !(lockedProject && f.key === 'unassigned')).map((f) => (
             <FilterOption key={f.key} selected={stateFilter === f.key} onToggle={() => setStateFilter(stateFilter === f.key ? null : f.key)}>
@@ -694,7 +704,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
           <FilterSection label="Project">
             <div className="flex max-h-40 w-full flex-wrap gap-1.5 overflow-y-auto">
               {projectOptions.map((p) => (
-                <FilterOption key={p.id} selected={projectFilter === p.id} onToggle={() => setProjectFilter(projectFilter === p.id ? '' : p.id)} className="truncate">
+                <FilterOption key={p.id} selected={projectFilter === p.id} onToggle={() => setProjectFilter(projectFilter === p.id ? '' : p.id)}>
                   {p.name}
                 </FilterOption>
               ))}
@@ -706,7 +716,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
             {inboxes.map((inbox) => {
               const name = inboxDisplayName(inbox, access?.member_id);
               return (
-                <FilterOption key={inbox.id} selected={inboxId === inbox.id} onToggle={() => setInboxId(inboxId === inbox.id ? '' : inbox.id)} className="truncate">
+                <FilterOption key={inbox.id} selected={inboxId === inbox.id} onToggle={() => chooseInbox(inboxId === inbox.id ? '' : inbox.id)}>
                   {inbox.enabled ? name : `${name} (off)`}
                 </FilterOption>
               );
@@ -716,7 +726,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
       </FilterButton>
       {toolbarMenu.length > 0 && (
         <Tooltip content="More. Keys: J and K move, Enter opens, E marks handled, X selects, ? lists them all">
-          <RowActionsMenu actions={toolbarMenu} label="More inbox actions" icon={<ICONS.more size={16} aria-hidden="true" />} />
+          <RowActionsMenu actions={toolbarMenu} triggerClassName="inline-flex h-8 w-8 items-center justify-center" label="More inbox actions" icon={<ICONS.more size={16} aria-hidden="true" />} />
         </Tooltip>
       )}
     </div>
@@ -914,7 +924,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
               noun="threads"
               busy={loadingMore}
               className="border-t border-white/[0.06]"
-              onMore={() => { if (!loadingMore) void load({ mode: 'append', offset: loadedThreads.length }); }}
+              onMore={() => { if (!loadingMore) void load({ mode: 'append', offset: loadedCount }); }}
             />
             {threads.length >= total && filteredNote}
             {/* Pinned to the bottom of the scroll area while selecting (its wrapper spans the list, so it can stick). */}
@@ -945,7 +955,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
   return (
     <div
       // On the Inbox page it fills the space under the header (the page is a full-height column).
-      className={embedded ? 'min-h-0 flex-1 overflow-hidden' : 'glass-card min-h-[520px] flex-1 overflow-hidden rounded-xl'}
+      className={embedded ? 'min-h-0 flex-1 overflow-hidden' : 'glass-card min-h-0 flex-1 overflow-hidden rounded-xl'}
     >
       <SenderRulesManager isOpen={rulesOpen} onClose={() => setRulesOpen(false)} onChanged={() => void load({ mode: 'refresh' })} />
       {neverHadEmail ? (embedded ? emptyState : <InboxEmptyState />) : (

@@ -1,36 +1,30 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
+import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { CalendarClock, ChevronLeft } from 'lucide-react';
-import { Header } from '@/components/layout/Header';
+import { CalendarClock } from 'lucide-react';
+import { Header, HeaderBack } from '@/components/layout/Header';
 import { Select } from '@/components/ui/inputs/Select';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { Pill } from '@/components/ui/Pill';
 import { StatStrip } from '@/components/ui/StatStrip';
-import { BillingForecastList, money } from '@/components/projects/billing/BillingForecastList';
+import { useMoney } from '@/lib/region/context';
+import { forecastTotals } from '@/lib/finance/billing-forecast';
+import { BillingForecastList } from '@/components/projects/billing/BillingForecastList';
 import { useDemo } from '@/lib/demo-context';
-import { createClient } from '@/lib/supabase/client';
-import { fetchBillingForecast } from '@/lib/supabase/queries';
-import type { BillingForecastItem } from '@/lib/types';
+import { FilterButton, FilterOption, FilterSection } from '@/components/ui/FilterButton';
+import { SkeletonRows } from '@/components/ui/Skeleton';
+import { useAuth } from '@/lib/auth-context';
+import { hasPermission } from '@/lib/access-control';
+import { useRead } from '@/lib/query-cache';
+import { billingCalendarRead, useBillingToday } from '@/lib/reads';
 
 const RANGES = [
   { value: '3', label: 'Next 3 months' },
   { value: '6', label: 'Next 6 months' },
   { value: '12', label: 'Next 12 months' },
 ];
-
-function today(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-}
-
-function addMonths(date: string, months: number): string {
-  const d = new Date(`${date}T12:00:00`);
-  d.setMonth(d.getMonth() + months);
-  return d.toISOString().slice(0, 10);
-}
 
 /**
  * Every invoice that bills on its own, across projects: retainers and
@@ -40,99 +34,95 @@ function addMonths(date: string, months: number): string {
 export default function BillingCalendarPage() {
   const router = useRouter();
   const { isDemoMode } = useDemo();
-  const supabase = useMemo(() => createClient(), []);
+  const { access } = useAuth();
+  const today = useBillingToday();
   const [months, setMonths] = useState('6');
-  const [projectFilter, setProjectFilter] = useState('');
-  const [items, setItems] = useState<BillingForecastItem[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    if (isDemoMode) return;
-    setError(null);
-    try {
-      const from = today();
-      setItems(await fetchBillingForecast(supabase, null, { from, until: addMonths(from, Number(months)) }));
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'Upcoming invoices could not load');
-    }
-  }, [isDemoMode, months, supabase]);
-
-  useEffect(() => {
-    const handle = window.setTimeout(() => void load(), 0);
-    return () => window.clearTimeout(handle);
-  }, [load]);
+  const [selected, setSelected] = useState<string[]>([]);
+  const canRead = hasPermission(access, 'invoices.read');
+  const { data: items, failed, refreshFailed, revalidating, reload } = useRead(
+    canRead && !isDemoMode ? billingCalendarRead(today, Number(months)) : null,
+  );
 
   const projects = useMemo(() => {
     const seen = new Map<string, string>();
     for (const item of items ?? []) if (item.project_id && item.project_name) seen.set(item.project_id, item.project_name);
     return [...seen.entries()].sort((a, b) => a[1].localeCompare(b[1]));
   }, [items]);
-  const visible = (items ?? []).filter((item) => !projectFilter || item.project_id === projectFilter);
-  const exact = visible.reduce((sum, item) => sum + item.exact, 0);
-  const estimated = visible.reduce((sum, item) => sum + item.estimated, 0);
+  const visible = (items ?? []).filter((item) => !selected.length || (!!item.project_id && selected.includes(item.project_id)));
+  const money = useMoney();
+  const totals = forecastTotals(visible, money.currency);
+  const amounts = (field: 'exact' | 'estimated') => {
+    const values = totals.filter(total => total[field] !== 0);
+    if (!values.length) return null;
+    return values.map(total => (
+      <span key={total.currency} className="block">{money.exact(total[field], total.currency)}</span>
+    ));
+  };
   const drafted = visible.filter((item) => item.status === 'draft').length;
 
-  const back = (
-    <Link
-      href="/finances"
-      className="inline-flex items-center gap-1 text-zinc-400 hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 rounded"
-    >
-      <ChevronLeft size={14} aria-hidden="true" />
-      Finances
-    </Link>
-  );
+  const back = <HeaderBack href="/finances">Finances</HeaderBack>;
 
   return (
     <div className="animate-fadeIn min-h-screen">
-      <Header title="Upcoming invoices" subtitle={back} />
+      <Header title="Upcoming invoices" subtitle="See which invoices are scheduled for each month." back={back} />
 
       <div className="p-4 lg:p-6 space-y-6">
         {isDemoMode ? (
-          <EmptyState framed icon={<CalendarClock />} title="Not in demo mode" description="Upcoming invoices show here in a real workspace." />
+          <EmptyState framed icon={<CalendarClock />} title="Upcoming invoices are unavailable in the demo" description="Upcoming invoices show here in a real workspace." />
+        ) : !canRead ? (
+          <EmptyState framed icon={<CalendarClock />} title="Invoice access required" description="Ask a workspace owner for access to invoices." />
         ) : (
-          <Card
+          <Card toolbar mobileActionRow
             title="Billing calendar"
             icon={<CalendarClock />}
-            description="Everything that bills on its own: retainers and scheduled hours. Drafts are never sent without you."
+            description={revalidating ? (
+              <span role="status" className="inline-flex flex-wrap items-center gap-2">
+                <Pill tone="waiting" dot>Updating</Pill>
+                Showing the previous forecast.
+              </span>
+            ) : 'Review upcoming retainers and scheduled hourly drafts.'}
             action={(
               <>
-                {projects.length > 1 && (
-                  <div className="w-full sm:w-52">
-                    <Select
-                      size="sm"
-                      ariaLabel="Project"
-                      value={projectFilter}
-                      onChange={setProjectFilter}
-                      options={[{ value: '', label: 'All projects' }, ...projects.map(([id, name]) => ({ value: id, label: name }))]}
-                    />
-                  </div>
+                {(projects.length > 1 || selected.length > 0) && (
+                  <FilterButton fillOnPhone focusPanel title="Filter invoices" activeCount={selected.length} onClear={() => setSelected([])}>
+                    <FilterSection label="Projects">
+                      {projects.map(([id, name]) => (
+                        <FilterOption key={id} selected={selected.includes(id)}
+                          onToggle={() => setSelected(current => current.includes(id)
+                            ? current.filter(value => value !== id) : [...current, id])}>
+                          <span className="truncate">{name}</span>
+                        </FilterOption>
+                      ))}
+                    </FilterSection>
+                  </FilterButton>
                 )}
-                <div className="w-full sm:w-40">
+                <div className="min-w-0 flex-1 sm:w-40 sm:flex-none">
                   <Select size="sm" ariaLabel="Range" value={months} onChange={setMonths} options={RANGES} />
                 </div>
               </>
             )}
             bodyClassName="px-4 pb-4 lg:px-5 lg:pb-5 space-y-4"
           >
-            {items !== null && visible.length > 0 && (
+            {!refreshFailed && totals.length > 0 && (
               <StatStrip
                 bare
-                className="border-y border-white/[0.06] py-4"
+                layout="summary"
+                className="-mx-4 border-y border-white/[0.06] lg:-mx-5"
                 label="Billing totals"
                 stats={[
-                  { label: 'Fixed (exact)', value: money(exact) },
-                  { label: 'Hours (estimated)', value: `~${money(estimated)}` },
-                  { label: 'Drafted, waiting on you', value: drafted },
+                  { label: 'Exact amounts', value: amounts('exact') },
+                  { label: 'Hours (estimated)', value: amounts('estimated') },
+                  { label: 'Drafts to review', value: drafted },
                 ]}
               />
             )}
 
-            {error ? (
-              <EmptyState compact variant="error" title="Upcoming invoices could not load" description={error} onRetry={() => void load()} />
-            ) : items === null ? (
-              <div className="space-y-3" aria-busy="true" aria-label="Loading upcoming invoices">
-                {Array.from({ length: 3 }, (_, i) => <div key={i} className="h-10 rounded-lg bg-white/[0.04] motion-safe:animate-pulse" />)}
-              </div>
+            {failed || refreshFailed ? (
+              <EmptyState compact variant="error" title="Upcoming invoices could not load" description="Check your connection and try again." onRetry={reload} />
+            ) : !items ? (
+              <SkeletonRows label="Loading upcoming invoices" rows={4} leading="icon" action />
+            ) : !visible.length && selected.length ? (
+              <EmptyState compact variant="filtered" title="No invoices match" description="Choose a different range or clear the project filters." onClearFilters={() => setSelected([])} />
             ) : visible.length === 0 ? (
               <EmptyState
                 compact

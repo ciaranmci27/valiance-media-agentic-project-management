@@ -59,6 +59,7 @@ export function SenderRuleDialog({ isOpen, onClose, threadId, inboxId, inboxName
   })), [agentName]);
 
   const save = async () => {
+    if (saving) return;
     if (!sender) return;
     setSaving(true);
     try {
@@ -80,11 +81,11 @@ export function SenderRuleDialog({ isOpen, onClose, threadId, inboxId, inboxName
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Filter mail like this"
+    <Modal isOpen={isOpen} onClose={onClose} preventDismiss={saving} title="Filter mail like this"
       size="lg"
       primaryAction={{ label: 'Save rule', onClick: () => void save(), disabled: !sender, busy: saving }}
     >
-      <div className="space-y-5">
+      <div className="space-y-5" inert={saving} aria-busy={saving}>
         <p className="sr-only">Choose which mail from this sender the rule covers and what happens to it.</p>
         <RadioGroup
           label="From"

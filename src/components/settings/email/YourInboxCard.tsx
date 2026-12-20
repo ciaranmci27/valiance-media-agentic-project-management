@@ -86,7 +86,8 @@ export function YourInboxCard({ state, mine, onSaved }: { state: EmailHomeState;
   const guideLink = inboxGuide ? <Button size="sm" variant="secondary" icon={<ICONS.guide size={14} aria-hidden="true" />} href={inboxGuide.href} aria-label={inboxGuide.label}>Guide</Button> : undefined;
 
   return (
-    <Card fill title="Your inbox" icon={<UserRound />} id="your-inbox" description="Your own address. Only you see its mail here." action={guideLink}>
+    <Card fill title="Your inbox" icon={<UserRound />} id="your-inbox" description={mine?.owners_read_personal === true ? `${OWNERS_READ_PERSONAL_LINE}.`
+      : mine?.owners_read_personal === false ? 'Only you and people you give access to can read this mail.' : 'Checking who can read your mail.'} action={guideLink}>
       {state.loading || !mine ? (
         <RowsLoading label="Loading your inbox" />
       ) : state.yourInbox === 'connect' ? (
@@ -99,7 +100,6 @@ export function YourInboxCard({ state, mine, onSaved }: { state: EmailHomeState;
           <RowList label="Your inbox">
             <YourInboxRows sorting={mine.inbox_sorting} inboxes={mine.inboxes} relay={mine.relay_domain} onSaved={onSaved} />
           </RowList>
-          {mine.owners_read_personal && <p className="mt-3 text-xs text-zinc-400">{OWNERS_READ_PERSONAL_LINE}.</p>}
         </div>
       )}
     </Card>

@@ -3,11 +3,11 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
-  ArrowLeft, Briefcase, CheckSquare, Clock, DollarSign, FileText, FolderKanban, KeyRound, Layers, LayoutTemplate,
+  Briefcase, CheckSquare, Clock, DollarSign, FileText, FolderKanban, KeyRound, Layers, LayoutTemplate,
   Megaphone, MessageSquare, RotateCcw, ScrollText, Trash2, UserCircle, UsersRound, type LucideIcon,
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
-import { Header } from '@/components/layout/Header';
+import { Header, HeaderBack } from '@/components/layout/Header';
 import { Button } from '@/components/ui/Button';
 import { toast } from '@/components/ui/Toast';
 import { Bone, TabToolbar } from '@/components/projects/TabLayout';
@@ -101,7 +101,7 @@ function TrashPageContent() {
   const { access } = useAuth();
   const groups = useMemo(() => groupsFor(access), [access]);
   const initialGroup = GROUPS.some((g) => g.key === searchParams.get('group')) ? (searchParams.get('group') as Group) : 'all';
-  const [selectedGroup, setGroup] = useState<Group>(initialGroup);
+  const [selectedGroup, selectGroup] = useState<Group>(initialGroup);
   // A tab whose module is off falls back to All.
   const group: Group = groups.some((g) => g.key === selectedGroup) ? selectedGroup : 'all';
   const [allItems, setItems] = useState<TrashItem[] | null>(null);
@@ -111,37 +111,49 @@ function TrashPageContent() {
   );
   const [loadFailed, setLoadFailed] = useState(false);
   const [restoring, setRestoring] = useState<string | null>(null);
-  const [query, setQuery] = useState('');
+  const [query, changeQuery] = useState('');
   const [shown, setShown] = useState(SHOW_MORE_STEP);
   // A new type or search starts the list from the top again.
-  useEffect(() => { setShown(SHOW_MORE_STEP); }, [selectedGroup, query]);
+  const setGroup = (next: Group) => { selectGroup(next); setShown(SHOW_MORE_STEP); };
+  const setQuery = (next: string) => { changeQuery(next); setShown(SHOW_MORE_STEP); };
   const clearFilters = () => { setGroup('all'); setQuery(''); };
 
   // The store's functions change identity on every store update; load once on
   // open and after each restore, not on every render.
   const loadTrashRef = useRef(loadTrash);
   useEffect(() => { loadTrashRef.current = loadTrash; });
+  const request = useRef(0);
+  const [refreshing, setRefreshing] = useState(false);
   const reload = useCallback(async () => {
+    const id = ++request.current;
+    setRefreshing(true);
     try {
-      setItems(await loadTrashRef.current());
+      const next = await loadTrashRef.current();
+      if (request.current !== id) return;
+      setItems(next);
       setLoadFailed(false);
     } catch {
       // Never show "Trash is empty" for a Trash that failed to load.
-      setLoadFailed(true);
-      toast('error', 'Could not load Trash');
+      if (request.current === id) setLoadFailed(true);
+    } finally {
+      if (request.current === id) setRefreshing(false);
     }
   }, []);
 
   useEffect(() => { void reload(); }, [reload]);
 
   const restore = async (item: Pick<TrashItem, 'record_type' | 'id' | 'label'>) => {
+    if (restoring || refreshing || loadFailed) return;
     setRestoring(item.id);
-    const ok = await restoreRecord(item.record_type, item.id);
-    setRestoring(null);
-    if (ok) toast('success', `${TYPES[item.record_type]?.label ?? 'Item'} restored`);
-    // A failed restore may mean the list is stale (restored elsewhere, or a
-    // new blocker), so it reloads either way.
-    await reload();
+    try {
+      if (await restoreRecord(item.record_type, item.id)) {
+        setItems((current) => current?.filter((row) => row.record_type !== item.record_type || row.id !== item.id) ?? null);
+        toast('success', `${TYPES[item.record_type]?.label ?? 'Item'} restored`);
+      }
+    } finally {
+      await reload();
+      setRestoring(null);
+    }
   };
 
   const search = query.trim().toLowerCase();
@@ -170,8 +182,8 @@ function TrashPageContent() {
     <div className="animate-fadeIn min-h-screen">
       <Header
         title="Trash"
-        subtitle="Deleted items, kept until you restore them. Nothing here is ever permanently deleted."
-        actions={<Button href="/settings/data" variant="ghost" size="sm" icon={<ArrowLeft size={14} aria-hidden="true" />}>Data settings</Button>}
+        subtitle="Find and restore deleted items whenever you need them."
+        back={<HeaderBack href="/settings/data">Data settings</HeaderBack>}
       />
 
       {/* Full width like every app page (Rule 9). */}
@@ -192,7 +204,11 @@ function TrashPageContent() {
           )}
         />
 
-        {loadFailed && items === null ? (
+        {loadFailed && items !== null && (
+          <EmptyState compact variant="error" title="Trash needs refreshing before you can restore more items"
+            onRetry={refreshing ? undefined : () => void reload()} />
+        )}
+        {loadFailed && items === null && !refreshing ? (
           <EmptyState
             framed
             variant="error"
@@ -240,8 +256,8 @@ function TrashPageContent() {
                           <Icon size={16} className="text-zinc-400" aria-hidden="true" />
                         </div>
                         <div className="min-w-0">
-                          <p className="text-sm font-medium text-white truncate">{item.label}</p>
-                          <p className="text-xs text-zinc-400 truncate">
+                          <p className="text-sm font-medium text-white break-words">{item.label}</p>
+                          <p className="text-xs text-zinc-400 break-words">
                             {/* A subtask's context already says whose subtask it is. */}
                             {item.record_type === 'tasks' && item.context?.startsWith('Subtask of ')
                               ? item.context
@@ -257,17 +273,17 @@ function TrashPageContent() {
                             size="sm"
                             variant="secondary"
                             icon={<RotateCcw size={14} />}
-                            disabled={restoring !== null}
+                            disabled={refreshing || loadFailed || restoring !== null}
                             onClick={() => void restore(parentProject)}
                           >
-                            Restore project<span className="sr-only"> {parentProject.label}</span>
+                            {restoring === parentProject.id ? 'Restoring project' : 'Restore project'}<span className="sr-only"> {parentProject.label}</span>
                           </Button>
                         ) : (
                           <Button
                             size="sm"
                             variant="secondary"
                             icon={<RotateCcw size={14} />}
-                            disabled={restoring !== null || !!item.blocker}
+                            disabled={refreshing || loadFailed || restoring !== null || !!item.blocker}
                             onClick={() => void restore(item)}
                           >
                             {restoring === item.id ? 'Restoring' : 'Restore'}

@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Loader2, MessageSquareText } from 'lucide-react';
+import { profileCards } from './ProfileLayout';
+import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { RadioGroup } from '@/components/ui/inputs/RadioGroup';
@@ -76,7 +77,7 @@ export function ProfilePreview({ view, draft, blocked, isDemo, allowEmail }: {
   }
 
   return (
-    <Card title="Try the voice" icon={<MessageSquareText />} fill
+    <Card {...profileCards.preview} fill
       action={<Button type="button" variant="ghost" size="sm" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         {expanded ? 'Hide guidance' : 'Show guidance'}
       </Button>}>

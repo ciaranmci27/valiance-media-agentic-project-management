@@ -9,7 +9,7 @@ import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { hasPermission } from '@/lib/access-control';
 import { useRead, type Read } from '@/lib/query-cache';
-import { agentsListRead, agentTemplatesRead, projectAgentsRead } from '@/lib/reads';
+import { agentsListRead, agentTemplatesRead, projectAgentsRead, useAgentWarmer } from '@/lib/reads';
 import { canAddAgentToProject, roleLabel, showMoreLabel, windowOf } from '@/lib/agents-ui';
 import { fieldErrorsFrom, workspaceApi, type SettingsField } from '@/lib/agent-workspace';
 import {
@@ -60,7 +60,6 @@ export function ProjectAgentsTab({ projectId }: { projectId: string }) {
   const assignments = useRead(isDemoMode ? demoProjectAgentsRead(projectId) : projectAgentsRead(projectId));
   const templates = useRead(agentTemplatesRead(isDemoMode));
   const agentsList = useRead(isDemoMode ? demoAgentsListRead() : agentsListRead(false));
-  const myGroups = useRead(myGroupIdsRead(isDemoMode));
   const viewer = {
     isOwner: access?.role === 'owner',
     manageMembers: hasPermission(access, 'project_members.manage'),
@@ -69,12 +68,14 @@ export function ProjectAgentsTab({ projectId }: { projectId: string }) {
   };
   const manageAgents = hasPermission(access, 'agents.manage');
   const canEditAll = editsEveryAssignment(viewer);
+  // Full editors who can open every profile never use ownership to decide a row.
+  const needsOwnership = !canEditAll || !manageAgents;
+  const myGroups = useRead(needsOwnership && teamMemberId ? myGroupIdsRead(isDemoMode) : null);
   const groupIds = useMemo(() => myGroups.data ?? [], [myGroups.data]);
   const agentById = useMemo(() => new Map((agentsList.data ?? []).map((a) => [a.id, a])), [agentsList.data]);
   const owned = useMemo(
-    () => new Set((agentsList.data ?? []).filter((a) => ownsAgent(viewer, a, groupIds)).map((a) => a.id)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- viewer is rebuilt each render from access
-    [agentsList.data, groupIds, teamMemberId],
+    () => new Set(needsOwnership ? (agentsList.data ?? []).filter((a) => ownsAgent({ memberId: teamMemberId ?? null }, a, groupIds)).map((a) => a.id) : []),
+    [agentsList.data, groupIds, teamMemberId, needsOwnership],
   );
   const canEditRow = (row: { agent_id: string }) => canEditAssignment(viewer, agentById.get(row.agent_id), groupIds);
   const project = projects.find((p) => p.id === projectId);
@@ -85,6 +86,12 @@ export function ProjectAgentsTab({ projectId }: { projectId: string }) {
   const templateList: TemplateChoice[] = useMemo(() => (templates.data ?? []).map((t) => ({ key: t.key, label: t.label, schema: t.settings ?? [] })), [templates.data]);
   const rows = useMemo(() => (assignments.data ?? []).map((a) => ({ ...a, project_id: projectId })), [assignments.data, projectId]);
   const schemaOf = (key: string | null) => templateList.find((t) => t.key === key)?.schema ?? [];
+
+  // The roster's list read carries role, template and status; the team list is the fallback while it loads or if it fails.
+  const everyAgent = useMemo<AgentOption[]>(() => (agentsList.data?.length
+    ? agentsList.data.map((a) => ({ id: a.id, name: a.name, avatar: a.avatar_url, role: a.agent_role, template: a.template_key, status: a.status }))
+    : team.filter((m) => m.role === 'agent').map((m) => ({ id: m.id, name: m.name, avatar: m.avatar || null, role: null as string | null, template: null as string | null, status: m.status ?? 'active' })))
+    .sort((a, b) => a.name.localeCompare(b.name)), [agentsList.data, team]);
 
   if (assignments.loading) {
     return (
@@ -111,11 +118,6 @@ export function ProjectAgentsTab({ projectId }: { projectId: string }) {
 
   const assigned = new Set(rows.map((r) => r.agent_id));
   const members = new Set([...(project?.member_ids ?? []), ...(isDemoMode ? demoProjectAgentAccess(projectId) : [])]);
-  // The roster's list read carries role, template and status; the team list is the fallback while it loads or if it fails.
-  const everyAgent: AgentOption[] = (agentsList.data?.length
-    ? agentsList.data.map((a) => ({ id: a.id, name: a.name, avatar: a.avatar_url, role: a.agent_role, template: a.template_key, status: a.status }))
-    : team.filter((m) => m.role === 'agent').map((m) => ({ id: m.id, name: m.name, avatar: m.avatar || null, role: null as string | null, template: null as string | null, status: m.status ?? 'active' })))
-    .sort((a, b) => a.name.localeCompare(b.name));
   const suspendedIds = new Set(everyAgent.filter((a) => a.status === 'suspended').map((a) => a.id));
   const unassigned = everyAgent.filter((a) => !assigned.has(a.id));
   // Agents work through project access: members not set up here still work it, with no settings of their own.
@@ -174,8 +176,8 @@ export function ProjectAgentsTab({ projectId }: { projectId: string }) {
                   An agent here reads this project&apos;s brief and its own settings and instructions, then works the tasks it is given.
                 </p>
                 <div className="mt-5 flex flex-wrap justify-center gap-2">
+                  {canHire && <Button variant={canAdd && candidates.length > 0 ? 'secondary' : 'primary'} href={`/ai/agents/new?project=${projectId}`}>New agent</Button>}
                   {canAdd && candidates.length > 0 && <Button icon={<Plus size={15} aria-hidden="true" />} onClick={() => setAdding(true)}>Add agent to project</Button>}
-                  {canHire && <Button variant="secondary" href={`/ai/agents/new?project=${projectId}`}>Hire a new agent</Button>}
                 </div>
               </>
             ) : (
@@ -251,6 +253,7 @@ function AccessNotSetUp({ projectId, agents, templates, schemaOf, canSetUp, canO
   canOpen: (agentId: string) => boolean;
 }) {
   const { isDemoMode } = useDemo();
+  const warmAgent = useAgentWarmer();
   const [busy, setBusy] = useState<string | null>(null);
   const [pages, setPages] = useState(1);
   const [pending, setPending] = useState<{ agent: AgentOption; draft: AssignmentDraft; errors: Record<string, string> } | null>(null);
@@ -314,7 +317,7 @@ function AccessNotSetUp({ projectId, agents, templates, schemaOf, canSetUp, canO
             <li key={agent.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:flex-nowrap sm:px-5">
               <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} size="sm" />
               {canOpen(agent.id)
-                ? <Link href={`/ai/agents/${agent.id}`} className={`${nameClass} rounded hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500`}>{name}</Link>
+                ? <Link {...warmAgent(agent.id)} href={`/ai/agents/${agent.id}`} className={`${nameClass} rounded hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500`}>{name}</Link>
                 : <span className={nameClass}>{name}</span>}
               {suspended && <Pill tone="problem">Suspended</Pill>}
               {canSetUp(agent.id) && (
@@ -380,7 +383,7 @@ function AddAgentToProject({ projectId, candidates, templates, schemaOf, onDone,
       {candidates.length === 0 ? (
         <>
           <p className="mt-2 text-sm text-zinc-400">
-            Every agent you can add is already here.{canHire && <> <a href={`/ai/agents/new?project=${projectId}`} className="font-medium text-brand-300 hover:text-brand-200">Hire a new one</a>.</>}
+            Every agent you can add is already here.{canHire && <> <a href={`/ai/agents/new?project=${projectId}`} className="font-medium text-brand-300 hover:text-brand-200">Create a new agent</a>.</>}
           </p>
           <div className="mt-3 flex justify-end"><Button variant="ghost" size="sm" onClick={onDone}>Close</Button></div>
         </>

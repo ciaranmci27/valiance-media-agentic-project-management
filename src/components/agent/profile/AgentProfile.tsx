@@ -1,56 +1,58 @@
 'use client';
 
 import { aiHomeHref, NO_AI_SERVER_LABEL, companyAgentHowTo, orgPresence, runsOnItsOwn } from '@/lib/ai-home';
-import { AgentProfilePanel } from '@/components/ai/AgentProfilePanel';
+import { AgentProfilePanel, ProfileSkeleton } from '@/components/ai/AgentProfilePanel';
 import { HowToUseMe } from '@/components/ai/HowToUseMe';
 import { useCompanyServerConnected } from '@/lib/use-ai-hub';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Activity, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
-  AlertTriangle, Archive, ArchiveRestore, ArrowLeft, ChevronRight, FileText, FolderKanban, ListChecks, LogOut, PauseCircle, Pencil, PlayCircle, Plug, Plus, RefreshCw, StickyNote, Trash2, UserCheck, Users, UserX,
+  AlertTriangle, Archive, ArchiveRestore, FileText, FolderKanban, ListChecks, LogOut, PauseCircle, Pencil, PlayCircle, Plug, Plus, RefreshCw, StickyNote, Trash2, UserCheck, Users, UserX,
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
-import { invalidateTables, loadRead, optimistic, useRead } from '@/lib/query-cache';
+import { invalidateTables, optimistic, useRead, warmRead, type ReadState } from '@/lib/query-cache';
+import { ShowMore } from '@/components/ui/ShowMore';
+import { TAB_LABELS, TAB_SUBTITLES, profileSubtitles, ownerGroupState, profileChat, profileDestination, profileProjects } from './profile-state';
+import { useProfileRead } from './ProfileRead';
 import { agentChanges } from '@/lib/agent-optimistic';
 import {
-  agentActivityRead, agentAutonomyRead, agentContextRead, agentDetailRead, agentRunFeedRead, agentTemplatesRead, allGroupsRead,
-  appChatsRead, myAssistantRead,
+  agentActivityRead, agentAutonomyRead, agentContextRead, agentRunFeedRead, agentTemplatesRead, allGroupsRead,
+  appChatsRead, myAssistantRead, scopedBriefRead, useIntent,
 } from '@/lib/reads';
-import { autonomyPill, mayChangeAutonomy, type AutonomyLevel } from '@/lib/autonomy-levels';
+import { AUTONOMY_FIELD_LABEL, type AutonomyView, autonomyPill, mayChangeAutonomy, type AutonomyLevel } from '@/lib/autonomy-levels';
 import { saveAgentAutonomy } from '@/components/agent/autonomy-api';
 import { AutonomyRequest } from '@/components/agent/AutonomyRequest';
 import { Pill } from '@/components/ui/Pill';
 import { agentLimitsOf, budgetSpent } from '@/lib/agent-limits';
-import { groupTargetLabel } from '@/lib/groups';
+import { groupTargetLabel, type GroupView } from '@/lib/groups';
 import { NO_RUN_FILTERS, backlogLine, runTitle, type RunFeedFilters } from '@/lib/agents-tab';
 import {
   canAddAgentToProject, cleanSettings, presenceOf, projectsLine, roleLabel, settingsDefaults,
-  validateSettings, windowOf, showMoreLabel,
+  validateSettings, windowOf,
 } from '@/lib/agents-ui';
 import {
   activeKeys, agentHolds, dropsViewer, escalateDefaultLabel, ownerPickerOptions,
-  ownersEditorStart, ownersSaveBody, periodWords, agentSubtitle, instancesLine, profileTabOf, profileTabs,
+  ownersEditorStart, ownersSaveBody, periodWords, agentSubtitle, instancesLine, profileTabs,
   demoProfileView, rulesDraftOf, rulesPatch, startRulesForm, syncRulesForm, type AgentHold, type ProfileTab,
 } from '@/lib/agent-profile';
 import { agentSampleOf, applyAgentSample, sampleAgentsPause } from '@/lib/demo-agent-profile';
 import {
-  WorkspaceApiError, fieldErrorsFrom, workspaceApi, type AgentDetail, type SettingsField, type SettingsValues,
+  WorkspaceApiError, fieldErrorsFrom, workspaceApi, type AgentDetail, type AgentTemplateView, type SettingsValues,
 } from '@/lib/agent-workspace';
 import { useTaskUrlParam } from '@/lib/use-task-url';
 import { Button } from '@/components/ui/Button';
-import { Header } from '@/components/layout/Header';
+import { Header, HeaderBack } from '@/components/layout/Header';
 import { SaveBar } from '@/components/ui/SaveBar';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { MultiSelect } from '@/components/ui/inputs/MultiSelect';
 import { Select } from '@/components/ui/inputs/Select';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { UndoLine } from '@/components/ui/UndoLine';
-import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
-import { SubNav, Tabs, tabId, tabPanelId, type TabItem } from '@/components/ui/Tabs';
+import { Tabs, tabId, tabPanelId, type TabItem } from '@/components/ui/Tabs';
 import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { toast } from '@/components/ui/Toast';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
@@ -67,10 +69,11 @@ import { ActivityTimeline } from '@/components/agent/ActivityTimeline';
 import { RunFeed } from '@/components/agent/runs/RunFeed';
 import { RunDetailModal, RunStarted, RunStatusPill, runLengthLabel } from '@/components/agent/runs/RunParts';
 import { ContextBrief } from '@/components/projects/BriefTab';
+import { useProfileHash, GuideSkeleton, AccessSkeleton, ProjectsSkeleton, RulesSkeleton, FieldPlaceholder } from './ProfileLoading';
 import { AccessTab } from '@/components/agent/profile/AccessTab';
-import { BillingTab } from '@/components/agent/profile/BillingTab';
+import { agentBillingRead, BillingTab } from '@/components/agent/profile/BillingTab';
 import { formatAgo } from '@/lib/time-format';
-import { agentAccessRead } from '@/lib/agent-access-reads';
+import { agentAccessRead, agentPowersRead, agentTreeRead } from '@/lib/agent-access-reads';
 
 /**
  * Each tab keeps its edits while hidden. Profile owns identity and writing
@@ -98,10 +101,6 @@ import { agentAccessRead } from '@/lib/agent-access-reads';
  */
 
 type Tab = ProfileTab;
-const TAB_LABELS: Record<Tab, string> = {
-  overview: 'Overview', profile: 'Profile', activity: 'Activity', projects: 'Projects', rules: 'Rules', access: 'Access', billing: 'Billing',
-};
-
 /** In demo mode a write says it is not saved; answers whether it was stopped. */
 function demoStops(isDemoMode: boolean): boolean {
   if (isDemoMode) toast('info', DEMO_NOTICE);
@@ -113,35 +112,21 @@ const ACTIVITY_VIEWS = [
   { key: 'runs' as const, label: 'Runs' },
 ];
 
-function subscribeToHash(change: () => void) {
-  window.addEventListener('hashchange', change);
-  window.addEventListener('popstate', change);
-  return () => {
-    window.removeEventListener('hashchange', change);
-    window.removeEventListener('popstate', change);
-  };
-}
-
 export function AgentProfile({ agentId }: { agentId: string }) {
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { team, allTasks, projects, updateTeamMember } = useApp();
+  const { team, updateTeamMember, projects } = useApp();
   const { access, teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
-  const detail = useRead(agentDetailRead(agentId, isDemoMode));
-  // How much it asks: a pill when it is not the default (none while the server has no levels).
-  const levelPill = autonomyPill(useRead(agentAutonomyRead(agentId, isDemoMode)).data?.level);
-  const templates = useRead(agentTemplatesRead(isDemoMode));
-  const { entries } = useAgentRoster();
-  const agentsPause = useAgentsPause();
+  const detail = useProfileRead();
   const { openTask } = useTaskUrlParam();
-  const [openRunId, setOpenRunId] = useState<string | null>(null);
   const [profileDirty, setProfileDirty] = useState(false);
   const [rulesDirty, setRulesDirty] = useState(false);
   const [billingDirty, setBillingDirty] = useState(false);
-  const guard = useDiscardGuard(profileDirty || rulesDirty || billingDirty, () => router.push('/ai?tab=agents'),
-    'Leaving this agent discards your unsaved edits.', { links: true });
+  const { onDirtyChange } = detail;
+  const [audienceDirty, setAudienceDirty] = useState(false);
+  const [modelDirty, setModelDirty] = useState(false);
 
   // A development demo server shows the states demo data does not reach (?sample=paused, suspended, ...).
   const sample = isDemoMode && process.env.NODE_ENV === 'development' ? agentSampleOf(searchParams.get('sample')) : null;
@@ -152,54 +137,77 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const manageMembers = hasPermission(access, 'project_members.manage');
   const isWorkspaceOwner = access?.role === 'owner';
   const member = team.find((m) => m.id === agentId && m.role === 'agent');
-  const live = entries.find((e) => e.id === agentId) ?? null;
-  // Whether any AI server runs company agents (null while unknown): a quiet company agent with none reads "Not running", as on the org chart.
-  const companyServer = useCompanyServerConnected();
-  const owners = data?.owners ?? live?.owners ?? [];
+  const owners = data?.owners ?? [];
   const ownerGroups = data?.owner_groups ?? [];
-  const allGroups = useRead(isDemoMode ? null : allGroupsRead(isDemoMode)).data;
-  const myGroups = useMemo(() => new Set((allGroups ?? []).filter((g) => g.is_member).map((g) => g.id)), [allGroups]);
+  // Runs and the timeline are row-secured to agents.manage. Billing has its own permission.
+  const manageBilling = isModuleEnabled(access, 'billing') && hasPermission(access, 'billing.manage');
+  const requested = searchParams.get('tab');
+  const hash = useProfileHash();
+  const permitted = profileTabs(manageAgents, manageBilling);
+  const destination = profileDestination(requested, hash, permitted);
+  // A legacy answer without ownership flags still needs membership to decide access.
+  const needGroups = ['overview', 'access', 'rules'].includes(destination.active)
+    || (ownerGroups.length > 0 && (data?.can_manage === undefined || data?.is_owner === undefined));
+  const allGroups = useRead(!isDemoMode && needGroups ? allGroupsRead(false) : null);
+  const myGroups = useMemo(() => new Set((allGroups.data ?? []).filter((g) => g.is_member).map((g) => g.id)), [allGroups.data]);
   const isOwnerOfIt = !!teamMemberId && (owners.some((o) => o.id === teamMemberId) || ownerGroups.some((g) => myGroups.has(g.id)));
   const canManage = isDemoMode ? !!data : (data?.can_manage ?? (isOwnerOfIt || hasPermission(access, 'team.manage')));
   const person = data?.agent.delegate_of ? data.person ?? null : null;
   const suspended = (data?.agent.status ?? member?.status) === 'suspended';
   const retiredAt = data?.agent.retired_at ?? null;
+  const projectAccess = useMemo(() => profileProjects(agentId, data?.project_access, data ? projects : []),
+    [agentId, data, projects]);
   // How to use it (company agents): what it does, where to reach it, things to ask. Chat opens only when this person may message it.
-  const chats = useRead(isDemoMode ? null : appChatsRead(false)).data;
   const howTo = useMemo(() => (data && !data.agent.delegate_of ? companyAgentHowTo({
     title: data.agent.title,
     description: data.agent.description,
-    projects: (data.project_access?.projects ?? []).map((p) => p.name),
+    projects: projectAccess.visible.map(p => p.name),
     rules: data.rules,
-  }) : null), [data]);
+  }) : null), [data, projectAccess]);
   const ownAssistant = !!teamMemberId && data?.agent.delegate_of === teamMemberId;
-  const personalView = useRead(ownAssistant ? myAssistantRead(isDemoMode) : null).data;
-  const capabilities = personalView?.assistant?.id === agentId ? personalView.capabilities : undefined;
   const canOpenProfile = isDemoMode || (access?.status === 'active' && access.role !== 'guest' && access.role !== 'agent'
     && (manageAgents || canManage || ownAssistant));
   const canEditProfile = canOpenProfile && (canManage || ownAssistant);
   const canReadContext = isDemoMode || canManage || hasPermission(access, 'team.read') || hasPermission(access, 'team.manage');
   const demoProfile = useMemo(() => isDemoMode && data ? demoProfileView(data, teamMemberId, member?.timezone) : undefined,
     [data, isDemoMode, member?.timezone, teamMemberId]);
-  // Runs and the timeline are row-secured to agents.manage. Billing has its own permission.
-  const manageBilling = isModuleEnabled(access, 'billing') && hasPermission(access, 'billing.manage');
-  const shownTabs = profileTabs(manageAgents, manageBilling).filter((key) => key !== 'profile' || canOpenProfile);
-  const requested = searchParams.get('tab');
-  const hash = useSyncExternalStore(subscribeToHash, () => window.location.hash, () => '');
-  const wanted = profileTabOf(requested, hash);
-  const active = shownTabs.includes(wanted.tab) ? wanted.tab : 'overview';
-  const activityView = requested === 'runs' && wanted.tab === 'activity' && !wanted.anchor ? 'runs' : 'activity';
+  const shownTabs = permitted.filter((key) => key !== 'profile' || canOpenProfile);
+  const { active, view, anchor } = shownTabs.includes(destination.active) ? destination : profileDestination(requested, hash, shownTabs);
   // Keep both activity views mounted after their first visit so filters and open runs survive a tab switch.
-  const view = active === 'activity' ? activityView : active;
   const [visited, setVisited] = useState<Set<Tab | 'runs'>>(() => new Set([view]));
   if (!visited.has(view)) setVisited(new Set(visited).add(view));
+  const personalRead = useRead(ownAssistant && visited.has('profile') ? myAssistantRead(isDemoMode) : null);
+  const personalView = personalRead.data;
+  const capabilities = personalView?.assistant?.id === agentId ? personalView.capabilities : undefined;
+  const autonomy = useRead(active === 'overview' || visited.has('rules') ? agentAutonomyRead(agentId, isDemoMode) : null);
+  // Projects keeps a template-backed editor mounted across section switches.
+  const templates = useRead((active === 'overview' && (!data || data.template_key)) || visited.has('projects') ? agentTemplatesRead(isDemoMode) : null);
+  const personal = !!(data ? data.agent.delegate_of : member?.delegate_of);
+  const chats = useRead(active === 'overview' && !personal && !retiredAt && !suspended && !isDemoMode ? appChatsRead(false) : null);
+  const intent = useIntent();
+  const warmRuns = manageAgents && !visited.has('runs')
+    ? () => { void warmRead(agentRunFeedRead({ ...NO_RUN_FILTERS, agentId }, null, isDemoMode)); } : undefined;
+  // Direct links and touch have no hover. Only the orchestrator picker needs the tree.
+  const warmAccess = useCallback(() => {
+    if (personal) return;
+    void warmRead(agentAccessRead(agentId, isDemoMode));
+    if (canManage) void warmRead(agentTreeRead(isDemoMode));
+  }, [agentId, isDemoMode, canManage, personal]);
+  useEffect(() => {
+    if (active === 'access' && (manageAgents || canManage)) warmAccess();
+  }, [active, canManage, manageAgents, warmAccess]);
+  // Notes require management. An owner or team manager already has that grant on a direct link.
+  useEffect(() => {
+    if (active === 'rules' && canManage && !isDemoMode) {
+      void warmRead(scopedBriefRead({ scope_type: 'agent', scope_id: agentId }));
+    }
+  }, [active, agentId, canManage, isDemoMode]);
   const ready = !!data;
   useEffect(() => {
-    const anchor = wanted.anchor;
-    if (!anchor || !ready || active !== wanted.tab) return;
+    if (!anchor || !ready) return;
     const frame = window.requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView({ block: 'start' }));
     return () => window.cancelAnimationFrame(frame);
-  }, [active, ready, wanted.anchor, wanted.tab]);
+  }, [active, ready, anchor]);
   const setTab = useCallback((tab: Tab | 'runs') => {
     const next = new URLSearchParams(searchParams.toString());
     if (tab === 'overview') next.delete('tab');
@@ -222,26 +230,10 @@ export function AgentProfile({ agentId }: { agentId: string }) {
     pause: manageAllKeys,
   };
   // Owners change only for a workspace Owner or an existing owner of this agent (the server's rule); a personal agent's stay as they are.
-  const canEditOwners = !person && (isDemoMode || isWorkspaceOwner || isOwnerOfIt);
-  const canReactivate = isDemoMode || hasPermission(access, 'team.manage');
-  const templateLabel = data?.template_key ? (templates.data ?? []).find((t) => t.key === data.template_key)?.label ?? data.template_key : null;
+  const canEditOwners = !person && (isDemoMode || isWorkspaceOwner || (data?.is_owner ?? isOwnerOfIt));
+  const templateLabel = templates.data?.find(t => t.key === data?.template_key)?.label ?? null;
   const name = data?.agent.name ?? member?.name ?? 'Agent';
-  const role = data ? data.agent.agent_role : live?.role;
-
-  const limits = agentLimitsOf(data?.limits ?? null);
   const pausedAt = data?.agent.paused_at ?? member?.agent_paused_at ?? null;
-  const workspacePause = sampleWorkspacePause ?? agentsPause.state;
-  const holds = agentHolds({
-    retiredAt,
-    suspended,
-    workspacePausedAt: workspacePause?.paused_at ?? null,
-    workspacePausedBy: workspacePause?.paused_by?.name ?? null,
-    person: person ? { name: person.name, paused_at: person.paused_at } : null,
-    pausedAt,
-    budgetSpent: !!data?.usage && budgetSpent(limits, data.usage),
-    budgetPeriod: limits.budget_period,
-  });
-  const held = holds.some((hold) => hold.kind !== 'budget');
   const pause = usePauseControl(agentId, name, pausedAt);
 
   // Suspend: who manages the team (the member update's rule), never in demo. Moved here from Team, which lists people only.
@@ -295,6 +287,15 @@ export function AgentProfile({ agentId }: { agentId: string }) {
     }
   };
 
+  // Overview and Access edit the same owners. Keep one selection through tab switches.
+  const ownerEditor = useOwnersRow({
+    agentId, agentName: name, owners, ownerGroups, canManage: canEditOwners, ready: !!data,
+    membershipConflict: ownerGroups.length > 0 && data?.is_owner !== undefined && data.is_owner !== isOwnerOfIt,
+    reloadProfile: detail.reload, groups: allGroups, viewerId: teamMemberId ?? null, viewerGroups: myGroups, viewerKeepsAccess: isWorkspaceOwner || hasPermission(access, 'team.manage'),
+  });
+  const dirty = profileDirty || rulesDirty || billingDirty || audienceDirty || modelDirty || ownerEditor.dirty;
+  useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
+
   if (!member && !detail.loading && !data) {
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center px-6 text-center">
@@ -309,33 +310,34 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   }
 
   // Every project it can open, those hidden from the viewer counted too.
-  const projectTotal = data?.project_access?.total ?? data?.project_access?.projects.length ?? live?.projectCount ?? 0;
+  const projectTotal = projectAccess.total;
+  const warmActivity = () => { void warmRead(agentActivityRead(agentId, isDemoMode)); };
+  const activityViews = ACTIVITY_VIEWS.map((item) => ({ ...item, warm: item.key === 'runs' ? warmRuns : warmActivity }));
+  const tabWarmers: Partial<Record<Tab, () => void>> = {
+    activity: warmActivity,
+    rules: () => { void warmRead(agentAutonomyRead(agentId, isDemoMode)); },
+    projects: () => { void warmRead(agentTemplatesRead(isDemoMode)); },
+    billing: () => { void warmRead(agentBillingRead(agentId, isDemoMode)); },
+    access: () => {
+      warmAccess();
+      if (data?.keys !== undefined && !personal) void warmRead(agentPowersRead(agentId, isDemoMode));
+    },
+  };
   const tabs: TabItem<Tab>[] = shownTabs.map((key) => ({
     key,
     label: TAB_LABELS[key],
-    ...(key === 'activity' ? { views: ACTIVITY_VIEWS } : {}),
+    ...(key === 'activity' ? { views: activityViews } : {}),
     ...(key === 'projects' && data ? { count: projectTotal } : {}),
-    ...(key === 'access' ? { warm: () => {
-      void loadRead(agentAccessRead(agentId, isDemoMode)).catch(() => undefined);
-      if (canReadContext) void loadRead(agentContextRead(agentId, isDemoMode)).catch(() => undefined);
-    } } : {}),
+    warm: tabWarmers[key],
   }));
   const panel = (key: Tab, children: ReactNode) => shownTabs.includes(key)
     && (key === active || visited.has(key) || (key === 'activity' && visited.has('runs'))) && (
     <div role="tabpanel" id={tabPanelId('project', key)} aria-labelledby={tabId('project', key)} hidden={key !== active} className="pt-6">
-      {children}
+      {key === 'overview' || key === 'activity'
+        ? <Activity mode={key === active ? 'visible' : 'hidden'}>{children}</Activity>
+        : children}
     </div>
   );
-  const currentRun = live?.currentRun ?? data?.current_run ?? null;
-  const openRun = manageAgents && openRunId && currentRun?.id === openRunId ? { ...currentRun, agent_name: name } : null;
-  const presence = suspended ? presenceOf(null, true) : held ? presenceOf(null, false, true) : live?.presence ?? null;
-  const missingServer = data && live && !data.agent.delegate_of && presence && orgPresence(presence, 0, {
-    agentServerConnected: companyServer,
-    runsOnItsOwn: runsOnItsOwn({ lastSeenAt: live.lastSeenAt, hasHealth: live.hasHealth, ownKeyUsed: (data.keys ?? []).some((k) => !!k.last_used_at), external: data.template_key === 'external-agent' }),
-  }).label === NO_AI_SERVER_LABEL;
-  const sentence = retiredAt ? 'Retired: cannot act' : suspended ? 'Suspended: cannot act' : held ? 'Paused: reads and reports only' : missingServer
-    ? 'Work waits until an owner connects the AI server.'
-    : live?.sentence ?? 'Status unknown';
   const openProfile = () => {
     setTab('profile');
     window.requestAnimationFrame(() => {
@@ -344,26 +346,16 @@ export function AgentProfile({ agentId }: { agentId: string }) {
       tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     });
   };
-  const avatar = (
-    <AgentAvatar id={agentId} name={name} src={data ? data.agent.avatar_url : member?.avatar} tone={data?.agent.avatar_tone} presence={presence} label={sentence} size="xl" />
-  );
   const openLimits = () => {
     setTab('rules');
     window.setTimeout(() => document.getElementById('rp-limits')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   };
 
-  const subtitle = agentSubtitle({ title: data ? data.agent.title : member?.title, templateLabel, role: role ? roleLabel(role) : null });
-  const workers = suspended || held ? null : instancesLine(data?.live_instances);
   const back = manageAgents ? (
     // The agents home is for agents.manage; an owner without it came from elsewhere.
-    <Link
-      href="/ai?tab=agents"
-      className="inline-flex items-center gap-1 rounded text-zinc-400 transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-    >
-      <ArrowLeft size={14} aria-hidden="true" />All agents
-    </Link>
+    <HeaderBack href="/ai?tab=agents">All agents</HeaderBack>
   ) : undefined;
-  // The Pause slot is held at its exact size until the profile says who may use it, so nothing moves under the cursor.
+  // The loading row reserves room for the known actions without offering them early.
   const moreActions = [
     ...(canSuspend && !suspended && data ? [{ label: 'Suspend', icon: <UserX size={14} />, onClick: () => setConfirmSuspend(true), variant: 'danger' as const }] : []),
     ...(canRetire ? [{ label: 'Retire', icon: <Archive size={14} />, onClick: () => setConfirming('retire'), variant: 'danger' as const }] : []),
@@ -376,7 +368,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
       actions={moreActions}
     />
   ) : null;
-  const actions = suspended ? (more ?? undefined) : !data ? (detail.loading ? <PauseButtonSkeleton /> : undefined) : canManage || canEditProfile || more ? (
+  const actions = suspended ? (more ?? undefined) : !data ? (detail.loading ? <ProfileActionsSkeleton edit={active !== 'profile' && canEditProfile} more={canSuspend || isWorkspaceOwner} /> : undefined) : canManage || canEditProfile || more ? (
     <div className="flex flex-wrap items-center justify-end gap-2">
       {canManage && pause.notice && <UndoLine onUndo={() => void pause.undo()} busy={pause.busy}>Paused {pause.notice}.</UndoLine>}
       {canEditProfile && active !== 'profile' && <Button variant="secondary" icon={<Pencil size={16} aria-hidden="true" />} onClick={openProfile}>Edit profile</Button>}
@@ -387,209 +379,111 @@ export function AgentProfile({ agentId }: { agentId: string }) {
 
   return (
     <div className="animate-fadeIn min-h-screen">
-      <Header title={name} wrapTitle subtitle={back} actions={actions} />
+      <Header title={detail.loading && !member ? <Bone className="h-8 w-40 max-w-full" /> : name} wrapTitle subtitle={TAB_SUBTITLES[view]} back={back} actions={actions}
+        subtitleOptions={profileSubtitles(shownTabs)} />
 
       <div className="p-4 lg:p-6">
         <Tabs<Tab> scrollable idPrefix="project" label={`${name} sections`} tabs={tabs} active={active} onChange={setTab}
-          activeView={activityView} onViewChange={(view) => setTab(view === 'runs' ? 'runs' : 'activity')} />
+          activeView={view} onViewChange={(view) => setTab(view === 'runs' ? 'runs' : 'activity')} />
 
         {panel('overview', (
           <div className="space-y-6">
-            {/* The agent, live: who it is, what it is doing, what holds it back, who owns it. */}
-            <section aria-label={`${name} now`} className="glass-card rounded-xl p-4 lg:p-5">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
-                {canOpenProfile ? (
-                  <button type="button" aria-label={`Open ${name}’s profile`} onClick={openProfile}
-                    className="inline-flex flex-none self-start rounded-full transition-shadow hover:ring-2 hover:ring-brand-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
-                    {avatar}
-                  </button>
-                ) : avatar}
-                <div className="min-w-0 flex-1 wrap-anywhere">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    {presence && (
-                      <PresencePill presence={presence}>
-                        {retiredAt ? 'Retired' : missingServer ? NO_AI_SERVER_LABEL : undefined}
-                      </PresencePill>
-                    )}
-                    {levelPill && <Pill tone={levelPill.tone}>{levelPill.label}</Pill>}
-                    <p className="min-w-0 text-sm text-zinc-300">{subtitle}</p>
-                  </div>
-                  {data ? (
-                    <p className="mt-1 text-xs text-zinc-500">
-                      {projectsLine(projectTotal, false, data.projects_total ?? data.projects.length)}
-                    </p>
-                  ) : detail.loading ? (
-                    <Skeleton label="Loading its projects" className="mt-1 flex h-4 items-center"><Bone className="h-3 w-40" /></Skeleton>
-                  ) : null}
-                  {person && (
-                    <p className="mt-1 text-xs text-zinc-400">
-                      Works for <span className="font-medium text-zinc-200">{person.name || 'one person'}</span>. {person.id === teamMemberId ? (
-                        <Link href={aiHomeHref('assistant', { view: 'settings' })} className="font-medium text-brand-300 hover:text-brand-200">Manage your assistant</Link>
-                      ) : 'They control their assistant settings in AI.'}
-                    </p>
-                  )}
-                  <p className="mt-3 text-sm text-zinc-200">
-                    {sentence}
-                    {workers && <span className="text-zinc-400"> · {workers}</span>}
-                  </p>
-                  {missingServer && isWorkspaceOwner && !isDemoMode && (
-                    <Button size="sm" variant="secondary" className="mt-2" href={aiHomeHref('setup', {}, 'ai-server')}>Connect AI server</Button>
-                  )}
-                  {presence === 'offline' && data && !data.agent.delegate_of && (
-                    <p className="mt-2 text-sm text-zinc-300">
-                      {canManage ? (
-                        <>Check where this agent runs and whether its key is active.{' '}
-                          <Button size="sm" variant="secondary" onClick={() => setTab('access')}>Review access</Button>
-                        </>
-                      ) : 'Ask its manager to check the connection.'}
-                    </p>
-                  )}
-                  {live?.statusNote && !held && !suspended && <p className="mt-1 text-sm text-zinc-400"><span className="sr-only">Status note: </span>{live.statusNote}</p>}
-                  {holds.length > 0 && (
-                    <HoldsList
-                      holds={holds}
-                      name={name}
-                      canReactivate={canReactivate}
-                      onReactivate={() => void reactivate()}
-                      canRestore={ownerActs}
-                      onRestore={() => setConfirming('restore')}
-                      restoreBusy={lifecycleBusy}
-                      canResumeAll={agentsPause.canSwitch && !sampleWorkspacePause}
-                      onResumeAll={agentsPause.resume}
-                      resumeBusy={agentsPause.busy}
-                      canEditLimits={isDemoMode || isWorkspaceOwner}
-                      onOpenLimits={openLimits}
-                    />
-                  )}
-                  {currentRun && !suspended && (manageAgents ? (
-                    <button
-                      type="button"
-                      onClick={() => setOpenRunId(currentRun.id)}
-                      className="mt-3 inline-flex max-w-full items-center gap-2 rounded-full bg-emerald-500/[0.1] px-3 py-1.5 text-left text-sm text-zinc-100 transition-colors hover:bg-emerald-500/[0.16] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-                    >
-                      <CurrentRunLine run={currentRun} />
-                    </button>
-                  ) : (
-                    // Its plan and notes are row-secured to agents.manage: the line shows, the detail does not open.
-                    <p className="mt-3 inline-flex max-w-full items-center gap-2 rounded-full bg-emerald-500/[0.1] px-3 py-1.5 text-sm text-zinc-100">
-                      <CurrentRunLine run={currentRun} />
-                    </p>
-                  ))}
-                  {live?.backlog && !suspended && <p className="mt-2 text-sm text-amber-300">{backlogLine(live.backlog)}: ready work assigned to {name} is not picked up.</p>}
-                </div>
-              </div>
-              <div className="mt-4 border-t border-white/[0.06] pt-4">
-                <OwnersRow
-                  agentId={agentId}
-                  agentName={name}
-                  owners={owners}
-                  ownerGroups={ownerGroups}
-                  canManage={canEditOwners}
-                  ready={!!data}
-                  viewerId={teamMemberId ?? null}
-                  viewerGroups={myGroups}
-                  viewerKeepsAccess={isWorkspaceOwner || hasPermission(access, 'team.manage')}
-                />
-              </div>
-            </section>
+            <OverviewStatus agentId={agentId} data={data} name={name} sampleWorkspacePause={sampleWorkspacePause}
+              templateLabel={templateLabel} projectTotal={projectTotal} levelPill={autonomyPill(autonomy.data?.level)}
+              ownersRow={active === 'overview' && ownerEditor.row} canManage={canManage} canOpenProfile={canOpenProfile} openProfile={openProfile}
+              canRestore={ownerActs} restoreBusy={lifecycleBusy} onRestore={() => setConfirming('restore')}
+              onReactivate={() => void reactivate()} onAccess={() => setTab('access')} openLimits={openLimits} onOpenTask={openTask} />
+            {detail.loading && !personal && !suspended && <GuideSkeleton name={name} />}
             {howTo && data && !retiredAt && !suspended && (
               <HowToUseMe agent={{ id: data.agent.id, name }} kind="agent" does={howTo.does} doesNot={howTo.doesNot} examples={howTo.examples}
-                inAppChat={!!chats?.some((chat) => chat.agent.id === data.agent.id)} />
+                chat={profileChat(isDemoMode, chats.failed, chats.data, agentId)}
+                onRetry={chats.reload} onRepair={() => setTab('access')} />
             )}
-            {manageAgents && <section aria-labelledby="ov-runs" className="min-w-0">
-              <div className="mb-3 flex items-center justify-between">
-                <h2 id="ov-runs" className="text-sm font-semibold text-white">Recent runs</h2>
-                <button type="button" onClick={() => setTab('runs')} className="inline-flex items-center gap-0.5 rounded text-xs font-medium text-brand-300 hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
-                  All runs<ChevronRight size={13} aria-hidden="true" />
-                </button>
-              </div>
+            {manageAgents && <Card id="ov-runs" title="Recent runs" icon={<PlayCircle />} bodyClassName="pb-1"
+              action={<Button size="sm" variant="secondary" {...(warmRuns && intent(warmRuns))} onClick={() => setTab('runs')}>All runs</Button>}>
               <RecentRuns agentId={agentId} agentName={name} onOpenTask={openTask} />
-            </section>}
+            </Card>}
           </div>
         ))}
 
         {panel('profile', (
           <div id="rp-identity" className="scroll-mt-6">
-            {isDemoMode && !demoProfile ? (detail.loading ? <LoadingRows /> : <Failed onRetry={detail.reload} what="its profile" />) : (
-              <AgentProfilePanel agentId={agentId} allowEmail={capabilities?.configurable.includes('draft_replies')} onDirtyChange={setProfileDirty} demo={demoProfile} />
+            {ownAssistant && personalRead.failed && <Failed what="email access" onRetry={personalRead.reload} />}
+            {isDemoMode && !demoProfile ? (detail.loading ? <ProfileSkeleton personal={personal} isDemo /> : <Failed onRetry={detail.reload} what="its profile" />) : (
+              <AgentProfilePanel
+                agentId={agentId}
+                personal={data || member ? personal : undefined}
+                canEdit={data ? (ownAssistant || data.can_manage) : undefined}
+                canEditStyle={data ? (personal ? ownAssistant : data.can_manage) : undefined}
+                allowEmail={capabilities?.configurable.includes('draft_replies')}
+                checking={ownAssistant && personalRead.failed}
+                checkingEmail={ownAssistant && personalRead.loading}
+                onDirtyChange={setProfileDirty}
+                demo={demoProfile}
+              />
             )}
           </div>
         ))}
 
         {panel('activity', (
-          <div className="space-y-6">
-            <SubNav<'activity' | 'runs'> items={ACTIVITY_VIEWS} active={activityView} label="Activity views" onChange={setTab} />
-            {visited.has('activity') && (
-              <div hidden={activityView !== 'activity'} id="ov-activity" className="scroll-mt-6">
+          <>
+            {visited.has('activity') && <Activity mode={view === 'activity' ? 'visible' : 'hidden'}>
+              <div hidden={view !== 'activity'} id="ov-activity" className="scroll-mt-6">
                 <AgentActivity agentId={agentId} />
               </div>
-            )}
-            {visited.has('runs') && (
-              <div hidden={activityView !== 'runs'}><AgentRuns agentId={agentId} onOpenTask={openTask} /></div>
-            )}
-          </div>
+            </Activity>}
+            {visited.has('runs') && <Activity mode={view === 'runs' ? 'visible' : 'hidden'}>
+              <div hidden={view !== 'runs'}><AgentRuns agentId={agentId} onOpenTask={openTask} /></div>
+            </Activity>}
+          </>
         ))}
 
-        {panel('projects', detail.loading ? <LoadingRows /> : !data ? <Failed onRetry={detail.reload} what="its projects" /> : (
+        {panel('projects', detail.loading ? (
+          <ProjectsSkeleton canAdd={!suspended && (canManage || manageMembers)} />
+        ) : !data ? <Failed onRetry={detail.reload} what="its projects" /> : (
           <AgentProjects
             detail={data}
+            projectAccess={projectAccess}
             // Setting it up is for who manages it or assigns project members (the server's rule); nothing while suspended.
             canEdit={!suspended && (canManage || manageMembers)}
             suspended={suspended}
             templateLabel={templateLabel}
             templateLabels={new Map((templates.data ?? []).map((t) => [t.key, t.label]))}
-            schemaFor={(key) => (templates.data ?? []).find((t) => t.key === key)?.settings ?? []}
+            templates={templates}
           />
         ))}
 
-        {panel('rules', detail.loading ? <LoadingRows /> : !data ? <Failed onRetry={detail.reload} what="its rules" /> : (
-          <RulesAndPowers
-            key={`${canManage}/${isWorkspaceOwner}/${isDemoMode}`}
+        {panel('rules', <>
+          {data && <RulesAndPowers
+            key={`${teamMemberId}/${agentId}/${canManage}/${isWorkspaceOwner}/${isDemoMode}`}
             detail={data}
             canManage={canManage}
             canEditLimits={isDemoMode || isWorkspaceOwner}
             onDirtyChange={setRulesDirty}
+            autonomy={autonomy}
             notes={canManage && !isDemoMode}
-          />
-        ))}
+          />}
+          {detail.loading ? <RulesSkeleton notes={canManage && !isDemoMode} /> : !data && <Failed onRetry={detail.reload} what="its rules" />}
+        </>)}
 
         {panel('billing', <BillingTab agentId={agentId} agentName={name} onDirtyChange={setBillingDirty} />)}
 
-        {panel('access', detail.loading ? <LoadingRows /> : !data ? <Failed onRetry={detail.reload} what="who can use it" /> : (
+        {panel('access', detail.loading ? <AccessSkeleton personal={personal} /> : !data ? <Failed onRetry={detail.reload} what="who can use it" /> : (
           <AccessTab
+              key={`${data.keys !== undefined}/${canManage}/${suspended}/${data.agent.delegate_of ?? ''}`}
               detail={data}
               connect={canReadContext && <ConnectHostCard detail={data} />}
               reads={canReadContext && <WhatItReadsCard agentId={data.agent.id} />}
-              advancedOpen={wanted.anchor === 'cn-host'}
+              advancedOpen={anchor === 'cn-host'}
               keyPowers={keyPowers}
               suspended={suspended}
-              managedBy={(
-                <OwnersRow
-                  agentId={agentId}
-                  agentName={name}
-                  owners={owners}
-                  ownerGroups={ownerGroups}
-                  canManage={canEditOwners}
-                  ready={!!data}
-                  viewerId={teamMemberId ?? null}
-                  viewerGroups={myGroups}
-                  viewerKeepsAccess={isWorkspaceOwner || hasPermission(access, 'team.manage')}
-                />
-              )}
+              onAudienceDirty={setAudienceDirty}
+              onModelDirty={setModelDirty}
+              managedBy={active === 'access' && ownerEditor.row}
             />
         ))}
       </div>
 
-      <RunDetailModal
-        run={openRun}
-        onClose={() => setOpenRunId(null)}
-        onOpenTask={(taskId) => { setOpenRunId(null); openTask(taskId); }}
-        taskTitle={openRun?.task_id ? allTasks.find((t) => t.id === openRun.task_id)?.title ?? null : null}
-        projectName={openRun?.project_id ? projects.find((p) => p.id === openRun.project_id)?.name ?? null : null}
-      />
-      {/* Trash acts at once and offers Undo (DESIGN.md Rule 6); the panel closes, so the Undo rides on the toast. */}
-      {guard.dialog}
-      {agentsPause.confirm}
       <ConfirmDialog
         isOpen={confirmSuspend}
         onClose={() => setConfirmSuspend(false)}
@@ -630,12 +524,175 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   );
 }
 
-function CurrentRunLine({ run }: { run: NonNullable<AgentDetail['current_run']> }) {
+/** Only Overview needs the roster’s health, ticking presence, current run and workspace pause. */
+function OverviewStatus({ agentId, data, name, sampleWorkspacePause, templateLabel, projectTotal, levelPill, ownersRow,
+  canManage, canOpenProfile, openProfile, canRestore, restoreBusy, onRestore, onReactivate, onAccess, openLimits, onOpenTask }: {
+  agentId: string;
+  data: AgentDetail | null;
+  name: string;
+  sampleWorkspacePause: ReturnType<typeof sampleAgentsPause>;
+  templateLabel: string | null;
+  projectTotal: number;
+  levelPill: ReturnType<typeof autonomyPill>;
+  ownersRow: ReactNode;
+  canManage: boolean;
+  canOpenProfile: boolean;
+  openProfile: () => void;
+  canRestore: boolean;
+  restoreBusy: boolean;
+  onRestore: () => void;
+  onReactivate: () => void;
+  onAccess: () => void;
+  openLimits: () => void;
+  onOpenTask: (id: string) => void;
+}) {
+  const detail = useProfileRead();
+  const { team, allTasks, projects } = useApp();
+  const { isDemoMode } = useDemo();
+  const { access, teamMemberId } = useAuth();
+  const member = team.find(m => m.id === agentId && m.role === 'agent');
+  const canReactivate = isDemoMode || hasPermission(access, 'team.manage');
+  const isWorkspaceOwner = access?.role === 'owner';
+  const manageAgents = hasPermission(access, 'agents.manage');
+  const person = data?.agent.delegate_of ? data.person ?? null : null;
+  const suspended = (data?.agent.status ?? member?.status) === 'suspended';
+  const retiredAt = data?.agent.retired_at ?? null;
+  const pausedAt = data?.agent.paused_at ?? member?.agent_paused_at ?? null;
+  const { entries } = useAgentRoster(agentId);
+  const agentsPause = useAgentsPause();
+  const [openRunId, setOpenRunId] = useState<string | null>(null);
+  const live = entries.find((e) => e.id === agentId) ?? null;
+  // Whether any AI server runs company agents (null while unknown): a quiet company agent with none reads "Not running", as on the org chart.
+  const companyServer = useCompanyServerConnected();
+  const role = data ? data.agent.agent_role : live?.role;
+
+  const limits = agentLimitsOf(data?.limits ?? null);
+  const workspacePause = sampleWorkspacePause ?? agentsPause.state;
+  const holds = agentHolds({
+    retiredAt,
+    suspended,
+    workspacePausedAt: workspacePause?.paused_at ?? null,
+    workspacePausedBy: workspacePause?.paused_by?.name ?? null,
+    person: person ? { name: person.name, paused_at: person.paused_at } : null,
+    pausedAt,
+    budgetSpent: !!data?.usage && budgetSpent(limits, data.usage),
+    budgetPeriod: limits.budget_period,
+  });
+  const held = holds.some((hold) => hold.kind !== 'budget');
+  const currentRun = live?.currentRun ?? data?.current_run ?? null;
+  const openRun = manageAgents && openRunId && currentRun?.id === openRunId ? { ...currentRun, agent_name: name } : null;
+  const presence = suspended ? presenceOf(null, true) : held ? presenceOf(null, false, true) : live?.presence ?? null;
+  const missingServer = data && live && !data.agent.delegate_of && presence && orgPresence(presence, 0, {
+    agentServerConnected: companyServer,
+    runsOnItsOwn: runsOnItsOwn({ lastSeenAt: live.lastSeenAt, hasHealth: live.hasHealth, ownKeyUsed: (data.keys ?? []).some((k) => !!k.last_used_at), external: data.template_key === 'external-agent' }),
+  }).label === NO_AI_SERVER_LABEL;
+  const sentence = retiredAt ? 'Retired: cannot act' : suspended ? 'Suspended: cannot act' : held ? 'Paused: reads and reports only' : missingServer
+    ? 'Work waits until an owner connects the AI server.'
+    : live?.sentence ?? 'Status unknown';
+  const avatar = detail.loading && !member ? (
+    <Bone className="h-[72px] w-[72px] shrink-0 rounded-full!" />
+  ) : (
+    <AgentAvatar id={agentId} name={name} src={data ? data.agent.avatar_url : member?.avatar} tone={data?.agent.avatar_tone} presence={presence} label={sentence} size="xl" />
+  );
+  const subtitle = agentSubtitle({ title: data ? data.agent.title : member?.title, templateLabel, role: role ? roleLabel(role) : null });
+  const workers = suspended || held ? null : instancesLine(data?.live_instances);
   return (
     <>
-      <RunStatusPill status="running" />
-      <span className="min-w-0 truncate">{runTitle(run)}</span>
-      <span className="flex-shrink-0 text-xs text-emerald-300">started <RunStarted iso={run.started_at} /></span>
+      <section aria-label={`${name} now`} className="glass-card rounded-xl p-4 lg:p-5">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+          {canOpenProfile ? (
+            <button type="button" aria-label={`Open ${name}’s profile`} onClick={openProfile}
+              className="inline-flex flex-none self-start rounded-full transition-shadow hover:ring-2 hover:ring-brand-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+              {avatar}
+            </button>
+          ) : avatar}
+          <div className="min-w-0 flex-1 wrap-anywhere">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {presence && (
+                <PresencePill presence={presence}>
+                  {retiredAt ? 'Retired' : missingServer ? NO_AI_SERVER_LABEL : undefined}
+                </PresencePill>
+              )}
+              {levelPill && <Pill tone={levelPill.tone}>{levelPill.label}</Pill>}
+              {detail.loading && !member ? <Bone className="h-5 w-36" /> : <p className="min-w-0 text-sm text-zinc-300">{subtitle}</p>}
+            </div>
+            {data ? (
+              <p className="mt-1 text-xs text-zinc-500">
+                {projectsLine(projectTotal, false, data.projects_total ?? data.projects.length)}
+              </p>
+            ) : detail.loading ? (
+              <Skeleton label="Loading its projects" className="mt-1 flex h-4 items-center"><Bone className="h-3 w-40" /></Skeleton>
+            ) : null}
+            {person && (
+              <p className="mt-1 text-xs text-zinc-400">
+                Works for <span className="font-medium text-zinc-200">{person.name || 'one person'}</span>. {person.id === teamMemberId ? (
+                  <Link href={aiHomeHref('assistant', { view: 'settings' })} className="font-medium text-brand-300 hover:text-brand-200">Manage your assistant</Link>
+                ) : 'They control their assistant settings in AI.'}
+              </p>
+            )}
+            <p className="mt-3 text-sm text-zinc-200">
+              {detail.loading && !live ? <Bone className="h-5 w-2/3" /> : sentence}
+              {workers && <span className="text-zinc-400"> · {workers}</span>}
+            </p>
+            {missingServer && isWorkspaceOwner && !isDemoMode && (
+              <Button size="sm" variant="secondary" className="mt-2" href={aiHomeHref('setup', {}, 'ai-server')}>Connect AI server</Button>
+            )}
+            {presence === 'offline' && data && !data.agent.delegate_of && (
+              <p className="mt-2 text-sm text-zinc-300">
+                {canManage ? (
+                  <>Check where this agent runs and whether its key is active.{' '}
+                    <Button size="sm" variant="secondary" onClick={onAccess}>Review access</Button>
+                  </>
+                ) : 'Ask its manager to check the connection.'}
+              </p>
+            )}
+            {live?.statusNote && !held && !suspended && <p className="mt-1 text-sm text-zinc-400"><span className="sr-only">Status note: </span>{live.statusNote}</p>}
+            {holds.length > 0 && (
+              <HoldsList
+                holds={holds}
+                name={name}
+                canReactivate={canReactivate}
+                onReactivate={onReactivate}
+                canRestore={canRestore}
+                onRestore={onRestore}
+                restoreBusy={restoreBusy}
+                canResumeAll={agentsPause.canSwitch && !sampleWorkspacePause}
+                onResumeAll={agentsPause.resume}
+                resumeBusy={agentsPause.busy}
+                canEditLimits={isDemoMode || isWorkspaceOwner}
+                onOpenLimits={openLimits}
+              />
+            )}
+            {currentRun && !suspended && (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <RunStatusPill status="running" />
+                <span className="text-xs text-zinc-400">Started <RunStarted iso={currentRun.started_at} /></span>
+                <span className="order-last min-w-0 basis-full text-sm text-zinc-200 sm:order-none sm:flex-1 sm:basis-40">{runTitle(currentRun)}</span>
+                {manageAgents && (
+                  <Button size="sm" variant="secondary" className="ml-auto" onClick={() => setOpenRunId(currentRun.id)}>Open run</Button>
+                )}
+              </div>
+            )}
+            {live?.backlog && !suspended && <p className="mt-2 text-sm text-amber-300">{backlogLine(live.backlog)}: ready work assigned to {name} is not picked up.</p>}
+          </div>
+        </div>
+        <div className="mt-4 border-t border-white/[0.06] pt-4">
+          {data ? ownersRow : detail.loading ? (
+            <Skeleton label="Loading agent owners" className="flex h-6 items-center gap-2">
+              <Bone className="h-5 w-5 rounded-full" />
+              <Bone className="h-3 w-32 max-w-full" />
+            </Skeleton>
+          ) : <Failed compact onRetry={detail.reload} what="agent details" />}
+        </div>
+      </section>
+      <RunDetailModal
+        run={openRun}
+        onClose={() => setOpenRunId(null)}
+        onOpenTask={(taskId) => { setOpenRunId(null); onOpenTask(taskId); }}
+        taskTitle={openRun?.task_id ? allTasks.find((t) => t.id === openRun.task_id)?.title ?? null : null}
+        projectName={openRun?.project_id ? projects.find((p) => p.id === openRun.project_id)?.name ?? null : null}
+      />
+      {agentsPause.confirm}
     </>
   );
 }
@@ -729,27 +786,13 @@ function HoldsList({ holds, name, canReactivate, onReactivate, canRestore, onRes
   );
 }
 
-function LoadingRows() {
-  return (
-    <Skeleton label="Loading" className="space-y-2">
-      {[0, 1, 2].map((i) => <Bone key={i} className="h-16 w-full rounded-2xl" />)}
-    </Skeleton>
-  );
-}
-
-function Failed({ onRetry, what }: { onRetry: () => void; what: string }) {
-  return (
-    <div role="alert" className="flex flex-col items-center gap-3 py-14 text-center">
-      <AlertTriangle size={26} className="text-red-400" aria-hidden="true" />
-      <p className="text-sm text-zinc-300">Could not load {what}.</p>
-      <Button variant="secondary" size="sm" icon={<RefreshCw size={13} aria-hidden="true" />} onClick={onRetry}>Try again</Button>
-    </div>
-  );
+function Failed({ onRetry, what, compact = false }: { onRetry: () => void; what: string; compact?: boolean }) {
+  return <EmptyState variant="error" title={`Could not load ${what}`} onRetry={onRetry} compact={compact} framed={!compact} />;
 }
 
 async function patchAgent(agentId: string, body: Record<string, unknown>) {
   await workspaceApi(`/api/workspace/agents/${encodeURIComponent(agentId)}`, { method: 'PATCH', body });
-  invalidateTables(['team_members', 'agent_owners']);
+  invalidateTables(['team_members']);
 }
 
 /**
@@ -791,14 +834,13 @@ function PauseButton({ paused, busy, onToggle }: { paused: boolean; busy: boolea
   );
 }
 
-/** The Pause button's exact footprint while the profile loads: the real button, unseen, under a bone. */
-function PauseButtonSkeleton() {
+/** Only reserve actions the viewer is known to have while detail loads. */
+function ProfileActionsSkeleton({ edit, more }: { edit: boolean; more: boolean }) {
   return (
-    <Skeleton label="Loading actions" className="relative">
-      <span aria-hidden="true" className="invisible block">
-        <Button variant="secondary" icon={<PauseCircle size={16} aria-hidden="true" />} tabIndex={-1}>Pause</Button>
-      </span>
-      <Bone className="absolute inset-0 rounded-lg" />
+    <Skeleton label="Loading actions" className="flex flex-wrap items-center justify-end gap-2">
+      {edit && <Bone className="h-9 w-32 rounded-lg" />}
+      <Bone className="h-9 w-24 rounded-lg" />
+      {more && <Bone className="h-9 w-9 rounded-lg" />}
     </Skeleton>
   );
 }
@@ -809,7 +851,7 @@ function PauseButtonSkeleton() {
  * read, keeps a suspended owner visible so it can be removed, and asks first
  * when the change takes you off its owners.
  */
-function OwnersRow({ agentId, agentName, owners, ownerGroups, canManage, ready, viewerId, viewerGroups, viewerKeepsAccess }: {
+function useOwnersRow({ agentId, agentName, owners, ownerGroups, canManage, ready, groups, membershipConflict, reloadProfile, viewerId, viewerGroups, viewerKeepsAccess }: {
   agentId: string;
   agentName: string;
   owners: AgentDetail['owners'];
@@ -819,50 +861,83 @@ function OwnersRow({ agentId, agentName, owners, ownerGroups, canManage, ready, 
   ready: boolean;
   viewerId: string | null;
   viewerGroups: ReadonlySet<string>;
+  groups: ReadState<GroupView[]>;
+  membershipConflict: boolean;
+  reloadProfile: () => void;
   /** A workspace Owner or team.manage still manages it after leaving its owners. */
   viewerKeepsAccess: boolean;
 }) {
   const { team } = useApp();
   const { isDemoMode } = useDemo();
-  const groups = useRead(isDemoMode ? null : allGroupsRead(isDemoMode)).data ?? [];
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const [confirmLeave, setConfirmLeave] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState<string | null>(null);
   const saved = ownersEditorStart(owners, ownerGroups);
+  const groupState = ownerGroupState(ownerGroups, groups.revalidating ? undefined : groups.data, editing ? value : []);
+  const waiting = groups.loading || groups.revalidating;
+  const needsGroups = !isDemoMode && (!groupState.ready || membershipConflict);
+  const eligible = ready && (!!viewerId || isDemoMode);
+  const enabled = eligible && !needsGroups;
+  // An unavailable draft addition is removable. Saved owners still need a verified answer.
+  const repairable = eligible && needsGroups && !waiting && !membershipConflict && groupState.canEdit;
+  const editable = !busy && (enabled || repairable);
+  const groupNotice = needsGroups && canManage && (waiting
+    ? <Skeleton label="Checking owner groups"><Bone className="h-4 w-24" /></Skeleton>
+    : <EmptyState compact variant="error" title="Could not verify owner groups"
+        description={repairable ? 'Remove the unavailable group or try again to keep it.' : undefined}
+        onRetry={() => { groups.reload(); if (membershipConflict) reloadProfile(); }} />);
   const suspendedOwners = owners.filter((o) => team.find((m) => m.id === o.id)?.status === 'suspended');
 
-  const save = async () => {
-    if (demoStops(isDemoMode)) return;
+  if (editing && !canManage) {
+    setEditing(false);
+    setValue([]);
+  }
+  const dirty = canManage && editing && (value.length !== saved.length || value.some(id => !saved.includes(id)));
+  const choices = editing ? ownerPickerOptions(team, groupState.choices, owners).filter(option => option.label) : [];
+  const known = new Set(choices.map(option => option.value));
+  const missing = value.filter(id => !known.has(id));
+  const canSave = enabled && dirty && !busy && !missing.length;
+  // A confirmation is valid only for this exact change and membership.
+  const removal = canSave && dropsViewer(saved, value, viewerId, viewerGroups)
+    ? JSON.stringify([saved, value, viewerId, [...viewerGroups], viewerKeepsAccess]) : null;
+  if (confirmLeave !== null && confirmLeave !== removal) setConfirmLeave(null);
+  const save = async (confirmation: string | null = null) => {
+    if (!canSave || confirmation !== removal || demoStops(isDemoMode)) return;
     setBusy(true);
     try {
       await patchAgent(agentId, ownersSaveBody(value, ownerGroups.length));
+      invalidateTables(['agent_owners', 'agent_owner_groups']);
       setEditing(false);
       toast('success', 'Owners saved');
     } catch (error) { toast('error', error instanceof Error ? error.message : 'Could not save owners'); }
     setBusy(false);
   };
   const requestSave = () => {
-    if (dropsViewer(saved, value, viewerId, viewerGroups)) setConfirmLeave(true);
+    if (removal) setConfirmLeave(removal);
     else void save();
   };
 
-  if (editing) {
-    const options = ownerPickerOptions(team, groups, owners);
-    return (
-      <div className="w-full space-y-2 sm:w-72">
-        <MultiSelect label="Owners" value={value} onChange={setValue} options={options} searchable placeholder="Workspace Owners" size="sm" />
+  if (editing && canManage) {
+    const options = [
+      ...choices,
+      ...missing.map(id => ({ value: id, label: 'Unavailable owner' })),
+    ];
+    return { dirty, row: (
+      <div className="w-full max-w-full space-y-2 sm:w-72">
+        {groupNotice}
+        <MultiSelect label="Owners" disabled={!editable} value={value} onChange={editable ? setValue : undefined} options={options} searchable placeholder="Workspace Owners" size="sm" />
         {suspendedOwners.length > 0 && (
           <p className="text-xs text-zinc-500">Suspended owners stay until you remove them; they get nothing while suspended.</p>
         )}
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>Cancel</Button>
-          <Button size="sm" disabled={busy} onClick={requestSave}>{busy ? 'Saving' : 'Save'}</Button>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditing(false)}>Cancel</Button>
+          <Button size="sm" disabled={!canSave} onClick={requestSave}>{busy ? 'Saving' : 'Save'}</Button>
         </div>
         <ConfirmDialog
-          isOpen={confirmLeave}
-          onClose={() => setConfirmLeave(false)}
-          onConfirm={() => { setConfirmLeave(false); void save(); }}
+          isOpen={!!confirmLeave && confirmLeave === removal}
+          onClose={() => setConfirmLeave(null)}
+          onConfirm={() => { setConfirmLeave(null); void save(confirmLeave); }}
           title="Remove yourself as an owner?"
           message={viewerKeepsAccess
             ? `You stop hearing from ${agentName} as its owner. You can still manage it as an Owner or Admin.`
@@ -871,10 +946,10 @@ function OwnersRow({ agentId, agentName, owners, ownerGroups, canManage, ready, 
           variant="danger"
         />
       </div>
-    );
+    ) };
   }
-  return (
-    <div className="flex items-center gap-2 text-xs text-zinc-500">
+  return { dirty, row: (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 wrap-anywhere">
       <Users size={13} aria-hidden="true" />
       {owners.length ? <><OwnerStack owners={owners} /><span className="text-zinc-400">{owners.length === 1 ? owners[0].name : `${owners.length} owners`}</span></> : ownerGroups.length ? null : <span>Workspace Owners</span>}
       {ownerGroups.length > 0 && (
@@ -885,15 +960,16 @@ function OwnersRow({ agentId, agentName, owners, ownerGroups, canManage, ready, 
       {canManage && (
         <button
           type="button"
-          disabled={!ready}
+          disabled={!enabled}
           onClick={() => { setValue(saved); setEditing(true); }}
           className="rounded font-medium text-brand-300 hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 disabled:cursor-default disabled:text-zinc-600"
         >
           Change
         </button>
       )}
+      {groupNotice}
     </div>
-  );
+  ) };
 }
 
 function RecentRuns({ agentId, agentName, onOpenTask }: { agentId: string; agentName: string; onOpenTask: (id: string) => void }) {
@@ -903,19 +979,30 @@ function RecentRuns({ agentId, agentName, onOpenTask }: { agentId: string; agent
   const [openId, setOpenId] = useState<string | null>(null);
   const runs = (recent.data?.runs ?? []).map((r) => ({ ...r, agent_name: agentName }));
   const open = openId ? runs.find((r) => r.id === openId) ?? null : null;
-  if (recent.loading) return <LoadingRows />;
-  if (recent.failed) return <Failed onRetry={recent.reload} what="runs" />;
-  if (runs.length === 0) return <EmptyState framed compact icon={<PlayCircle />} title="No runs yet" description={`They show here as ${agentName} starts work.`} />;
+  if (recent.loading) return (
+    <Skeleton label="Loading recent runs" className="divide-y divide-white/[0.05]">
+      {[0, 1, 2].map(i => (
+        <div key={i} className="flex flex-wrap items-center gap-2 px-4 py-3 lg:px-5">
+          <Bone className="h-5 w-20 rounded-full" />
+          <Bone className="order-last h-5 basis-full sm:order-none sm:flex-1" />
+          <Bone className="hidden h-3 w-12 sm:block" />
+          <Bone className="ml-auto h-3 w-16" />
+        </div>
+      ))}
+    </Skeleton>
+  );
+  if (recent.failed) return <Failed compact onRetry={recent.reload} what="runs" />;
+  if (runs.length === 0) return <EmptyState compact icon={<PlayCircle />} title="No runs yet" description={`They show here as ${agentName} starts work.`} />;
   return (
     <>
-      <ul className="divide-y divide-white/[0.05] overflow-hidden rounded-2xl bg-white/[0.025] ring-1 ring-inset ring-white/[0.06]">
+      <ul className="divide-y divide-white/[0.05]">
         {runs.map((run) => (
           <li key={run.id}>
-            <button type="button" onClick={() => setOpenId(run.id)} className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-white/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500">
+            <button type="button" onClick={() => setOpenId(run.id)} className="flex w-full flex-wrap items-center gap-2 px-4 py-3 text-left transition-colors lg:px-5 hover:bg-white/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500">
               <RunStatusPill run={run} />
-              <span className="min-w-0 flex-1 truncate text-sm text-zinc-200">{runTitle(run)}</span>
+              <span className="order-last min-w-0 basis-full wrap-anywhere text-sm text-zinc-200 sm:order-none sm:flex-1">{runTitle(run)}</span>
               <span className="hidden flex-shrink-0 text-xs tabular-nums text-zinc-500 sm:inline">{runLengthLabel(run)}</span>
-              <span className="flex-shrink-0 text-xs text-zinc-500"><RunStarted iso={run.started_at} /></span>
+              <span className="ml-auto text-xs text-zinc-500"><RunStarted iso={run.started_at} /></span>
             </button>
           </li>
         ))}
@@ -941,13 +1028,14 @@ function AgentRuns({ agentId, onOpenTask }: { agentId: string; onOpenTask: (id: 
 /** A setup the template's defaults cannot fill: its settings, opened in place to finish. */
 interface PendingSetup { projectId: string; projectName: string; settings: SettingsValues; errors: Record<string, string>; done?: () => void }
 
-function AgentProjects({ detail, canEdit, suspended, templateLabel, templateLabels, schemaFor }: {
+function AgentProjects({ detail, projectAccess, canEdit, suspended, templateLabel, templateLabels, templates }: {
+  projectAccess: ReturnType<typeof profileProjects>;
   detail: AgentDetail;
   canEdit: boolean;
   suspended: boolean;
   templateLabel: string | null;
   templateLabels: ReadonlyMap<string, string>;
-  schemaFor: (templateKey: string) => SettingsField[];
+  templates: ReadState<AgentTemplateView[]>;
 }) {
   const { projects, visibleProjects } = useApp();
   const { access } = useAuth();
@@ -961,26 +1049,36 @@ function AgentProjects({ detail, canEdit, suspended, templateLabel, templateLabe
   const agentId = detail.agent.id;
   const agentName = detail.agent.name;
   const assigned = new Set(detail.projects.map((p) => p.project_id));
-  // How it actually works: project access (project members). The profile read lists it; the store is the fallback.
-  const onProjects = detail.project_access?.projects
-    ?? projects.filter((p) => p.status !== 'archived' && (p.member_ids ?? []).includes(agentId)).map((p) => ({ id: p.id, name: p.name, status: p.status as string }));
-  const hiddenCount = detail.project_access?.hidden_count ?? 0;
-  const total = detail.project_access?.total ?? onProjects.length + hiddenCount;
+  const { visible: onProjects, hiddenCount, total } = projectAccess;
   const onIds = new Set(onProjects.map((p) => p.id));
   const notSetUp = onProjects.filter((p) => !assigned.has(p.id));
-  const { shown: notSetUpShown, hidden: notSetUpHidden } = windowOf(notSetUp, pages, 20);
+  const { shown: notSetUpShown } = windowOf(notSetUp, pages, 20);
   const viewer = { isOwner: access?.role === 'owner', manageMembers: hasPermission(access, 'project_members.manage') };
   const elsewhere = visibleProjects.filter((p) => p.status !== 'archived' && !assigned.has(p.id) && !onIds.has(p.id));
   // Putting it on a new project gives it access, so only who may grant that sees them (the server's rule).
   const available = elsewhere.filter((p) => isDemoMode || canAddAgentToProject(viewer, p, agentId)).sort((a, b) => a.name.localeCompare(b.name));
   const withheld = elsewhere.length - available.length;
   const templateKey = detail.template_key;
-  const schema = templateKey ? schemaFor(templateKey) : [];
+  // A known template can have no fields. A missing one may belong to a disabled module.
+  const template = templates.data?.find(t => t.key === templateKey);
+  const schema = template?.settings ?? [];
+  const needsTemplate = !!templateKey && (!template || templates.revalidating || templates.refreshFailed);
+  const setupBlocked = !canEdit || !!busy || needsTemplate;
+  const templateNotice = canEdit && needsTemplate && (adding || pending || notSetUp.length > 0) && (
+    templates.loading || templates.revalidating ? (
+      <Skeleton label="Loading project settings" className="flex h-5 items-center"><Bone className="h-3 w-40" /></Skeleton>
+    ) : templates.failed || templates.refreshFailed ? (
+      <Failed compact what="project settings" onRetry={templates.reload} />
+    ) : (
+      <EmptyState compact variant="error" title="Project template unavailable"
+        description="Ask a workspace owner to check this agent’s template and its module, then try again." onRetry={templates.reload} />
+    )
+  );
   const projectNameOf = (id: string) => onProjects.find((p) => p.id === id)?.name ?? projects.find((p) => p.id === id)?.name ?? 'this project';
 
   // Set up with the template's defaults; when they leave a required setting empty, its settings open here to finish.
   const setUpOn = async (id: string, done?: () => void, values?: SettingsValues) => {
-    if (demoStops(isDemoMode)) return;
+    if (setupBlocked || demoStops(isDemoMode)) return;
     const settings = values ?? settingsDefaults(schema);
     const missing = validateSettings(schema, settings);
     if (Object.keys(missing).length) {
@@ -1008,12 +1106,12 @@ function AgentProjects({ detail, canEdit, suspended, templateLabel, templateLabe
     <section aria-labelledby="ap-pending" className="animate-slideDown rounded-2xl bg-white/[0.03] p-4 ring-1 ring-inset ring-white/[0.08] sm:p-5">
       <h2 id="ap-pending" className="text-sm font-semibold text-white">Set up on {pending.projectName}</h2>
       <p className="mt-0.5 text-xs text-zinc-500">{templateLabel ?? 'Its template'} needs these filled in before it can start there.</p>
-      <div className="mt-4">
+      {needsTemplate ? templateNotice : <div className="mt-4">
         <SettingsForm schema={schema} values={pending.settings} onChange={(settings) => setPending({ ...pending, settings })} errors={pending.errors} disabled={!!busy} idPrefix="pending-setup" />
-      </div>
+      </div>}
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="ghost" onClick={() => setPending(null)} disabled={!!busy}>Cancel</Button>
-        <Button onClick={() => void setUpOn(pending.projectId, pending.done, pending.settings)} disabled={!!busy}>{busy ? 'Setting up' : 'Set up'}</Button>
+        <Button onClick={() => void setUpOn(pending.projectId, pending.done, pending.settings)} disabled={setupBlocked}>{busy ? 'Setting up' : 'Set up'}</Button>
       </div>
     </section>
   );
@@ -1025,12 +1123,12 @@ function AgentProjects({ detail, canEdit, suspended, templateLabel, templateLabe
         icon={<FolderKanban />}
         title={hiddenCount > 0 ? `On ${hiddenCount} ${hiddenCount === 1 ? 'project' : 'projects'} you cannot open` : 'Not on any project yet'}
         description={suspended
-          ? `Reactivate ${agentName} to put it on a project.`
+          ? `${agentName} cannot join a project while suspended.`
           : hiddenCount > 0
             ? 'Only people on those projects see them here.'
             : canEdit && available.length === 0 && withheld > 0
               ? 'Adding it to a project takes an Owner or someone who assigns project members.'
-              : "Put it on a project and it reads that project's brief, settings and instructions."}
+              : "Project membership gives it access to that project’s brief, settings and instructions."}
         action={canEdit && available.length > 0 ? <Button size="sm" icon={<Plus size={13} aria-hidden="true" />} onClick={() => setAdding(true)}>Add to a project</Button> : undefined}
       />
     );
@@ -1038,7 +1136,7 @@ function AgentProjects({ detail, canEdit, suspended, templateLabel, templateLabe
 
   return (
     <div className="flex flex-col gap-6">
-      {suspended && <p className="rounded-xl bg-white/[0.03] px-4 py-3 text-sm text-zinc-400">Suspended: reactivate {agentName} to add it to a project or set it up.</p>}
+      {suspended && <p className="rounded-xl bg-white/[0.03] px-4 py-3 text-sm text-zinc-400">Project setup is unavailable while {agentName} is suspended.</p>}
 
       {adding && !pending && (
         <div className="animate-slideDown grid gap-3 rounded-2xl bg-white/[0.03] p-4 ring-1 ring-inset ring-white/[0.08] sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
@@ -1048,8 +1146,9 @@ function AgentProjects({ detail, canEdit, suspended, templateLabel, templateLabe
           </div>
           <div className="flex gap-2">
             <Button variant="ghost" onClick={() => setAdding(false)} disabled={!!busy}>Cancel</Button>
-            <Button onClick={() => void setUpOn(projectId, () => { setProjectId(''); setAdding(false); })} disabled={!projectId || !!busy}>{busy ? 'Adding' : 'Add'}</Button>
+            <Button onClick={() => void setUpOn(projectId, () => { setProjectId(''); setAdding(false); })} disabled={!projectId || setupBlocked}>{busy ? 'Adding' : 'Add'}</Button>
           </div>
+          {templateNotice && <div className="sm:col-span-2">{templateNotice}</div>}
         </div>
       )}
       {pendingPanel}
@@ -1059,7 +1158,7 @@ function AgentProjects({ detail, canEdit, suspended, templateLabel, templateLabe
           <div className="min-w-0">
             <h2 id="ap-setup" className="text-sm font-semibold text-white">Set up</h2>
             <p className="mt-0.5 text-xs text-zinc-500">
-              {projectsLine(total, false, detail.projects_total ?? detail.projects.length)}. It works on every project it can open; the ones set up carry their own settings and instructions.
+              {projectsLine(total, false, detail.projects_total ?? detail.projects.length)}.
               {hiddenCount > 0 && ` ${hiddenCount} of them ${hiddenCount === 1 ? 'is' : 'are'} hidden from you.`}
             </p>
           </div>
@@ -1077,18 +1176,22 @@ function AgentProjects({ detail, canEdit, suspended, templateLabel, templateLabe
           mode="agent"
           canEdit={canEdit}
           templateLabels={templateLabels}
-          empty={<p className="rounded-xl bg-white/[0.02] px-4 py-3 text-sm text-zinc-500">Not set up on any project yet. It still works where it has access, with no settings or instructions of its own.</p>}
+          empty={<EmptyState framed compact icon={<FolderKanban />} title="No project setup yet"
+            description={canEdit && notSetUp.length > 0
+              ? 'It can already work on the projects below. Choose Set up to add settings and instructions.'
+              : 'Project access lets it work without separate settings and instructions.'} />}
         />
       </section>
 
       {notSetUp.length > 0 && (
         <section aria-labelledby="ap-access">
           <h2 id="ap-access" className="text-sm font-semibold text-white">On these projects, not set up</h2>
-          <p className="mb-3 mt-0.5 text-xs text-zinc-500">It can open and work these. Set one up to give it settings and instructions there.</p>
-          <ul className="divide-y divide-white/[0.06] overflow-hidden rounded-2xl bg-white/[0.02] ring-1 ring-inset ring-white/[0.06]">
+          {!adding && !pending && templateNotice}
+          {detail.projects.length > 0 && <p className="mt-1 text-xs text-zinc-400">It can work here without separate settings and instructions.</p>}
+          <ul className="mt-3 divide-y divide-white/[0.06] overflow-hidden rounded-2xl bg-white/[0.02] ring-1 ring-inset ring-white/[0.06]">
             {notSetUpShown.map((p) => (
-              <li key={p.id} className="flex items-center gap-2 px-4 py-3 sm:gap-3 sm:px-5">
-                <Link href={`/projects/${p.id}?tab=agents`} className="min-w-0 flex-1 truncate rounded text-sm font-medium text-white hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">{p.name}</Link>
+              <li key={p.id} className="flex flex-wrap items-center gap-2 px-4 py-3 sm:gap-3 lg:px-5">
+                <Link href={`/projects/${p.id}?tab=agents`} className="min-w-0 flex-1 basis-32 wrap-anywhere rounded text-sm font-medium text-white hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">{p.name}</Link>
                 {p.status !== 'active' && <span className="hidden text-xs capitalize text-zinc-500 sm:inline">{p.status}</span>}
                 {takeOff.canTakeOff(p.id) && (
                   <Button
@@ -1101,14 +1204,14 @@ function AgentProjects({ detail, canEdit, suspended, templateLabel, templateLabe
                   </Button>
                 )}
                 {canEdit && (
-                  <Button size="sm" variant="secondary" onClick={() => void setUpOn(p.id)} disabled={busy === p.id}>
+                  <Button size="sm" variant="secondary" onClick={() => void setUpOn(p.id)} disabled={setupBlocked}>
                     {busy === p.id ? 'Setting up' : 'Set up'}
                   </Button>
                 )}
               </li>
             ))}
           </ul>
-          {notSetUpHidden > 0 && <Button variant="ghost" size="sm" className="mt-2" onClick={() => setPages(pages + 1)}>{showMoreLabel(notSetUpHidden, 20)}</Button>}
+          <ShowMore shown={notSetUpShown.length} total={notSetUp.length} step={20} noun="projects" onMore={() => setPages(pages + 1)} />
         </section>
       )}
       {takeOff.dialog}
@@ -1117,10 +1220,11 @@ function AgentProjects({ detail, canEdit, suspended, templateLabel, templateLabe
 }
 
 /** Rules and limits share one save bar. Agent notes save individually. */
-function RulesAndPowers({ detail, canManage, canEditLimits, onDirtyChange, notes }: {
+function RulesAndPowers({ detail, autonomy, canManage, canEditLimits, onDirtyChange, notes }: {
   detail: AgentDetail;
   canManage: boolean;
   canEditLimits: boolean;
+  autonomy: ReadState<AutonomyView | null>;
   /** Told whether anything on this tab is unsaved, for the page's one leave guard. */
   onDirtyChange: (dirty: boolean) => void;
   /** Shows its agent notes (who manages it, outside the demo). */
@@ -1154,7 +1258,7 @@ function RulesAndPowers({ detail, canManage, canEditLimits, onDirtyChange, notes
   if (stream.over !== savedStream) setStream(stream.draft === stream.over ? { draft: savedStream, over: savedStream } : { draft: stream.draft, over: savedStream });
   const streamDirty = canManage && stream.draft !== savedStream;
   // How much it asks: its own route (GET and PUT .../autonomy), saved with the same bar. Absent while the server has no levels.
-  const autonomyView = useRead(agentAutonomyRead(agent.id, isDemoMode)).data ?? null;
+  const autonomyView = autonomy.data ?? null;
   const savedLevel = autonomyView?.level ?? null;
   const [level, setLevel] = useState<{ draft: AutonomyLevel | null; over: AutonomyLevel | null }>(() => ({ draft: savedLevel, over: savedLevel }));
   if (level.over !== savedLevel) setLevel(level.draft === level.over ? { draft: savedLevel, over: savedLevel } : { draft: level.draft, over: savedLevel });
@@ -1170,6 +1274,7 @@ function RulesAndPowers({ detail, canManage, canEditLimits, onDirtyChange, notes
   const dirty = hasPatch || levelDirty;
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
+
 
   // Who it may escalate to: active people, and a suspended one already chosen (marked, since its owners answer instead).
   const chosen = draft.agent_escalate_to;
@@ -1222,6 +1327,9 @@ function RulesAndPowers({ detail, canManage, canEditLimits, onDirtyChange, notes
             disabled={!canManage}
             escalateDefaultLabel={defaultLabel}
             escalation={personal ? `${personal.name || 'Its person'}. A personal agent always asks the person it works for.` : undefined}
+            autonomyPlaceholder={autonomy.loading ? (
+              <Skeleton label="Loading autonomy"><FieldPlaceholder label={AUTONOMY_FIELD_LABEL} /></Skeleton>
+            ) : autonomy.failed ? <Failed compact what="autonomy" onRetry={autonomy.reload} /> : null}
             autonomy={autonomyView && level.draft ? {
               value: level.draft,
               saved: autonomyView.level,
@@ -1300,7 +1408,13 @@ function WhatItReadsCard({ agentId }: { agentId: string }) {
   const context = useRead(agentContextRead(agentId, isDemoMode));
   return (
     <Card title="What it reads" icon={<FileText />} id="cn-pack" description="Its rules, projects, settings, instructions and each project's pinned brief, as it receives them (AGENTS.md).">
-      {context.loading ? <LoadingRows /> : context.failed ? <Failed onRetry={context.reload} what="what it reads" /> : context.data ? (
+      {context.loading ? (
+        <Skeleton label="Loading instructions" className="space-y-3 p-4">
+          <Bone className="h-3 w-1/3" />
+          <Bone className="h-3 w-full" />
+          <Bone className="h-3 w-2/3" />
+        </Skeleton>
+      ) : context.failed ? <Failed compact onRetry={context.reload} what="what it reads" /> : context.data ? (
         <pre className="max-h-[560px] overflow-auto whitespace-pre-wrap break-words rounded-xl bg-white/[0.03] p-4 font-mono text-xs leading-relaxed text-zinc-200 ring-1 ring-inset ring-white/[0.06]">{context.data}</pre>
       ) : (
         <EmptyState compact title="Nothing for it to read yet" description="It fills in as you set its rules and put it on projects." />
@@ -1315,7 +1429,7 @@ function AgentActivity({ agentId }: { agentId: string }) {
   const activity = useRead(agentActivityRead(agentId, isDemoMode));
   return (
     <div className="glass-card rounded-xl p-4 lg:p-5">
-      <ActivityTimeline agentEntries={activity.data ?? []} loading={activity.loading} failed={activity.failed} frame="none" visible={10} />
+      <ActivityTimeline agentEntries={activity.data ?? []} loading={activity.loading} failed={activity.failed} onRetry={activity.reload} frame="none" visible={10} />
     </div>
   );
 }

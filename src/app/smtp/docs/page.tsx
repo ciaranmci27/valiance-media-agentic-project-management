@@ -22,22 +22,22 @@ function ParamTable({ title, params }: {
 }) {
   return (
     <div className="mt-3">
-      <p className="text-xs font-semibold text-zinc-500 mb-2">{title}</p>
+      <p className="text-xs font-semibold text-zinc-600 mb-2">{title}</p>
       <div className="overflow-x-auto">
         <table className="w-full text-sm border border-zinc-100 rounded-lg overflow-hidden">
           <thead>
             <tr className="bg-zinc-50 border-b border-zinc-200">
-              <th className="text-left py-2 px-3 text-xs font-medium text-zinc-500">Name</th>
-              <th className="text-left py-2 px-3 text-xs font-medium text-zinc-500">Type</th>
-              <th className="text-left py-2 px-3 text-xs font-medium text-zinc-500">Required</th>
-              <th className="text-left py-2 px-3 text-xs font-medium text-zinc-500">Description</th>
+              <th className="text-left py-2 px-3 text-xs font-medium text-zinc-600">Name</th>
+              <th className="text-left py-2 px-3 text-xs font-medium text-zinc-600">Type</th>
+              <th className="text-left py-2 px-3 text-xs font-medium text-zinc-600">Required</th>
+              <th className="text-left py-2 px-3 text-xs font-medium text-zinc-600">Description</th>
             </tr>
           </thead>
           <tbody>
             {params.map(p => (
               <tr key={p.name} className="border-b border-zinc-50 last:border-0">
                 <td className="py-2 px-3"><code className="text-brand-600 font-mono text-xs">{p.name}</code></td>
-                <td className="py-2 px-3"><code className="text-zinc-400 font-mono text-xs">{p.type}</code></td>
+                <td className="py-2 px-3"><code className="text-zinc-600 font-mono text-xs">{p.type}</code></td>
                 <td className="py-2 px-3">
                   {p.required ? <span className="text-red-500 text-xs font-medium">Yes</span> : <span className="text-zinc-300 text-xs">No</span>}
                 </td>
@@ -77,7 +77,7 @@ export default function SmtpDocsPage() {
                   SMTP
                 </span>
               </div>
-              <p className="text-sm text-zinc-500 mt-1">
+              <p className="text-sm text-zinc-600 mt-1">
                 Two functions for sending email — transactional (app to user) and relay (form to team).
               </p>
             </div>
@@ -100,7 +100,7 @@ export default function SmtpDocsPage() {
                     <h2 className="font-semibold text-zinc-900">sendTransactional</h2>
                     <span className="px-1.5 py-0.5 text-[11px] font-medium bg-emerald-50 text-emerald-600 rounded">App &rarr; User</span>
                   </div>
-                  <p className="text-sm text-zinc-500">Emails sent by your application to users</p>
+                  <p className="text-sm text-zinc-600">Emails sent by your application to users</p>
                 </div>
               </div>
 
@@ -141,7 +141,7 @@ await sendTransactional({
                     <h2 className="font-semibold text-zinc-900">sendRelay</h2>
                     <span className="px-1.5 py-0.5 text-[11px] font-medium bg-blue-50 text-blue-600 rounded">Form &rarr; Team</span>
                   </div>
-                  <p className="text-sm text-zinc-500">Relay form submissions to your team</p>
+                  <p className="text-sm text-zinc-600">Relay form submissions to your team</p>
                 </div>
               </div>
 
@@ -182,7 +182,7 @@ await sendRelay({
                 </div>
                 <div>
                   <h2 className="font-semibold text-zinc-900">Return Value</h2>
-                  <p className="text-sm text-zinc-500">Both functions return the same result shape</p>
+                  <p className="text-sm text-zinc-600">Both functions return the same result shape</p>
                 </div>
               </div>
 
@@ -231,7 +231,7 @@ await sendRelay({
                 </div>
                 <div>
                   <h2 className="font-semibold text-zinc-900">Examples</h2>
-                  <p className="text-sm text-zinc-500">Common patterns</p>
+                  <p className="text-sm text-zinc-600">Common patterns</p>
                 </div>
               </div>
 

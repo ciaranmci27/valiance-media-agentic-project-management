@@ -1,12 +1,13 @@
 'use client';
 
+import { Bone, Skeleton } from '@/components/ui/Skeleton';
 import { useState, type ReactNode } from 'react';
 import { ArrowLeft, Check, Circle, ExternalLink, Loader2, Minus, X } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { hasPermission } from '@/lib/access-control';
-import { useRead } from '@/lib/query-cache';
-import { agentRunDetailRead, agentRunFamilyRead, agentRunRowRead, useOpenQuestions } from '@/lib/reads';
+import { useRead, warmRead, type ReadState } from '@/lib/query-cache';
+import { agentRunDetailRead, agentRunFamilyRead, agentRunRowRead, openQuestionsRead, useIntent, useTaskWarmer, type AgentRunDetail, type AgentRunFamily } from '@/lib/reads';
 import { useApp } from '@/lib/store';
 import {
   canSeeRunTrace, formatRunDuration, runDurationMs, runPill, runTitle, runTokens, triggerLabel,
@@ -121,6 +122,11 @@ function RunDetailDialog({ run: opened, onClose, onOpenTask, taskTitle, projectN
   const [trail, setTrail] = useState<string[]>([]);
   const shownId = trail[trail.length - 1] ?? null;
   const other = useRead(shownId ? agentRunRowRead(shownId, isDemoMode) : null);
+  // Chain links already identify stored runs. Read their plan and family alongside
+  // the summary, but show nothing until that summary confirms access.
+  const storedId = shownId ?? (opened.source === 'run' ? opened.id : null);
+  const detail = useRead(storedId ? agentRunDetailRead(storedId, isDemoMode) : null);
+  const family = useRead(storedId ? agentRunFamilyRead(storedId, isDemoMode) : null);
   const run = shownId ? other.data ?? null : opened;
   const agentName = (id: string) => team.find((m) => m.id === id)?.name ?? 'An agent';
   const back = trail.length > 0 ? (
@@ -135,9 +141,7 @@ function RunDetailDialog({ run: opened, onClose, onOpenTask, taskTitle, projectN
         <div className="space-y-4 px-5 pb-5">
           {back}
           {other.loading ? (
-            <div className="space-y-2" aria-busy="true"><span className="sr-only" role="status">Loading the run</span>
-              {[0, 1, 2].map((i) => <div key={i} className="h-3.5 w-2/3 animate-pulse rounded bg-white/[0.06] motion-reduce:animate-none" aria-hidden="true" />)}
-            </div>
+            <RunTextSkeleton label="Loading the run" />
           ) : (
             <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-zinc-300">
               {other.failed ? 'Could not load this run.' : 'This run is not one you can see.'}
@@ -154,6 +158,8 @@ function RunDetailDialog({ run: opened, onClose, onOpenTask, taskTitle, projectN
   return (
     <RunDetailBody
       run={run}
+      detail={detail}
+      family={family.data}
       back={back}
       agentName={agentName}
       onClose={onClose}
@@ -165,8 +171,10 @@ function RunDetailDialog({ run: opened, onClose, onOpenTask, taskTitle, projectN
   );
 }
 
-function RunDetailBody({ run, back, agentName, onClose, onOpenTask, onOpenRun, taskTitle, projectName }: {
+function RunDetailBody({ run, detail, family, back, agentName, onClose, onOpenTask, onOpenRun, taskTitle, projectName }: {
   run: AgentRunSummary;
+  detail: ReadState<AgentRunDetail>;
+  family?: AgentRunFamily;
   back: ReactNode;
   agentName: (id: string) => string;
   onClose: () => void;
@@ -177,17 +185,18 @@ function RunDetailBody({ run, back, agentName, onClose, onOpenTask, onOpenRun, t
 }) {
   const { isDemoMode } = useDemo();
   const canSeeTrace = useCanSeeTrace();
-  const detail = useRead(run.source === 'run' ? agentRunDetailRead(run.id, isDemoMode) : null);
-  const family = useRead(run.source === 'run' ? agentRunFamilyRead(run.id, isDemoMode) : null);
-  const questions = useOpenQuestions();
-  const parent = family.data?.parent ?? null;
-  const children = family.data?.children ?? [];
-  const chain = family.data?.chain ?? [];
+  const intent = useIntent();
+  const warmTask = useTaskWarmer();
+  const { teamMemberId } = useAuth();
+  const parent = family?.parent ?? null;
+  const children = family?.children ?? [];
+  const chain = family?.chain ?? [];
   const waiting = run.status === 'waiting';
+  const questions = useRead(waiting && teamMemberId ? openQuestionsRead(isDemoMode) : null);
   // When the dialog opened: how long the run has waited, as of then.
   const [openedAt] = useState(() => Date.now());
   // The open questions this run waits on (questions.run_id), oldest first.
-  const waitingOn = waiting ? questions.filter((q) => q.run_id === run.id && q.status === 'open') : [];
+  const waitingOn = questions.data?.filter((q) => q.run_id === run.id && q.status === 'open') ?? [];
 
   const tokensIn = run.tokens_in;
   const tokensOut = run.tokens_out;
@@ -208,6 +217,7 @@ function RunDetailBody({ run, back, agentName, onClose, onOpenTask, onOpenRun, t
   const runLink = (id: string, label: ReactNode) => (
     <button
       type="button"
+      {...intent(() => void warmRead(agentRunRowRead(id, isDemoMode)))}
       onClick={() => onOpenRun(id)}
       className="min-w-0 truncate rounded text-left text-zinc-200 underline decoration-white/20 underline-offset-2 hover:text-brand-300 hover:decoration-brand-300 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
     >
@@ -229,6 +239,7 @@ function RunDetailBody({ run, back, agentName, onClose, onOpenTask, onOpenRun, t
           {run.task_id && onOpenTask && (
             <button
               type="button"
+              {...warmTask(run.task_id)}
               onClick={() => onOpenTask(run.task_id!)}
               className="max-w-full truncate rounded text-sm text-zinc-300 underline decoration-white/20 underline-offset-2 hover:text-brand-300 hover:decoration-brand-300 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
             >
@@ -326,9 +337,7 @@ function RunDetailBody({ run, back, agentName, onClose, onOpenTask, onOpenRun, t
           <section className="border-t border-white/[0.06] pt-4">
             <h3 className="mb-2 text-sm font-semibold text-white">Plan</h3>
             {detail.loading ? (
-              <div className="space-y-2" aria-label="Loading the plan">
-                {[0, 1, 2].map((i) => <div key={i} className="h-3.5 w-2/3 animate-pulse rounded bg-white/[0.06] motion-reduce:animate-none" />)}
-              </div>
+              <RunTextSkeleton label="Loading the plan" />
             ) : detail.failed ? (
               <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-red-300">
                 Could not load the plan.
@@ -383,5 +392,15 @@ function RunDetailBody({ run, back, agentName, onClose, onOpenTask, onOpenRun, t
         )}
       </div>
     </TaskPanelShell>
+  );
+}
+
+function RunTextSkeleton({ label }: { label: string }) {
+  return (
+    <Skeleton label={label} className="space-y-2">
+      <Bone className="h-3.5 w-2/3" />
+      <Bone className="h-3.5 w-5/6" />
+      <Bone className="h-3.5 w-1/2" />
+    </Skeleton>
   );
 }

@@ -17,6 +17,19 @@ export function suggestionsInReach<S extends Pick<TaskSuggestion, 'project_id'>>
   return suggestions.filter((s) => reach.has(s.project_id));
 }
 
+/** Keep a selected project removable after its last suggestion is snoozed.
+ * Only resolve names from the viewer's current project list. */
+export function reviewProjectOptions<P extends Pick<Project, 'id' | 'name'>>(
+  projects: readonly P[],
+  suggestions: readonly Pick<TaskSuggestion, 'id' | 'project_id'>[],
+  hidden: ReadonlySet<string>,
+  selected: readonly string[],
+): P[] {
+  const ids = new Set(selected);
+  for (const row of suggestions) if (!hidden.has(row.id)) ids.add(row.project_id);
+  return projects.filter(p => ids.has(p.id)).sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /**
  * The proposing agent answers an info request by appending to the description
  * with this exact marker (its plugin owns the format).
@@ -57,24 +70,25 @@ export function pendingSuggestionsInReach<S extends Pick<TaskSuggestion, 'projec
     .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0));
 }
 
-export type ReviewView = 'pending' | 'waiting' | 'all';
-export type ReviewDecision = '' | 'approved' | 'rejected' | 'declined';
+export type ReviewStatus = Exclude<TaskSuggestion['status'], 'needs_info'> | 'waiting';
 
-/** Filter the reachable rows once for the list, bundle dialogs and selection. */
+function reviewStatus(s: TaskSuggestion): ReviewStatus {
+  return s.status === 'needs_info' ? (awaitsReviewer(s) ? 'pending' : 'waiting') : s.status;
+}
+
+/** An empty selection includes all values for that filter. Keep actionable rows first. */
 export function reviewSuggestions(
   reached: readonly TaskSuggestion[],
   hiddenIds: ReadonlySet<string>,
-  view: ReviewView,
-  projectId: string,
-  decision: ReviewDecision,
+  statuses: readonly ReviewStatus[],
+  projectIds: readonly string[],
 ): TaskSuggestion[] {
-  const rank = (s: TaskSuggestion) => awaitsReviewer(s) ? 0 : s.status === 'needs_info' ? 1 : 2;
+  const projects = new Set(projectIds);
+  const rank: Record<ReviewStatus, number> = { pending: 0, waiting: 1, approved: 2, rejected: 2, declined: 2 };
   return reached.filter((s) => {
-    if (hiddenIds.has(s.id) || (projectId && s.project_id !== projectId)) return false;
-    if (view === 'pending') return awaitsReviewer(s);
-    if (view === 'waiting') return s.status === 'needs_info' && !awaitsReviewer(s);
-    return !decision || s.status === decision;
-  }).sort((a, b) => rank(a) - rank(b) || Date.parse(b.created_at) - Date.parse(a.created_at));
+    if (hiddenIds.has(s.id) || (projects.size && !projects.has(s.project_id))) return false;
+    return !statuses.length || statuses.includes(reviewStatus(s));
+  }).sort((a, b) => rank[reviewStatus(a)] - rank[reviewStatus(b)] || Date.parse(b.created_at) - Date.parse(a.created_at));
 }
 
 /** The bulk preview and the write must agree, including when a bundle is partly selected. */

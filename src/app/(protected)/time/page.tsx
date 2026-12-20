@@ -31,11 +31,9 @@ export default function TimePage() {
     <div className="animate-fadeIn min-h-screen">
       <Header
         title="Time"
-        subtitle={(
-          <span className="hidden sm:inline">
-            {hasPermission(access, 'time.read_all') ? 'Your hours and your team\'s, week by week.' : 'Your hours, week by week.'}
-          </span>
-        )}
+        subtitle={hasPermission(access, 'time.read_all')
+          ? 'Compare your hours with the team’s weekly totals.'
+          : 'Review the hours you logged each week by project.'}
       />
       <div className="p-4 lg:p-6">
         <TimesheetView />

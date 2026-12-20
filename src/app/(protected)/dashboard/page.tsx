@@ -1,7 +1,6 @@
 'use client';
 
 import { projectProgress, taskDueWindow } from '@/lib/project-metrics';
-import { Pill } from '@/components/ui/Pill';
 import { Suspense, useState, useMemo, useEffect, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { useApp } from '@/lib/store';
@@ -9,15 +8,12 @@ import { useAuth } from '@/lib/auth-context';
 import { Header } from '@/components/layout/Header';
 import { Avatar } from '@/components/ui/Avatar';
 import { PriorityBadge } from '@/components/ui/Badge';
-import { NewTaskPanel } from '@/components/tasks/NewTaskPanel';
-import { toast } from '@/components/ui/Toast';
 import Link from 'next/link';
-import Modal from '@/components/ui/Modal';
-import { FolderKanban, CheckCircle, Clock, AlertTriangle, Plus, ArrowRight, Users, Target, Activity, DollarSign, Wallet, BarChart3, CalendarClock, History, ListPlus } from 'lucide-react';
-import { Button } from '@/components/ui/Button';
+import { FolderKanban, CheckCircle, Clock, AlertTriangle, ArrowRight, Users, Target, Activity, DollarSign, Wallet, BarChart3, CalendarClock, History } from 'lucide-react';
 import { Card, CardRow } from '@/components/ui/Card';
 import { CardLink } from '@/components/projects/TabLayout';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { PHONE_QUERY, useMedia } from '@/lib/use-media';
 import { ShowMore } from '@/components/ui/ShowMore';
 import { useTaskUrlParam } from '@/lib/use-task-url';
 import { useTaskWarmer } from '@/lib/reads';
@@ -25,9 +21,10 @@ import type { Task } from '@/lib/types';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { StatStrip } from '@/components/ui/StatStrip';
 import { daysBetween } from '@/lib/schedules';
-import { toLocalDateString, toLocalDateKey } from '@/lib/date-utils';
+import { parseDateOnly, toLocalDateString, toLocalDateKey } from '@/lib/date-utils';
 import { formatAgo, formatCalendarDay } from '@/lib/time-format';
 import { hasPermission } from '@/lib/access-control';
+import { companyReportIssue } from '@/lib/finance/finance-views';
 import { computeCompanyFinanceSummary, computeMemberEarningsSummary } from '@/lib/finance/summary';
 import { useRetainerFinanceInputs } from '@/lib/finance/use-retainer-finance';
 import { toDateKey } from '@/lib/finance/vesting';
@@ -37,7 +34,8 @@ import { GettingStartedCard } from '@/components/welcome/GettingStartedCard';
 import { useCustomDashboardWidgets } from '@/lib/extensions/hooks';
 import { excludedNote, formatHours } from '@/lib/format';
 import { useMoney } from '@/lib/region/context';
-import { profileTimeZone } from '@/lib/time-zone';
+import { dashboardCompletions, dashboardWeek } from './completions';
+import { appTimeZone, profileTimeZone } from '@/lib/time-zone';
 
 // Trend chip: percent change vs the prior 30-day window (▲ up is added by the card,
 // ▼ down is baked in). Falls back to a plain label when there's no prior baseline.
@@ -50,7 +48,7 @@ function trendChip(current: number, prior: number, fallback: string): { text: st
 }
 
 /** One line in a dashboard list, the same as the project Overview's. */
-const ROW_CLASS = 'w-[calc(100%+1.25rem)] flex items-center gap-3 px-2.5 py-2 -mx-2.5 rounded-lg text-left hover:bg-white/[0.04] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500';
+const ROW_CLASS = 'w-[calc(100%+1.25rem)] flex items-center gap-3 px-2.5 py-2 -mx-2.5 rounded-lg text-left hover:bg-white/[0.04] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500';
 
 const STATUS_WORD: Record<Task['status'], string> = {
   backlog: 'Backlog',
@@ -100,19 +98,16 @@ function DashboardContent() {
   // A row opens its task over the page (the shell's peek; the URL's ?task= is a link to it).
   const { openTask } = useTaskUrlParam();
   const warmTask = useTaskWarmer();
+  const phone = useMedia(PHONE_QUERY);
   const [overdueShown, setOverdueShown] = useState(5);
-  const { projects, tasks, getTasksByProject, contacts, leads, activities, getTeamMember, invoicesLoading, loadErrors, projectInvoices, timeEntries, team, employeeEarnings, homeOnly, visibleProjects } = useApp();
+  const [upcomingShown, setUpcomingShown] = useState(5);
+  const [activityShown, setActivityShown] = useState(5);
+  const { projects, tasks, getTasksByProject, contacts, leads, activities, getTeamMember, invoicesLoading, loadErrors, retryFailedLoads, projectInvoices, timeEntries, team, employeeEarnings, earningsUpdating, visibleProjects } = useApp();
   const { user, teamMemberId, access } = useAuth();
-  const canManageProjects = hasPermission(access, 'projects.manage');
-  // <name> only (Settings > Workspace > Projects): no new projects from here; they would be hidden.
-  const canStartProject = canManageProjects && !homeOnly;
-  const canCreateTasks = hasPermission(access, 'tasks.create');
   const canViewContacts = hasPermission(access, 'contacts.read') || hasPermission(access, 'contacts.read_all') || hasPermission(access, 'contacts.manage');
   const canViewLeads = hasPermission(access, 'leads.read') || hasPermission(access, 'leads.read_all') || hasPermission(access, 'leads.manage');
   const canReadCompanyFinance = hasPermission(access, 'finance.company.read');
   const canReadOwnEarnings = hasPermission(access, 'earnings.own.read');
-  const [showProjectPicker, setShowProjectPicker] = useState(false);
-  const [quickAddProjectId, setQuickAddProjectId] = useState<string | null>(null);
   const [financeNow, setFinanceNow] = useState(() => Date.now());
   const runningTimerCount = useMemo(() => timeEntries.filter(isRunning).length, [timeEntries]);
   const money = useMoney();
@@ -126,27 +121,31 @@ function DashboardContent() {
     return () => window.clearInterval(id);
   }, [canReadCompanyFinance, runningTimerCount]);
 
-  // Lists and pickers offer what shows (<name> only: the home project); money uses every project.
+  // Lists show what shows (<name> only: the home project); money uses every project.
+  const canReadProjects = hasPermission(access, 'projects.read') || hasPermission(access, 'projects.read_all');
   const activeProjects = visibleProjects.filter(p => p.status === 'active');
   // Whoever runs the whole board sees the whole board. Everyone else sees their
   // own work: `tasks` holds every task on the projects they can open, so without
   // this a member's Activity chart counted tasks other people finished.
   const seesAllTasks = hasPermission(access, 'tasks.manage_all');
-  const scopedTasks = seesAllTasks || !teamMemberId
+  const tasksFailed = loadErrors.includes('tasks');
+  // Active timers update the finance cards every second. Keep task sorting
+  // independent of those ticks, and roll the due window over at midnight.
+  const scopedTasks = useMemo(() => seesAllTasks || !teamMemberId
     ? tasks
-    : tasks.filter(t => t.assignee_ids?.includes(teamMemberId));
-  const inProgressTasks = scopedTasks.filter(t => t.status === 'in_progress');
-  const doneTasks = scopedTasks.filter(t => t.status === 'done');
+    : tasks.filter(t => t.assignee_ids?.includes(teamMemberId)), [tasks, seesAllTasks, teamMemberId]);
+  const inProgressTasks = useMemo(() => scopedTasks.filter(t => t.status === 'in_progress'), [scopedTasks]);
 
-  const today = toLocalDateString();
-  const { upcoming, overdue } = taskDueWindow(scopedTasks, today);
-  const weekAgo = new Date();
-  weekAgo.setHours(0, 0, 0, 0);
-  weekAgo.setDate(weekAgo.getDate() - 6);
-
-  const recentTasks = [...scopedTasks]
+  const zone = appTimeZone();
+  const today = toLocalDateString(zone);
+  const { upcoming, overdue } = useMemo(() => {
+    const window = taskDueWindow(scopedTasks, today);
+    window.upcoming.sort((a, b) => (a.due_date! < b.due_date! ? -1 : a.due_date! > b.due_date! ? 1 : 0));
+    return window;
+  }, [scopedTasks, today]);
+  const recentTasks = useMemo(() => [...scopedTasks]
     .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
-    .slice(0, 6);
+    .slice(0, 6), [scopedTasks]);
 
   const currentMember = teamMemberId ? getTeamMember(teamMemberId) : null;
   const displayName = currentMember?.name || user?.user_metadata?.display_name || user?.email?.split('@')[0] || 'there';
@@ -155,30 +154,21 @@ function DashboardContent() {
 
   const activeLeads = leads.filter(l => l.status !== 'won' && l.status !== 'lost');
 
-  // Real 7-day activity: tasks completed per day, using completed_at (stamped by
-  // a DB trigger when a task enters 'done'; updated_at fallback for legacy/demo
-  // rows). Powers the Activity chart and the Completed sparkline.
-  const dayBuckets = Array.from({ length: 7 }, (_, i) => {
-    const start = new Date(weekAgo);
-    start.setDate(start.getDate() + i);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 1);
-    return { label: start.toLocaleDateString(locale, { weekday: 'short' }), start, end };
-  });
-  const completedPerDay = dayBuckets.map(b =>
-    doneTasks.filter(t => { const u = new Date(t.completed_at ?? t.updated_at); return u >= b.start && u < b.end; }).length
-  );
-  const completedThisWeek = completedPerDay.reduce((a, b) => a + b, 0);
-  const maxDay = Math.max(1, ...completedPerDay);
-  const newLeadsThisWeek = leads.filter(l => l.created_at && new Date(l.created_at) >= weekAgo).length;
+  const week = useMemo(() => dashboardWeek(today, zone), [today, zone]);
+  const completions = useMemo(() => dashboardCompletions(tasksFailed ? null : scopedTasks, week),
+    [tasksFailed, scopedTasks, week]);
+  const maxDay = Math.max(1, ...(completions?.daily ?? []));
+  const newLeads = useMemo(() => leads.filter(lead => lead.created_at && week.indexOf(lead.created_at) >= 0).length,
+    [leads, week]);
 
-  type Kpi = { label: string; value: number; display?: string; icon: typeof Clock; context: string; up?: boolean; spark?: number[]; note?: string };
+  type Kpi = { label: string; value: number | null; display?: string; icon: typeof Clock; context: string; up?: boolean; spark?: number[]; note?: string };
 
   // Permission-aware money cards. Company-finance users see workspace Earned/Outstanding;
   // members with only own-earnings access see their own Earned/Owed. Figures come from the
   // shared finance summary so they match the Finances page exactly. Last-30-days window.
   // A cached read the boot load primed; live sync refreshes it as invoices change.
-  const { lineSharePercent, accruingRetainerLines } = useRetainerFinanceInputs(canReadCompanyFinance);
+  const reportIssue = companyReportIssue(access, loadErrors);
+  const { lineSharePercent, accruingRetainerLines } = useRetainerFinanceInputs(canReadCompanyFinance && !reportIssue);
 
   const financeCards = useMemo<Kpi[]>(() => {
     const tz = profileTimeZone(currentMember);
@@ -190,11 +180,12 @@ function DashboardContent() {
     const prevRange = { startKey: toDateKey(new Date(ey, em - 1, ed - 59)), endKey: toDateKey(new Date(ey, em - 1, ed - 30)) };
 
     if (canReadCompanyFinance) {
-      if (invoicesLoading || loadErrors.includes('invoices')) {
-        const context = invoicesLoading ? 'Loading invoices' : 'Invoices unavailable';
+      if (reportIssue && reportIssue !== 'failed') return [];
+      if (invoicesLoading || reportIssue) {
+        const context = invoicesLoading ? 'Loading invoices' : 'Finance data unavailable';
         return [
-          { label: 'Earned', value: 0, display: '…', icon: DollarSign, context },
-          { label: 'Outstanding', value: 0, display: '…', icon: Wallet, context },
+          { label: 'Earned', value: null, display: invoicesLoading ? '…' : undefined, icon: DollarSign, context },
+          { label: 'Outstanding', value: null, display: invoicesLoading ? '…' : undefined, icon: Wallet, context },
         ];
       }
       const rateByProject = new Map(projects.map(p => [p.id, p.hourly_tracking && p.hourly_rate ? p.hourly_rate : 0]));
@@ -218,28 +209,44 @@ function DashboardContent() {
       if (m.earned === 0 && m.owed === 0 && mPrev.earned === 0) return [];
       const trend = trendChip(m.earned, mPrev.earned, 'Last 30 days');
       return [
-        { label: 'Earned', value: 0, display: money(m.earned), icon: DollarSign, context: trend.text, up: trend.up },
+        { label: 'Earned', value: 0, display: money(m.earned), icon: DollarSign, context: earningsUpdating ? 'Updating earnings' : trend.text, up: !earningsUpdating && trend.up },
         { label: 'Owed to you', value: 0, display: money(m.owed), icon: Wallet, context: m.owed > 0 ? 'unpaid' : 'all settled' },
       ];
     }
     return [];
-  }, [invoicesLoading, loadErrors, canReadCompanyFinance, canReadOwnEarnings, employeeEarnings, projects, projectInvoices, timeEntries, team, currentMember?.timezone, financeNow, lineSharePercent, accruingRetainerLines, money]);
+  }, [invoicesLoading, reportIssue, earningsUpdating, canReadCompanyFinance, canReadOwnEarnings, employeeEarnings, projects, projectInvoices, timeEntries, team, currentMember, financeNow, lineSharePercent, accruingRetainerLines, money]);
 
-  const kpis: Kpi[] = financeCards.length
-    ? [
-        ...financeCards,
-        { label: 'Active projects', value: activeProjects.length, icon: FolderKanban, context: `${visibleProjects.length} total` },
-        ...(canViewLeads
-          ? [{ label: 'Active leads', value: activeLeads.length, icon: Target, context: newLeadsThisWeek > 0 ? `${newLeadsThisWeek} new this week` : `${leads.length} total`, up: newLeadsThisWeek > 0 } as Kpi]
-          : [{ label: 'In progress', value: inProgressTasks.length, icon: Clock, context: `${upcoming.length} due in the next 7 days` } as Kpi]),
-      ]
-    : [
-        { label: 'Active projects', value: activeProjects.length, icon: FolderKanban, context: `${visibleProjects.length} total` },
-        { label: 'In progress', value: inProgressTasks.length, icon: Clock, context: `${upcoming.length} due in the next 7 days` },
-        { label: 'Completed', value: doneTasks.length, icon: CheckCircle, context: completedThisWeek > 0 ? `${completedThisWeek} this week` : 'this week', up: completedThisWeek > 0, spark: completedPerDay },
-        ...(canViewLeads ? [{ label: 'Active leads', value: activeLeads.length, icon: Target, context: newLeadsThisWeek > 0 ? `${newLeadsThisWeek} new this week` : `${leads.length} total`, up: newLeadsThisWeek > 0 } as Kpi] : []),
-        ...(canViewContacts && !canViewLeads ? [{ label: 'Contacts', value: contacts.length, icon: Users, context: `${contacts.length} total` } as Kpi] : []),
-      ];
+  const kpis: Kpi[] = [
+    ...financeCards,
+    ...(canReadProjects ? [{
+      label: 'Active projects', icon: FolderKanban,
+      value: loadErrors.includes('projects') ? null : activeProjects.length,
+      context: loadErrors.includes('projects') ? '' : `${visibleProjects.length} total`,
+    }] : []),
+    {
+      label: 'Open tasks', value: completions ? scopedTasks.length - completions.total : null, icon: Clock,
+      context: completions ? `${inProgressTasks.length} in progress` : '',
+    },
+  ];
+  if (!financeCards.length) {
+    kpis.push({
+      label: 'Total done', value: completions?.total ?? null, icon: CheckCircle,
+      context: completions?.context ?? '', spark: completions?.daily,
+    });
+  }
+  if (canViewLeads) {
+    const unavailable = loadErrors.includes('leads');
+    kpis.push({
+      label: 'Active leads', value: unavailable ? null : activeLeads.length, icon: Target,
+      context: unavailable ? '' : `${newLeads} new in the last 7 days`,
+    });
+  } else if (!financeCards.length && canViewContacts) {
+    const unavailable = loadErrors.includes('contacts');
+    kpis.push({
+      label: 'Contacts', value: unavailable ? null : contacts.length, icon: Users,
+      context: unavailable ? '' : `${contacts.length} total`,
+    });
+  }
 
   // Invoices in another currency the money cards left out, said once under the strip.
   const financeNote = financeCards.find(k => k.note)?.note;
@@ -258,14 +265,7 @@ function DashboardContent() {
   const pipelineData = pipelineStages.map(s => ({ ...s, count: leads.filter(l => l.status === s.status).length }));
   const pipelineTotal = pipelineData.reduce((sum, s) => sum + s.count, 0);
 
-  // One line under the greeting that says where things stand, in words.
-  const standing = [
-    `${inProgressTasks.length} in progress`,
-    `${upcoming.length} due in the next 7 days`,
-    overdue.length > 0 ? `${overdue.length} overdue` : 'nothing overdue',
-  ].join(', ');
-
-  const projectById = new Map(projects.map(p => [p.id, p]));
+  const projectById = useMemo(() => new Map(projects.map(p => [p.id, p])), [projects]);
 
   /** One task line, the same in every list here: status dot, title, project and date, priority. Opens the task in the side panel. */
   const taskRow = (task: typeof tasks[number], detail?: ReactNode) => {
@@ -288,6 +288,10 @@ function DashboardContent() {
     );
   };
 
+  // The dashboard previews the ten latest updates. On a phone both lists
+  // expand in the page instead of scrolling inside the card.
+  const recentActivity = activities.slice(0, 10);
+
   // Projects in the overview: never more columns than there are projects, so two never strand a third of the row.
   const overviewProjects = visibleProjects.slice(0, 6);
   const overviewCols = overviewProjects.length >= 3 ? 'sm:grid-cols-2 lg:grid-cols-3' : overviewProjects.length === 2 ? 'sm:grid-cols-2' : '';
@@ -297,19 +301,7 @@ function DashboardContent() {
       <Header
         wrapTitle
         title={`${greeting}, ${displayName.split(' ')[0]}`}
-        subtitle={standing.charAt(0).toUpperCase() + standing.slice(1)}
-        actions={(canCreateTasks && activeProjects.length > 0) || canStartProject ? (
-          <div className="flex items-center gap-2">
-            {canCreateTasks && activeProjects.length > 0 && (
-              <Button variant="secondary" icon={<ListPlus size={16} aria-hidden="true" />} onClick={() => setShowProjectPicker(true)}>
-                Add task
-              </Button>
-            )}
-            {canStartProject && (
-              <Button href="/projects/new" icon={<Plus size={16} aria-hidden="true" />}>New project</Button>
-            )}
-          </div>
-        ) : undefined}
+        subtitle="Check project progress, recent changes and upcoming deadlines."
       />
 
       <div className="p-4 lg:p-6 space-y-6">
@@ -323,6 +315,7 @@ function DashboardContent() {
             stats={kpis.map((kpi) => ({
               label: kpi.label,
               value: kpi.display ?? kpi.value,
+              empty: 'Unavailable',
               icon: kpi.icon,
               spark: kpi.spark,
               context: kpi.up ? (
@@ -340,7 +333,7 @@ function DashboardContent() {
           <Card
             title="Overdue"
             icon={<AlertTriangle className="!text-red-300" />}
-            afterTitle={<Pill tone="problem">{overdue.length}</Pill>}
+            afterTitle={!tasksFailed && <span className="text-xs font-normal text-zinc-500 tabular-nums">{overdue.length}</span>}
             bodyClassName="px-4 pb-3 lg:px-5"
           >
             {overdue.slice(0, overdueShown).map((task) => {
@@ -358,28 +351,43 @@ function DashboardContent() {
             className={showPipeline ? 'lg:col-span-2' : 'lg:col-span-3'}
             title={seesAllTasks ? 'Tasks completed, last 7 days' : 'Your tasks completed, last 7 days'}
             icon={<BarChart3 />}
-            action={<span className="text-sm font-semibold text-white tabular-nums">{completedThisWeek}<span className="text-xs text-zinc-500 font-normal"> {completedThisWeek === 1 ? 'task' : 'tasks'}</span></span>}
+            action={completions && (
+              <span className="text-sm font-semibold text-white tabular-nums">
+                {completions.recent}<span className="text-xs text-zinc-500 font-normal"> {completions.recent === 1 ? 'task' : 'tasks'}</span>
+              </span>
+            )}
           >
-            <div className="flex items-end gap-2 lg:gap-3 h-28 mt-2 pb-6 relative">
-              {completedPerDay.map((v, i) => {
-                const isToday = i === completedPerDay.length - 1;
-                const dateLabel = dayBuckets[i].start.toLocaleDateString(locale, { weekday: 'short', month: 'short', day: 'numeric' });
-                return (
-                  <div key={i} className="flex-1 flex flex-col justify-end items-center h-full relative">
-                    {/* The sized outer div owns the %-height so the Tooltip
-                        wrapper (auto-sized) can't collapse the bar. */}
-                    <div className="w-full max-w-[36px] flex" style={{ height: `${Math.max((v / maxDay) * 100, 3)}%` }}>
-                      <Tooltip content={`${v} ${v === 1 ? 'task' : 'tasks'} completed, ${dateLabel}`} className="w-full h-full">
-                        <div
-                          className={`chart-bar relative w-full h-full rounded-t-md transition-all ${isToday ? 'bg-brand-400' : 'bg-white/[0.12]'}`}
-                        />
+            {!completions ? (
+              <EmptyState compact variant="error" title="Completed tasks could not load" onRetry={retryFailedLoads} />
+            ) : (
+              <div className="flex gap-1 lg:gap-3 h-32 mt-2">
+                {completions.daily.map((count, i) => {
+                  const isToday = i === completions.daily.length - 1;
+                  const date = parseDateOnly(week.days[i]);
+                  const dateLabel = date.toLocaleDateString(locale, { weekday: 'short', month: 'short', day: 'numeric' });
+                  const label = `${count} ${count === 1 ? 'task' : 'tasks'} completed, ${dateLabel}`;
+                  return (
+                    <div key={week.days[i]} className="min-w-0 flex-1 flex flex-col items-center gap-1">
+                      <span className="sr-only">{label}</span>
+                      <span aria-hidden="true" className="text-xs text-zinc-300 tabular-nums">{count}</span>
+                      <Tooltip content={label} className="w-full flex-1">
+                        <div aria-hidden="true" className="flex h-full w-full justify-center items-end">
+                          {count > 0 && (
+                            <div
+                              className={`chart-bar relative w-full max-w-[36px] rounded-t-md ${isToday ? 'bg-brand-400' : 'bg-white/[0.12]'}`}
+                              style={{ height: `${(count / maxDay) * 100}%` }}
+                            />
+                          )}
+                        </div>
                       </Tooltip>
+                      <span aria-hidden="true" className={`text-[11px] ${isToday ? 'text-zinc-300' : 'text-zinc-500'}`}>
+                        {isToday ? 'Today' : date.toLocaleDateString(locale, { weekday: 'short' })}
+                      </span>
                     </div>
-                    <span className={`absolute -bottom-6 text-[11px] ${isToday ? 'text-zinc-300' : 'text-zinc-500'}`}>{isToday ? 'Today' : dayBuckets[i].label}</span>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </Card>
 
           {showPipeline && (
@@ -421,6 +429,8 @@ function DashboardContent() {
             {recentTasks.length > 0 ? (
               // Six rows at most: this list sets the row's height, and Next 7 days scrolls beside it.
               <div>{recentTasks.map((task) => taskRow(task, STATUS_WORD[task.status]))}</div>
+            ) : tasksFailed ? (
+              <EmptyState compact variant="error" title="Recent tasks could not load" onRetry={retryFailedLoads} />
             ) : (
               <EmptyState compact icon={<CheckCircle />} title="No tasks yet" description="Tasks show here as they are added and moved." />
             )}
@@ -430,15 +440,16 @@ function DashboardContent() {
             fill
             title="Next 7 days"
             icon={<CalendarClock />}
-            afterTitle={<span className="text-xs font-normal text-zinc-500 tabular-nums">{upcoming.length}</span>}
+            afterTitle={!tasksFailed && <span className="text-xs font-normal text-zinc-500 tabular-nums">{upcoming.length}</span>}
             bodyClassName="px-4 pb-3 lg:px-5"
           >
             {upcoming.length > 0 ? (
-              <div className="card-scroll -mx-2.5 px-2.5">
-                {[...upcoming]
-                  .sort((a, b) => (a.due_date! < b.due_date! ? -1 : a.due_date! > b.due_date! ? 1 : 0))
-                  .map((task) => taskRow(task, formatCalendarDay(task.due_date!, { weekday: true })))}
+              <div className={phone ? undefined : 'card-scroll -mx-2.5 px-2.5'}>
+                {(phone ? upcoming.slice(0, upcomingShown) : upcoming).map((task) => taskRow(task, formatCalendarDay(task.due_date!, { weekday: true })))}
+                {phone && <ShowMore shown={upcomingShown} total={upcoming.length} step={10} noun="upcoming tasks" onMore={() => setUpcomingShown(n => n + 10)} className="!pb-0" />}
               </div>
+            ) : tasksFailed ? (
+              <EmptyState compact variant="error" title="Upcoming tasks could not load" onRetry={retryFailedLoads} />
             ) : (
               <EmptyState compact icon={<CalendarClock />} title="Nothing due in the next 7 days" description="Unfinished tasks due today or in the following six days show here." />
             )}
@@ -464,7 +475,7 @@ function DashboardContent() {
                       {project.color && <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: project.color }} aria-hidden="true" />}
                       <span className="text-sm font-medium text-white truncate">{project.name}</span>
                     </span>
-                    {total > 0 ? (
+                    {!tasksFailed && total > 0 ? (
                       <>
                         <span className="mt-3 block h-1.5 bg-white/[0.06] rounded-full overflow-hidden">
                           <span className="block h-full rounded-full bg-brand-500 transition-all" style={{ width: `${progress}%` }} />
@@ -474,7 +485,7 @@ function DashboardContent() {
                           <span>{progress}%</span>
                         </span>
                       </>
-                    ) : <span className="mt-3 block text-xs text-zinc-500">No tasks</span>}
+                    ) : <span className="mt-3 block text-xs text-zinc-500">{tasksFailed ? 'Task progress unavailable' : 'No tasks'}</span>}
                   </Link>
                 );
               })}
@@ -484,8 +495,8 @@ function DashboardContent() {
 
         {activities.length > 0 && (
           <Card title="Recent activity" icon={<Activity />} bodyClassName="px-4 pb-3 lg:px-5">
-            <div className="max-h-80 overflow-y-auto -mx-2.5 px-2.5">
-              {activities.slice(0, 10).map((activity) => {
+            <div className="sm:max-h-80 sm:overflow-y-auto -mx-2.5 px-2.5">
+              {(phone ? recentActivity.slice(0, activityShown) : recentActivity).map((activity) => {
                 const member = activity.user_id ? getTeamMember(activity.user_id) : undefined;
                 const name = member?.name || 'Someone';
                 const href = teamActivityHref(activity, access);
@@ -504,6 +515,7 @@ function DashboardContent() {
                   <div key={activity.id} className="flex items-center gap-3 py-2">{body}</div>
                 );
               })}
+              {phone && <ShowMore shown={activityShown} total={recentActivity.length} step={5} noun="updates" onMore={() => setActivityShown(n => n + 5)} className="!pb-0" />}
             </div>
           </Card>
         )}
@@ -511,34 +523,6 @@ function DashboardContent() {
         {/* The install's own cards (src/custom), at the end by default. */}
         <CustomWidgets placement="bottom" />
       </div>
-
-      {/* Project Picker Modal */}
-      {canCreateTasks && <Modal isOpen={showProjectPicker} onClose={() => setShowProjectPicker(false)} title="Pick a project" size="sm">
-        <div className="space-y-1 max-h-64 overflow-y-auto">
-          {activeProjects.map((p) => (
-            <button key={p.id} onClick={() => { setShowProjectPicker(false); setQuickAddProjectId(p.id); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left hover:bg-white/[0.03] transition-colors">
-              {p.color && <div className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: p.color }} />}
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-white truncate">{p.name}</p>
-                {p.description && <p className="text-xs text-zinc-400 truncate">{p.description}</p>}
-              </div>
-              <ArrowRight size={14} className="text-zinc-500 flex-shrink-0" />
-            </button>
-          ))}
-        </div>
-      </Modal>}
-
-      {/* Quick Add Task Form */}
-      {canCreateTasks && quickAddProjectId && (
-        <NewTaskPanel
-          projectId={quickAddProjectId}
-          onClose={() => setQuickAddProjectId(null)}
-          onCreated={(task) => {
-            setQuickAddProjectId(null);
-            toast('success', `Task created: ${task.title}`);
-          }}
-        />
-      )}
     </div>
   );
 }

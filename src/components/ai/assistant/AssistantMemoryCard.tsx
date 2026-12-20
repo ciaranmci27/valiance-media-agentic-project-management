@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { BookHeart } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
+import { Bone, SkeletonRows } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -10,10 +11,11 @@ import { GroupLabel } from '@/components/ui/GroupLabel';
 import { UndoLine } from '@/components/ui/UndoLine';
 import { toast } from '@/components/ui/Toast';
 import { workspaceApi } from '@/lib/agent-workspace';
-import { invalidateTables, setReadData, useRead } from '@/lib/query-cache';
+import { useAuth } from '@/lib/auth-context';
+import { invalidateTables, peekRead, useRead } from '@/lib/query-cache';
 import { MEMORY_GROUP_LABELS, MEMORY_UNDO_HOURS, NO_FORGOTTEN, type AssistantMemoryView } from '@/lib/assistant-setup';
 import { formatAgo, formatFull } from '@/lib/time-format';
-import { assistantMemoryRead } from './assistant-setup-client';
+import { assistantMemoryRead, changeAssistantMemory } from './assistant-setup-client';
 
 const forgetCall = (body: { entry_ids: string[] } | { all: true }) =>
   workspaceApi<{ forgotten: string[] }>('/api/workspace/assistant/memory/forget', { method: 'POST', body });
@@ -57,6 +59,25 @@ function withoutForgotten(view: View, ids: string[]): View {
   return { ...view, forgotten: left.length ? { ...view.forgotten, count: left.length, ids: left, groups } : NO_FORGOTTEN };
 }
 
+const privacy = 'Only you can see these notes in the app. Whoever runs the AI server can read them.';
+
+export function MemorySkeleton({ assistantName, isDemo }: { assistantName?: string; isDemo: boolean }) {
+  return (
+    <Card id="assistant-memory" title={assistantName ? `What ${assistantName} knows about you` : <Bone className="h-5 w-48 max-w-full" />}
+      description={privacy} icon={<BookHeart />}>
+      <Bone className="mb-1.5 h-4 w-24" />
+      <SkeletonRows label="Loading what it remembers" action={!isDemo} className="-mx-4 lg:-mx-5" />
+    </Card>
+  );
+}
+
+type Props = {
+  assistantName: string;
+  canWrite: boolean;
+  isDemo: boolean;
+  onOpenSettings: () => void;
+};
+
 /**
  * "What <name> knows about you": everything the app holds as the assistant's
  * memory of this person (the app is its only memory), grouped, each note with
@@ -65,17 +86,20 @@ function withoutForgotten(view: View, ids: string[]): View {
  * reload and a second Forget, overall and per group. Only the person sees it;
  * never an Owner.
  */
-export function AssistantMemoryCard({ assistantName, canWrite, isDemo, onOpenSettings }: {
-  assistantName: string;
-  canWrite: boolean;
-  isDemo: boolean;
-  onOpenSettings: () => void;
-}) {
-  const read = assistantMemoryRead(isDemo);
+export function AssistantMemoryCard(props: Props) {
+  const { access, teamMemberId } = useAuth();
+  const memberId = props.isDemo ? 'demo' : teamMemberId;
+  if (!memberId || (!props.isDemo && (access?.status !== 'active' || access.member_id !== memberId))) return null;
+  return <Memory key={memberId} {...props} memberId={memberId} />;
+}
+
+function Memory({ assistantName, canWrite, isDemo, onOpenSettings, memberId }: Props & { memberId: string }) {
+  const read = assistantMemoryRead(isDemo, memberId);
   const { data, loading, failed, reload } = useRead(read);
   const [busy, setBusy] = useState(false);
   const [confirmAll, setConfirmAll] = useState(false);
 
+  if (loading && !data) return <MemorySkeleton assistantName={assistantName} isDemo={isDemo} />;
   const groups = data?.groups ?? [];
   const shown = groups.reduce((sum, group) => sum + group.entries.length, 0);
   const forgotten = data?.forgotten ?? NO_FORGOTTEN;
@@ -86,15 +110,13 @@ export function AssistantMemoryCard({ assistantName, canWrite, isDemo, onOpenSet
 
   const change = async (optimistic: (view: View) => View, call: () => Promise<unknown>, failure: string) => {
     setBusy(true);
-    const before = data;
-    if (before) setReadData(read, (current) => optimistic(current ?? before));
     try {
-      await call();
+      await changeAssistantMemory(read, optimistic, call);
     } catch (error) {
-      if (before) setReadData(read, () => before);
+      if (!peekRead(read)) return;
+      invalidateTables(['project_context']);
       toast('error', error instanceof Error ? error.message : failure);
     } finally {
-      invalidateTables(['project_context']);
       setBusy(false);
     }
   };
@@ -113,7 +135,7 @@ export function AssistantMemoryCard({ assistantName, canWrite, isDemo, onOpenSet
       id="assistant-memory"
       title={`What ${assistantName} knows about you`}
       icon={<BookHeart size={16} />}
-      description="Only you can see these notes in the app. Whoever runs the AI server can read them."
+      description={privacy}
       action={shown > 0 && !isDemo ? (
         <Button size="sm" variant="ghost" onClick={() => setConfirmAll(true)} disabled={busy}>Forget everything</Button>
       ) : undefined}
@@ -129,11 +151,7 @@ export function AssistantMemoryCard({ assistantName, canWrite, isDemo, onOpenSet
           {notes(forgotten.count)} forgotten. <span className="text-zinc-500">{until}</span>
         </UndoLine>
       )}
-      {loading && !data ? (
-        <div className="space-y-2" aria-busy="true" aria-label="Loading what it remembers">
-          {[0, 1, 2].map((i) => <div key={i} className="h-10 w-full rounded-lg bg-white/[0.03] motion-safe:animate-pulse" />)}
-        </div>
-      ) : failed && !data ? (
+      {failed && !data ? (
         <EmptyState variant="error" title="Couldn't load what it remembers" description="Check your connection and try again." onRetry={reload} compact />
       ) : shown === 0 ? (
         <EmptyState

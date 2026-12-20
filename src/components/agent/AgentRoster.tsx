@@ -1,26 +1,24 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Bot, Plus, Search, SlidersHorizontal } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { hasPermission } from '@/lib/access-control';
-import { beginSeq, useOptimisticVersion, useRead, withOptimistic } from '@/lib/query-cache';
-import { TEAM_KEY } from '@/lib/agent-optimistic';
-import { agentRolesRead, agentsListRead, agentsPauseDemoRead, agentsPauseRead, agentTemplatesRead, runningAgentRunsRead, useAgentWarmer } from '@/lib/reads';
+import { useRead } from '@/lib/query-cache';
+import { agentRunFeedRead, agentRolesRead, agentsListRead, agentTemplatesRead, runningAgentRunsRead, useAgentWarmer } from '@/lib/reads';
 import { useRemembered } from '@/lib/use-remembered';
-import { useAgentHealth } from '@/lib/use-agent-health';
-import { busyMoodForTitle, deriveStatus, emptyTrace, ingestIntoTrace, statusSentence } from '@/lib/agent-status';
-import { agentBacklog, agentPausedNow, backlogLine, currentRunByAgent, runTitle, type BacklogState } from '@/lib/agents-tab';
+import { useAgentPresence } from '@/lib/use-agent-presence';
+import { statusSentence } from '@/lib/agent-status';
+import { NO_RUN_FILTERS, agentBacklog, backlogLine, currentRunByAgent, oldestReadyByAgent, runTitle, type BacklogState } from '@/lib/agents-tab';
 import {
-  defaultOwnerFilter, facetCounts, filterRoster, groupRoster, presenceOf, projectsLine, roleLabel, rosterProjects, sortRoster, windowOf,
+  defaultOwnerFilter, facetCounts, filterRoster, groupRoster, projectsLine, roleLabel, rosterProjects, sortRoster, windowOf,
   NO_ROSTER_FILTERS, PRESENCE_LABELS, type Presence, type RosterFacts, type RosterFilters, type RosterGroup, type RosterSort, showMoreLabel,
 } from '@/lib/agents-ui';
 import type { AgentRunSummary } from '@/lib/agent-runs';
 import type { AgentOwner } from '@/lib/agent-workspace';
-import type { AgentActivity } from '@/lib/types';
 import { formatAgo } from '@/lib/time-format';
 import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/inputs/TextInput';
@@ -59,86 +57,69 @@ const PAGE = 24;
 /** The agents list names up to this many projects per agent. */
 const PROJECT_IDS_CAP = 50;
 
-export function useAgentRoster(): { entries: RosterEntry[]; ready: boolean } {
-  const { team: storeTeam, agentActivity, tasks, projects } = useApp();
-  // A pause or retire made here shows on its card at once, before realtime brings the row.
-  const optimisticVersion = useOptimisticVersion();
-  // The team is stamped when it arrives: a change whose write was in before then is already in it (the realtime row).
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- storeTeam: a new team array is a new arrival to stamp
-  const teamSeq = useMemo(() => beginSeq(), [storeTeam]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- optimisticVersion: a change laid on or taken off
-  const team = useMemo(() => withOptimistic(TEAM_KEY, storeTeam, teamSeq), [storeTeam, teamSeq, optimisticVersion]);
+export function useAgentRoster(onlyId?: string): { entries: RosterEntry[]; ready: boolean } {
+  const { tasks, projects } = useApp();
+  const { signals, now } = useAgentPresence(onlyId);
   const { isDemoMode } = useDemo();
-  const health = useAgentHealth();
-  const running = useRead(runningAgentRunsRead(isDemoMode));
-  const list = useRead(agentsListRead(isDemoMode));
-  // Pause every agent: every card reads Paused while it is on, as the banner says.
-  const workspacePausedAt = useRead(isDemoMode ? agentsPauseDemoRead : agentsPauseRead).data?.paused_at ?? null;
-
-  // A ticking clock, so "5 min ago" and offline-by-silence stay true while the tab sits open.
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const { access } = useAuth();
+  const running = useRead(!hasPermission(access, 'agents.manage') ? null : onlyId
+    ? agentRunFeedRead({ ...NO_RUN_FILTERS, agentId: onlyId, status: 'running' }, null, isDemoMode, 1)
+    : runningAgentRunsRead(isDemoMode));
+  // The profile already loads this agent's authoritative detail.
+  const list = useRead(onlyId ? null : agentsListRead(isDemoMode));
+  const oldest = useMemo(() => oldestReadyByAgent(tasks, onlyId), [tasks, onlyId]);
+  const projectsOf = useMemo(() => {
+    const index = new Map<string, string[]>();
+    for (const p of projects) {
+      if (p.status === 'archived') continue;
+      for (const id of p.member_ids ?? []) {
+        if (onlyId && id !== onlyId) continue;
+        const ids = index.get(id) ?? [];
+        ids.push(p.id);
+        index.set(id, ids);
+      }
+    }
+    return index;
+  }, [projects, onlyId]);
 
   const entries = useMemo(() => {
     const current = currentRunByAgent(running.data?.runs ?? []);
     const extra = new Map((list.data ?? []).map((a) => [a.id, a]));
-    const byAgent = new Map<string, AgentActivity[]>();
-    for (const row of agentActivity) {
-      const rows = byAgent.get(row.agent_id) ?? [];
-      rows.push(row);
-      byAgent.set(row.agent_id, rows);
-    }
-    // Projects each agent is a member of, in one pass over projects.
-    const projectsOf = new Map<string, string[]>();
-    for (const p of projects) {
-      if (p.status === 'archived') continue;
-      for (const id of p.member_ids ?? []) projectsOf.set(id, [...(projectsOf.get(id) ?? []), p.id]);
-    }
-    return team
-      .filter((m) => m.role === 'agent')
-      .map((agent): RosterEntry => {
-        const more = extra.get(agent.id);
-        const suspended = agent.status === 'suspended';
-        const paused = agentPausedNow(agent, workspacePausedAt);
-        const trace = (byAgent.get(agent.id) ?? []).reduce((t, a) => ingestIntoTrace(t, a), emptyTrace());
-        const agentHealth = health[agent.id];
-        const status = suspended ? null : deriveStatus(trace, now, busyMoodForTitle(agent.title), agentHealth);
-        const busy = status?.mood === 'working' || status?.mood === 'reviewing';
-        const run = current.get(agent.id) ?? null;
-        const onProjects = rosterProjects(more, projectsOf.get(agent.id), PROJECT_IDS_CAP);
-        const role = more?.agent_role ?? (agent as { agent_role?: string | null }).agent_role ?? null;
-        return {
-          id: agent.id,
-          name: agent.name,
-          title: agent.title?.trim() || null,
-          role,
-          templateKey: more?.template_key ?? null,
-          ownerIds: (more?.owners ?? []).map((o) => o.id),
-          owners: more?.owners ?? [],
-          // Agents work through project access (project members); assignments are the ones set up.
-          projectIds: onProjects.ids,
-          projectCount: onProjects.count,
-          setUp: more?.assignments?.total ?? null,
-          projectsCapped: onProjects.capped,
-          presence: presenceOf(status?.mood ?? null, suspended, paused),
-          lastSeenAt: trace.seenAt,
-          hasHealth: !!agentHealth,
-          currentRunTitle: run?.title ?? null,
-          avatar: agent.avatar || more?.avatar_url || null,
-          suspended,
-          sentence: paused
-            ? (agent.agent_paused_at ? 'Paused: reads and reports only' : 'Paused with every agent: reads and reports only')
-            : status ? statusSentence(status, now) : 'Suspended: cannot act',
-          statusNote: agentHealth?.statusNote?.trim() || null,
-          currentRun: paused ? null : run,
-          lastLine: trace.lastLine ?? null,
-          backlog: suspended ? null : agentBacklog(tasks, agent.id, now, busy),
-        };
-      });
-  }, [team, agentActivity, tasks, projects, health, running.data, list.data, now, workspacePausedAt]);
+    return signals.map(({ agent, suspended, paused, trace, agentHealth, status, presence }): RosterEntry => {
+      const more = extra.get(agent.id);
+      const busy = status?.mood === 'working' || status?.mood === 'reviewing';
+      const run = current.get(agent.id) ?? null;
+      const onProjects = rosterProjects(more, projectsOf.get(agent.id), PROJECT_IDS_CAP);
+      const role = more?.agent_role ?? (agent as { agent_role?: string | null }).agent_role ?? null;
+      return {
+        id: agent.id,
+        name: agent.name,
+        title: agent.title?.trim() || null,
+        role,
+        templateKey: more?.template_key ?? null,
+        ownerIds: (more?.owners ?? []).map((o) => o.id),
+        owners: more?.owners ?? [],
+        // Agents work through project access (project members); assignments are the ones set up.
+        projectIds: onProjects.ids,
+        projectCount: onProjects.count,
+        setUp: more?.assignments?.total ?? null,
+        projectsCapped: onProjects.capped,
+        presence,
+        lastSeenAt: trace.seenAt,
+        hasHealth: !!agentHealth,
+        currentRunTitle: run?.title ?? null,
+        avatar: agent.avatar || more?.avatar_url || null,
+        suspended,
+        sentence: paused
+          ? (agent.agent_paused_at ? 'Paused: reads and reports only' : 'Paused with every agent: reads and reports only')
+          : status ? statusSentence(status, now) : 'Suspended: cannot act',
+        statusNote: agentHealth?.statusNote?.trim() || null,
+        currentRun: paused ? null : run,
+        lastLine: trace.lastLine ?? null,
+        backlog: suspended ? null : agentBacklog(oldest.get(agent.id), now, busy),
+      };
+    });
+  }, [signals, oldest, projectsOf, running.data, list.data, now]);
 
   // Ready once the list read settles (or fails: the team rows still show).
   return { entries, ready: !list.loading };
@@ -242,12 +223,12 @@ export function AgentRoster({ onHire }: { onHire?: () => void }) {
     return (
       <div className="flex flex-col items-center px-6 py-20 text-center">
         <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-500/[0.12] text-brand-300" aria-hidden="true"><Bot size={26} /></span>
-        <h2 className="mt-5 text-lg font-semibold tracking-tight text-white">{canHire ? 'Hire your first agent' : 'No agents yet'}</h2>
+        <h2 className="mt-5 text-lg font-semibold tracking-tight text-white">{canHire ? 'Create your first agent' : 'No agents yet'}</h2>
         <p className="mt-2 max-w-md text-sm leading-relaxed text-zinc-400">
           An agent is a teammate that works through the API and MCP: it picks up tasks, asks you when it is stuck, and reports what it did.
-          {canHire ? ' Pick a template, give it projects, connect it in a few minutes.' : ' Ask an Owner to hire one, and it shows here.'}
+          {canHire ? ' Choose a template, assign projects and connect the agent.' : ' Ask an Owner to create one.'}
         </p>
-        {canHire && <Button className="mt-6" icon={<Plus size={16} aria-hidden="true" />} onClick={onHire}>Hire an agent</Button>}
+        {canHire && <Button className="mt-6" icon={<Plus size={16} aria-hidden="true" />} onClick={onHire}>New agent</Button>}
       </div>
     );
   }

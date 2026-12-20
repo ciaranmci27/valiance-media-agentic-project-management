@@ -1,32 +1,39 @@
 'use client';
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { useVisibleClock } from '@/lib/use-visible-clock';
 import { PlayCircle } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
 import { useAuth } from '@/lib/auth-context';
 import { profileTimeZone } from '@/lib/time-zone';
 import { dateInZone } from '@/lib/schedules';
-import { loadRead, useRead } from '@/lib/query-cache';
-import { agentRunFeedRead, agentsPauseDemoRead, agentsPauseRead } from '@/lib/reads';
+import { loadRead, useRead, warmRead } from '@/lib/query-cache';
+import { agentRunDetailRead, agentRunFeedRead, agentsPauseDemoRead, agentsPauseRead, useIntent, useTaskWarmer } from '@/lib/reads';
 import {
-  RUN_FILTER_STATUSES, type AgentRunSummary, type RunDisplayStatus,
+  RUN_FILTER_STATUSES, type AgentRunSummary,
 } from '@/lib/agent-runs';
-import { RUNS_PAGE_SIZE, RUN_STATUS_LABELS, mergeRunPages, runTitle, type RunCursor, type RunFeedFilters } from '@/lib/agents-tab';
+import { RUNS_PAGE_SIZE, RUN_STATUS_LABELS, mergeRunPages, runSelections, runTitle, type RunCursor, type RunFeedFilters } from '@/lib/agents-tab';
 import { ShowMore } from '@/components/ui/ShowMore';
 import { toast } from '@/components/ui/Toast';
 import { appLocale } from '@/lib/region';
 import { formatNumber } from '@/lib/format';
 import { Avatar } from '@/components/ui/Avatar';
+import { Card } from '@/components/ui/Card';
+import { CountBadge } from '@/components/ui/CountBadge';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { FilterButton, FilterOption, FilterSection } from '@/components/ui/FilterButton';
-import { Bone, Skeleton } from '@/components/projects/TabLayout';
+import { RUN_COLUMNS, RunRowsSkeleton } from '@/components/agent/profile/ProfileLoading';
 import {
   RunDetailModal, RunStarted, RunStatusPill, runLengthLabel,
 } from '@/components/agent/runs/RunParts';
 
 const CUSTOM = '__custom__';
+
+function toggle<T extends string>(values: T[], value: T): T[] {
+  return values.includes(value) ? values.filter((v) => v !== value) : [...values, value];
+}
 
 /** The When filter's presets: days back from today, today included. */
 const WHEN_PRESETS = [
@@ -72,6 +79,8 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
   const { team, projects, allTasks: tasks } = useApp();
   const { isDemoMode } = useDemo();
   const { teamMemberId } = useAuth();
+  const intent = useIntent();
+  const warmTask = useTaskWarmer();
   // Days are the profile zone's, the same as Analytics, so a range there lists the same runs here.
   const timeZone = profileTimeZone(team.find((m) => m.id === teamMemberId));
   // While every agent is paused, no run starts: the empty state says so, as the banner does.
@@ -84,11 +93,7 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
   const [openRunId, setOpenRunId] = useState<string | null>(null);
 
   // Running rows show how long they have gone; a minute's tick keeps that honest.
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const now = useVisibleClock(60_000);
 
   const memberById = useMemo(() => new Map(team.map((m) => [m.id, m])), [team]);
   const taskById = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
@@ -114,7 +119,9 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
     }
   };
   const openRun = openRunId ? runs.find((run) => run.id === openRunId) ?? null : null;
-  const filtered = !!((filters.agentId && !lockAgent) || filters.status || filters.projectId || filters.from || filters.to);
+  const { agentIds, statuses, projectIds } = runSelections(filters);
+  const activeCount = (lockAgent ? 0 : agentIds.length) + statuses.length + projectIds.length + Number(!!(filters.from || filters.to));
+  const filtered = activeCount > 0;
   const when = !filters.from && !filters.to ? null
     : WHEN_PRESETS.find((p) => { const r = daysBack(p.days, timeZone); return r.from === filters.from && r.to === filters.to; })?.value ?? CUSTOM;
 
@@ -132,6 +139,7 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
       <div className="min-w-0 max-w-[420px]">
         <button
           type="button"
+          {...(run.source === 'run' ? intent(() => void warmRead(agentRunDetailRead(run.id, isDemoMode))) : {})}
           onClick={(e) => { e.stopPropagation(); setOpenRunId(run.id); }}
           className="block max-w-full truncate rounded text-left text-sm font-medium text-white hover:text-brand-300 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
         >
@@ -140,6 +148,7 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
         {task ? (
           <button
             type="button"
+            {...warmTask(task.id)}
             onClick={(e) => { e.stopPropagation(); onOpenTask(task.id); }}
             className="mt-0.5 block max-w-full truncate rounded text-left text-xs text-zinc-400 underline decoration-white/20 underline-offset-2 hover:text-brand-300 hover:decoration-brand-300 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
           >
@@ -155,10 +164,9 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
   const muted = (text: string) => <span className="text-xs text-zinc-500">{text}</span>;
 
   const columns: Column<AgentRunSummary>[] = [
-    { key: 'status', header: 'Status', render: (run) => <RunStatusPill run={run} />, width: 'w-[120px]' },
+    { ...RUN_COLUMNS.status, render: (run) => <RunStatusPill run={run} /> },
     ...(lockAgent ? [] : [{
-      key: 'agent',
-      header: 'Agent',
+      ...RUN_COLUMNS.agent,
       render: (run) => {
         const member = memberById.get(run.agent_id);
         return (
@@ -169,16 +177,16 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
         );
       },
     } as Column<AgentRunSummary>]),
-    { key: 'title', header: 'Worked on', render: titleCell },
-    { key: 'started', header: 'Started', render: (run) => <RunStarted iso={run.started_at} /> },
-    { key: 'length', header: 'Took', align: 'right', render: (run) => <span className="tabular-nums whitespace-nowrap">{runLengthLabel(run, now) || muted('Not reported')}</span> },
+    { ...RUN_COLUMNS.title, render: titleCell },
+    { ...RUN_COLUMNS.started, render: (run) => <RunStarted iso={run.started_at} /> },
+    { ...RUN_COLUMNS.length, render: (run) => <span className="tabular-nums whitespace-nowrap">{runLengthLabel(run, now) || muted('Not reported')}</span> },
   ];
 
   const mobileCard = (run: AgentRunSummary) => {
     const member = memberById.get(run.agent_id);
     const length = runLengthLabel(run, now);
     return (
-      <div className="glass-card rounded-xl p-4">
+      <div className="p-4">
         <div className="flex flex-wrap items-center gap-2">
           <RunStatusPill run={run} />
           <span className={`min-w-0 flex-1 truncate text-xs text-zinc-400 ${lockAgent ? '' : 'basis-20'}`}>{lockAgent ? '' : member?.name ?? 'Unknown agent'}</span>
@@ -190,7 +198,6 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
   };
 
   const sortedProjects = [...projects].sort((a, b) => a.name.localeCompare(b.name));
-  const activeCount = [filters.agentId && !lockAgent, filters.status, filters.projectId, filters.from || filters.to].filter(Boolean).length;
   const clear = () => onChange({ agentId: lockAgent ? filters.agentId : null, status: null, projectId: null, from: null, to: null });
   // A long list (agents, projects) scrolls inside its section, so the panel stays on screen.
   const scrolling = (count: number, children: ReactNode) => (count > 12
@@ -199,72 +206,63 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
 
   // With no runs at all there is nothing to count or filter: the empty state stands alone.
   const nothingYet = !!feed.data && total === 0 && !filtered;
+  const count = `${formatNumber(total, { maximumFractionDigits: 0 })} ${total === 1 ? 'run' : 'runs'}`;
+
+  const controls = !nothingYet && (
+    <FilterButton size="sm" focusPanel activeCount={activeCount} onClear={clear} title="Filter runs">
+      {/* The statuses the pills say, so a filter lists exactly the rows wearing that pill. */}
+      <FilterSection label="Status">
+        {RUN_FILTER_STATUSES.map((status) => (
+          <FilterOption key={status} selected={statuses.includes(status)} onToggle={() => setFilter({ status: toggle(statuses, status) })}>
+            {RUN_STATUS_LABELS[status]}
+          </FilterOption>
+        ))}
+      </FilterSection>
+      <FilterSection label="When">
+        {WHEN_PRESETS.map((preset) => (
+          <FilterOption key={preset.value} selected={when === preset.value} onToggle={() => setFilter(when === preset.value ? { from: null, to: null } : daysBack(preset.days, timeZone))}>
+            {preset.label}
+          </FilterOption>
+        ))}
+        {when === CUSTOM && (
+          <FilterOption selected onToggle={() => setFilter({ from: null, to: null })}>{rangeWords(filters.from, filters.to)}</FilterOption>
+        )}
+      </FilterSection>
+      {!lockAgent && agents.length > 0 && (
+        <FilterSection label="Agent">
+          {scrolling(agents.length, agents.map((m) => (
+            <FilterOption key={m.id} selected={agentIds.includes(m.id)} onToggle={() => setFilter({ agentId: toggle(agentIds, m.id) })}>
+              {m.name}
+            </FilterOption>
+          )))}
+        </FilterSection>
+      )}
+      {sortedProjects.length > 0 && (
+        <FilterSection label="Project">
+          {scrolling(sortedProjects.length, sortedProjects.map((p) => (
+            <FilterOption key={p.id} selected={projectIds.includes(p.id)} onToggle={() => setFilter({ projectId: toggle(projectIds, p.id) })}>
+              {p.name}
+            </FilterOption>
+          )))}
+        </FilterSection>
+      )}
+    </FilterButton>
+  );
 
   return (
-    <div className="space-y-4">
-      <div className={`flex items-center justify-between gap-3 ${nothingYet ? 'hidden' : ''}`}>
-        <span className="text-xs tabular-nums text-zinc-400" aria-live="polite">
-          {feed.data ? `${formatNumber(total, { maximumFractionDigits: 0 })} ${total === 1 ? 'run' : 'runs'}` : ''}
-        </span>
-        <FilterButton activeCount={activeCount} onClear={clear} title="Filter runs">
-          {/* The statuses the pills say, so a filter lists exactly the rows wearing that pill. */}
-          <FilterSection label="Status">
-            {RUN_FILTER_STATUSES.map((status) => (
-              <FilterOption key={status} selected={filters.status === status} onToggle={() => setFilter({ status: filters.status === status ? null : status as RunDisplayStatus })}>
-                {RUN_STATUS_LABELS[status]}
-              </FilterOption>
-            ))}
-          </FilterSection>
-          <FilterSection label="When">
-            {WHEN_PRESETS.map((preset) => (
-              <FilterOption key={preset.value} selected={when === preset.value} onToggle={() => setFilter(when === preset.value ? { from: null, to: null } : daysBack(preset.days, timeZone))}>
-                {preset.label}
-              </FilterOption>
-            ))}
-            {when === CUSTOM && (
-              <FilterOption selected onToggle={() => setFilter({ from: null, to: null })}>{rangeWords(filters.from, filters.to)}</FilterOption>
-            )}
-          </FilterSection>
-          {!lockAgent && agents.length > 0 && (
-            <FilterSection label="Agent">
-              {scrolling(agents.length, agents.map((m) => (
-                <FilterOption key={m.id} selected={filters.agentId === m.id} onToggle={() => setFilter({ agentId: filters.agentId === m.id ? null : m.id })} className="truncate">
-                  {m.name}
-                </FilterOption>
-              )))}
-            </FilterSection>
-          )}
-          {sortedProjects.length > 0 && (
-            <FilterSection label="Project">
-              {scrolling(sortedProjects.length, sortedProjects.map((p) => (
-                <FilterOption key={p.id} selected={filters.projectId === p.id} onToggle={() => setFilter({ projectId: filters.projectId === p.id ? null : p.id })} className="truncate">
-                  {p.name}
-                </FilterOption>
-              )))}
-            </FilterSection>
-          )}
-        </FilterButton>
-      </div>
-
+    <Card toolbar id={lockAgent ? 'profile-runs' : 'agent-runs'} icon={<PlayCircle />} title="Runs"
+      afterTitle={feed.data && <CountBadge count={total} label={count} tone="neutral" showZero />}
+      action={controls} bodyClassName="border-t border-white/[0.06]">
       {feed.loading ? (
-        <Skeleton label="Loading runs" className="glass-card divide-y divide-white/[0.05] rounded-xl p-0">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="flex items-center gap-4 px-4 py-3">
-              <Bone className="h-5 w-20 rounded-full" />
-              <Bone className="h-3.5 w-24" />
-              <Bone className="h-3.5 flex-1" />
-              <Bone className="hidden h-3.5 w-16 sm:block" />
-            </div>
-          ))}
-        </Skeleton>
+        <RunRowsSkeleton lockAgent={lockAgent} />
       ) : feed.failed ? (
-        <EmptyState variant="error" framed title="Could not load runs" description="Try again in a moment." onRetry={feed.reload} />
+        <EmptyState variant="error" framed={false} title="Could not load runs" description="Try again in a moment." onRetry={feed.reload} />
       ) : runs.length === 0 ? (
         filtered ? (
-          <EmptyState variant="filtered" framed title="No runs match these filters" description="Try another status or a wider time." onClearFilters={clear} />
+          <EmptyState variant="filtered" framed={false} title="No runs match these filters" description="Try another status or a wider time." onClearFilters={clear} />
         ) : (
           <EmptyState
-            framed
+            framed={false}
             icon={<PlayCircle />}
             title={agentsPaused ? 'Every agent is paused' : 'No runs yet'}
             description={agentsPaused
@@ -276,6 +274,7 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
         )
       ) : (
         <DataTable
+          bare
           columns={columns}
           data={runs}
           keyExtractor={(run) => run.id}
@@ -285,7 +284,7 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
       )}
 
       {runs.length > 0 && nextCursor && (
-        <ShowMore shown={runs.length} total={total} step={RUNS_PAGE_SIZE} onMore={() => void showMore()} noun="runs" />
+        <ShowMore shown={runs.length} total={total} step={RUNS_PAGE_SIZE} busy={extra?.busy} onMore={() => void showMore()} noun="runs" />
       )}
 
       <RunDetailModal
@@ -295,6 +294,6 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
         taskTitle={openRun?.task_id ? taskById.get(openRun.task_id)?.title ?? null : null}
         projectName={openRun?.project_id ? projectById.get(openRun.project_id)?.name ?? null : null}
       />
-    </div>
+    </Card>
   );
 }

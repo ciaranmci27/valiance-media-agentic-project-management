@@ -480,7 +480,7 @@ export const PERMISSION_GROUPS: Array<{
     label: 'Agents and automation',
     permissions: [
       { key: 'agents.manage', label: 'Manage agents', description: 'Set up AI agents, their rules and the projects they work on.' },
-      { key: 'agents.hire', label: 'Hire agents', description: 'Hire a new AI agent onto the team (also needs Manage team). Owners by default.' },
+      { key: 'agents.hire', label: 'Create agents', description: 'Create AI agents for the team. Also requires Manage team. Owners have this by default.' },
       { key: 'agents.budgets', label: 'Manage AI budgets', description: 'Set monthly AI budgets and extend them when they run out.' },
       { key: 'agents.autonomy', label: 'Let agents work fully on their own', description: 'Let agents work fully on their own: choose Fully autonomous for any agent. Money, deleting and access changes still ask.' },
       { key: 'agents.act_for', label: 'Act for a person', description: 'Let an AI agent work on behalf of the person who asked it, limited to what both of them may do.' },

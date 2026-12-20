@@ -5,7 +5,7 @@ import { useApp } from '@/lib/store';
 import { AiReadiness, TaskSuggestion, TASK_TYPES, TaskType } from '@/lib/types';
 import Modal, { ModalAdvanced } from '@/components/ui/Modal';
 import { toast } from '@/components/ui/Toast';
-import { Input } from '@/components/ui/Input';
+import { approvalDefaults } from './ApproveModal-state';
 import { Select } from '@/components/ui/inputs/Select';
 import { DateInput } from '@/components/ui/inputs/DateInput';
 
@@ -27,17 +27,6 @@ interface ApproveModalProps {
 export function ApproveModal({ suggestion, onClose, onApprove }: ApproveModalProps) {
   const { team } = useApp();
 
-  const meta = (suggestion.metadata || {}) as Record<string, any>;
-  const criteriaCount = Array.isArray(meta.acceptance_criteria)
-    ? meta.acceptance_criteria.length
-    : 0;
-  const recommended = meta.ai_readiness_recommendation;
-  const initialMode: 'ai_ready' | 'human_only' | 'needs_spec' =
-    recommended === 'ai_ready' && criteriaCount > 0
-      ? 'ai_ready'
-      : recommended === 'human_only'
-        ? 'human_only'
-        : 'needs_spec';
   // The dev agent, found by role plus title, never by a hardcoded name:
   // which team member builds approved work is deployment DATA. A lone agent
   // is the dev agent by elimination.
@@ -47,13 +36,8 @@ export function ApproveModal({ suggestion, onClose, onApprove }: ApproveModalPro
     (agents.length === 1 ? agents[0] : undefined);
 
   const [priority, setPriority] = useState(suggestion.priority);
-  // Prefilled with whoever will actually receive the task, never left blank for
-  // the submit handler to fill in behind the reviewer. A dropdown reading
-  // "Unassigned" while the task silently goes to the dev agent is how a review
-  // screen stops being trustworthy.
-  const [assignedTo, setAssignedTo] = useState(
-    suggestion.assigned_to || (initialMode === 'ai_ready' ? (devAgent?.id ?? '') : ''),
-  );
+  const { criteriaCount, initialMode, initialAssignee } = approvalDefaults(suggestion, devAgent?.id);
+  const [assignedTo, setAssignedTo] = useState(initialAssignee);
   const [dueDate, setDueDate] = useState('');
   const [taskType, setTaskType] = useState<TaskType | ''>(suggestion.task_type || '');
   // Three outcomes, prefilled from the proposing agent's recommendation; the reviewer's
@@ -91,7 +75,7 @@ export function ApproveModal({ suggestion, onClose, onApprove }: ApproveModalPro
     if (mode === 'ai_ready' && criteriaCount === 0) {
       toast(
         'error',
-        'No acceptance criteria on this suggestion. Choose "Needs spec" to start a spec interview, or edit criteria in first.',
+        'Choose "Needs spec" or add acceptance criteria before approving.',
       );
       return;
     }
@@ -101,12 +85,12 @@ export function ApproveModal({ suggestion, onClose, onApprove }: ApproveModalPro
   return (
     <Modal isOpen onClose={onClose} title="Approve suggestion" size="md" primaryAction={{ label: 'Approve', form: 'approve-suggestion-form' }}>
       <form id="approve-suggestion-form" onSubmit={handleSubmit} className="space-y-4">
-        <p className="text-sm font-medium text-white">{suggestion.title}</p>
+        <p className="wrap-anywhere text-sm font-medium text-white">{suggestion.title}</p>
 
         <Select
           label="Priority"
           value={priority}
-          onChange={(v) => setPriority(v as any)}
+          onChange={(v) => setPriority(v as TaskSuggestion['priority'])}
           options={[
             { value: 'low', label: 'Low' },
             { value: 'medium', label: 'Medium' },
@@ -115,10 +99,10 @@ export function ApproveModal({ suggestion, onClose, onApprove }: ApproveModalPro
           ]}
         />
 
-        <div className="pt-2">
-          <label className="block text-sm font-medium text-zinc-300 mb-1.5">
+        <fieldset className="min-w-0 pt-2">
+          <legend className="block text-sm font-medium text-zinc-300 mb-1.5">
             What happens after approval
-          </label>
+          </legend>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             {(
               [
@@ -142,23 +126,23 @@ export function ApproveModal({ suggestion, onClose, onApprove }: ApproveModalPro
                 type="button"
                 onClick={() => selectMode(opt.key)}
                 aria-pressed={mode === opt.key}
-                className={`px-3 py-2 rounded-lg border text-left transition-colors ${
+                className={`min-w-0 wrap-anywhere px-3 py-2 rounded-lg border text-left transition-colors ${
                   mode === opt.key
                     ? 'border-brand-500 bg-brand-500/15 text-white'
                     : 'border-white/[0.08] bg-white/[0.03] text-zinc-400 hover:bg-white/[0.06]'
                 }`}
               >
                 <span className="block text-sm font-medium">{opt.label}</span>
-                <span className="block text-xs opacity-70 mt-0.5">{opt.hint}</span>
+                <span className="block text-xs mt-0.5">{opt.hint}</span>
               </button>
             ))}
           </div>
           {criteriaCount === 0 && mode === 'ai_ready' && (
             <p className="mt-1.5 text-xs text-amber-400">
-              This suggestion has no acceptance criteria; an agent will refuse to start it.
+              Add acceptance criteria before choosing AI ready.
             </p>
           )}
-        </div>
+        </fieldset>
 
         <ModalAdvanced defaultOpen={Boolean(assignedTo || taskType || dueDate)}>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

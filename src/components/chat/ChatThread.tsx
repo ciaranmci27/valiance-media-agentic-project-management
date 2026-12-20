@@ -29,7 +29,7 @@ import { copyText } from './ChatMarkdown';
 import { AttachInput, AttachTray, ChatDropZone } from './Attachments';
 import { addChatFiles, restoreChatFiles, takeChatFiles, trayStatus, useChatTray } from '@/lib/chat/app-files-client';
 import { itemKey, MessageGroup, quotable, type BubbleActions, type ThreadItem } from './MessageBubble';
-import { ensureHighlightStyles, highlightsSupported, rangesIn, ThreadSearch } from './ThreadSearch';
+import { beginThreadReveal, ensureHighlightStyles, highlightsSupported, rangesIn, ThreadSearch } from './ThreadSearch';
 import { SelectionQuote } from './SelectionQuote';
 import { useThreadScroll } from './useThreadScroll';
 import { useLiveRefs } from './useLiveRefs';
@@ -76,10 +76,12 @@ import './chat.css';
 const NO_REFS: ReadonlyMap<string, Readonly<Record<string, AppChatRefItem>>> = new Map();
 const isFind = (event: React.KeyboardEvent | KeyboardEvent) => (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f';
 
-export function ChatThread({ agentId, agentHint, context, pageContext, onClearContext, prefill = null, onPrefillUsed, autoFocus = false, searchOpen = false, onSearchOpen, onSearchClose, onScreen = true }: {
+export function ChatThread({ agentId, agentHint, target, context, pageContext, onClearContext, prefill = null, onPrefillUsed, autoFocus = false, searchOpen = false, onSearchOpen, onSearchClose, onScreen = true }: {
   agentId: string;
   /** The agent as the list already knows it, to paint the header and empty state before the thread loads. */
   agentHint?: AppChatAgent | null;
+  /** Each click has its own identity, even when reopening the same result. */
+  target?: { messageId: string } | null;
   /** What the next message is about from the start (opened from it with Ask AI): a chip already added. */
   context?: AppChatContext | null;
   /** The task or project on screen: offered as a dashed chip. */
@@ -93,7 +95,8 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   searchOpen?: boolean;
   /** Ctrl/Cmd+F asked for search; without it the thread opens its own. */
   onSearchOpen?: () => void;
-  onSearchClose?: () => void;
+  /** True when the header already restored focus to its menu. */
+  onSearchClose?: () => boolean;
   /** False while the Ask panel is put away with its state kept (a task opened from it on a small screen): nothing is marked read or seen then. */
   onScreen?: boolean;
 }) {
@@ -241,7 +244,10 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   }, [agentId, keepAnchor, windowed]);
   useLayoutEffect(() => { loadOlderRef.current = () => void showOlder(); }, [showOlder]);
 
+  const activeReveal = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => activeReveal.current?.abort(), [agentId]);
   const jumpToLatest = useCallback(() => {
+    activeReveal.current?.abort();
     if (windowed) {
       setOlder(saved.current?.older ?? []);
       setOlderMore(saved.current?.olderMore ?? null);
@@ -255,37 +261,43 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   }, [windowed, scrollToBottom, firstPaint]);
 
   // ── Bringing a message into view (a search match, a quote's source), loading the history around it when needed.
-  const pendingReveal = useRef<string | null>(null);
+  const pendingReveal = useRef<{ id: string; signal: AbortSignal } | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
-  const flashFor = useCallback((id: string) => {
+  const flashFor = useCallback((id: string, signal: AbortSignal) => {
+    if (signal.aborted) return;
     setFlash(id);
-    window.setTimeout(() => setFlash((current) => (current === id ? null : current)), 1700);
+    const clear = () => setFlash(null);
+    const timer = window.setTimeout(clear, 1700);
+    signal.addEventListener('abort', () => { window.clearTimeout(timer); clear(); }, { once: true });
   }, []);
-  const showNow = useCallback((id: string) => {
+  const showNow = useCallback((id: string, signal: AbortSignal) => {
     const el = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
     if (!el) return false;
     // At once, then again once the groups around it have drawn at their real size (off-screen ones only guess theirs).
     el.scrollIntoView({ block: 'center' });
-    requestAnimationFrame(() => requestAnimationFrame(() => el.isConnected && el.scrollIntoView({ block: 'center' })));
+    requestAnimationFrame(() => requestAnimationFrame(() => !signal.aborted && el.isConnected && el.scrollIntoView({ block: 'center' })));
     atBottom.current = false;
     return true;
   }, [scroller, atBottom]);
   useLayoutEffect(() => {
-    const id = pendingReveal.current;
-    if (id && showNow(id)) { pendingReveal.current = null; setFarUp(true); }
+    const pending = pendingReveal.current;
+    if (!pending) return;
+    if (pending.signal.aborted) pendingReveal.current = null;
+    else if (showNow(pending.id, pending.signal)) { pendingReveal.current = null; setFarUp(true); }
   }, [items, showNow, setFarUp]);
 
-  const reveal = useCallback(async (id: string): Promise<boolean> => {
-    if (showNow(id)) return true;
+  const reveal = useCallback((id: string) => beginThreadReveal(activeReveal, async signal => {
+    pendingReveal.current = null;
+    if (showNow(id, signal)) return true;
     let page: AppChatAroundPage;
     try {
-      page = await workspaceApi<AppChatAroundPage>(`/api/workspace/app-chat/conversations/${agentId}?around=${id}`);
+      page = await workspaceApi<AppChatAroundPage>(`/api/workspace/app-chat/conversations/${agentId}?around=${id}`, { signal });
     } catch {
       return false;
     }
-    if (!page.messages.some((m) => m.id === id)) return false;
+    if (signal.aborted || !page.messages.some((m) => m.id === id)) return false;
     if (page.ref_items && Object.keys(page.ref_items).length) setExtraRefs((current) => ({ ...current, ...page.ref_items }));
-    pendingReveal.current = id;
+    pendingReveal.current = { id, signal };
     firstPaint.current = false;
     atBottom.current = false;
     const newest = thread?.messages ?? [];
@@ -318,21 +330,26 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
       }
     }
     return true;
-  }, [agentId, showNow, thread?.messages, windowed, older, olderMore, olderAnchor, firstPaint, atBottom]);
+  }), [agentId, showNow, thread?.messages, windowed, older, olderMore, olderAnchor, firstPaint, atBottom]);
 
   // ── Search, and what is unfolded for it or for a quote's source.
   const [ownSearch, setOwnSearch] = useState(false);
   const searching = searchOpen || ownSearch;
   const [searchCurrent, setSearchCurrent] = useState<string | null>(null);
   const [quoteSource, setQuoteSource] = useState<string | null>(null);
-  const current = searchCurrent ?? quoteSource;
+  const current = searchCurrent ?? quoteSource ?? flash;
   const revealForSearch = useCallback((id: string) => {
-    void reveal(id).then((ok) => { if (ok && !highlightsSupported()) flashFor(id); });
+    const jump = reveal(id);
+    void jump.done.then(ok => {
+      if (jump.signal.aborted) return;
+      if (!ok) toast('info', 'Could not open that message. Try another match or search again.');
+      else if (!highlightsSupported()) flashFor(id, jump.signal);
+    });
+    return jump.cancel;
   }, [reveal, flashFor]);
   const closeSearch = useCallback(() => {
     setOwnSearch(false);
-    onSearchClose?.();
-    composer.current?.focus();
+    if (!onSearchClose?.()) composer.current?.focus();
   }, [onSearchClose]);
   const openSearch = () => {
     const field = root.current?.querySelector<HTMLInputElement>('[data-thread-search] input');
@@ -344,7 +361,6 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   // ── The actions every bubble gets: one object for the thread's life.
   const reach = useRef({ reveal, flashFor, agentName, agentId });
   useLayoutEffect(() => { reach.current = { reveal, flashFor, agentName, agentId }; }, [reveal, flashFor, agentName, agentId]);
-  const quoteTimer = useRef<number | null>(null);
   const actions = useMemo<BubbleActions>(() => ({
     addQuote: (quote) => composer.current?.addQuote(quote),
     quoteWhole: (message) => {
@@ -354,20 +370,27 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
       composer.current?.quote({ id: message.id, text: ownWords(message), from, author: from === 'me' ? 'You' : reach.current.agentName ?? 'Agent' });
     },
     jumpToQuote: async (quote: AppChatQuoteView) => {
-      const ok = await reach.current.reveal(quote.message_id);
+      const jump = reach.current.reveal(quote.message_id);
+      const ok = await jump.done;
+      // A cancelled jump says nothing about whether the quote still exists.
+      if (jump.signal.aborted) return true;
       if (!ok) return false;
       setQuoteSource(quote.message_id);
-      if (quoteTimer.current) window.clearTimeout(quoteTimer.current);
+      let timer: number | undefined;
+      const clearQuote = () => {
+        window.clearTimeout(timer);
+        if (highlightsSupported()) CSS.highlights.delete('chat-quote');
+        setQuoteSource(null);
+      };
+      jump.signal.addEventListener('abort', clearQuote, { once: true });
       // Once the source is on screen (and unfolded), its words light up for two seconds.
       requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (jump.signal.aborted) return;
         const message = root.current?.querySelector(`[data-message-id="${CSS.escape(quote.message_id)}"]`);
         const ranges = message && highlightsSupported() ? rangesIn(message, '[data-quotable]', (text) => { const at = findQuoteRange(text, quote.excerpt); return at ? [at] : []; }, true) : [];
         if (ranges.length) { ensureHighlightStyles(); CSS.highlights.set('chat-quote', new Highlight(...ranges)); }
-        else reach.current.flashFor(quote.message_id);
-        quoteTimer.current = window.setTimeout(() => {
-          if (highlightsSupported()) CSS.highlights.delete('chat-quote');
-          setQuoteSource((id) => (id === quote.message_id ? null : id));
-        }, 2000);
+        else reach.current.flashFor(quote.message_id, jump.signal);
+        timer = window.setTimeout(clearQuote, 2000);
       }));
       return true;
     },
@@ -386,10 +409,6 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
       composer.current?.restore({ text: back.text, quotes: back.quotes ?? [], refs: back.refs, lostFiles });
     },
   }), []);
-  useEffect(() => () => {
-    if (quoteTimer.current) window.clearTimeout(quoteTimer.current);
-    if (highlightsSupported()) CSS.highlights.delete('chat-quote');
-  }, []);
 
   // ── Read and seen: one call on open (read when something is unread, else seen), then a quiet heartbeat.
   const newestUnread = useMemo(() => {
@@ -528,7 +547,8 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   // Past messages show on request, or for a search; the agent's state is live, so it switches back on its own.
   const down = agent ? unavailableWords(agent) : null;
   const [pastFor, setPastFor] = useState<string | null>(null);
-  const showPast = pastFor === agentId;
+  const [dismissed, setDismissed] = useState<typeof target>(null);
+  const showPast = pastFor === agentId || (!!target && target !== dismissed);
   const hideHistory = !!down && !showPast && !searching;
   if (!!down !== watchAgent) setWatchAgent(!!down);
   // Read once more so the cache entry carries the wider tables: from then on live sync brings the change.
@@ -539,6 +559,19 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
     if (wasHidden.current && !hideHistory && !searching) scrollToBottom();
     wasHidden.current = hideHistory;
   }, [hideHistory, searching, scrollToBottom]);
+
+  // Let the opening scroll finish first. Subsequent refreshes must not return to this result.
+  const opened = unreadMark?.agentId === agentId;
+  useEffect(() => {
+    if (!target || !opened || target === dismissed) return;
+    const jump = reach.current.reveal(target.messageId);
+    void jump.done.then(ok => {
+      if (jump.signal.aborted) return;
+      if (ok) reach.current.flashFor(target.messageId, jump.signal);
+      else toast('info', 'Could not open that message. Choose another search result.');
+    });
+    return jump.cancel;
+  }, [target, opened, dismissed]);
 
   // One row from the local send through the claim, live steps and first words.
   const liveRow = !windowed && agent && !down && (hasLive || waitKind === 'typing') ? (
@@ -653,7 +686,7 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
         {down ? (
           // Past messages, read only: the same state, folded to one row where the message box was.
           !hideHistory && agent && (
-            <UnavailableBar agent={agent} onHide={() => { setPastFor(null); if (searching) closeSearch(); }} />
+            <UnavailableBar agent={agent} onHide={() => { setPastFor(null); setDismissed(target); if (searching) closeSearch(); }} />
           )
         ) : (
           <>

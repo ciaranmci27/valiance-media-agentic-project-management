@@ -1339,14 +1339,10 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack, onHand
             agentName={agentName}
             purpose={isMeeting ? 'follow_up' : 'reply'}
             onAsk={async (instructions) => {
-              try {
-                await client.requestDraft(detail.id, instructions);
-                setDraftDialog(false);
-                toast('success', `Asked ${agentName} for a draft`);
-                await load(true);
-              } catch (err) {
-                toast('error', err instanceof Error ? err.message : 'Could not ask for a draft');
-              }
+              await client.requestDraft(detail.id, instructions);
+              setDraftDialog(false);
+              toast('success', `Asked ${agentName} for a draft`);
+              void load(true);
             }}
           />
         </>

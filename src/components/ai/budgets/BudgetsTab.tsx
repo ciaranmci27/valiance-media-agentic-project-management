@@ -24,7 +24,7 @@ import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { StatStrip } from '@/components/ui/StatStrip';
 import { toast } from '@/components/ui/Toast';
 import { UndoLine } from '@/components/ui/UndoLine';
-import { Bone, Skeleton } from '@/components/projects/TabLayout';
+import { Bone, SkeletonRows } from '@/components/ui/Skeleton';
 import { BudgetPanel, type BudgetPanelTarget } from './BudgetPanel';
 import { budgetErrorText, saveAiBudget } from './budget-actions';
 import { ExtendBudget, useExtendBudget, type ExtendTarget } from './ExtendBudget';
@@ -76,14 +76,17 @@ export function BudgetsTab() {
     const first = subject ? sorted.filter((row) => row.subject.id === subject) : [];
     return first.length ? [...first, ...sorted.filter((row) => row.subject.id !== subject)] : sorted;
   }, [usage.data, subject]);
+  const list = budgets.data;
   const scrolledTo = useRef<string | null>(null);
   useEffect(() => {
-    if (!subject || scrolledTo.current === subject || !rows.some((row) => row.subject.id === subject)) return;
+    // Usage can arrive before settings, including when the list needs a retry.
+    if (!list || !subject || scrolledTo.current === subject || !rows.some((row) => row.subject.id === subject)) return;
+    const target = document.getElementById('ai-budget-usage');
+    if (!target) return;
+    target.scrollIntoView({ block: 'start' });
     scrolledTo.current = subject;
-    document.getElementById('ai-budget-usage')?.scrollIntoView({ block: 'start' });
-  }, [subject, rows]);
-  const counts = usageCounts(rows);
-  const list = budgets.data;
+  }, [list, subject, rows]);
+  const counts = usage.data ? usageCounts(rows) : null;
   const isOwner = access?.role === 'owner';
 
   const remove = async (entry: AiBudgetEntry, card: Removed['card']) => {
@@ -117,27 +120,7 @@ export function BudgetsTab() {
     </UndoLine>
   );
 
-  if (budgets.loading) {
-    return (
-      <Skeleton label="Loading AI budgets" className="space-y-6">
-        <StatStrip loading stats={[{ label: 'Used this month (about)', value: null }, { label: 'Near the limit', value: null }, { label: 'Used up', value: null }]} />
-        <div className="grid gap-6 lg:grid-cols-2">
-          {[0, 1].map((n) => (
-            <div key={n} className="glass-card space-y-3 rounded-xl p-4 lg:p-5">
-              <Bone className="h-4 w-32" />
-              <Bone className="h-10 w-full" />
-              <Bone className="h-10 w-full" />
-            </div>
-          ))}
-        </div>
-      </Skeleton>
-    );
-  }
-  if (budgets.failed || !list) {
-    return <EmptyState framed variant="error" title="Could not load AI budgets" description="Check your connection, then try again." onRetry={budgets.reload} />;
-  }
-
-  if (list.migration_pending || usage.data?.migration_pending) {
+  if (list?.migration_pending || usage.data?.migration_pending) {
     return (
       <div role="status" className="glass-card flex flex-wrap items-center gap-3 rounded-xl px-4 py-3 lg:px-5">
         <AlertTriangle size={16} className="flex-shrink-0 text-amber-300" aria-hidden="true" />
@@ -145,6 +128,51 @@ export function BudgetsTab() {
           AI budgets need a database update before they can be set. {isOwner ? 'Apply it in Settings > Updates.' : 'An Owner applies it in Settings > Updates.'}
         </p>
         {isOwner && <Button size="sm" variant="secondary" href="/settings/updates">Open Updates</Button>}
+      </div>
+    );
+  }
+
+  // Usage and settings load in parallel. A late settings list must not hide confirmed totals.
+  const summary = (
+    <StatStrip
+      label="AI budgets this month"
+      loading={usage.loading}
+      stats={[
+        { label: 'Used this month (about)', value: usage.data ? usd(usedThisMonth(rows)) : null, empty: 'Unavailable', icon: CircleDollarSign, context: 'By everyone with a budget' },
+        { label: 'Near the limit', value: counts?.near ?? null, empty: 'Unavailable', icon: Gauge, context: '80% or more used' },
+        { label: 'Used up', value: counts?.usedUp ?? null, empty: 'Unavailable', icon: AlertTriangle, context: 'At or over their budget' },
+      ]}
+    />
+  );
+
+  if (budgets.loading) {
+    return (
+      <div className="space-y-6">
+        {summary}
+        <CardRow className="lg:grid-cols-2">
+          <Card fill title="Role budgets" icon={<Users />} id="ai-budget-roles"
+            description="Each person with the role, with their assistants, on their own." bodyClassName="border-t border-white/[0.06]">
+            <SkeletonRows label="Loading role budgets" rows={AI_BUDGET_ROLES.length} action />
+          </Card>
+          <Card fill title="People and agents" icon={<Wallet />} id="ai-budget-others"
+            description="One person with their assistants, or one agent." action={<Bone className="h-7 w-24" />}
+            bodyClassName="border-t border-white/[0.06]">
+            <SkeletonRows label="Loading people and agents" leading="avatar" rows={4} action />
+          </Card>
+        </CardRow>
+        <Card title="This month" icon={<CalendarDays />} id="ai-budget-usage"
+          description="Every budget in use, the closest to its limit first. Amounts are about." bodyClassName="border-t border-white/[0.06]">
+          <SkeletonRows label="Loading this month" leading="avatar" action />
+        </Card>
+      </div>
+    );
+  }
+  if (budgets.failed || !list) {
+    return (
+      <div className="space-y-6">
+        {usage.data && summary}
+        <EmptyState framed variant="error" title="Could not load AI budgets" description="Check your connection, then try again."
+          onRetry={() => { budgets.reload(); if (usage.failed) usage.reload(); }} />
       </div>
     );
   }
@@ -192,15 +220,7 @@ export function BudgetsTab() {
 
   return (
     <div className="space-y-6">
-      <StatStrip
-        label="AI budgets this month"
-        loading={usage.loading}
-        stats={[
-          { label: 'Used this month (about)', value: usd(usedThisMonth(rows)), icon: CircleDollarSign, context: 'By everyone with a budget' },
-          { label: 'Near the limit', value: counts.near, icon: Gauge, context: '80% or more used' },
-          { label: 'Used up', value: counts.usedUp, icon: AlertTriangle, context: 'At or over their budget' },
-        ]}
-      />
+      {summary}
 
       <CardRow className="lg:grid-cols-2">
         <Card fill title="Role budgets" icon={<Users />} id="ai-budget-roles" description="Each person with the role, with their assistants, on their own." bodyClassName="">
@@ -268,10 +288,7 @@ export function BudgetsTab() {
         {usage.failed ? (
           <EmptyState compact variant="error" title="Could not load this month" description="Check your connection, then try again." onRetry={usage.reload} />
         ) : usage.loading ? (
-          <Skeleton label="Loading this month" className="space-y-3 p-4 lg:p-5">
-            <Bone className="h-8 w-full" />
-            <Bone className="h-8 w-full" />
-          </Skeleton>
+          <SkeletonRows label="Loading this month" leading="avatar" action />
         ) : (
           <DataTable
             bare

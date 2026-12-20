@@ -214,11 +214,13 @@ export function needsForAgent(needs: AgentNeedsYou, agentId: string): AgentNeeds
 /** How many runs one read brings: the first window and each "Show 24 more" (DESIGN.md Rule 4). */
 export const RUNS_PAGE_SIZE = 24;
 
+type RunSelection<T extends string> = T | readonly T[] | null;
+
 export interface RunFeedFilters {
-  agentId: string | null;
+  agentId: RunSelection<string>;
   /** What the row shows (display_status): a turn's outcome, a run's status. */
-  status: RunDisplayStatus | null;
-  projectId: string | null;
+  status: RunSelection<RunDisplayStatus>;
+  projectId: RunSelection<string>;
   /** Started on or after this day (YYYY-MM-DD, a day in the viewer's profile zone, as Analytics counts days). */
   from?: string | null;
   /** Started on or before this day (YYYY-MM-DD). */
@@ -238,14 +240,62 @@ export const isRunFilterStatus = (value: string | null | undefined): value is Ru
 export const isDateKey = (value: string | null | undefined): value is string =>
   !!value && DATE_KEY.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
 
+function runValues(value: RunSelection<string>): readonly string[] {
+  return typeof value === 'string' ? [value] : value ?? [];
+}
+
+function runIds(value: RunSelection<string>) {
+  const ids = runValues(value).filter((id) => UUID.test(id)).map((id) => id.toLowerCase());
+  return [...new Set(ids)].sort();
+}
+
+function runStatuses(value: RunSelection<string>) {
+  return [...new Set(runValues(value).filter(isRunFilterStatus))].sort();
+}
+
+/** Canonical sets keep deep links, the filter panel and paged reads in sync. */
+export function runSelections(filters: RunFeedFilters) {
+  return {
+    agentIds: runIds(filters.agentId),
+    statuses: runStatuses(filters.status),
+    projectIds: runIds(filters.projectId),
+  };
+}
+
+/** Keep one value per URL key so switching views also remembers every pick. */
+export function runFiltersFrom(params: URLSearchParams): RunFeedFilters {
+  const values = (key: string) => params.get(key)?.split(',') ?? [];
+  const from = params.get('from');
+  const to = params.get('to');
+  return {
+    agentId: runIds(values('agent')),
+    status: runStatuses(values('status')),
+    projectId: runIds(values('project')),
+    from: isDateKey(from) ? from : null,
+    to: isDateKey(to) ? to : null,
+  };
+}
+
+export function runFilterParams(filters: RunFeedFilters) {
+  const { agentIds, statuses, projectIds } = runSelections(filters);
+  return {
+    agent: agentIds.join(',') || null, status: statuses.join(',') || null, project: projectIds.join(',') || null,
+    from: filters.from ?? null, to: filters.to ?? null,
+  };
+}
+
 /** The columns of pm.agent_run_rows (the run feed plus display_status, 20261127000200) a run row reads. */
 export const RUN_FEED_COLUMNS = 'id, source, agent_id, task_id, project_id, status, display_status, outcome, title, summary, model, trigger, started_at, finished_at, duration_ms, tokens_in, tokens_out, cost_usd, external_id, external_url, updated_at';
+
+type RunFilterColumn = 'agent_id' | 'display_status' | 'project_id';
 
 export interface RunFeedQuery {
   /** The read's cache key: one entry per filter set and page. */
   key: string;
   /** Column equalities to apply, in order. */
-  eq: [column: 'agent_id' | 'display_status' | 'project_id' | 'source', value: string][];
+  eq: [column: RunFilterColumn | 'source', value: string][];
+  /** Match any choice within each column and require every filtered column. */
+  in: [column: RunFilterColumn, values: string[]][];
   /** The days runs started in, as midnight in the profile zone on sort_at: gte inclusive, lt exclusive. */
   started: { gte?: string; lt?: string };
   /** Rows after this one (keyset: older sort_at, or the same with a lower id); null for the first page. */
@@ -298,11 +348,17 @@ function dayStartIso(key: string, timeZone: string, plusDays = 0): string {
 export function runFeedQuery(filters: RunFeedFilters, after: RunCursor | null = null, pageSize = RUNS_PAGE_SIZE, timeZone: string = appTimeZone()): RunFeedQuery {
   const cursor = runCursorOf(after);
   const eq: RunFeedQuery['eq'] = [];
-  if (filters.agentId && UUID.test(filters.agentId)) eq.push(['agent_id', filters.agentId]);
-  if (isRunFilterStatus(filters.status)) eq.push(['display_status', filters.status]);
-  // A standalone turn is always finished. Let Postgres skip that entire branch of the view.
-  if (filters.status === 'running') eq.push(['source', 'run']);
-  if (filters.projectId && UUID.test(filters.projectId)) eq.push(['project_id', filters.projectId]);
+  const anyOf: RunFeedQuery['in'] = [];
+  const add = (column: RunFilterColumn, values: string[]) => {
+    if (values.length === 1) eq.push([column, values[0]]);
+    if (values.length > 1) anyOf.push([column, values]);
+  };
+  const { agentIds, statuses, projectIds } = runSelections(filters);
+  add('agent_id', agentIds);
+  add('display_status', statuses);
+  // Skip standalone turns only when every selected row must be running.
+  if (statuses.length === 1 && statuses[0] === 'running') eq.push(['source', 'run']);
+  add('project_id', projectIds);
   const fromDay = isDateKey(filters.from) ? filters.from : null;
   const toDay = isDateKey(filters.to) ? filters.to : null;
   const started: RunFeedQuery['started'] = {
@@ -310,8 +366,9 @@ export function runFeedQuery(filters: RunFeedFilters, after: RunCursor | null = 
     ...(toDay ? { lt: dayStartIso(toDay, timeZone, 1) } : {}),
   };
   return {
-    key: `agent-run-feed:${eq.map(([column, value]) => `${column}=${value}`).join('&')}:${fromDay ?? ''}..${toDay ?? ''}@${fromDay || toDay ? timeZone : ''}:${cursor ? `${cursor.at}/${cursor.id}` : 'top'}:${pageSize}`,
+    key: `agent-run-feed:${[...eq, ...anyOf].map(([column, value]) => `${column}=${value}`).join('&')}:${fromDay ?? ''}..${toDay ?? ''}@${fromDay || toDay ? timeZone : ''}:${cursor ? `${cursor.at}/${cursor.id}` : 'top'}:${pageSize}`,
     eq,
+    in: anyOf,
     started,
     after: cursor,
     limit: pageSize,
@@ -510,6 +567,23 @@ export const BACKLOG_STALLED_AFTER_MS = 2 * 60 * 60 * 1000;
 
 export type BacklogState = 'behind' | 'stalled';
 
+/** Queue membership changes with tasks, independently of presence and the clock. */
+export function oldestReadyByAgent(
+  tasks: Pick<Task, 'status' | 'ai_readiness' | 'assignee_ids' | 'updated_at'>[],
+  onlyId?: string,
+): Map<string, number> {
+  const oldest = new Map<string, number>();
+  for (const task of tasks) {
+    if (task.status !== 'todo' || task.ai_readiness !== 'ai_ready') continue;
+    if (onlyId && !task.assignee_ids?.includes(onlyId)) continue;
+    const time = Date.parse(task.updated_at);
+    for (const id of task.assignee_ids ?? []) {
+      if (!onlyId || id === onlyId) oldest.set(id, Math.min(oldest.get(id) ?? Infinity, time));
+    }
+  }
+  return oldest;
+}
+
 /**
  * Work assigned to an agent and ready for it that it has not picked up: a
  * fact about the queue, never about the agent. It only shows while the agent
@@ -517,15 +591,12 @@ export type BacklogState = 'behind' | 'stalled';
  * leaves the rest waiting.
  */
 export function agentBacklog(
-  tasks: Pick<Task, 'status' | 'ai_readiness' | 'assignee_ids' | 'updated_at'>[],
-  agentId: string,
+  oldest: number | undefined,
   now: number,
   busy: boolean,
 ): { state: BacklogState; waitedMs: number } | null {
-  if (busy) return null;
-  const waitedMs = tasks
-    .filter((t) => t.status === 'todo' && t.ai_readiness === 'ai_ready' && (t.assignee_ids || []).includes(agentId))
-    .reduce((max, t) => Math.max(max, now - new Date(t.updated_at).getTime()), 0);
+  if (busy || oldest === undefined) return null;
+  const waitedMs = now - oldest;
   if (waitedMs > BACKLOG_STALLED_AFTER_MS) return { state: 'stalled', waitedMs };
   if (waitedMs > BACKLOG_BEHIND_AFTER_MS) return { state: 'behind', waitedMs };
   return null;

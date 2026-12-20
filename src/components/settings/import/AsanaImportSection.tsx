@@ -1,5 +1,6 @@
 'use client';
 
+import { EmptyState } from '@/components/ui/EmptyState';
 import { Button } from '@/components/ui/Button';
 import { Pill } from '@/components/ui/Pill';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
@@ -25,7 +26,7 @@ function lastSummary(counts: ImportCounts): string {
 }
 
 export function AsanaImportSection() {
-  const { data } = useRead(importStatusRead);
+  const { data, failed, reload } = useRead(importStatusRead);
   const open = data?.open_job ?? null;
   const last = data?.last_job ?? null;
   const line = open
@@ -44,11 +45,13 @@ export function AsanaImportSection() {
         description="Run it as often as you like: it adds what is missing and updates tasks and comments from Asana, except anything changed here. It never removes anything."
         action={<Button href={open ? `/settings/import?job=${open.id}` : '/settings/import'} size="sm" variant={open ? 'secondary' : 'primary'} className="flex-shrink-0">{open ? 'Open' : 'Import'}</Button>}
       />
+      {failed && !data ? <EmptyState compact variant="error" title="Could not load import status" onRetry={reload} /> : (
       <div className="mt-4 flex items-center gap-3 rounded-lg bg-white/[0.03] px-3 py-2.5">
         <ProviderLogo provider="asana" size="md" tile badge={open ? 'waiting' : last?.status === 'finished' ? 'done' : last ? 'problem' : null} decorative />
         <p className="min-w-0 flex-1 text-xs text-zinc-300">{data ? line : 'Loading'}</p>
         {open && <Pill tone={open.status === 'paused' ? 'waiting' : 'info'} dot>{open.status === 'paused' ? 'Paused' : 'Importing'}</Pill>}
       </div>
+      )}
     </section>
   );
 }

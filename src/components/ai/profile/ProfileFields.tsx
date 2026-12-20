@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { Check, ChevronDown, Mail, MessagesSquare, UserRound } from 'lucide-react';
+import { identityDescription, initialColors, profileCards, ProfilePrivacy } from './ProfileLayout';
+import { useEffect, useState } from 'react';
+import { Check, ChevronDown } from 'lucide-react';
 import { Avatar, AVATAR_TONE_BG } from '@/components/ui/Avatar';
 import { AvatarUpload } from '@/components/ui/AvatarUpload';
 import { Button } from '@/components/ui/Button';
@@ -13,7 +14,7 @@ import { applyProfilePreset, type ProfileDraft, type ProfileView } from '@/lib/a
 import { roleLabel, roleSuggestions } from '@/lib/agents-ui';
 import { useRead } from '@/lib/query-cache';
 import { agentRolesRead } from '@/lib/reads';
-import { timeZoneChoices, timeZoneKeywords } from '@/lib/time-zone-labels';
+import { TimeZoneSelect } from '@/components/ui/TimeZoneSelect';
 
 type Fields = {
   view: ProfileView;
@@ -49,36 +50,24 @@ function Picture({ picture, src, change, name, color, disabled }: {
   );
 }
 
-const colors = ['Teal', 'Purple', 'Green', 'Orange', 'Blue', 'Pink', 'Olive', 'Red'];
-
 export function IdentityCard({ view, draft, set, errors, picture, onPicture, isDemo }: Fields & {
   picture?: Blob | null;
   onPicture: (picture: Blob | null) => void;
   isDemo: boolean;
 }) {
   const disabled = !view.can_edit;
-  const [now] = useState(Date.now);
   const [showRoles, setShowRoles] = useState(false);
   const roles = useRead(!view.personal && showRoles && !disabled ? agentRolesRead(isDemo) : null);
   const suggestions = roleSuggestions(draft.role, roles.data ?? []);
-  const zones = useMemo(() => timeZoneChoices(now, draft.timezone).map((choice) => ({
-    value: choice.id,
-    label: choice.label,
-    detail: [choice.longName, choice.region].filter(Boolean).join(' · ') || undefined,
-    keywords: timeZoneKeywords(choice),
-  })), [draft.timezone, now]);
   return (
-    <Card title="Identity" icon={<UserRound />} fill
-      description={isDemo ? 'Try changes here. Saving is off in the demo.'
-        : disabled ? 'You can view this profile. Only an editor can change it.'
-        : 'Your team can see the name and title. Anyone with the photo link can view it.'}>
+    <Card {...profileCards.identity} fill description={identityDescription(isDemo, disabled)}>
       <div className={view.can_edit_style ? 'space-y-3' : 'grid gap-3 lg:grid-cols-2'}>
         <Picture picture={picture} src={view.avatar_url} name={draft.name} color={draft.color} disabled={disabled} change={onPicture} />
         {view.can_edit_style && (
           <fieldset disabled={disabled}>
             <legend className="mb-2 text-xs font-medium text-zinc-400">Initials color</legend>
             <div className="flex flex-wrap gap-2">
-              {colors.map((label, i) => (
+              {initialColors.map((label, i) => (
                 <button key={label} type="button" aria-label={label} aria-pressed={draft.color === i + 1}
                   onClick={() => set({ color: i + 1 })}
                   className={`flex h-8 w-8 items-center justify-center rounded-full ${AVATAR_TONE_BG[i + 1]} transition-transform enabled:hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-surface)]`}>
@@ -109,16 +98,11 @@ export function IdentityCard({ view, draft, set, errors, picture, onPicture, isD
               )}
             </div>
           )}
-          <Select visibleLabel="Time zone" searchable value={draft.timezone} options={zones}
+          <TimeZoneSelect visibleLabel="Time zone" value={draft.timezone}
             disabled={disabled || !view.can_edit_timezone} error={errors.timezone} onChange={(timezone) => set({ timezone })}
             description={view.personal && view.can_edit_style ? 'Follows your account time zone.' : undefined} />
         </div>
-        {view.can_edit_style && (
-          <p className="text-xs leading-relaxed text-zinc-400">
-            {view.personal ? 'Workspace Owners can see your preferences. Memory and chats are private in the app. Whoever runs the AI server can read both.'
-              : 'The team can see the purpose. Managers can see the writing preferences. Leave out secrets.'}
-          </p>
-        )}
+        {view.can_edit_style && <ProfilePrivacy personal={view.personal} />}
         {view.can_edit_style && <Textarea label="Purpose" value={draft.purpose} maxLength={2000} rows={3}
           disabled={disabled} placeholder="Keep projects moving and flag deadlines at risk" error={errors.purpose}
           onChange={(purpose) => set({ purpose })} />}
@@ -141,8 +125,7 @@ export function PersonalityCard({ view, draft, set, errors }: Fields) {
   const [expanded, setExpanded] = useState(false);
   const showDetails = expanded || !!(errors.initiative || errors.decisions);
   return (
-    <Card title="Personality and chat" icon={<MessagesSquare />} fill
-      description="A preset sets your tone, length and approach. Permissions and approvals stay the same.">
+    <Card {...profileCards.personality} fill>
       <div className="space-y-3">
         {view.preview.delivery && <p className="text-xs leading-relaxed text-zinc-400">{view.preview.delivery}</p>}
         <Select label="Preset" disabled={disabled} value={draft.preset} options={[
@@ -183,10 +166,12 @@ export function PersonalityCard({ view, draft, set, errors }: Fields) {
 
 export function EmailCard({ view, draft, set, errors }: Fields) {
   const disabled = !view.can_edit;
-  const [expanded, setExpanded] = useState(false);
+  // This card remounts after a permission check. Reopen any unfinished text.
+  const [expanded, setExpanded] = useState(() =>
+    draft.greeting !== view.draft.greeting || draft.signature !== view.draft.signature || draft.example !== view.draft.example);
   const showDetails = expanded || !!(errors.greeting || errors.signature || errors.example);
   return (
-    <Card title="External email" icon={<Mail />} fill description="Choose how email drafts sound when writing to other people.">
+    <Card {...profileCards.email} fill>
       <div className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-2">
           <Select label="Email tone" value={draft.emailTone} options={[match, ...tones]} disabled={disabled}

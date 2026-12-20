@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Loader2, Users } from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
+import { Pill } from '@/components/ui/Pill';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Toggle } from '@/components/ui/inputs/Toggle';
@@ -12,7 +12,7 @@ import { toast } from '@/components/ui/Toast';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { relativeTime } from '@/components/settings/EmailConnectChecklist';
 import { useSettingsAccess } from '@/components/settings/settings-groups';
-import { currentError, inboxStatus, STATUS_DOT } from '@/components/settings/email/inbox-status';
+import { currentError, inboxStatus } from '@/components/settings/email/inbox-status';
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
 import { announceInboxChange, inboxSettingsClient } from '@/lib/communications/inbox-client';
@@ -42,36 +42,41 @@ export function PersonalInboxesSection() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [inboxes, setInboxes] = useState<PersonalInboxHealth[]>([]);
-  const [ownersRead, setOwnersRead] = useState(false);
+  const [ownersRead, setOwnersRead] = useState<boolean | null>(null);
+  const generation = useRef(0);
+  const invalidate = useCallback(() => { generation.current++; }, []);
   const [policySaving, setPolicySaving] = useState(false);
   const [togglingIds, setTogglingIds] = useState<ReadonlySet<string>>(new Set());
   const togglingRef = useRef(new Set<string>());
   const [offTarget, setOffTarget] = useState<PersonalInboxHealth | null>(null);
 
   const load = useCallback(async (quiet = false) => {
+    const request = ++generation.current;
+    if (!quiet) setLoading(true);
     try {
       const data = await client.list();
+      const policy = isDemoMode ? (await client.myInboxes()).owners_read_personal : data.owners_read_personal;
+      if (request !== generation.current) return;
+      if (typeof policy !== 'boolean') throw new Error('Could not confirm who can read personal inboxes.');
       setInboxes(data.personal ?? []);
-      setOwnersRead(!!data.owners_read_personal);
+      setOwnersRead(policy);
       setLoadError(null);
     } catch (error) {
-      if (!quiet) setLoadError(errorMessage(error, 'Could not load personal inboxes'));
+      if (request === generation.current) setLoadError(errorMessage(error, 'Could not load personal inboxes'));
+    } finally {
+      if (request === generation.current) setLoading(false);
     }
-  }, [client]);
+  }, [client, isDemoMode]);
 
   useEffect(() => {
-    let cancelled = false;
-    void load().then(() => {
-      if (!cancelled) setLoading(false);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [load]);
+    void load();
+    return invalidate;
+  }, [invalidate, load]);
 
   const firstSignal = useRef(emailsRefreshSignal);
   useEffect(() => {
     if (firstSignal.current === emailsRefreshSignal) return;
+    firstSignal.current = emailsRefreshSignal;
     void load(true);
   }, [emailsRefreshSignal, load]);
 
@@ -79,9 +84,10 @@ export function PersonalInboxesSection() {
     setPolicySaving(true);
     try {
       const result = await client.setPersonalPolicy(next);
+      invalidate();
       setOwnersRead(result.owners_read_personal);
       announceInboxChange();
-      toast('success', result.owners_read_personal ? 'Owners can read personal inboxes' : 'Personal inboxes are private');
+      toast('success', result.owners_read_personal ? 'Owners can read personal inboxes' : 'Owners no longer have automatic access');
     } catch (error) {
       toast('error', errorMessage(error, 'Could not save the setting'));
     } finally {
@@ -100,6 +106,7 @@ export function PersonalInboxesSection() {
     setToggling(inbox.id, true);
     try {
       const updated = await client.switchPersonal(inbox.id, !inbox.enabled);
+      invalidate();
       setInboxes((list) => list.map((item) => (item.id === updated.id ? updated : item)));
       announceInboxChange();
       toast('success', `${ownerLabel(updated)} turned ${updated.enabled ? 'on' : 'off'}`);
@@ -121,49 +128,41 @@ export function PersonalInboxesSection() {
       <SettingsSectionHeader
         icon={Users}
         title="Personal inboxes"
-        description="Inboxes teammates connected for their own mail. You see that each exists and how it is doing, never its mail, and you can turn one off when someone leaves."
+        description="Check each personal inbox’s health and turn off inboxes that are no longer in use."
       />
 
-      <div className="mb-6 flex items-start gap-3 rounded-lg border border-white/[0.08] bg-white/[0.03] p-4">
-        <div className="min-w-0 flex-1">
-          <p id="owners-read-personal-label" className="text-sm font-medium text-zinc-100">Owners can read personal inboxes</p>
-          <p id="owners-read-personal-description" className="mt-0.5 text-xs leading-relaxed text-zinc-400">
-            {isOwner
-              ? 'While on, Owners read every personal inbox, and each one says so to its owner.'
-              : 'Only an Owner changes this.'}
-          </p>
+      {!loading && !loadError && ownersRead !== null && (
+        <div className="mb-6 flex items-start gap-3 rounded-lg border border-white/[0.08] bg-white/[0.03] p-4">
+          <div className="min-w-0 flex-1">
+            <p id="owners-read-personal-label" className="text-sm font-medium text-zinc-100">Owners can read personal inboxes</p>
+            <p id="owners-read-personal-description" className="mt-0.5 text-xs leading-relaxed text-zinc-400">
+              {isOwner
+                ? 'While on, Owners read every personal inbox, and each one says so to its owner.'
+                : 'Only an Owner changes this.'}
+            </p>
+          </div>
+          <Toggle
+            aria-labelledby="owners-read-personal-label"
+            aria-describedby="owners-read-personal-description"
+            className="mt-0.5 flex-shrink-0"
+            checked={ownersRead}
+            onChange={(checked) => {
+              if (isOwner && !policySaving) void savePolicy(checked);
+            }}
+            disabled={!isOwner || policySaving || loading}
+          />
         </div>
-        <Toggle
-          aria-labelledby="owners-read-personal-label"
-          aria-describedby="owners-read-personal-description"
-          className="mt-0.5 flex-shrink-0"
-          checked={ownersRead}
-          onChange={(checked) => {
-            if (isOwner && !policySaving) void savePolicy(checked);
-          }}
-          disabled={!isOwner || policySaving || loading}
-        />
-      </div>
+      )}
 
       {loading ? (
-        <div className="flex justify-center py-8">
-          <Loader2 className="animate-spin motion-reduce:animate-none text-zinc-400" size={24} aria-label="Loading personal inboxes" role="status" />
-        </div>
+        <SkeletonRows label="Loading personal inboxes" action />
       ) : loadError ? (
-        <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.08] bg-white/[0.03] px-4 py-3">
-          <p className="flex items-start gap-2 text-sm text-red-300 min-w-0">
-            <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" aria-hidden="true" />
-            <span className="min-w-0">{loadError}</span>
-          </p>
-          <Button size="sm" variant="secondary" className="flex-shrink-0" onClick={() => void load()}>Retry</Button>
-        </div>
+        <EmptyState compact variant="error" title="Couldn’t load personal inboxes" description={loadError} onRetry={() => void load()} />
       ) : inboxes.length > 0 ? (
         <ul className="border border-white/[0.08] rounded-lg divide-y divide-white/[0.06]">
           {inboxes.map((inbox) => {
-            const status = inbox.enabled && inbox.needs_repair
-              ? { tone: 'off' as const, text: 'Ask the inbox owner to select Use workspace relay in their inbox settings.' }
-              : inboxStatus(inbox);
-            const error = currentError(inbox);
+            const status = inboxStatus(inbox);
+            const error = status.tone === 'problem' && currentError(inbox);
             const toggling = togglingIds.has(inbox.id);
             return (
               <li key={inbox.id} className="px-4 py-4 space-y-2">
@@ -171,9 +170,8 @@ export function PersonalInboxesSection() {
                   <div className="flex-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-sm font-medium text-white break-words">{ownerLabel(inbox)}</h3>
-                      <Badge variant={inbox.enabled ? 'success' : 'default'}>{inbox.enabled ? 'On' : 'Off'}</Badge>
                     </div>
-                    <p title={inbox.address} className="mt-0.5 truncate font-mono text-xs text-zinc-400">{inbox.address}</p>
+                    <p title={inbox.address} className="mt-0.5 break-all font-mono text-xs text-zinc-400">{inbox.address}</p>
                   </div>
                   <div className="flex items-center gap-2 flex-shrink-0">
                     {toggling && (
@@ -193,8 +191,8 @@ export function PersonalInboxesSection() {
                   </div>
                 </div>
                 <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                  <span aria-hidden="true" className={`h-2 w-2 flex-shrink-0 rounded-full ${STATUS_DOT[status.tone]}`} />
-                  <span className={status.tone === 'on' ? 'text-emerald-300' : 'text-zinc-400'}>{status.text}</span>
+                  <Pill tone={status.tone} dot>{status.label}</Pill>
+                  {status.detail && <span className="text-zinc-400">{status.detail}</span>}
                   <span className="text-zinc-500 tabular-nums">{plural(inbox.message_count, 'email', 'emails')}</span>
                 </p>
                 {error && (

@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { Lightbulb } from 'lucide-react';
+import { Card } from '@/components/ui/Card';
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
@@ -39,15 +41,34 @@ export function SuggestionsTab() {
   const target = selection && suggestionsInReach(taskSuggestions, projects)
     .find(s => s.id === selection.id && !hiddenIds.has(s.id) && (s.status === 'pending' || s.status === 'needs_info'));
   if (selection && (!target || failed || snoozes.failed)) setSelection(null);
-  if (failed || snoozes.failed) {
-    return <EmptyState framed variant="error" title="Could not load suggestions" description="Check your connection and try again."
-      onRetry={() => { if (failed) void retryFailedLoads(); if (snoozes.failed) snoozes.reload(); }} />;
-  }
-  if (loading || (snoozes.loading && !snoozes.data)) {
-    return <Skeleton label="Loading suggestions"><Bone className="h-40 w-full" /></Skeleton>;
+  const unavailable = failed || snoozes.failed;
+  if (unavailable || loading || (snoozes.loading && !snoozes.data)) {
+    return (
+      <Card toolbar id="suggestions-title" title="Suggestions" icon={<Lightbulb />}
+        action={!unavailable && <Bone className="h-9 w-20" />} bodyClassName="border-t border-white/[0.06]">
+        {unavailable ? (
+          <EmptyState variant="error" title="Could not load suggestions" description="Check your connection and try again."
+            onRetry={() => { if (failed) void retryFailedLoads(); if (snoozes.failed) snoozes.reload(); }} />
+        ) : (
+          <Skeleton label="Loading suggestions" className="divide-y divide-white/[0.06]">
+            <div className="bg-white/[0.04] px-4 py-2 lg:px-5"><Bone className="h-4 w-32" /></div>
+            {[0, 1, 2].map(row => (
+              <div key={row} className="flex flex-wrap items-center gap-3 px-4 py-3 lg:px-5">
+                <Bone className="h-4 w-4" />
+                <div className="min-w-0 flex-1 basis-60 space-y-2">
+                  <Bone className="h-4 w-3/4 max-w-md" />
+                  <Bone className="h-3 w-1/2 max-w-60" />
+                </div>
+                <Bone className="ml-auto h-7 w-52 max-w-full" />
+              </div>
+            ))}
+          </Skeleton>
+        )}
+      </Card>
+    );
   }
 
-  const close = () => setSelection(null);
+  const close = () => setSelection(current => current === selection ? null : current);
   return (
     <>
       <ReviewQueue hiddenIds={hiddenIds} onApprove={id => setSelection({ action: 'approve', id })}
@@ -60,9 +81,10 @@ export function SuggestionsTab() {
         }} />
       )}
       {target && selection?.action === 'edit' && (
-        <EditSuggestionModal suggestion={target} onClose={close} onSave={async updates => {
-          close();
-          if (await updateSuggestion(target.id, updates)) toast('success', 'Suggestion updated');
+        <EditSuggestionModal key={target.id} suggestion={target} onClose={close} onSave={async updates => {
+          const saved = await updateSuggestion(target.id, updates);
+          if (saved) toast('success', 'Suggestion updated');
+          return saved;
         }} />
       )}
       <DeclineSuggestionModal suggestion={selection?.action === 'decline' ? target ?? undefined : undefined} onClose={close} />

@@ -22,7 +22,7 @@ const DESCRIPTION = 'The currency and format every amount and date shows in, acr
  * anything is unsaved; a save leaves one line with Undo. Invoices, retainers
  * and billing plans keep the currency they were made in.
  */
-export function RegionSection() {
+export function RegionSection({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   const router = useRouter();
   const live = useRegion();
   const { isDemoMode } = useDemo();
@@ -42,11 +42,9 @@ export function RegionSection() {
   const [line, setLine] = useState<Outcome | null>(null);
 
   useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
 
   const apply = async (next: Region): Promise<string | null> => {
     if (local) {

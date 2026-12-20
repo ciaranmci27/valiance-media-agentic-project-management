@@ -44,12 +44,14 @@ export function AccountStep({ google = false }: { google?: boolean }) {
   const returnedCode = useSearchParams().get('error');
   const returned = signInErrorMessage(returnedCode);
   const [errors, setErrors] = useState<Errors>(() => (!returned || returnedCode === 'owner_taken' ? {}
-    : returnedCode === 'owner_code' ? { setup_code: returned } : { form: returned }));
+    : returnedCode === 'owner_code' ? { setup_code: 'Enter the setup code from your host.' } : { form: returned }));
   const [owned, setOwned] = useState(returnedCode === 'owner_taken');
   const [busy, setBusy] = useState(false);
   const [setupCode, setSetupCode] = useState('');
   const [needsCode, setNeedsCode] = useState(returnedCode === 'owner_code');
-  const [method, setMethod] = useState<'password' | 'google'>(returned && returnedCode !== 'no_access' ? 'google' : 'password');
+  const [selectedMethod, setMethod] = useState<'password' | 'google'>(returned && returnedCode !== 'no_access' ? 'google' : 'password');
+
+  const method = google ? selectedMethod : 'password';
 
   const startGoogle = async () => {
     const next: Errors = {};

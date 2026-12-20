@@ -3,6 +3,12 @@
 import { QuestionCard } from '@/components/questions/QuestionCard';
 import { startOutbox } from '@/lib/action-outbox';
 import { photoQuestion } from './photo';
+import HireAgentPage from '@/app/(protected)/ai/agents/new/page';
+import { ChatsPage } from '@/components/chat/ChatsPage';
+import { PanelRoot } from '@/components/ui/panel-stack';
+import { createPortal } from 'react-dom';
+import { AiEntryReads } from '@/lib/ai-entry';
+import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MyInboxSetup } from '@/components/settings/email/MyInboxSetup';
 import { ASSISTANT_SETUP_RETURN } from '@/components/settings/email/email-links';
@@ -14,6 +20,19 @@ import { AssistantInboxes } from '@/components/ai/assistant/AssistantInboxes';
 import { AssistantRoutines } from '@/components/ai/assistant/AssistantRoutines';
 import { DEMO_MY_ASSISTANT } from '@/lib/assistant-demo';
 import { setupProgress, EMPTY_SETUP } from '@/lib/assistant-setup';
+import { AgentProfilePanel } from '@/components/ai/AgentProfilePanel';
+import AgentLayout from '@/app/(protected)/ai/agents/layout';
+import { AgentProfile } from '@/components/agent/profile/AgentProfile';
+import { ActivityTimeline } from '@/components/agent/ActivityTimeline';
+import { ServerPreparation } from '@/components/ai/assistant/ServerHandoff';
+import { AiHomePage } from '@/components/ai/AiHomePage';
+import { WorkspaceNotices } from '@/components/layout/WorkspaceNotices';
+import GuideRoute from '@/app/(protected)/guides/[slug]/page';
+import { invalidateAllReads, invalidateTables, readSettled, setReadData, warmRead } from '@/lib/query-cache';
+import { NO_RUN_FILTERS } from '@/lib/agents-tab';
+import { demoRunFeedPage, DEMO_ATLAS } from '@/lib/demo-agents-home';
+import { demoAgentActivityFor } from '@/lib/demo-agent-profile';
+import { agentActivityRead, agentRunFeedRead, aiBudgetUsageRead, aiBudgetsRead, aiServerRead, agentTreeRead, myAssistantRead } from '@/lib/reads';
 
 const url = new URL(location.href);
 const mail = url.searchParams.has('mail');
@@ -21,12 +40,97 @@ const assistant = { ...DEMO_MY_ASSISTANT.assistant!, setup: EMPTY_SETUP, has_per
 const view = { ...DEMO_MY_ASSISTANT, assistant, connections: [],
   capabilities: { configurable: [], enabled: [], revocable: [], actions: [], inboxSetup: mail } };
 const progress = setupProgress(EMPTY_SETUP, { hasInbox: mail, inboxAvailable: mail, chatLinked: false, chatAvailable: false });
+function Boot() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const open = () => setReady(true);
+    window.addEventListener('workspace-ready', open);
+    const check = () => {
+      if (readSettled(myAssistantRead(false)) && readSettled(agentTreeRead(false))) {
+        document.body.dataset.prefetched = 'true';
+      }
+    };
+    const observer = new MutationObserver(() => {
+      const states = document.querySelectorAll('section [aria-busy="true"], [aria-busy="true"] section');
+      if (states.length) document.body.dataset.loaders = 'visible';
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    const timer = window.setInterval(check, 10);
+    document.body.dataset.boot = 'waiting';
+    return () => {
+      window.removeEventListener('workspace-ready', open);
+      observer.disconnect();
+      window.clearInterval(timer);
+    };
+  }, []);
+  if (ready) return <AiHomePage />;
+  // The control holds the same reads until the workspace is available.
+  return url.searchParams.has('serial') ? null : <AiEntryReads />;
+}
+
+function ActivityRetry() {
+  const [failed, setFailed] = useState(true);
+  return <ActivityTimeline frame="none" agentEntries={[]} failed={failed} onRetry={() => setFailed(false)} />;
+}
+
 const page = () => {
+  if (url.searchParams.has('activity-retry')) return <ActivityRetry />;
+  if (url.pathname === '/ai/agents/new') return <HireAgentPage />;
+  if (url.pathname === '/ai/chat') return <ChatsPage />;
+  if (url.pathname === '/ai/server-preparation') return <ServerPreparation id={url.searchParams.get('id') ?? ''} />;
+  if (url.pathname === '/ai/agents/dev') return <AgentLayout><AgentProfile agentId="dev" /></AgentLayout>;
+  if (url.pathname === '/ai/agents/test') {
+    // Join a pending cache read in place of a network call to Supabase.
+    if (url.searchParams.has('hold-history')) {
+      const wait = new Promise<void>(resolve => window.addEventListener('history-ready', () => resolve(), { once: true }));
+      if (url.searchParams.get('tab') === 'runs') {
+        void warmRead({
+          ...agentRunFeedRead({ ...NO_RUN_FILTERS, agentId: 'test' }, null, false),
+          load: async () => { await wait; return demoRunFeedPage({ ...NO_RUN_FILTERS, agentId: DEMO_ATLAS }, null, 8); },
+        });
+      } else {
+        void warmRead({
+          ...agentActivityRead('test'),
+          load: async () => {
+            await wait;
+            return demoAgentActivityFor(DEMO_ATLAS).map(item => ({ ...item, title: 'Checked the account settings' }));
+          },
+        });
+      }
+    }
+    window.addEventListener('resume-profile', invalidateAllReads);
+    return <><a href="/dashboard">Leave the profile</a><AgentLayout><AgentProfile agentId="test" /></AgentLayout></>;
+  }
+  if (url.pathname.startsWith('/guides/')) return <GuideRoute />;
+  if (url.searchParams.has('directory')) {
+    if (url.searchParams.has('paged-activity')) {
+      setReadData(agentRunFeedRead(NO_RUN_FILTERS, null, false), () => demoRunFeedPage(NO_RUN_FILTERS, null, 5));
+    }
+    document.querySelector('main')!.className = 'app-main lg:ml-60';
+    document.documentElement.style.setProperty('--fab-clear', 'calc(var(--fab-size) + 1.25rem)');
+    window.addEventListener('refresh-server', () => void warmRead(aiServerRead, { force: true }));
+    window.addEventListener('permissions-changed', () => invalidateTables(['role_permissions']));
+    window.addEventListener('budget-changed', () => invalidateTables(['ai_budgets']));
+    window.addEventListener('health-changed', () => invalidateTables(['agent_health']));
+    window.addEventListener('fill-read-cache', () => {
+      for (let i = 0; i < 151; i++) setReadData({ key: `fixture:${i}`, load: async () => i }, () => i);
+    });
+    window.addEventListener('budget-ready', event => {
+      if (readSettled(aiBudgetsRead(false)) && readSettled(aiBudgetUsageRead(false))) event.preventDefault();
+    });
+    if (url.searchParams.has('boot')) return <Boot />;
+    return <><WorkspaceNotices /><AiHomePage />{createPortal(<PanelRoot />, document.body)}</>;
+  }
   if (url.pathname === '/welcome') {
     localStorage.setItem('welcome-step:owner', url.searchParams.get('step') ?? 'ai');
     return <WelcomeWizard />;
   }
   if (url.pathname !== '/ai') return null;
+  if (url.searchParams.get('view') === 'profile-check') {
+    window.addEventListener('check-profile', () => invalidateTables(['group_members']));
+    const kind = url.searchParams.get('kind');
+    return <AgentProfilePanel agentId="test" personal={kind === 'personal' || kind === 'manager'} canEdit={kind !== 'limited'} canEditStyle={kind !== 'limited' && kind !== 'manager'} onDirtyChange={dirty => { document.body.dataset.dirty = String(dirty); }} />;
+  }
   if (url.searchParams.get('view') === 'photo') {
     startOutbox('member');
     const question = url.searchParams.has('other') ? { ...photoQuestion, asked_to: 'other' } : photoQuestion;

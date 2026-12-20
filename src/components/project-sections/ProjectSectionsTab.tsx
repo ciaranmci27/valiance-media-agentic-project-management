@@ -70,7 +70,7 @@ export function ProjectSectionsTab({ projectId }: { projectId: string }) {
     }
   };
 
-  const panel = creating && (
+  const panel = canCreate && creating && (
     <ProjectSectionPanel
       projectId={projectId}
       onClose={() => setCreating(false)}
@@ -173,7 +173,7 @@ export function ProjectSectionsTab({ projectId }: { projectId: string }) {
         <EmptyCard
           icon={<Layers />}
           title={`Every ${PROJECT_SECTION_LABEL.lower} is done`}
-          description={`Show done to see them, or start a new ${PROJECT_SECTION_LABEL.lower}.`}
+          description={canCreate ? `Show done to see them, or start a new ${PROJECT_SECTION_LABEL.lower}.` : 'Choose Show done to see them.'}
         />
       ) : (
         // Never more columns than cards, so one or two never sit in a third of the row (DESIGN.md Rule 19).

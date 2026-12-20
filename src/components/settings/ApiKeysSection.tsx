@@ -11,6 +11,7 @@ import { KEY_TABS, keyTabOf, type KeyTab } from '@/lib/agent-access-ui';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { Button } from '@/components/ui/Button';
+import Modal from '@/components/ui/Modal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { UndoLine } from '@/components/ui/UndoLine';
 import { type RowAction } from '@/components/ui/RowActionsMenu';
@@ -98,6 +99,7 @@ export function ApiKeysSection({ scope, expanded = true, onToggle }: {
   const [undoing, setUndoing] = useState(false);
 
   // What else a revoke takes down (keys this one made, keys it replaced), read before the confirm.
+  const [impactAttempt, setImpactAttempt] = useState(0);
   const [alsoRevoked, setAlsoRevoked] = useState<{ id: string; names: string[] | null } | null>(null);
   useEffect(() => {
     if (!revokeTarget || isDemoMode) return;
@@ -112,7 +114,7 @@ export function ApiKeysSection({ scope, expanded = true, onToggle }: {
       })
       .catch(() => { if (live) setAlsoRevoked({ id, names: null }); });
     return () => { live = false; };
-  }, [revokeTarget, isDemoMode]);
+  }, [revokeTarget, isDemoMode, impactAttempt]);
   const also = alsoRevoked && alsoRevoked.id === revokeTarget?.id ? alsoRevoked.names : null;
   const revokeMessage = !revokeTarget ? '' : [
     `This will permanently revoke "${revokeTarget.name}". Anything using it stops working immediately.`,
@@ -121,11 +123,11 @@ export function ApiKeysSection({ scope, expanded = true, onToggle }: {
       : null,
   ].filter(Boolean).join(' ');
 
-  const handleRevokeKey = () => {
-    if (!revokeTarget) return;
-    revokeApiKey(revokeTarget.id);
-    toast('success', also && also.length > 0 ? `API key revoked, with ${also.length} ${also.length === 1 ? 'key' : 'keys'} it made` : 'API key revoked');
-    setRevokeTarget(null);
+  const handleRevokeKey = async () => {
+    if (!revokeTarget || (!isDemoMode && !also)) return;
+    if (await revokeApiKey(revokeTarget.id)) {
+      toast('success', also?.length ? `API key revoked, along with ${also.length} related keys` : 'API key revoked');
+    }
   };
 
   const pause = async (key: ApiKey, paused: boolean) => {
@@ -164,7 +166,7 @@ export function ApiKeysSection({ scope, expanded = true, onToggle }: {
     return <><HostKeyServes keyId={key.id} />{paused}</>;
   };
 
-  const revokeAction = (key: ApiKey): RowAction => ({ label: 'Revoke', icon: <Ban size={14} aria-hidden="true" />, onClick: () => setRevokeTarget(key), variant: 'danger', divider: true });
+  const revokeAction = (key: ApiKey): RowAction => ({ label: 'Revoke', icon: <Ban size={14} aria-hidden="true" />, onClick: () => { setAlsoRevoked(null); setRevokeTarget(key); }, variant: 'danger', divider: true });
   // Agent keys: always listed, editable and revocable; Open Connect only where the profile opens.
   const agentRow = agentKeyRow({ agentsOn, canManageAgents: hasPermission(access, 'agents.manage'), canManageAllKeys });
 
@@ -397,8 +399,16 @@ export function ApiKeysSection({ scope, expanded = true, onToggle }: {
         onClose={() => setEditTarget(null)}
       />
 
+      <Modal isOpen={!!revokeTarget && !isDemoMode && !also} title="Check affected keys" size="sm" onClose={() => setRevokeTarget(null)}>
+        {alsoRevoked ? (
+          <EmptyState compact variant="error" title="Could not check which keys would be revoked" onRetry={() => {
+            setAlsoRevoked(null);
+            setImpactAttempt((attempt) => attempt + 1);
+          }} />
+        ) : <p role="status" className="text-sm text-zinc-400">Checking which keys would be revoked</p>}
+      </Modal>
       <ConfirmDialog
-        isOpen={!!revokeTarget}
+        isOpen={!!revokeTarget && (isDemoMode || !!also)}
         onClose={() => setRevokeTarget(null)}
         onConfirm={handleRevokeKey}
         title="Revoke this key?"

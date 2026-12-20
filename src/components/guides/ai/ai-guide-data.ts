@@ -6,6 +6,7 @@ import { useDemo } from '@/lib/demo-context';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { useRead } from '@/lib/query-cache';
 import { agentTreeRead, appChatsRead } from '@/lib/reads';
+import { unavailableWords } from '@/components/chat/chat-ui';
 import { openAsk } from '@/lib/chat/app-chat-client';
 import { assistantLabel } from '@/lib/assistant';
 import { useAiHomeState, useAiHub } from '@/lib/use-ai-hub';
@@ -29,17 +30,17 @@ export function useAiGuide() {
 
   const agents = useMemo(() => (chats.data ?? []).map((chat) => chat.agent), [chats.data]);
   const companyAgents = useMemo(() => agents.filter((agent) => agent.kind === 'company'), [agents]);
+  const available = useMemo(() => companyAgents.filter(agent => !unavailableWords(agent)), [companyAgents]);
   const myAssistantChat = agents.find((agent) => agent.kind === 'assistant') ?? null;
 
-  // The lead agent: the top of the chart that others report to (people who read the chart), else the first company agent this person may ask.
+  // The lead agent: the top of the chart that others report to (people who read the chart), independent of who can answer now.
   const lead = useMemo<{ id: string | null; name: string } | null>(() => {
     const top = (tree?.agents ?? [])
       .filter((agent) => !agent.retired_at && agent.depth === 0 && agent.report_ids.length > 0)
       .sort((a, b) => b.report_ids.length - a.report_ids.length)[0];
-    if (top) return { id: companyAgents.some((agent) => agent.id === top.id) ? top.id : null, name: top.name };
-    const first = companyAgents[0];
-    return first ? { id: first.id, name: first.name } : null;
-  }, [tree, companyAgents]);
+    return top ? { id: top.id, name: top.name } : null;
+  }, [tree]);
+  const recommended = available.find(agent => agent.id === lead?.id) ?? available[0];
 
   const assistant = hub.access.assistantContent ? hub.assistant?.assistant ?? null : null;
   const word = assistantLabel(hub.assistant?.label);
@@ -63,10 +64,12 @@ export function useAiGuide() {
     /** The person's own assistant (null without one, or with assistants off). */
     assistant,
     /** The assistant as chat knows it (to open its conversation), when it is reachable. */
-    assistantChat: myAssistantChat,
+    assistantChat: myAssistantChat && !unavailableWords(myAssistantChat) ? myAssistantChat : null,
     /** What the workspace calls an assistant ("Assistant" when it names none). */
     word,
     companyAgents,
+    available,
+    recommended,
     lead,
     ask,
   };

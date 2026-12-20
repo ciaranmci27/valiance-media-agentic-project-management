@@ -6,7 +6,7 @@ import { NewSharedInboxWizard } from '@/components/settings/email/NewSharedInbox
 
 export default function NewSharedInboxPage() {
   return (
-    <EmailSubpage title="New team inbox" need="inbox">
+    <EmailSubpage need="inbox">
       {/* The wizard keeps its inbox and step in the URL (?inbox=&step=), which needs a Suspense boundary. */}
       <Suspense fallback={null}>
         <NewSharedInboxWizard />

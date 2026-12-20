@@ -69,7 +69,7 @@ async function ownerOnboarding(ctx: Ctx, page: Page) {
     await company.click();
     await page.getByRole('button', { name: 'Skip for now' }).click();
   }
-  await page.getByRole('heading', { name: "You're all set", exact: true }).waitFor();
+  await page.getByRole('heading', { name: "Review setup", exact: true }).waitFor();
   equal(await page.getByText('AI setup (optional)', { exact: true }).count(), agents ? 1 : 0, 'Welcome follows the Agents module');
   await close.click();
   await page.waitForURL(url => url.pathname === '/settings/workspace');
@@ -133,13 +133,12 @@ async function answerInMyTasks(ctx: Ctx, page: Page): Promise<void> {
   step('Browser: one agent roster, legacy link to My Tasks, routine question cleared from Ready for review');
 }
 
-/** Hire a company agent through every step of the Hire screen, starting blank. */
+/** Create a company agent from scratch in the New agent wizard. */
 async function hireStepByStep(ctx: Ctx, page: Page): Promise<void> {
-  const name = `E2E Browser Hire ${tag}`;
+  const name = `E2E Browser Agent ${tag}`;
   const next = (label = 'Next') => page.getByRole('button', { name: label, exact: true }).click();
   await gotoReady(page, '/ai/agents/new');
-  await page.getByRole('radio', { name: /Company agent/ }).click();
-  await next('Hire a company agent');
+  await page.getByRole('heading', { name: 'New agent', exact: true }).waitFor();
   await page.getByRole('radio', { name: /Start blank/ }).click();
   await next();
   await page.getByLabel('Name', { exact: false }).first().fill(name);
@@ -149,16 +148,16 @@ async function hireStepByStep(ctx: Ctx, page: Page): Promise<void> {
   await page.getByRole('button', { name: /^(Next|Skip for now)$/ }).click(); // Where does it work?
   // What may it do? A blank start has no powers, and the step asks for at least one.
   await page.getByRole('checkbox', { name: 'Projects: View', exact: true }).first().check({ force: true }); // the styled box hides the real input
-  await next('Review');
-  await page.getByRole('button', { name: `Hire ${name}`, exact: true }).click();
-  const agent = await waitFor('the hired agent', async () =>
+  await page.getByRole('button', { name: 'Review', exact: true }).last().click();
+  await page.getByRole('heading', { name: `Create ${name}?`, exact: true }).waitFor();
+  await next('Create agent');
+  const agent = await waitFor('the new agent', async () =>
     (await ctx.db.query(`SELECT id, role, status FROM pm.team_members WHERE name = $1`, [name])).rows[0] ?? null, 30_000);
   ctx.cleanup.add(`retire agent ${agent.id}`, () => retireAgent(ctx.db, agent.id));
-  equal(agent.role, 'agent', 'hired member is an agent');
-  // The key shows once; the flow ends on "It works, try it".
+  equal(agent.role, 'agent', 'created member is an agent');
   await page.getByRole('button', { name: /^(I saved the key|Next)$/ }).click();
-  await page.getByText('It works, try it').waitFor({ state: 'visible' });
-  step(`Browser: the Owner hired ${name} step by step, and it is an agent in the team`);
+  await page.getByRole('heading', { name: 'Agent created', exact: true }).waitFor();
+  step(`Browser: the Owner created ${name} step by step, and it is an agent in the team`);
 }
 
 /** Turn on Ask first on an agent's Access tab; it saves at once. */
@@ -233,7 +232,7 @@ async function panelKeepsFocus(ctx: Ctx, page: Page): Promise<void> {
 }
 
 const scenario: Scenario = {
-  name: 'Browser: sign in, My Tasks, hire step by step, Access, Trash and Undo',
+  name: 'Browser: sign in, My Tasks, create an agent step by step, Access, Trash and Undo',
   run: async (ctx) => { await runBrowserFlows(ctx); },
 };
 

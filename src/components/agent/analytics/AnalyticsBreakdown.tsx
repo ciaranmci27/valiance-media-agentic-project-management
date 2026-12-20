@@ -6,6 +6,7 @@ import { Avatar } from '@/components/ui/Avatar';
 import { CardHeader } from '@/components/ui/Card';
 import { Select } from '@/components/ui/Select';
 import { ShowMore } from '@/components/ui/ShowMore';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { formatMoney, formatNumber } from '@/lib/format';
@@ -17,7 +18,7 @@ import { fmtCount, fmtDuration, fmtPct } from '@/components/agent/analytics/shar
 
 /**
  * The Analytics tab's breakdown: the same facts split by agent, project,
- * model, role or label, ranked by the metric the selected tile charts. A
+ * model, role or label, ranked by the metric chosen in the chart title. A
  * window of rows with search and "Show 10 more", so a hundred agents stay one
  * card. Every row adds up to the tiles above (agent-analytics-model), except
  * labels: an event with two labels counts on both rows, as the tab says.
@@ -116,6 +117,7 @@ export function AnalyticsBreakdown({
   labels,
   entity,
   loading,
+  incomplete = false,
   focusedAgentId,
   onFocusAgent,
   focusedLabel,
@@ -132,6 +134,7 @@ export function AnalyticsBreakdown({
   labels: BreakdownLabels;
   entity: (dimension: Dimension, key: string) => BreakdownEntity;
   loading: boolean;
+  incomplete?: boolean;
   focusedAgentId: string | null;
   onFocusAgent: (agentId: string) => void;
   focusedLabel: string | null;
@@ -150,7 +153,7 @@ export function AnalyticsBreakdown({
   const rankBy: MetricKey = metric && layout.some((k) => cols[k].metric === metric) ? metric : 'runs';
   const ranked = useMemo(() => rankRows(all, rankBy, { search, limit: pages * PAGE }), [all, rankBy, search, pages]);
   const shownColumns = layout.filter((key) => cols[key].has(totals) || cols[key].metric === rankBy).map((key) => cols[key]);
-  const gridCols = `minmax(8rem,1fr) repeat(${shownColumns.length}, minmax(5.5rem, auto))`;
+  const gridCols = `minmax(9rem,1.5fr) repeat(${shownColumns.length}, minmax(0, 1fr))`;
 
   const pick = (next: Dimension) => {
     setDimension(next);
@@ -184,6 +187,7 @@ export function AnalyticsBreakdown({
   return (
     <section className="@container glass-card rounded-xl overflow-hidden" aria-labelledby="analytics-breakdown">
       <CardHeader
+        toolbar
         id="analytics-breakdown"
         icon={<Layers />}
         title="Breakdown"
@@ -227,9 +231,9 @@ export function AnalyticsBreakdown({
           <p className="px-4 lg:px-5 pt-3 text-[11px] text-zinc-500">Profit on project rows: {projectCaveat.charAt(0).toLowerCase() + projectCaveat.slice(1)}.</p>
         )}
         {loading ? (
-          <div className="px-4 pb-4 lg:px-5 space-y-3" aria-hidden="true">
-            {Array.from({ length: 4 }).map((_, i) => <div key={i} className="h-8 w-full rounded bg-white/[0.05] motion-safe:animate-pulse" />)}
-          </div>
+          <SkeletonRows label="Loading breakdown" leading="avatar" rows={4} action />
+        ) : incomplete ? (
+          <EmptyState compact variant="error" title="Breakdown unavailable" description="Try again in Overview to load the missing data." />
         ) : ranked.rows.length === 0 ? (
           <div className="px-4 pb-4 lg:px-5">
             {search ? (
@@ -241,8 +245,8 @@ export function AnalyticsBreakdown({
         ) : (
           <>
             {/* Desktop: a ranked table. */}
-            <div className="hidden @5xl:block mt-1">
-              <div className="grid gap-x-4 @6xl:gap-x-5 px-4 lg:px-5 py-2.5 text-xs font-medium text-zinc-500 border-b border-white/[0.06]"
+            <div className="mt-1 hidden @5xl:block">
+              <div className="grid gap-x-4 @6xl:gap-x-5 px-4 lg:px-5 py-2.5 items-end wrap-anywhere text-xs font-medium text-zinc-500 border-b border-white/[0.06]"
                 style={{ gridTemplateColumns: gridCols }}>
                 <span>{DIMENSIONS.find((d) => d.key === dimension)?.label}</span>
                 {shownColumns.map((c) => (
@@ -261,7 +265,7 @@ export function AnalyticsBreakdown({
                       ))}
                     </>
                   );
-                  const rowClass = 'grid gap-x-4 @6xl:gap-x-5 px-4 lg:px-5 py-3 items-center w-full text-left';
+                  const rowClass = 'grid gap-x-4 @6xl:gap-x-5 px-4 lg:px-5 py-3 items-center w-full text-left wrap-anywhere';
                   return (
                     <li key={row.key}>
                       {focusable ? (

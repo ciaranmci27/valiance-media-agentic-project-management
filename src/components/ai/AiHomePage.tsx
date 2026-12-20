@@ -1,34 +1,44 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Activity, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import Link from 'next/link';
-import { ArrowLeft, Plus } from 'lucide-react';
+import { Card, CardRow } from '@/components/ui/Card';
+import { Clock } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { useTaskUrlParam } from '@/lib/use-task-url';
-import { useAiHomeState, useAiHub } from '@/lib/use-ai-hub';
+import { companyHireAllowed } from '@/components/agent/hire/hire-access';
+import { useRead, warmReads } from '@/lib/query-cache';
+import { availableAssistantView } from './assistant/assistant-view';
+import { warmAiEntry } from '@/lib/ai-entry';
+import { useCompanyServerConnected, useAiHub } from '@/lib/use-ai-hub';
+import { profileTimeZone } from '@/lib/time-zone';
 import {
   HIRE_HREF, RUN_PARAMS, activityViewFrom, activityViewsFor, aiHomeHref, aiTabFrom, aiTabsFor, assistantTabLabel,
-  assistantViewFrom, companyRunByLine, companySetup, legacyNeedsHref, type AiTab, type ActivityView, type AssistantView,
+  assistantViewFrom, companyRunByLine, legacyNeedsHref, type AiTab, type ActivityView, type AssistantView,
 } from '@/lib/ai-home';
-import { NO_RUN_FILTERS, isDateKey, isRunFilterStatus, type RunFeedFilters } from '@/lib/agents-tab';
-import { Header } from '@/components/layout/Header';
+import { NO_RUN_FILTERS, RUNS_PAGE_SIZE, runFilterParams, runFiltersFrom, type RunFeedFilters } from '@/lib/agents-tab';
+import { Bone } from '@/components/ui/Skeleton';
+import { Header, HeaderBack, HeaderCreate } from '@/components/layout/Header';
 import { ICONS } from '@/lib/icons';
 import { Button } from '@/components/ui/Button';
-import { Tabs, SubNav, tabPanelId, tabId, type TabItem } from '@/components/ui/Tabs';
+import { Tabs, tabPanelId, tabId, type TabItem } from '@/components/ui/Tabs';
 import { AgentsPauseBanner } from '@/components/agent/AgentsPauseBanner';
 import { RunFeed } from '@/components/agent/runs/RunFeed';
 import { AgentAnalytics } from '@/components/agent/analytics/AgentAnalytics';
+import { analyticsScope } from '@/lib/agent-analytics-prefs';
+import { warmAnalytics } from '@/components/agent/analytics/warm-analytics';
 import { AgentOrgChart } from './AgentOrgChart';
 import { AgentUpdatesCard } from './AgentUpdatesCard';
 import { CompanyKnowledge } from './CompanyKnowledge';
 import { SetupTab } from './SetupTab';
 import { BudgetsTab } from './budgets/BudgetsTab';
 import { AssistantCard, YourAssistantTab } from './YourAssistantTab';
-import { useAssistantAccessRefresh } from '@/lib/reads';
-import { CompanySetupCard, useAiServerLive } from './company/CompanySetupCard';
+import {
+  agentRunFeedRead, agentsPauseDemoRead, agentsPauseRead, agentTemplatesRead, agentTreeRead,
+  myAssistantRead, useAssistantAccessRefresh, useIntent,
+} from '@/lib/reads';
 import { DecidedList } from '@/components/agent/NeedsYouView';
 import { SuggestionsTab } from './SuggestionsTab';
 import { WhoYouCanAsk } from './company/WhoYouCanAsk';
@@ -40,32 +50,24 @@ const LABELS: Record<AiTab, string> = {
   analytics: 'Analytics', budgets: 'Budgets', setup: 'Setup', assistant: 'Your assistant',
 };
 
-const ACTIVITY_LABELS: Record<ActivityView, string> = { updates: 'Updates', runs: 'Runs', decided: 'Decided' };
-
-const SUBTITLES: Record<AiTab, ReactNode> = {
-  agents: <>Chat with your agents or manage their profiles. Questions and approvals are in <Link href="/my-tasks" className="text-brand-300 hover:underline">My Tasks</Link>.</>,
-  assistant: 'Manage your assistant and the tools you connect.',
-  suggestions: 'Ideas from your agents. Choose which ones to turn into tasks.',
-  activity: 'See what your agents have been working on.',
-  knowledge: 'Shared instructions and information for your company agents.',
-  analytics: 'See how your agents use time and what their work costs.',
-  budgets: 'Monthly AI budgets for roles, people and agents, and what each has used.',
-  setup: 'Turn on assistants, connect your AI server and chat apps.',
+const SUBTITLES: Record<Exclude<AiTab, 'assistant'>, string> = {
+  agents: 'See what each agent does and who they work with.',
+  suggestions: 'Choose which suggestions from your agents to turn into tasks.',
+  activity: 'Review agent updates, decisions and runs in one place.',
+  knowledge: 'Keep shared instructions and company information in one place.',
+  analytics: 'Compare how agents spend their time and what their work costs.',
+  budgets: 'Track AI spending against monthly limits for people and agents.',
+  setup: 'Connect your AI server and set up assistants for your team.',
 };
 
-function runFiltersFrom(params: URLSearchParams): RunFeedFilters {
-  const status = params.get('status');
-  const from = params.get('from');
-  const to = params.get('to');
-  // An old ?page= is ignored: the list starts at the newest and grows with Show more.
-  return {
-    agentId: params.get('agent'),
-    status: isRunFilterStatus(status) ? status : null,
-    projectId: params.get('project'),
-    from: isDateKey(from) ? from : null,
-    to: isDateKey(to) ? to : null,
-  };
-}
+const ASSISTANT_SUBTITLES: Record<AssistantView, string> = {
+  overview: 'See what your assistant can help you with today.',
+  profile: 'Choose how your assistant communicates and works with you.',
+  activity: 'Review the work your assistant has done for you.',
+  memory: 'Review what your assistant remembers about your preferences.',
+  connections: 'Choose where you can chat with your assistant.',
+  settings: 'Choose what your assistant can access and do for you.',
+};
 
 function watchAnchor(notify: () => void) {
   window.addEventListener('hashchange', notify);
@@ -80,10 +82,13 @@ const readAnchor = () => window.location.hash.slice(1);
 
 /** Each section has a link. Keep a visited panel mounted for edits, only while access lasts. */
 export function AiHomePage() {
-  const { team } = useApp();
-  const { access, teamMemberId } = useAuth();
+  const { team, projects } = useApp();
+  const { access, teamMemberId, user } = useAuth();
   const { isDemoMode } = useDemo();
+  const prefsScope = useMemo(() => analyticsScope(user?.id, access, isDemoMode, projects, team),
+    [user?.id, access, isDemoMode, projects, team]);
   const hub = useAiHub();
+  const intent = useIntent();
   const guideWorkspace = useGuideWorkspace();
   const router = useRouter();
   const pathname = usePathname();
@@ -98,23 +103,26 @@ export function AiHomePage() {
     if (redirect) router.replace(redirect);
   }, [redirect, router]);
   const active = aiTabFrom(tab, hub.access, requestedView, anchor);
-  const section = assistantViewFrom(requestedView, anchor);
+  const assistantPending = useRead(active === 'assistant' ? myAssistantRead(isDemoMode) : null).loading;
+  const section = availableAssistantView(assistantViewFrom(requestedView, anchor), hub, access?.role === 'guest', assistantPending);
   const activityViews = activityViewsFor(hub.access);
   const view = activityViewFrom(anchor === 'agent-updates' || tab === 'updates' ? null : requestedView, hub.access);
   const manageCompany = hub.access.companyAgents;
-  const companyOpen = manageCompany && active === 'agents';
-  const state = useAiHomeState(hub, companyOpen);
+  const serverConnected = useCompanyServerConnected();
+  const pause = useRead(manageCompany && active === 'agents' ? (isDemoMode ? agentsPauseDemoRead : agentsPauseRead) : null);
   const guest = access?.role === 'guest';
   const guestWithout = guest && !hub.assistant?.assistant;
   const personal = active === 'assistant';
   useAssistantAccessRefresh((personal || active === 'agents') && !!hub.assistant?.assistant);
   const assistantLabel = assistantTabLabel(hub.access.assistantContent && !guestWithout, hub.assistant?.label);
-  const pageTitle = personal ? hub.assistant?.assistant?.name || assistantLabel : guest ? assistantLabel : 'AI Agents';
-  const subtitle = guest && active === 'agents' ? 'Your assistant and connected tools.' : active ? SUBTITLES[active] : '';
+  const pageTitle = assistantPending ? (
+    <span className="relative block">
+      <span className="sr-only">Loading your assistant</span>
+      <span aria-hidden="true" className="invisible">AI</span>
+      <span className="absolute inset-0 flex items-center"><Bone className="h-6 w-28 max-w-full" /></span>
+    </span>
+  ) : personal ? hub.assistant?.assistant?.name || assistantLabel : guest ? assistantLabel : 'AI Agents';
   const isOwner = access?.role === 'owner';
-  // The AI server's heartbeat (an Owner's read): the first-run checklist's live state.
-  const aiServer = useAiServerLive(isOwner && !isDemoMode && companyOpen);
-  const setup = companySetup(state, { serverLive: aiServer.live, demo: isDemoMode });
   // Who runs company AI, by name, for someone who cannot set it up.
   const ownerNames = useMemo(() => team.filter((m) => m.role === 'owner' && m.status !== 'suspended').map((m) => m.name), [team]);
   const runBy = companyRunByLine(ownerNames, { manageAgents: manageCompany });
@@ -129,7 +137,7 @@ export function AiHomePage() {
   }, [pathname]);
 
   // Runs owns its filters. Preserve an open task across switches, but never leak filters into another view.
-  const runsOpen = active === 'activity' && view === 'runs';
+  const runsOpen = active === 'activity' && manageCompany;
   const lastRuns = useRef<Record<string, string>>({});
   const setPlace = useCallback((tab: AiTab, nextView?: ActivityView | AssistantView, params?: Record<string, string | null>) => {
     const next = new URLSearchParams(searchParams.toString());
@@ -139,24 +147,17 @@ export function AiHomePage() {
     for (const key of ['view', 'action', ...RUN_PARAMS]) next.delete(key);
     next.set('tab', tab);
     if (nextView && nextView !== 'overview' && nextView !== 'updates') next.set('view', nextView);
-    if (tab === 'activity' && nextView === 'runs') {
+    if (tab === 'activity' && manageCompany) {
       for (const [key, value] of Object.entries(params ?? lastRuns.current)) if (value) next.set(key, value);
     }
     pushParams(next);
-  }, [runsOpen, searchParams, pushParams]);
+  }, [runsOpen, manageCompany, searchParams, pushParams]);
 
   const runFilters = useMemo(
     () => (runsOpen ? runFiltersFrom(searchParams) : NO_RUN_FILTERS),
     [runsOpen, searchParams],
   );
-  const setRunFeed = useCallback((filters: RunFeedFilters) => setPlace('activity', 'runs', {
-    agent: filters.agentId,
-    status: filters.status,
-    project: filters.projectId,
-    from: filters.from ?? null,
-    to: filters.to ?? null,
-    page: null,
-  }), [setPlace]);
+  const setRunFeed = (filters: RunFeedFilters) => setPlace('activity', view, runFilterParams(filters));
 
   // A link to a section (#connect-ai, #chat-connections, #ai-server) scrolls
   // there as soon as its part has drawn, then follows it while the cards above
@@ -192,44 +193,102 @@ export function AiHomePage() {
   }, [active, anchor, section, view]);
 
   // Allow Back to restore filters and pending changes. Losing access unmounts a panel immediately.
-  const marks = [active, active === 'activity' && `activity:${view}`].filter((m): m is string => !!m);
-  if (marks.some((m) => !visited.has(m))) setVisited(new Set([...visited, ...marks]));
+  if (active && !visited.has(active)) setVisited(new Set(visited).add(active));
   if (!active || redirect) return null;
 
-  const guideTab = guest && active === 'agents' ? 'assistant' : active;
-  const guide = guideWorkspace.ready && !guestWithout ? aiGuideFor(guideTab, access, guideWorkspace.workspace) : null;
+  const describe = (key: Exclude<AiTab, 'assistant'>) => {
+    if (key === 'activity' && !manageCompany) return 'Catch up on recent updates from your agents.';
+    if (key === 'agents' && guest) return 'See how your assistant can help with your work.';
+    if (key === 'agents' && !manageCompany) return 'Find an agent to help with your work and start a chat.';
+    return SUBTITLES[key];
+  };
+  const subtitle = active === 'assistant' && section === 'overview' && !assistantPending && !hub.assistant?.assistant
+    ? 'Check your assistant access and setup options.'
+    : active === 'assistant' ? ASSISTANT_SUBTITLES[section] : describe(active);
+  const guideButton = (area: 'assistant' | 'agents', detail = false) => {
+    if (!guideWorkspace.ready || guestWithout) return null;
+    const guide = aiGuideFor(area, access, guideWorkspace.workspace, { fromAgents: !detail && area === 'assistant' });
+    return guide && (
+      <Button size={detail ? 'md' : 'sm'} variant="secondary" icon={<ICONS.guide size={detail ? 16 : 14} aria-hidden="true" />}
+        href={guide.href} aria-label={`Guide, ${guide.label}`}>Guide</Button>
+    );
+  };
+  // Only warm destinations this viewer can open. The clicked panel joins
+  // the same read, including the person's saved run filters and timezone.
+  const zone = () => profileTimeZone(team.find(m => m.id === teamMemberId));
+  const warmActivity = (key: ActivityView) => {
+    if (!activityViews.includes(key)) return;
+    if (key !== 'runs') return warmAiEntry('activity', hub.access, isDemoMode, key);
+    warmReads([
+      agentRunFeedRead(runFiltersFrom(new URLSearchParams(lastRuns.current)), null, isDemoMode, RUNS_PAGE_SIZE, zone()),
+      isDemoMode ? agentsPauseDemoRead : agentsPauseRead,
+    ]);
+  };
+  const warmTab = (key: AiTab) => {
+    if (access?.status !== 'active' || !hub.access[key]) return;
+    if (key === 'analytics') {
+      if (!isDemoMode && prefsScope) warmAnalytics(prefsScope, zone());
+      return;
+    }
+    if (key === 'activity') {
+      activityViews.forEach(warmActivity);
+      return;
+    }
+    warmAiEntry(key, hub.access, isDemoMode);
+  };
   const tabs: TabItem<AiTab>[] = aiTabsFor(hub.access).map((key) => ({
     key, label: guest && key === 'agents' ? 'Home' : LABELS[key],
+    warm: () => warmTab(key),
   }));
   const onOpenSetup = hub.access.setup ? () => setPlace('setup') : undefined;
   const openAssistant = (next: AssistantView) => setPlace('assistant', next);
-  const hire = state.canHire && manageCompany && active === 'agents';
+  const hire = active === 'agents' && companyHireAllowed(access, isDemoMode);
 
   const panel = (key: AiTab, children: ReactNode) => hub.access[key] && (key === active || visited.has(key)) && (
     <div role={key === 'assistant' ? undefined : 'tabpanel'} id={tabPanelId('ai', key)}
       aria-labelledby={key === 'assistant' ? undefined : tabId('ai', key)} hidden={key !== active}>
-      {children}
+      {/* Preserve the state of visited views without running their effects
+          offscreen. The personal form keeps its discard guard mounted. */}
+      {key === 'assistant' ? children :
+        <Activity mode={key === active ? 'visible' : 'hidden'}>{children}</Activity>}
     </div>
   );
-  const activityPanel = (key: ActivityView, children: ReactNode) =>
-    activityViews.includes(key) && ((active === 'activity' && key === view) || visited.has(`activity:${key}`)) && (
-      <div hidden={key !== view}>{children}</div>
-    );
+  // A link from a report puts its table first. Filtering keeps the current
+  // reading order, and every feed keeps its own pagination and recovery.
+  const updates = <AgentUpdatesCard key="updates" paired={activityViews.includes('decided')} />;
+  const decisions = activityViews.includes('decided') && (
+    <Card key="decisions" toolbar id="agent-decisions" title="Recent decisions" icon={<Clock />}
+      action={<span className="text-xs text-zinc-400">Last 30 days</span>}
+      scrollBody bodyClassName="border-t border-white/[0.06] @3xl/history:max-h-[clamp(20rem,45dvh,36rem)] @3xl/history:overflow-y-auto">
+      <DecidedList onOpenTask={openTask} />
+    </Card>
+  );
+  const history = decisions ? (
+    <div key="history" className="@container/history">
+      <CardRow className="@3xl/history:grid-cols-2">
+        {view === 'decided' ? [decisions, updates] : [updates, decisions]}
+      </CardRow>
+    </div>
+  ) : updates;
+  const runs = activityViews.includes('runs') && (
+    <RunFeed key="runs" filters={runFilters} onChange={setRunFeed} onOpenTask={openTask} />
+  );
 
   return (
-    <div className="animate-fadeIn min-h-screen">
+    <div className={`animate-fadeIn ${active === 'agents' ? '' : 'min-h-screen'}`}>
       <Header
         title={pageTitle}
-        subtitle={<span className="hidden sm:inline">{subtitle}</span>}
-        actions={(
-          <>
-            {personal && (
-              <Button variant="ghost" icon={<ArrowLeft size={16} aria-hidden="true" />}
-                href={aiHomeHref('agents', { task: searchParams.get('task') })}>{guest ? 'Home' : 'All agents'}</Button>
-            )}
-            {guide && <Button variant="secondary" icon={<ICONS.guide size={16} aria-hidden="true" />} href={guide.href} aria-label={guide.label}>Guide</Button>}
-            {hire && <Button icon={<Plus size={16} aria-hidden="true" />} href={HIRE_HREF}>Hire an agent</Button>}
-          </>
+        wrapTitle={personal}
+        subtitle={subtitle}
+        subtitleOptions={personal ? Object.values(ASSISTANT_SUBTITLES) : aiTabsFor(hub.access).map(describe)}
+        back={personal && (
+          <HeaderBack href={aiHomeHref('agents', { task: searchParams.get('task') })}>
+            {guest ? 'Home' : 'All agents'}
+          </HeaderBack>
+        )}
+        titleAction={personal ? guideButton('assistant', true) : hire && (
+          <HeaderCreate noun="agent" href={HIRE_HREF}
+            {...(isOwner ? intent(() => warmReads([agentTemplatesRead(isDemoMode), agentTreeRead(isDemoMode)])) : {})} />
         )}
       />
 
@@ -238,37 +297,32 @@ export function AiHomePage() {
 
         {panel('agents', (
           <div className="space-y-6">
-            <AssistantCard hub={hub} onManage={openAssistant} onOpenSetup={onOpenSetup} />
+            <AssistantCard hub={hub} guide={guideButton('assistant')} onManage={openAssistant} onOpenSetup={onOpenSetup} />
             {manageCompany ? (
               <>
                 <AgentsPauseBanner />
-                {isOwner && <CompanySetupCard setup={setup} state={state} server={aiServer} />}
-                {teamMemberId && <AgentOrgChart key={teamMemberId} memberId={teamMemberId} onHire={hire ? () => router.push(HIRE_HREF) : undefined}
-                  agentsPaused={state.agentsPaused} agentServerConnected={state.aiServer.agents}
+                {teamMemberId && <AgentOrgChart key={teamMemberId} memberId={teamMemberId} guide={guideButton('agents')}
+                  onHire={hire ? () => router.push(HIRE_HREF) : undefined}
+                  agentsPaused={!!pause.data?.paused_at} agentServerConnected={serverConnected}
                   serverFixHref={isOwner && !isDemoMode ? aiHomeHref('setup', {}, 'ai-server') : undefined}
-                  emptyNote={setup.mode === 'ask' ? runBy : undefined} />}
+                  emptyNote={!isOwner ? runBy : undefined} />}
               </>
-            ) : !guest && <WhoYouCanAsk runBy={runBy} />}
+            ) : !guest && <WhoYouCanAsk runBy={runBy} guide={guideButton('agents')} />}
           </div>
         ))}
         {panel('suggestions', <SuggestionsTab />)}
         {panel('activity', (
           <div className="space-y-6">
-            {activityViews.length > 1 && (
-              <SubNav label="Activity views" active={view} onChange={(next) => setPlace('activity', next)}
-                items={activityViews.map((key) => ({ key, label: ACTIVITY_LABELS[key] }))} />
-            )}
-            {activityPanel('updates', <AgentUpdatesCard />)}
-            {activityPanel('runs', <RunFeed filters={runFilters} onChange={setRunFeed} onOpenTask={openTask} />)}
-            {activityPanel('decided', <DecidedList onOpenTask={openTask} />)}
+            {view === 'runs' ? [runs, history] : [history, runs]}
           </div>
         ))}
         {panel('knowledge', <CompanyKnowledge />)}
-        {panel('analytics', <AgentAnalytics />)}
+        {/* useRemembered reads on mount. Switch the whole report before its first read for another viewer. */}
+        {prefsScope && panel('analytics', <AgentAnalytics key={prefsScope.key} prefsScope={prefsScope} />)}
         {panel('budgets', <BudgetsTab />)}
-        {panel('setup', <SetupTab />)}
+        {panel('setup', <SetupTab active={active === 'setup'} />)}
         {panel('assistant', (
-          <YourAssistantTab hub={hub} anchor={anchor} section={section} onChange={openAssistant} onOpenSetup={onOpenSetup} />
+          <YourAssistantTab hub={hub} anchor={anchor} section={section} visible={active === 'assistant'} onChange={openAssistant} onOpenSetup={onOpenSetup} />
         ))}
       </div>
     </div>

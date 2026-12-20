@@ -55,7 +55,7 @@ export function TabToolbar({ layoutFirst = false, search, filters, extra, action
   const viewSwitch = useContext(TabViewSwitchContext);
   const compact = viewSwitch && !search && !filters;
   const searchField = search && (
-    <div className={layoutFirst ? 'order-1 min-w-0 flex-1 sm:order-none sm:min-w-32 sm:max-w-64' : 'order-1 flex-1 min-w-0 sm:order-none sm:flex-initial sm:w-64'}>
+    <div className="order-1 min-w-0 flex-1 sm:order-none sm:min-w-32">
       <TextInput
         type="search"
         aria-label={search.placeholder}
@@ -255,22 +255,7 @@ export function NoMatches({ children }: { children: ReactNode }) {
   return <p className="px-5 py-10 text-center text-sm text-zinc-400">{children}</p>;
 }
 
-/** One placeholder bar in a skeleton; size and shape it with classes. */
-export function Bone({ className = '' }: { className?: string }) {
-  return <span aria-hidden="true" className={`block rounded bg-white/[0.06] motion-safe:animate-pulse ${className}`} />;
-}
-
-/**
- * A loading placeholder shaped like what it stands in for, so nothing jumps
- * when the content lands. Readers hear the label once instead of the bones.
- */
-export function Skeleton({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
-  return (
-    <div role="status" aria-label={label} aria-busy="true" className={className}>
-      {children}
-    </div>
-  );
-}
+export { Bone, Skeleton } from '@/components/ui/Skeleton';
 
 /**
  * The views a tab has opened so far. Each stays mounted once seen (hidden when

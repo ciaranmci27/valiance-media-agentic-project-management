@@ -1,9 +1,9 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { LeadProposal, LEAD_PROPOSAL_STATUSES } from '@/lib/types';
+import { PeopleEditor } from '@/components/contacts/PeopleEditor';
+import { useState } from 'react';
+import { LeadProposal } from '@/lib/types';
 import { useApp } from '@/lib/store';
-import Modal from '@/components/ui/Modal';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/inputs/Select';
 import { Textarea } from '@/components/ui/inputs/Textarea';
@@ -24,32 +24,25 @@ const statusOptions = [
   { value: 'rejected', label: 'Rejected' },
 ];
 
-export function LeadProposalForm({ isOpen, onClose, leadId, proposal }: LeadProposalFormProps) {
+export function LeadProposalForm(props: LeadProposalFormProps) {
+  return props.isOpen ? <LeadProposalEditor key={props.proposal?.id ?? 'new'} {...props} /> : null;
+}
+
+function LeadProposalEditor({ onClose, leadId, proposal }: LeadProposalFormProps) {
   const { addLeadProposal, updateLeadProposal } = useApp();
   const region = useRegion();
   const currencySymbol = moneyAffix(region).symbol;
 
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [estimatedValue, setEstimatedValue] = useState('');
-  const [status, setStatus] = useState<LeadProposal['status']>('draft');
+  const [initial] = useState(proposal);
+  const initialValue = initial?.estimated_value == null ? '' : String(initial.estimated_value);
+  const [title, setTitle] = useState(initial?.title ?? '');
+  const [description, setDescription] = useState(initial?.description ?? '');
+  const [estimatedValue, setEstimatedValue] = useState(initialValue);
+  const [status, setStatus] = useState<LeadProposal['status']>(initial?.status ?? 'draft');
+  const dirty = title !== (initial?.title ?? '') || description !== (initial?.description ?? '') ||
+    estimatedValue !== initialValue || status !== (initial?.status ?? 'draft');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (proposal) {
-      setTitle(proposal.title);
-      setDescription(proposal.description);
-      setEstimatedValue(proposal.estimated_value != null ? String(proposal.estimated_value) : '');
-      setStatus(proposal.status);
-    } else {
-      setTitle('');
-      setDescription('');
-      setEstimatedValue('');
-      setStatus('draft');
-    }
-    setErrors({});
-  }, [proposal, isOpen]);
 
   const validate = () => {
     const errs: Record<string, string> = {};
@@ -61,7 +54,7 @@ export function LeadProposalForm({ isOpen, onClose, leadId, proposal }: LeadProp
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validate()) return;
+    if (saving || !dirty || !validate()) return;
 
     setSaving(true);
     const data = {
@@ -76,25 +69,25 @@ export function LeadProposalForm({ isOpen, onClose, leadId, proposal }: LeadProp
           : proposal?.sent_at || null,
     };
 
-    if (proposal) {
-      await updateLeadProposal(proposal.id, data);
-    } else {
-      await addLeadProposal(data);
-    }
-
+    const saved = proposal
+      ? await updateLeadProposal(proposal.id, data)
+      : await addLeadProposal(data);
     setSaving(false);
-    onClose();
+    if (saved) onClose();
+    else setErrors({ form: 'Could not save this proposal. Try again.' });
   };
 
   return (
-    <Modal
-      isOpen={isOpen}
+    <PeopleEditor
       onClose={onClose}
       title={proposal ? 'Edit proposal' : 'Add proposal'}
-      size="lg"
-      primaryAction={{ label: proposal ? 'Save proposal' : 'Add proposal', form: 'lead-proposal-form', busy: saving }}
+      saveLabel={proposal ? 'Save proposal' : 'Add proposal'}
+      form="lead-proposal-form"
+      dirty={dirty}
+      saving={saving}
     >
       <form id="lead-proposal-form" onSubmit={handleSubmit} className="space-y-4">
+        {errors.form && <p role="alert" className="text-sm text-input-error">{errors.form}</p>}
         <Input
           label="Title"
           value={title}
@@ -132,6 +125,6 @@ export function LeadProposalForm({ isOpen, onClose, leadId, proposal }: LeadProp
         </div>
 
       </form>
-    </Modal>
+    </PeopleEditor>
   );
 }

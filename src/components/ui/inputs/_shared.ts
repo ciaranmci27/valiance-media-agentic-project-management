@@ -1,6 +1,10 @@
 'use client';
 
-import { useLayoutEffect, useState, type Ref, type RefCallback, type RefObject } from 'react';
+import { createContext, useContext, useLayoutEffect, useState, type Ref, type RefCallback, type RefObject } from 'react';
+
+// A permission-gated page can move its popups with the rest of the editor.
+// In either app, ordinary fields still use the nearest dialog or document.
+export const PopupHost = createContext<HTMLElement | null>(null);
 
 export type InputSize = 'sm' | 'default' | 'lg';
 
@@ -50,9 +54,10 @@ export function useInputPopup(
   trigger: RefObject<HTMLElement | null>,
   popup: RefObject<HTMLElement | null>,
 ) {
+  const overlayHost = useContext(PopupHost);
   const [host, setHost] = useState<Element | null>(null);
   const prepare = () => {
-    setHost(trigger.current?.closest('[role="dialog"]') || document.body);
+    setHost(trigger.current?.closest('[role="dialog"]') || overlayHost || document.body);
   };
   useLayoutEffect(() => {
     if (!open || !host) return;

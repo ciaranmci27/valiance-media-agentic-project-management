@@ -3,6 +3,7 @@
 import { GroupLabel } from '@/components/ui/GroupLabel';
 import { CalendarClock, Infinity as Endless } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
+import { forecastKey, forecastTotals } from '@/lib/finance/billing-forecast';
 import { formatMoneyExact } from '@/lib/format';
 import { appLocale } from '@/lib/region';
 import { useMoney } from '@/lib/region/context';
@@ -59,13 +60,13 @@ interface Props {
   onShowMore?: () => void;
   emptyText?: string;
   onOpenProject?: (projectId: string) => void;
-  /** The billing plan's currency; left out, the workspace's. */
+  /** Only needed when the database still returns forecasts without currency. */
   currency?: string | null;
 }
 
 export function BillingForecastList({ items, showProject = false, continues = false, onShowMore, emptyText, onOpenProject, currency }: Props) {
-  const format = useMoney().exact;
-  const amount = (value: number) => format(value, currency);
+  const format = useMoney();
+  const fallback = currency || format.currency;
   if (items.length === 0) {
     return (
       <div className="rounded-lg border border-dashed border-white/[0.08] px-4 py-8 text-center">
@@ -82,27 +83,36 @@ export function BillingForecastList({ items, showProject = false, continues = fa
   const months = new Map<string, BillingForecastItem[]>();
   for (const item of sorted) {
     const key = item.date.slice(0, 7);
-    months.set(key, [...(months.get(key) ?? []), item]);
+    const month = months.get(key);
+    if (month) month.push(item);
+    else months.set(key, [item]);
   }
 
   return (
     <div className="space-y-5">
       {[...months.entries()].map(([key, monthItems]) => {
-        const exact = monthItems.reduce((sum, item) => sum + item.exact, 0);
-        const estimated = monthItems.reduce((sum, item) => sum + item.estimated, 0);
+        const totals = forecastTotals(monthItems, fallback);
         return (
           <section key={key} aria-label={monthLabel(monthItems[0].date)}>
-            <div className="flex items-baseline justify-between gap-3 mb-2">
-              <GroupLabel as="h4" className="">{monthLabel(monthItems[0].date)}</GroupLabel>
-              <p className="text-xs text-zinc-400 tabular-nums">
-                {amount(exact)}
-                {estimated > 0 && <span className="text-zinc-500"> + {amount(estimated)} est.</span>}
-              </p>
+            <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <GroupLabel as="h4">{monthLabel(monthItems[0].date)}</GroupLabel>
+              {totals.length > 0 && (
+                <div className="ml-auto text-right text-xs text-zinc-400 tabular-nums">
+                  {totals.map(total => (
+                    <p key={total.currency}>
+                      {(total.exact !== 0 || total.estimated === 0) && format.exact(total.exact, total.currency)}
+                      {total.estimated > 0 && (
+                        <span>{total.exact !== 0 && ' + '}{format.exact(total.estimated, total.currency)} est.</span>
+                      )}
+                    </p>
+                  ))}
+                </div>
+              )}
             </div>
             <ul className="space-y-2">
               {monthItems.map((item) => (
                 <li
-                  key={`${item.project_id ?? ''}${item.date}${item.sources}`}
+                  key={forecastKey(item)}
                   className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-3.5 py-3"
                 >
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -123,7 +133,7 @@ export function BillingForecastList({ items, showProject = false, continues = fa
                     <ForecastStatus status={item.status} />
                     {item.invoice_number && <span className="text-xs text-zinc-400">{item.invoice_number}</span>}
                     <span className="ml-auto text-sm font-semibold text-white tabular-nums">
-                      {amount(item.exact + item.estimated)}
+                      {format.exact(item.exact + item.estimated, item.currency || fallback)}
                       {item.estimated > 0 && <span className="ml-1 text-xs font-normal text-zinc-500">est.</span>}
                     </span>
                   </div>
@@ -135,11 +145,14 @@ export function BillingForecastList({ items, showProject = false, continues = fa
                           {line.note && <span className="block text-zinc-500">{line.note}</span>}
                         </div>
                         <span className={`tabular-nums flex-shrink-0 ${line.estimated ? 'text-zinc-400' : 'text-zinc-200'}`}>
-                          {line.estimated ? '~' : ''}{amount(line.amount)}
+                          {line.estimated ? '~' : ''}{format.exact(line.amount, item.currency || fallback)}
                         </span>
                       </li>
                     ))}
                   </ul>
+                  {item.status === 'paused' && (
+                    <p className="mt-1.5 text-xs text-zinc-400">Excluded from totals until billing resumes.</p>
+                  )}
                   {item.sources.includes(',') && (
                     <p className="mt-1.5 text-[11px] text-zinc-500">Retainer and hours on one invoice.</p>
                   )}

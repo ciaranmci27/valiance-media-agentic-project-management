@@ -814,6 +814,8 @@ export interface BillingForecastLine {
 /** One invoice the billing forecast expects (or one already drafted for that date). */
 export interface BillingForecastItem {
   date: string;
+  /** The invoice or schedule currency. Older databases omit this field. */
+  currency?: string;
   /** "retainer", "hours" or "retainer,hours" (combined on one invoice). */
   sources: string;
   status: 'upcoming' | 'paused' | 'skipped' | 'nothing_due' | 'below_minimum' | 'failed' | ProjectInvoice['status'];

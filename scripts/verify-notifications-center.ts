@@ -235,15 +235,19 @@ function pureChecks() {
 
   // One Needs you, in My Tasks: the bell and the page list Updates alone, in the person's scope.
   const read = (path: string) => readFileSync(join(SRC, path), 'utf8');
-  const page = read('app/(protected)/notifications/page.tsx');
-  const bell = read('components/notifications/BellPopover.tsx');
+  const page = pageSrc;
   const sidebar = read('components/layout/Sidebar.tsx');
-  check('one Needs you: the page and the bell show no Needs you (it lives in My Tasks), none computes its own',
-    ![page, bell].some((src) => src.includes('NeedsYouView') || src.includes('useAiHub')) && !/<BellPopover[^>]*hub=/.test(sidebar)
-      && ![page, bell, sidebar].some((src) => src.includes('computeNeedsYou(')));
-  check('one count: the bell is unread Updates in the person\'s scope, never the AI hub\'s count',
+  check('Notifications is a normal sidebar link with active state and drawer dismissal',
+    sidebar.includes("href: '/notifications', icon: Bell") && !/BellPopover|useBell|if \(item.href === '\/notifications'/.test(sidebar)
+      && /<Link\s+key=\{item.href\}\s+href=\{item.href\}\s+onClick=\{closeSidebar\}[^>]+aria-current=/.test(sidebar));
+  check('the page only forwards legacy Needs you links on mount, leaving unread notices untouched',
+    !/NeedsYouView|useAiHub/.test(page) && ![page, sidebar].some((src) => src.includes('computeNeedsYou('))
+      && page.includes('if (needsHref) router.replace(needsHref)') && !/mark(Read|AllRead|Done)/.test(page.match(/useEffect\(\(\) => \{[\s\S]*?\}, \[/)?.[0] ?? ''));
+  check('the viewer badge stays scoped, and only the active list loads',
     sidebar.includes('const bellCount = unreadNotifications;') && sidebar.includes('unreadNotificationsRead(isDemoMode, notificationsScope)')
-      && bell.includes("useUpdates('updates', useNotificationsScope())") && page.includes("useUpdates('done', scope)") && page.includes('useGroupedUpdates(filters, scope)'));
+      && page.includes("useUpdates('done', scope, !needsHref && view === 'done')") && page.includes("useGroupedUpdates(filters, scope, !needsHref && view === 'updates')"));
+  check('one centered width from header to list',
+    /page-read mx-auto[^>]*>\s*<Header/.test(page) && page.indexOf('<Header') < page.indexOf('<SubNav'));
   const home = read('components/ai/AiHomePage.tsx');
   const mineTab = read('components/ai/YourAssistantTab.tsx');
   const hub = read('lib/use-ai-hub.ts');
@@ -252,7 +256,7 @@ function pureChecks() {
       && home.split('<AgentUpdatesCard').length === 2 && !mineTab.includes('AgentUpdatesCard'));
   check('no second badge or eager reads for agent notices, questions or private drafts',
     !/unreadNotificationsRead|unreadAgentSubjectsRead|myAssistantActivityRead|useNeedsYou/.test(hub)
-      && !/aiHub\.(badge|count|updates)|aiBadgeLabel/.test(sidebar) && !home.includes('badge:') && !bell.includes("'agents'"));
+      && !/aiHub\.(badge|count|updates)|aiBadgeLabel/.test(sidebar) && !home.includes('badge:'));
   check('legacy notice subjects stay compatible with older clients',
     noticeHubKey({ category: 'reply_draft', entity_id: 'draft-1' }) === 'd:draft-1' && noticeHubKey({ category: 'agent_suggestions', entity_id: 'sug-1' }) === 's:sug-1'
       && noticeHubKey({ category: 'agent_offline', entity_id: 'm-1' }) === null && noticeHubKey({ category: 'reply_draft', entity_id: null }) === null
@@ -273,8 +277,45 @@ function pureChecks() {
 
 // ── Main ─────────────────────────────────────────────────────────────────
 
+async function selectionChecks() {
+  const { matchingGroupRows, applyInBatches } = await import('../src/components/notifications/group-selection');
+  const notice = (id: string, actor = 'agent', project = 'p') => ({
+    id, actor_id: actor, project_id: project, category: 'task_comments', is_read: false,
+    title: id, created_at: '', entity_type: 'task' as const, entity_id: 't', user_id: 'm', message: null, link: null,
+  });
+  const entries = Array.from({ length: 201 }, (_, i) => notice(String(i)));
+  const pages = [notice('human', 'person'), notice('other', 'agent', 'q'), ...entries];
+  const group = { group_key: 'task:t', latest: entries[0], unread_count: 201, group_count: 201 };
+  const filters = { fromAgents: true, projectIds: ['p', 'r'] };
+  const read = async (cursor: string | null) => {
+    const start = Number(cursor);
+    return { items: pages.slice(start, start + 100), next_cursor: start + 100 < pages.length ? String(start + 100) : null };
+  };
+  const rows = await matchingGroupRows(group, filters, new Set(['agent']), read);
+  const asActor = (role: string, project: string) => ({
+    ...notice(role, role, project), actor: { id: role, name: role, avatar: null, role },
+  });
+  const single = asActor('agent', 'r');
+  const mixed = await matchingGroupRows({ ...group, group_count: 1, unread_count: 1, latest: single }, filters, new Set(),
+    async () => ({ items: [asActor('member', 'r'), single, asActor('agent', 'unselected')], next_cursor: null }));
+  check('server actors and a second selected project leave exactly the one matching row', mixed.length === 1 && mixed[0] === single);
+  const ids = rows.map(row => row.id);
+  check('only matching senders and projects across every cursor, in order', ids.join() === entries.map(row => row.id).join());
+  const saved = await applyInBatches(ids, async batch => batch.length === 200);
+  check('failed second batch offers Undo for confirmed IDs only', saved.length === 200 && saved.join() === ids.slice(0, 200).join());
+  const restored = await applyInBatches(ids, async batch => batch.length <= 200);
+  check('Undo includes the last matching ID', restored.join() === ids.join());
+  let rejected = false;
+  try {
+    await matchingGroupRows(group, filters, new Set(['agent']), async () => ({ items: pages.slice(0, 100), next_cursor: null }));
+  } catch { rejected = true; }
+  check('an incomplete lookup never authorizes a partial group write', rejected);
+}
+
 async function main() {
   pureChecks();
+  await selectionChecks();
+  if (process.argv.includes('--pure')) return;
   await migrationChecks();
 
   const db = await createFullSchemaDatabase();

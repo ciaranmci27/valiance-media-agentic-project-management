@@ -13,7 +13,7 @@ The rule: **if every install would want it and it decides who may do what, it is
 | The work loop | The queue (`next_task`), claims and leases, briefs, runs, questions, approvals, handoff, heartbeat, limits and pause. |
 | Approvals | Who must decide, how they decide, and what an agent may do before and after. |
 | Events | Webhooks (signed, retried), the long-poll feed (`GET /api/v1/events`), the agent event export. One contract, documented, additive only. |
-| Setup | Hiring an agent, templates, connecting a harness, the context pack and `pm_guide`, AI-guided setup. |
+| Setup | Creating an agent, templates, connecting a harness, the context pack and `pm_guide`, AI-guided setup. |
 | Docs | Everything a harness builder needs, in `docs/agents/` and at `/api/docs`. |
 
 ## In the harness or the install

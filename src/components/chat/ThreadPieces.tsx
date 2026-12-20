@@ -3,6 +3,7 @@
 import { formatDay } from '@/lib/time-format';
 import { noticeParts, type AppChatAgent, type AppChatMessageView } from '@/lib/chat/app-chat';
 import { openLink } from '@/lib/panels';
+import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { GroupLabel } from '@/components/ui/GroupLabel';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -13,11 +14,11 @@ import { unavailableWords } from './chat-ui';
 
 export function ThreadSkeleton() {
   return (
-    <div className="space-y-4 py-2" aria-hidden="true">
-      <div className="h-10 w-2/3 animate-pulse rounded-2xl bg-white/[0.05]" />
-      <div className="ml-auto h-8 w-1/2 animate-pulse rounded-2xl bg-white/[0.05]" />
-      <div className="h-16 w-3/4 animate-pulse rounded-2xl bg-white/[0.05]" />
-    </div>
+    <Skeleton label="Loading conversation" className="space-y-4 py-2">
+      <Bone className="h-10 w-2/3 rounded-2xl!" />
+      <Bone className="ml-auto h-8 w-1/2 rounded-2xl!" />
+      <Bone className="h-16 w-3/4 rounded-2xl!" />
+    </Skeleton>
   );
 }
 

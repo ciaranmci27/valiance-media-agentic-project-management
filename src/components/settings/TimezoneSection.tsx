@@ -1,14 +1,15 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Globe } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
-import { Select, type SelectOption } from '@/components/ui/inputs/Select';
+import { TimeZoneSelect } from '@/components/ui/TimeZoneSelect';
+import { Button } from '@/components/ui/Button';
 import { toast } from '@/components/ui/Toast';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { browserTimeZone, profileTimeZone } from '@/lib/time-zone';
-import { timeZoneChoice, timeZoneChoices, timeZoneKeywords } from '@/lib/time-zone-labels';
+import { timeZoneChoice } from '@/lib/time-zone-labels';
 
 /**
  * The member's time zone, shown as a city and its offset ("Phoenix, UTC-7")
@@ -22,33 +23,24 @@ export function TimezoneSection() {
   const { teamMemberId } = useAuth();
   const currentMember = team.find((m) => m.id === teamMemberId);
 
-  const [timezone, setTimezone] = useState('UTC');
-
-  // Hydrate once per member, as the other personal settings do.
-  useEffect(() => {
-    if (currentMember?.timezone) setTimezone(currentMember.timezone);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentMember?.id]);
+  const timezone = currentMember?.timezone || 'UTC';
+  const [saving, setSaving] = useState(false);
+  const [retry, setRetry] = useState<string | null>(null);
 
   // Not chosen yet: the app uses the browser's zone meanwhile (profileTimeZone).
   const unset = !!currentMember && profileTimeZone(currentMember) !== currentMember.timezone;
 
-  const options = useMemo<SelectOption[]>(() => {
-    const now = Date.now();
-    return timeZoneChoices(now, timezone).map((choice) => ({
-      value: choice.id,
-      label: choice.label,
-      detail: [choice.longName, choice.region].filter(Boolean).join(' · ') || undefined,
-      keywords: timeZoneKeywords(choice),
-    }));
-  }, [timezone]);
-
-  const choose = (zone: string) => {
-    if (!teamMemberId || (zone === timezone && !unset)) return;
-    setTimezone(zone);
-    void updateTeamMember(teamMemberId, { timezone: zone, timezone_set: true }).then((saved) => {
+  const choose = async (zone: string) => {
+    if (!teamMemberId || saving || (zone === timezone && !unset)) return;
+    setSaving(true);
+    setRetry(null);
+    try {
+      const saved = await updateTeamMember(teamMemberId, { timezone: zone, timezone_set: true });
       if (saved) toast('success', `Time zone set to ${timeZoneChoice(zone, Date.now()).label}`);
-    });
+      else setRetry(zone);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const browser = timeZoneChoice(browserTimeZone(), Date.now());
@@ -61,15 +53,19 @@ export function TimezoneSection() {
         description="Times across the app show in this zone, and repeats and schedules you set run in it."
       />
       <div>
-        <Select
+        <TimeZoneSelect
           ariaLabel="Time zone"
-          searchable
+          disabled={!currentMember || saving}
           value={unset ? undefined : timezone}
           onChange={choose}
-          options={options}
           placeholder="Search a city or offset, like UTC-7"
           emptyText="No time zone matches. Try a city or an offset like UTC+2."
         />
+        {retry && retry !== timezone && (
+          <Button className="mt-2" size="sm" variant="secondary" onClick={() => void choose(retry)}>
+            Retry {timeZoneChoice(retry, Date.now()).label}
+          </Button>
+        )}
         {unset && (
           <p role="status" className="mt-2 text-xs text-amber-300">
             Not set yet, so times show in your browser&apos;s zone, {browser.label}. Pick yours to keep it on every device.

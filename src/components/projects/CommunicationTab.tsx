@@ -13,6 +13,15 @@ import { RailLayout, SubNav, TabToolbar, ToolbarButton, useKeptViews, type SubNa
 
 type CommunicationView = 'inbox' | 'sent';
 
+export function communicationViews(view: string | null, canReadInbox: boolean, canReadSent: boolean) {
+  const views: SubNavItem<CommunicationView>[] = [
+    ...(canReadInbox ? [{ key: 'inbox' as const, label: 'Inbox' }] : []),
+    ...(canReadSent ? [{ key: 'sent' as const, label: 'Sent' }] : []),
+  ];
+  const active = views.find((v) => v.key === view)?.key ?? views[0]?.key;
+  return { views, active };
+}
+
 interface CommunicationTabProps {
   projectId: string;
   /** The URL's ?view=; anything unknown falls back to the first view. */
@@ -41,11 +50,7 @@ export function CommunicationTab({ projectId, view, onViewChange, canReadInbox, 
   const [inboxQuery, setInboxQuery] = useState('');
   const [sentQuery, setSentQuery] = useState('');
 
-  const views: SubNavItem<CommunicationView>[] = [
-    ...(canReadInbox ? [{ key: 'inbox' as const, label: 'Inbox' }] : []),
-    ...(canReadSent ? [{ key: 'sent' as const, label: 'Sent' }] : []),
-  ];
-  const active = views.find((v) => v.key === view)?.key ?? views[0]?.key;
+  const { views, active } = communicationViews(view, canReadInbox, canReadSent);
   const kept = useKeptViews<CommunicationView>(active ?? 'inbox');
   if (!active) return null;
 
@@ -72,7 +77,7 @@ export function CommunicationTab({ projectId, view, onViewChange, canReadInbox, 
 
       {canReadInbox && kept.has('inbox') && (
         <div hidden={active !== 'inbox'}>
-          <ProjectEmailsPanel projectId={projectId} onSetUpRouting={() => setRoutingOpen(true)} searchQuery={inboxQuery} link={emailLink} />
+          <ProjectEmailsPanel projectId={projectId} onSetUpRouting={() => setRoutingOpen(true)} searchQuery={inboxQuery} onClearSearch={() => setInboxQuery('')} link={emailLink} />
         </div>
       )}
 

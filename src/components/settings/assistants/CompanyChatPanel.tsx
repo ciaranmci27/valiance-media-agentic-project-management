@@ -219,7 +219,7 @@ function ChooseAgents({ connection, candidates, onClose }: { connection: ChatCon
   return (
     <div className="space-y-4">
       {rows.length === 0 ? (
-        <p className="rounded-lg bg-white/[0.03] px-3 py-2 text-sm text-zinc-400">No company agents yet. Hire one from Agents first.</p>
+        <p className="rounded-lg bg-white/[0.03] px-3 py-2 text-sm text-zinc-400">No company agents yet. Choose New in AI Agents to create one.</p>
       ) : (
         <ul className="max-h-72 space-y-1 overflow-y-auto">
           {rows.map((agent) => {

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Bone, Skeleton } from '@/components/projects/TabLayout';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { EMAIL_PAGES } from '@/components/settings/settings-groups';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -61,7 +61,7 @@ function Choices({ assistant, identity, busy, onSaving, onChanged, onReadyChange
   }, [waiting, reload]);
 
   if (failed || (data && data.agent_id !== assistant.id)) return <EmptyState compact variant="error" title="Could not check inbox sharing" onRetry={reload} />;
-  if (!data) return <Skeleton label="Checking your inboxes"><Bone className="h-14" /></Skeleton>;
+  if (!data) return <SkeletonRows label="Checking your inboxes" rows={2} action className="-mx-4 lg:-mx-5" />;
   if (!data.inboxes.length) return <EmptyState compact title="Connect a personal inbox" description="Forward a copy of your mail to PM, then choose what to share."
     action={<Button size="sm" href={EMAIL_PAGES.mine}>Set up forwarding</Button>} />;
 

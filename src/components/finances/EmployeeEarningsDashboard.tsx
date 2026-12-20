@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { CalendarRange, FolderKanban, TrendingUp } from 'lucide-react';
 import { Select } from '@/components/ui/inputs/Select';
+import { Card } from '@/components/ui/Card';
 import { StatStrip } from '@/components/ui/StatStrip';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { BarChart, type BarSeries } from '@/components/ui/BarChart';
@@ -57,10 +58,34 @@ const EARNINGS_SERIES: BarSeries[] = [
   { key: 'pending', label: 'Pending', fill: 'bg-amber-300', hoverFill: 'group-hover:bg-amber-400', chip: 'bg-amber-500/15' },
 ];
 
+// Keep only chart controls mounted while the viewer's payroll is being rechecked.
+function useReportControls() {
+  const [preset, setPreset] = useState<RangePreset>('30d');
+  const [showApproved, setShowApproved] = useState(true);
+  const [showPending, setShowPending] = useState(true);
+  const [showValues, setShowValues] = useState(false);
+  return { preset, setPreset, showApproved, setShowApproved, showPending, setShowPending, showValues, setShowValues };
+}
+
 export function EmployeeEarningsDashboard({
   projects,
   data,
+  fallback,
 }: {
+  projects: Project[];
+  data: EmployeeEarningsData | null | undefined;
+  fallback: React.ReactNode;
+}) {
+  const controls = useReportControls();
+  return data ? <EarningsReport projects={projects} data={data} controls={controls} /> : fallback;
+}
+
+function EarningsReport({
+  projects,
+  data,
+  controls,
+}: {
+  controls: ReturnType<typeof useReportControls>;
   projects: Project[];
   data: EmployeeEarningsData;
 }) {
@@ -68,9 +93,8 @@ export function EmployeeEarningsDashboard({
   const money = useMoney();
   const formatMoney = money.exact;
   const { locale } = money;
-  const [preset, setPreset] = useState<RangePreset>('30d');
-  const [showApproved, setShowApproved] = useState(true);
-  const [showPending, setShowPending] = useState(true);
+  const { preset, setPreset, showApproved, setShowApproved, showPending, setShowPending, showValues, setShowValues } = controls;
+  const period = <span className="text-xs font-medium text-zinc-400">{RANGE_OPTIONS.find((option) => option.value === preset)?.label}</span>;
 
   const dashboard = useMemo(() => {
     const today = new Date();
@@ -204,14 +228,14 @@ export function EmployeeEarningsDashboard({
       header: 'Approved',
       align: 'right',
       width: 'w-32',
-      render: (project) => <span className="font-semibold text-emerald-400">{formatMoney(project.approved)}</span>,
+      render: (project) => <span className="font-semibold tabular-nums text-zinc-200">{formatMoney(project.approved)}</span>,
     },
     {
       key: 'pending',
       header: 'Pending',
       align: 'right',
       width: 'w-32',
-      render: (project) => <span className="font-semibold text-amber-400">{formatMoney(project.pending)}</span>,
+      render: (project) => <span className="font-semibold tabular-nums text-zinc-200">{formatMoney(project.pending)}</span>,
     },
     {
       key: 'hours',
@@ -219,7 +243,7 @@ export function EmployeeEarningsDashboard({
       align: 'right',
       width: 'w-28',
       className: 'pr-5',
-      render: (project) => <span className="font-medium text-violet-400">{formatHours(project.hours)}</span>,
+      render: (project) => <span className="font-medium tabular-nums text-zinc-200">{formatHours(project.hours)}</span>,
     },
   ];
 
@@ -235,13 +259,11 @@ export function EmployeeEarningsDashboard({
   );
 
   return (
-    <div className="space-y-4 lg:space-y-6">
-      <section className="rounded-xl border border-white/[0.08] bg-surface-raised">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-5 py-4">
-          <div className="flex items-center gap-2">
-            <CalendarRange size={18} className="text-zinc-400" />
-            <h2 className="font-semibold text-white">Overview</h2>
-          </div>
+    <div className="space-y-6">
+      <Card
+        title="Overview"
+        icon={<CalendarRange />}
+        action={(
           <div className="w-40">
             <Select
               size="sm"
@@ -251,76 +273,92 @@ export function EmployeeEarningsDashboard({
               options={RANGE_OPTIONS}
             />
           </div>
-        </div>
+        )}
+      >
         <StatStrip
           bare
-          className="px-5 py-4"
           label="Earnings overview"
           stats={[
-            { label: 'Earned', value: formatMoney(dashboard.approved), tone: 'success' },
-            { label: 'Pending', value: formatMoney(dashboard.pending), tone: 'warning' },
-            { label: 'Paid', value: formatMoney(dashboard.paid), tone: 'success' },
-            { label: 'Owed', value: formatMoney(dashboard.owed), tone: dashboard.owed > 0.005 ? 'warning' : 'default', context: 'All time' },
+            { label: 'Earned', value: formatMoney(dashboard.approved) },
+            { label: 'Pending', value: formatMoney(dashboard.pending) },
+            { label: 'Paid', value: formatMoney(dashboard.paid) },
+            { label: 'Owed', value: formatMoney(dashboard.owed), context: 'All time' },
             { label: 'Hours', value: formatHours(dashboard.hours) },
           ]}
         />
         {approvedWithoutRate && (
-          <p className="border-t border-white/[0.06] px-5 py-3 text-xs text-amber-300">No pay rate set yet. Ask an Owner.</p>
+          <p className="border-t border-white/[0.06] mt-3 pt-3 text-xs text-amber-300">No pay rate set yet. Ask an Owner.</p>
         )}
-      </section>
+      </Card>
 
-      <section className="rounded-xl border border-white/[0.08] bg-surface-raised">
-        <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-4">
-          <div className="flex items-center gap-2">
-            <TrendingUp size={18} className="text-zinc-400" />
-            <h2 className="font-semibold text-white">Daily earnings</h2>
-          </div>
-          <span className="text-xs font-medium text-zinc-500">
-            {RANGE_OPTIONS.find((option) => option.value === preset)?.label}
-          </span>
-        </div>
-        <div className="px-5 pb-4 pt-5">
-          <BarChart
-            label="Daily earnings"
-            icon={<TrendingUp />}
-            empty={{ title: 'No earnings in this range', description: 'Submitted and approved time will appear here' }}
-            noneSelected={{ title: 'No data series selected', description: 'Turn on Approved or Pending below' }}
-            bars={dashboard.bars}
-            barKey={(bar) => bar.dateKey}
-            barLabel={(bar) => bar.label}
-            series={EARNINGS_SERIES}
-            value={(bar, key) => (key === 'approved' ? bar.approved : bar.pending)}
-            visible={{ approved: showApproved, pending: showPending }}
-            onToggle={(key) => (key === 'approved' ? setShowApproved((v) => !v) : setShowPending((v) => !v))}
-            formatTick={(tick) => money.compact(tick)}
-            ticks={earningsTicks}
-            renderTooltip={(bar, visible) => (
-              <>
-                <p className="mb-1 font-semibold text-zinc-200">{bar.label}</p>
-                {Math.abs(visible.approved) > 0.005 && (
-                  <p>
-                    Approved{' '}
-                    <span className="ml-2 font-semibold">{formatMoney(visible.approved)}</span>
-                  </p>
+      <Card title="Daily earnings" icon={<TrendingUp />} action={period}>
+        <BarChart
+          label="Daily earnings"
+          icon={<TrendingUp />}
+          empty={{ title: 'No earnings in this range', description: 'Submitted and approved time will appear here' }}
+          noneSelected={{ title: 'No data series selected', description: 'Turn on Approved or Pending below' }}
+          bars={dashboard.bars}
+          barKey={(bar) => bar.dateKey}
+          barLabel={(bar) => bar.label}
+          barDescription={(bar) => bar.dateKey}
+          formatValue={formatMoney}
+          series={EARNINGS_SERIES}
+          value={(bar, key) => (key === 'approved' ? bar.approved : bar.pending)}
+          visible={{ approved: showApproved, pending: showPending }}
+          onToggle={(key) => (key === 'approved' ? setShowApproved((v) => !v) : setShowPending((v) => !v))}
+          formatTick={(tick) => money.compact(tick)}
+          ticks={earningsTicks}
+          renderTooltip={(bar, visible) => (
+            <>
+              <p className="mb-1 font-semibold text-zinc-200">{bar.label}</p>
+              {Math.abs(visible.approved) > 0.005 && (
+                <p>
+                  Approved{' '}
+                  <span className="ml-2 font-semibold">{formatMoney(visible.approved)}</span>
+                </p>
+              )}
+              {visible.pending > 0.005 && (
+                <p>
+                  Pending{' '}
+                  <span className="ml-2 font-semibold">{formatMoney(visible.pending)}</span>
+                </p>
+              )}
+            </>
+          )}
+        />
+        {(showApproved || showPending) && (
+          <details className="mt-3 text-xs text-zinc-300" onToggle={(event) => setShowValues(event.currentTarget.open)}>
+            <summary className="cursor-pointer py-2 font-medium">Daily values</summary>
+            {showValues && (
+              <DataTable
+                bare
+                key={preset}
+                columns={[
+                  { key: 'day', header: 'Day', render: (bar) => bar.dateKey },
+                  ...(showApproved ? [{ key: 'approved', header: 'Approved', align: 'right' as const, render: (bar: typeof dashboard.bars[number]) => formatMoney(bar.approved) }] : []),
+                  ...(showPending ? [{ key: 'pending', header: 'Pending', align: 'right' as const, render: (bar: typeof dashboard.bars[number]) => formatMoney(bar.pending) }] : []),
+                ]}
+                data={dashboard.bars}
+                keyExtractor={(bar) => bar.dateKey}
+                pageSize={30}
+                noun="days"
+                mobileCard={(bar) => (
+                  <div className="flex flex-wrap justify-between gap-2 py-3 tabular-nums [overflow-wrap:anywhere]">
+                    <time dateTime={bar.dateKey}>{bar.dateKey}</time>
+                    <div className="text-right">
+                      {showApproved && <p>Approved {formatMoney(bar.approved)}</p>}
+                      {showPending && <p>Pending {formatMoney(bar.pending)}</p>}
+                    </div>
+                  </div>
                 )}
-                {visible.pending > 0.005 && (
-                  <p>
-                    Pending{' '}
-                    <span className="ml-2 font-semibold">{formatMoney(visible.pending)}</span>
-                  </p>
-                )}
-              </>
+              />
             )}
-          />
-        </div>
-      </section>
+          </details>
+        )}
+      </Card>
 
       {dashboard.byProject.length > 0 && (
-        <section className="overflow-hidden rounded-xl border border-white/[0.08] bg-surface-raised">
-          <div className="flex items-center gap-2 border-b border-white/[0.06] px-5 py-4">
-            <FolderKanban size={18} className="text-zinc-400" />
-            <h2 className="font-semibold text-white">By project</h2>
-          </div>
+        <Card title="By project" icon={<FolderKanban />} action={period} bodyClassName="pb-1">
           <DataTable
             bare
             columns={projectColumns}
@@ -329,24 +367,24 @@ export function EmployeeEarningsDashboard({
             mobileCard={(project) => (
               <div className="px-4 py-3.5">
                 <ProjectName name={project.name} color={project.color} />
-                <dl className="mt-2.5 flex flex-wrap gap-3 text-sm [&>div]:flex-auto">
+                <dl className="mt-2.5 flex flex-wrap gap-3 text-sm [overflow-wrap:anywhere] [&>div]:flex-auto">
                   <div>
                     <dt className="text-xs text-zinc-500">Approved</dt>
-                    <dd className="mt-0.5 font-semibold text-emerald-400">{formatMoney(project.approved)}</dd>
+                    <dd className="mt-0.5 font-semibold tabular-nums text-zinc-200">{formatMoney(project.approved)}</dd>
                   </div>
                   <div>
                     <dt className="text-xs text-zinc-500">Pending</dt>
-                    <dd className="mt-0.5 font-semibold text-amber-400">{formatMoney(project.pending)}</dd>
+                    <dd className="mt-0.5 font-semibold tabular-nums text-zinc-200">{formatMoney(project.pending)}</dd>
                   </div>
                   <div>
                     <dt className="text-xs text-zinc-500">Hours</dt>
-                    <dd className="mt-0.5 font-medium text-violet-400">{formatHours(project.hours)}</dd>
+                    <dd className="mt-0.5 font-medium tabular-nums text-zinc-200">{formatHours(project.hours)}</dd>
                   </div>
                 </dl>
               </div>
             )}
           />
-        </section>
+        </Card>
       )}
     </div>
   );
@@ -356,7 +394,7 @@ function ProjectName({ name, color }: { name: string; color: string }) {
   return (
     <div className="flex min-w-0 items-center gap-2.5">
       <span className="h-2.5 w-2.5 flex-shrink-0 rounded-full" style={{ backgroundColor: color }} />
-      <span className="truncate text-sm font-medium text-white">{name}</span>
+      <span className="text-sm font-medium text-white [overflow-wrap:anywhere]">{name}</span>
     </div>
   );
 }

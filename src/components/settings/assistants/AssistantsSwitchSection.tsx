@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ICONS } from '@/lib/icons';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { Button } from '@/components/ui/Button';
+import { Bone, Skeleton } from '@/components/ui/Skeleton';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Toggle } from '@/components/ui/inputs/Toggle';
 import { toast } from '@/components/ui/Toast';
@@ -62,10 +63,22 @@ export function AssistantsSwitchSection({ agentsOn }: { agentsOn: boolean }) {
           Assistants run on AI agents, which are off. Turn on AI agents in{' '}
           <Link href="/settings/workspace#features" className="text-brand-300 underline-offset-2 hover:underline">Settings &gt; Workspace</Link> first.
         </p>
-      ) : !settings ? (
-        <div className="flex flex-wrap items-center gap-3 text-sm text-zinc-400" role="status">
-          {read.failed ? <>Could not load the setting. <Button variant="secondary" size="sm" onClick={read.reload}>Try again</Button></> : 'Loading'}
+      ) : read.failed ? (
+        <div className="flex flex-wrap items-center gap-3 text-sm text-zinc-400" role="alert">
+          Could not load the setting. <Button variant="secondary" size="sm" onClick={read.reload}>Try again</Button>
         </div>
+      ) : !settings ? (
+        <Skeleton label="Loading assistant settings" className="space-y-5">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2.5">
+              <Bone className="h-6 w-11 rounded-full" />
+              <Bone className="h-4 w-32" />
+            </div>
+            <Bone className="h-3 w-full max-w-xl" />
+            <Bone className="h-3 w-2/3 sm:hidden" />
+          </div>
+          <Bone className="h-5 w-40" />
+        </Skeleton>
       ) : (
         <div className="space-y-5">
           <Toggle

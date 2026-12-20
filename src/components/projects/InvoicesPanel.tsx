@@ -29,6 +29,7 @@ import {
 import { InvoicePreviewModal } from '@/components/projects/InvoicePreviewModal';
 import ClientEmailPreviewModal from '@/components/projects/ClientEmailPreviewModal';
 import BillingModal, { type BillingTab } from '@/components/projects/billing/BillingModal';
+import { isServiceLine, saveSplit, splitDraft, type PendingSplit } from './invoice-split-save';
 import { InvoiceLineSplit, type LineSplit } from '@/components/projects/InvoiceLineSplit';
 import { InvoicePayments } from '@/components/projects/InvoicePayments';
 import { invoiceOutstanding, invoicePaidTotal, invoiceTotal, isPartiallyPaid } from '@/lib/invoice-payments';
@@ -40,6 +41,7 @@ import { Button } from '@/components/ui/Button';
 import { computeInvoiceSummary, hoursAtRatesNote } from '@/lib/invoice-summary';
 import {
   fetchInvoiceLineShares,
+  fetchProjectInvoice,
   fetchRetainerDuePeriods,
   setInvoiceLineShares,
 } from '@/lib/supabase/queries';
@@ -59,6 +61,7 @@ import {
   excludedNote, formatHours as formatHoursShort, formatMoney as formatTotal, formatMoneyExact, formatNumber, moneyAffix,
 } from '@/lib/format';
 import { appLocale } from '@/lib/region';
+import { forecastKey } from '@/lib/finance/billing-forecast';
 import { useMoney } from '@/lib/region/context';
 import { invalidateTables, useRead, warmReads } from '@/lib/query-cache';
 import {
@@ -191,11 +194,6 @@ function lineItemTypeLabel(type: InvoiceLineItemType): string {
   return type.charAt(0).toUpperCase() + type.slice(1);
 }
 
-/** Fixed and recurring lines: they carry service dates and splits, and may be negative (a discount). */
-function isServiceLine(li: Pick<InvoiceLineItem, 'item_type'>): boolean {
-  return li.item_type === 'fixed' || li.item_type === 'recurring';
-}
-
 function makeLineItem(defaultType: InvoiceLineItemType, position = 0): InvoiceLineItem {
   return {
     id: newLineItemId(),
@@ -257,7 +255,8 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
   // Revenue splits per line. Only lines touched in this form are written on
   // save, so a split inherited from a retainer is never wiped by accident.
   const [formLineShares, setFormLineShares] = useState<Record<string, LineSplit[]>>({});
-  const touchedShareLinesRef = useRef<Set<string>>(new Set());
+  const [pendingSplit, setPendingSplit] = useState<PendingSplit | null>(null);
+  const touchedShareLinesRef = useRef(new Map<string, LineSplit[] | null>());
   const [editingId, setEditingId] = useState<string | null>(null);
   const undoTrash = useUndoTrash();
   const [previewInvoiceId, setPreviewInvoiceId] = useState<string | null>(null);
@@ -525,6 +524,7 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
     autoSeededRef.current.clear();
     setFormLineShares({});
     touchedShareLinesRef.current.clear();
+    setPendingSplit(null);
   };
 
   // Fills the number field with the next free invoice number. The local guess
@@ -633,9 +633,14 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
         for (const row of rows) {
           (grouped[row.line_item_id] ??= []).push({ member_id: row.member_id, percent: row.percent });
         }
-        setFormLineShares(grouped);
+        // A delayed first read must not replace a split already edited.
+        const touched = new Set(touchedShareLinesRef.current.keys());
+        setFormLineShares(current => {
+          for (const id of touched) grouped[id] = current[id] ?? [];
+          return grouped;
+        });
       })
-      .catch(() => toast('error', 'Failed to load the revenue split'));
+      .catch(() => { if (!cancelled) toast('error', 'Failed to load the revenue split'); });
     return () => { cancelled = true; };
   }, [editingId, canManageSplits, isDemoMode, retainerClient]);
 
@@ -700,31 +705,26 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
 
   // Written after the invoice itself: the save RPC needs invoices.manage, the
   // split needs compensation.manage, and the line JSON must never carry it.
+  const sameViewer = pendingSplit && canManageSplits && !isDemoMode
+    && pendingSplit.projectId === projectId && pendingSplit.memberId === teamMemberId;
+  const canRetrySplit = sameViewer && pendingSplit.reason === 'retry';
+  const persistSplit = async (draft: ReturnType<typeof splitDraft> | PendingSplit) => {
+    const pending = await saveSplit(draft, {
+      invoice: id => fetchProjectInvoice(retainerClient, id),
+      read: id => fetchInvoiceLineShares(retainerClient, id),
+      write: (id, rows, expected) => setInvoiceLineShares(retainerClient, id, rows, expected),
+    });
+    if (pending) setPendingSplit(pending);
+    else invalidateTables(['invoice_line_shares']);
+    return !pending;
+  };
   const persistLineShares = async (invoiceId: string, items: InvoiceLineItem[]) => {
     const touched = touchedShareLinesRef.current;
-    if (!canManageSplits || isDemoMode || touched.size === 0) return;
-    try {
-      // A discount carries no split: it is never sent, and the database ignores any left on one.
-      const splittable = new Set(
-        items.filter((li) => isServiceLine(li) && li.amount > 0).map((li) => li.id),
-      );
-      const existing = await fetchInvoiceLineShares(retainerClient, invoiceId);
-      const next = existing
-        .filter((row) => splittable.has(row.line_item_id) && !touched.has(row.line_item_id))
-        .map((row) => ({ line_item_id: row.line_item_id, member_id: row.member_id, percent: row.percent }));
-      for (const lineId of touched) {
-        if (!splittable.has(lineId)) continue;
-        for (const row of formLineShares[lineId] ?? []) {
-          if (row.member_id && row.percent > 0) next.push({ line_item_id: lineId, ...row });
-        }
-      }
-      await setInvoiceLineShares(retainerClient, invoiceId, next);
-      // Line shares are not in live sync: the finance figures netting them refresh now.
-      invalidateTables(['invoice_line_shares']);
-    } catch (error) {
-      const message = (error as { message?: string } | null)?.message;
-      toast('error', message && message.length < 140 ? message : 'Invoice saved, but the split could not be saved');
-    }
+    if (!canManageSplits || isDemoMode || touched.size === 0) return true;
+    return persistSplit(splitDraft(
+      { invoiceId, projectId, memberId: teamMemberId, number: formNumber.trim() },
+      items, touched, formLineShares,
+    ));
   };
 
   // Line item mutators
@@ -1035,7 +1035,7 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
   };
 
   const handleAdd = async () => {
-    if (!canSave()) return;
+    if (saving || pendingSplit || !canSave()) return;
     setSaving(true);
 
     try {
@@ -1082,7 +1082,7 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
         created_by: teamMemberId,
       });
       if (!created) return;
-      await persistLineShares(created.id, items);
+      if (!(await persistLineShares(created.id, items))) return;
 
       resetForm();
       setIsAdding(false);
@@ -1140,7 +1140,7 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
   };
 
   const handleSaveEdit = async () => {
-    if (!editingId || !canSave()) return;
+    if (saving || pendingSplit || !editingId || !canSave()) return;
     setSaving(true);
 
     try {
@@ -1190,11 +1190,28 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
 
       const updated = await updateInvoice(editingId, updates);
       if (!updated) return;
-      await persistLineShares(editingId, items);
+      if (!(await persistLineShares(editingId, items))) return;
 
       resetForm();
       setEditingId(null);
       toast('success', 'Invoice updated');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const retrySplit = async () => {
+    if (saving || !pendingSplit || !canRetrySplit) return;
+    setSaving(true);
+    try {
+      if (await persistSplit(pendingSplit)) {
+        resetForm();
+        setEditingId(null);
+        setIsAdding(false);
+        toast('success', 'Revenue split saved');
+      } else {
+        toast('error', 'Check the split before continuing. The invoice is still saved.');
+      }
     } finally {
       setSaving(false);
     }
@@ -1394,7 +1411,12 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
             inheritsOnSave={Boolean(li.retainer_id)}
             members={splitMembers}
             onChange={(splits) => {
-              touchedShareLinesRef.current.add(li.id);
+              const touched = touchedShareLinesRef.current;
+              if (!touched.has(li.id)) {
+                const inherits = li.retainer_id && !invoices.find(invoice => invoice.id === editingId)
+                  ?.line_items.some(line => line.id === li.id && line.retainer_id === li.retainer_id);
+                touched.set(li.id, inherits ? null : formLineShares[li.id] ?? []);
+              }
               setFormLineShares((current) => ({ ...current, [li.id]: splits }));
             }}
           />
@@ -2197,13 +2219,13 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
               ) : upcomingDrafts.length > 0 ? (
                 <ul className="space-y-3">
                   {upcomingDrafts.map((draft) => (
-                    <li key={`${draft.date}-${draft.sources}`} className="min-w-0">
+                    <li key={forecastKey(draft)} className="min-w-0">
                       <div className="flex items-baseline justify-between gap-3">
                         <span className="text-sm font-medium text-zinc-200">
                           {new Date(`${draft.date}T12:00:00`).toLocaleDateString(appLocale(), { month: 'short', day: 'numeric' })}
                         </span>
                         <span className="text-sm font-semibold tabular-nums text-white">
-                          {draft.estimated > 0 ? '~' : ''}{invoiceMoney(Math.round((draft.exact + draft.estimated) * 100) / 100)}
+                          {draft.estimated > 0 ? '~' : ''}{invoiceMoney(Math.round((draft.exact + draft.estimated) * 100) / 100, draft.currency)}
                         </span>
                       </div>
                       <p className="text-xs text-zinc-500 truncate">
@@ -2300,18 +2322,37 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
       <Modal
         isOpen={isAdding || Boolean(editingId)}
         onClose={handleCancel}
-        title={editingId ? 'Edit invoice' : 'New invoice'}
-        size="6xl"
-        primaryAction={{
+        preventDismiss={saving}
+        cancelLabel={pendingSplit ? 'Close' : 'Cancel'}
+        title={pendingSplit ? 'Invoice saved' : editingId ? 'Edit invoice' : 'New invoice'}
+        size={pendingSplit ? 'md' : '6xl'}
+        primaryAction={pendingSplit && !canRetrySplit ? undefined : pendingSplit ? {
+          label: saving ? 'Retrying' : 'Retry split',
+          onClick: () => void retrySplit(),
+          busy: saving,
+        } : {
           label: saving ? 'Saving' : editingId ? 'Save invoice' : 'Create invoice',
           onClick: () => void (editingId ? handleSaveEdit() : handleAdd()),
           disabled: !canSave(),
           busy: saving,
         }}
       >
-        <div className="mx-auto w-full max-w-6xl pb-1">
-          {renderForm()}
-        </div>
+        {pendingSplit ? (
+          <div role="alert" className="space-y-3 text-sm text-zinc-300">
+            {sameViewer && pendingSplit.reason === 'changed' ? (
+              <p>The invoice or its split changed. Close this window and reopen the saved invoice to review the latest split.</p>
+            ) : canRetrySplit ? (
+              <>
+                <p>Invoice {pendingSplit.number} was saved. We couldn’t confirm its revenue split.</p>
+                <p>Retry saves only the split. Closing clears the unsaved split from this form.</p>
+              </>
+            ) : <p>We couldn’t confirm the revenue split. You no longer have access to retry it here.</p>}
+          </div>
+        ) : (
+          <div inert={saving} className="mx-auto w-full max-w-6xl pb-1">
+            {renderForm()}
+          </div>
+        )}
       </Modal>
 
 

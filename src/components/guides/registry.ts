@@ -36,7 +36,7 @@ export interface GuideDefinition {
   slug: string;
   /** Sentence case, as the person knows the feature ("Your inbox"). */
   title: string;
-  /** One line under the title and in the list: what it explains. */
+  /** One sentence under the title explaining what the guide covers. */
   summary: string;
   icon: LucideIcon;
   /**
@@ -117,7 +117,7 @@ export const GUIDE_SETUP_HREFS = {
   companyAi: aiHomeHref('agents'),
 } as const;
 
-/** The pages that link a guide (each in its header), and the guide's way back to them. */
+/** The pages that link a guide, and the guide's way back to them. */
 export const GUIDE_HOMES = {
   email: { href: '/settings/email', label: 'Settings, Email' },
   /** The wizards' first steps, which link their guide too. */
@@ -131,7 +131,7 @@ export const GUIDES: readonly GuideDefinition[] = [
   {
     slug: 'my-inbox',
     title: 'Your inbox',
-    summary: 'How your email reaches the app, what we can and can’t see, and how to set it up.',
+    summary: 'Learn how to connect your inbox and who can read it.',
     icon: Mail,
     home: GUIDE_HOMES.email,
     setupHome: GUIDE_HOMES.myInboxSetup,
@@ -141,7 +141,7 @@ export const GUIDES: readonly GuideDefinition[] = [
   {
     slug: 'shared-inboxes',
     title: 'Team inboxes',
-    summary: 'How a team address like hello@ or support@ reaches the app, who reads it and who sorts it.',
+    summary: 'See who reads and sorts mail sent to a team address.',
     icon: Inbox,
     home: GUIDE_HOMES.email,
     setupHome: GUIDE_HOMES.teamInboxSetup,
@@ -151,7 +151,7 @@ export const GUIDES: readonly GuideDefinition[] = [
   {
     slug: 'your-assistant',
     title: 'Your assistant',
-    summary: 'Your own AI helper: what it does for you, where you talk to it and what stays private.',
+    summary: 'Learn what your assistant can do and what stays private.',
     icon: ICONS.ai,
     home: GUIDE_HOMES.assistant,
     visible: canHaveAssistant,
@@ -160,7 +160,7 @@ export const GUIDES: readonly GuideDefinition[] = [
   {
     slug: 'company-ai',
     title: 'Company AI',
-    summary: 'The agents that work for the whole team: who they are, how to ask them and what they never do alone.',
+    summary: 'Learn how to ask company agents for help and what needs approval.',
     icon: Users,
     home: GUIDE_HOMES.companyAi,
     visible: canUseCompanyAi,
@@ -179,6 +179,14 @@ export function findGuide(slug: string, access: AccessContext | null | undefined
   return guide && guide.visible(access, workspace) ? guide : null;
 }
 
+/** Only read assistant settings when they can change the route decision. */
+export function needsGuideWorkspace(access: AccessContext | null | undefined, slug?: string): boolean {
+  const resolve = (assistantsOn: boolean) => slug === undefined
+    ? guidesFor(access, { assistantsOn })[0]
+    : findGuide(slug, access, { assistantsOn });
+  return resolve(false) !== resolve(true);
+}
+
 /** The query a setup wizard adds to its guide link, so the guide's Back returns to the wizard. */
 export const FROM_SETUP_PARAM = 'from';
 export const FROM_SETUP_VALUE = 'setup';
@@ -187,13 +195,16 @@ export const FROM_SETUP_VALUE = 'setup';
 export const FROM_ASSISTANT_VALUE = 'assistant';
 const ASSISTANT_SETUP_BACK = { href: '/ai?tab=assistant', label: 'AI Agents, Your assistant' };
 
-export const guideHref = (slug: string, options: { fromSetup?: boolean; fromAssistant?: boolean } = {}) => {
-  const from = options.fromAssistant ? FROM_ASSISTANT_VALUE : options.fromSetup ? FROM_SETUP_VALUE : null;
+const FROM_AGENTS_VALUE = 'agents';
+
+export const guideHref = (slug: string, options: { fromSetup?: boolean; fromAssistant?: boolean; fromAgents?: boolean } = {}) => {
+  const from = options.fromAgents ? FROM_AGENTS_VALUE : options.fromAssistant ? FROM_ASSISTANT_VALUE : options.fromSetup ? FROM_SETUP_VALUE : null;
   return `/guides/${slug}${from ? `?${FROM_SETUP_PARAM}=${from}` : ''}`;
 };
 
 /** Where a guide's Back goes: the wizard it was opened from, else the page that links it. */
 export function guideBack(guide: GuideDefinition, from: string | null | undefined): { href: string; label: string } {
+  if (from === FROM_AGENTS_VALUE && guide.slug === 'your-assistant') return GUIDE_HOMES.companyAi;
   if (from === FROM_ASSISTANT_VALUE) return ASSISTANT_SETUP_BACK;
   return from === FROM_SETUP_VALUE && guide.setupHome ? guide.setupHome : guide.home;
 }

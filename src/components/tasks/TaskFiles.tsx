@@ -21,7 +21,9 @@ import { FileInput } from '@/components/ui/inputs/FileInput';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { FilePreviewModal } from '@/components/ui/FilePreviewModal';
 import { storedFileHref } from '@/lib/storage/stored-file-url';
-import { CardAction } from '@/components/projects/TabLayout';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
+import { Bone, CardAction, Skeleton } from '@/components/projects/TabLayout';
 import { formatBytes, formatFullTime } from '@/components/inbox/inbox-badges';
 import { setTaskFileCount } from './task-file-counts';
 import {
@@ -63,9 +65,11 @@ export function TaskFiles({ task, section, isNew }: {
   // Cached reads (reads.ts): the files are warmed before the panel opens;
   // the Add menu's candidates load as it opens, ahead of the click they need.
   const filesRead = useRead(enabled ? taskFilesRead(task.id) : null);
-  const candidatesRead = useRead(enabled && canAdd ? taskFileCandidatesRead(task.id) : null);
-  const files = filesRead.data ?? (filesRead.failed ? [] : null);
-  const shownCandidates: TaskFileCandidates | null = candidatesRead.data ?? null;
+  const candidatesRead = useRead(enabled && canAdd && (menuOpen || picker) ? taskFileCandidatesRead(task.id) : null);
+  const filesFailed = filesRead.failed || filesRead.refreshFailed;
+  const files = filesFailed ? null : filesRead.data ?? null;
+  const candidatesFailed = candidatesRead.failed || candidatesRead.refreshFailed;
+  const shownCandidates: TaskFileCandidates | null = candidatesFailed ? null : candidatesRead.data ?? null;
 
   // Whatever the list now holds, the task's card counts the same.
   useEffect(() => {
@@ -73,6 +77,11 @@ export function TaskFiles({ task, section, isNew }: {
   }, [filesRead.data, task.id]);
 
   const setFiles = (update: (current: TaskFileView[]) => TaskFileView[]) => {
+    // A write before the first successful read is not the full list.
+    if (!files) {
+      void warmRead(taskFilesRead(task.id), { force: true });
+      return;
+    }
     setReadData(taskFilesRead(task.id), (current) => update(current ?? []));
   };
   // A file the task already had comes back as that entry: keep one of each.
@@ -214,7 +223,7 @@ export function TaskFiles({ task, section, isNew }: {
     </div>
   ) : undefined;
 
-  const count = files && files.length > 0 ? files.length : undefined;
+  const count = files?.length;
   const body = (
     <div>
       {canAdd && (
@@ -230,18 +239,10 @@ export function TaskFiles({ task, section, isNew }: {
         />
       )}
 
-      {files === null ? (
-        <ul className="space-y-1.5" aria-busy="true" aria-label="Loading files">
-          {[0, 1].map((i) => (
-            <li key={i} className="flex items-center gap-2.5 rounded-lg bg-white/[0.03] p-2">
-              <div className="h-8 w-8 animate-pulse rounded-md bg-white/[0.08] motion-reduce:animate-none" />
-              <div className="flex-1 space-y-1.5">
-                <div className="h-3.5 w-2/3 animate-pulse rounded bg-white/[0.08] motion-reduce:animate-none" />
-                <div className="h-3 w-1/3 animate-pulse rounded bg-white/[0.05] motion-reduce:animate-none" />
-              </div>
-            </li>
-          ))}
-        </ul>
+      {filesFailed ? (
+        <EmptyState compact variant="error" title="Could not load files and links" onRetry={filesRead.reload} />
+      ) : files === null ? (
+        <FileSkeleton />
       ) : empty ? (
         canAdd ? (
           <div ref={menuRef}>
@@ -274,6 +275,10 @@ export function TaskFiles({ task, section, isNew }: {
             />
             </Fragment>
           ))}
+        </ul>
+      )}
+      {uploading.length > 0 && (
+        <ul className="mt-1.5 space-y-1.5">
           {uploading.map((row) => (
             <li key={row.key} className="flex items-center gap-2.5 rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-2">
               <Loader2 size={16} className="flex-shrink-0 animate-spin text-zinc-400 motion-reduce:animate-none" aria-hidden="true" />
@@ -300,11 +305,12 @@ export function TaskFiles({ task, section, isNew }: {
       <span className="sr-only" aria-live="polite">{uploading.length > 0 ? `Uploading ${uploading.length} file${uploading.length === 1 ? '' : 's'}` : ''}</span>
 
       <FilePreviewModal isOpen={!!preview} onClose={() => setPreview(null)} file={previewFile} />
-      {addingLink && <AddLinkDialog taskId={task.id} onClose={() => setAddingLink(false)} onAdded={keep} />}
-      {picker && (
+      {canAdd && addingLink && <AddLinkDialog taskId={task.id} onClose={() => setAddingLink(false)} onAdded={keep} />}
+      {canAdd && picker && (
         <CandidatePicker
           kind={picker}
           candidates={shownCandidates}
+          retry={candidatesFailed ? candidatesRead.reload : undefined}
           onClose={() => setPicker(null)}
           onAdd={async (source) => {
             try {
@@ -334,6 +340,15 @@ export function TaskFiles({ task, section, isNew }: {
   );
 
   return <>{section({ count, action, children: body })}</>;
+}
+
+function FileSkeleton() {
+  return (
+    <Skeleton label="Loading files" className="space-y-1.5">
+      <Bone className="h-12 w-full" />
+      <Bone className="h-12 w-full" />
+    </Skeleton>
+  );
 }
 
 function MenuItem({ icon: Icon, label, hint, disabled = false, onClick }: { icon: typeof Upload; label: string; hint?: string; disabled?: boolean; onClick: () => void }) {
@@ -384,8 +399,10 @@ function AddLinkDialog({ taskId, onClose, onAdded }: { taskId: string; onClose: 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const { requestClose, dialog } = useDiscardGuard(!!url || !!name, onClose);
   const save = async (event: FormEvent) => {
     event.preventDefault();
+    if (saving || !url.trim()) return;
     setSaving(true);
     setError(null);
     try {
@@ -398,10 +415,12 @@ function AddLinkDialog({ taskId, onClose, onAdded }: { taskId: string; onClose: 
   };
 
   return (
-    <Modal isOpen onClose={onClose} title="Add a link" primaryAction={{ label: 'Add link', form: 'task-add-link', disabled: !url.trim(), busy: saving }}>
+    <>
+    <Modal isOpen preventDismiss={saving} onClose={requestClose} title="Add a link" primaryAction={{ label: 'Add link', form: 'task-add-link', disabled: !url.trim(), busy: saving }}>
       <form id="task-add-link" onSubmit={(event) => void save(event)} className="space-y-4">
         <p className="sr-only">Add a web address to this task, such as a video, a design or a shared document.</p>
         <TextInput
+          disabled={saving}
           label="Address"
           value={url}
           onChange={(value) => { setUrl(value); setError(null); }}
@@ -414,10 +433,12 @@ function AddLinkDialog({ taskId, onClose, onAdded }: { taskId: string; onClose: 
           error={error ?? undefined}
         />
         <ModalAdvanced label="Add a name">
-          <TextInput label="Name" value={name} onChange={setName} maxLength={255} autoComplete="off" placeholder="Shown instead of the address" />
+          <TextInput disabled={saving} label="Name" value={name} onChange={setName} maxLength={255} autoComplete="off" placeholder="Shown instead of the address" />
         </ModalAdvanced>
       </form>
     </Modal>
+    {dialog}
+    </>
   );
 }
 
@@ -477,7 +498,7 @@ function FileRow({ taskId, projectId, file, onPreview, onDownload, onRemove }: {
           {file.url ? shownAddress(file.url) : formatBytes(file.file_size)}
           {source && <> · {source}</>}
         </p>
-        {file.note && <p className="mt-0.5 text-[11px] leading-snug text-zinc-300">{file.note}</p>}
+        {file.note && <p className="mt-0.5 break-words text-[11px] leading-snug text-zinc-300">{file.note}</p>}
       </div>
       <div className="flex flex-shrink-0 items-center">
         {file.available && !file.url && (
@@ -515,9 +536,10 @@ function FileRow({ taskId, projectId, file, onPreview, onDownload, onRemove }: {
  * its result at once; the request runs behind it and a failure puts the row
  * back with a message.
  */
-function CandidatePicker({ kind, candidates, onClose, onAdd, onRemove }: {
+function CandidatePicker({ kind, candidates, retry, onClose, onAdd, onRemove }: {
   kind: Picker;
   candidates: TaskFileCandidates | null;
+  retry?: () => void;
   onClose: () => void;
   /** The task file it became, or null when adding failed (the caller says why). */
   onAdd: (source: { email_attachment_id: string } | { entity_file_id: string }) => Promise<TaskFileView | null>;
@@ -576,8 +598,10 @@ function CandidatePicker({ kind, candidates, onClose, onAdd, onRemove }: {
       <p className="sr-only">
         {kind === 'email' ? 'Files from the emails and meetings linked to this task.' : "Files on this task's project."} Adding links the file; nothing is copied.
       </p>
-      {rows === null ? (
-        <p className="py-6 text-center text-sm text-zinc-400" aria-busy="true">Loading files</p>
+      {retry ? (
+        <EmptyState compact variant="error" title="Could not load files" onRetry={retry} />
+      ) : rows === null ? (
+        <FileSkeleton />
       ) : rows.length === 0 ? (
         <p className="py-6 text-center text-sm text-zinc-400">
           {kind === 'email' ? 'The emails and meetings linked to this task have no files.' : 'This project has no files yet.'}
@@ -589,7 +613,7 @@ function CandidatePicker({ kind, candidates, onClose, onAdd, onRemove }: {
             const added = holding !== null;
             const open = () => setPreviewing({ name: row.name, file_url: row.url, mime_type: row.mime_type });
             return (
-              <li key={row.id} className="flex items-center gap-3 sm:gap-3.5 rounded-xl border border-white/[0.07] bg-white/[0.02] p-2.5 sm:p-3">
+              <li key={row.id} className="flex flex-wrap items-center gap-3 sm:gap-3.5 rounded-xl border border-white/[0.07] bg-white/[0.02] p-2.5 sm:p-3">
                 {row.preview === 'image' ? (
                   // A second way in for the mouse; the eye button is the one keyboards and screen readers get.
                   <button type="button" tabIndex={-1} aria-hidden="true" onClick={open} className="flex-shrink-0 rounded-md">
@@ -601,11 +625,11 @@ function CandidatePicker({ kind, candidates, onClose, onAdd, onRemove }: {
                     <FileText size={20} className="text-zinc-400" aria-hidden="true" />
                   </span>
                 )}
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-zinc-100" title={row.name}>{row.name}</p>
+                <div className="min-w-0 flex-[1_1_10rem]">
+                  <p className="break-words text-sm font-medium text-zinc-100" title={row.name}>{row.name}</p>
                   {row.subject && <p className="mt-0.5 line-clamp-2 break-words text-xs text-zinc-300" title={row.subject}>{row.subject}</p>}
                   <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-400">
-                    <span className="whitespace-nowrap">{formatBytes(row.size)} · {formatFullTime(row.date)}</span>
+                    <span>{formatBytes(row.size)} · {formatFullTime(row.date)}</span>
                     {row.conversations > 1 && (
                       <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] font-medium text-zinc-300">
                         In {row.conversations} conversations
@@ -613,7 +637,7 @@ function CandidatePicker({ kind, candidates, onClose, onAdd, onRemove }: {
                     )}
                   </p>
                 </div>
-                <div className="flex flex-shrink-0 items-center gap-1.5">
+                <div className="ml-auto flex flex-shrink-0 items-center gap-1.5">
                   {row.preview && (
                     <Tooltip content="Preview">
                       <button

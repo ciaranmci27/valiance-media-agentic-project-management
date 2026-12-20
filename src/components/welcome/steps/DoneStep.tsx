@@ -9,6 +9,9 @@ import { useRead } from '@/lib/query-cache';
 import { MODULE_IDS, PRESETS, presetFor } from '@/lib/modules/registry';
 import { useModuleSwitch } from '@/components/settings/workspace/workspace-modules';
 import { setupChecksRead } from '../setup-checks';
+import { Bone, Skeleton } from '@/components/projects/TabLayout';
+import { OutcomeLine } from '@/components/settings/workspace/OutcomeLine';
+import { Button } from '@/components/ui/Button';
 import { StepFrame } from '../StepFrame';
 
 function SummaryRow({ done, title, detail }: { done: boolean; title: string; detail: string }) {
@@ -59,15 +62,15 @@ export function DoneStep({ openAi, onFinish, onBack, finishing, error }: {
 
   return (
     <StepFrame
-      title="You're all set"
+      title="Review setup"
       description={leftCount
         ? 'Here is what you set up. What is left waits on your Dashboard, under Getting started.'
         : 'Here is what you set up. Your workspace is ready.'}
       onSubmit={onFinish}
       onBack={onBack}
       busy={finishing}
-      busyLabel="Opening"
-      primaryLabel={openAi ? 'Finish and open AI setup' : 'Go to your Dashboard'}
+      busyLabel="Finishing"
+      primaryLabel={openAi ? 'Finish and open AI setup' : 'Finish setup'}
       error={error}
     >
       <ul className="divide-y divide-white/[0.06]">
@@ -80,11 +83,24 @@ export function DoneStep({ openAi, onFinish, onBack, finishing, error }: {
         {billingOn && (
           <SummaryRow done={!!billingName} title="Billing details" detail={billingName ? `Invoices come from ${billingName}.` : 'Not added yet.'} />
         )}
-        <SummaryRow
-          done={!!checks.data?.emailConfigured}
-          title="Email"
-          detail={checks.data?.emailConfigured ? 'Invites and notifications go out by email.' : 'Not set up. Invites use links you send yourself.'}
-        />
+        {checks.data ? (
+          <SummaryRow
+            done={checks.data.emailConfigured}
+            title="Email"
+            detail={checks.data.emailConfigured ? 'Invites and notifications go out by email.' : 'Not set up. Invites use links you send yourself.'}
+          />
+        ) : (
+          <li className="py-3.5">
+            {checks.loading ? (
+              <Skeleton label="Checking email"><Bone className="h-10 rounded-lg" /></Skeleton>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <OutcomeLine outcome={{ tone: 'error', text: 'Couldn’t check email.' }} />
+                <Button type="button" variant="ghost" size="sm" onClick={checks.reload}>Try again</Button>
+              </div>
+            )}
+          </li>
+        )}
         <SummaryRow done={people > 0} title="Team" detail={people > 0 ? `${plural(people, 'person', 'people')} besides you.` : 'Just you for now.'} />
         <SummaryRow done={liveProjects > 0} title="Projects" detail={liveProjects > 0 ? `${plural(liveProjects, 'project')} ready.` : 'None yet.'} />
         {enabled.includes('agents') && <SummaryRow done={false} title="AI setup (optional)"

@@ -2,9 +2,10 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { ExternalLink, KeyRound, Loader2 } from 'lucide-react';
+import { ExternalLink, KeyRound } from 'lucide-react';
 import { SecretOnce } from '@/components/agent/ConnectPanel';
 import { AiServerLine, type AiServerStatus } from '@/components/ai/AiServerLine';
+import { Bone } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
 import { toast } from '@/components/ui/Toast';
 import { StepNumber } from '@/components/ui/StepNumber';
@@ -77,7 +78,7 @@ export function AssistantsConnection({ assistantsOn }: { assistantsOn: boolean }
   if (read.loading && !view) {
     return (
       <AiServerLine headingId={headingId} title="Separate assistant host" status={null}
-        line={<span className="inline-flex items-center gap-2" role="status"><Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />Checking</span>} />
+        line={<span role="status" aria-label="Checking the assistant host" aria-busy="true"><Bone className="h-3 w-48 max-w-full" /></span>} />
     );
   }
   if (read.failed && !view) {

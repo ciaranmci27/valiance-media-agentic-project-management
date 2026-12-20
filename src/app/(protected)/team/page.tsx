@@ -1,13 +1,15 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useApp, defaultFilters } from '@/lib/store';
 import { Header } from '@/components/layout/Header';
 import { Avatar } from '@/components/ui/Avatar';
 import { Button } from '@/components/ui/Button';
-import { User, UserPlus, SlidersHorizontal } from 'lucide-react';
+import { Bot, User, UserPlus, SlidersHorizontal } from 'lucide-react';
+import { FilterButton, FilterOption, FilterSection } from '@/components/ui/FilterButton';
+import { Bone } from '@/components/ui/Skeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { TeamTabs, teamPanelProps } from '@/components/team/TeamTabs';
 import { SHOW_MORE_STEP } from '@/components/ui/ShowMore';
@@ -29,28 +31,42 @@ const isPerson = (member: TeamMember): member is TeamMember & { role: PersonRole
 /**
  * Team: the workspace's people (Owners, Admins, Members, Guests). AI agents
  * are not people: they live in AI Agents, each on its own page, and stay
- * wherever work is assigned. The header's count links there.
+ * wherever work is assigned. Managers can open the agent list from the header.
  */
 export default function TeamPage() {
   const { team: everyone, upsertLocalTeamMember, tasks, filters, setFilters } = useApp();
   const { access } = useAuth();
   const team = everyone.filter(isPerson);
   // Company agents only: a personal assistant belongs to its person, not the agent team.
-  const agentCount = everyone.filter((m) => m.role === 'agent' && !m.delegate_of).length;
+  const hasAgents = everyone.some((m) => m.role === 'agent' && !m.delegate_of);
   // The agents' home is for who manages agents (lib/ai-home, aiHomeAccess); guests never get there.
   const seesAgents = isModuleEnabled(access, 'agents') && hasPermission(access, 'agents.manage') && access?.role !== 'guest';
   const { isDemoMode } = useDemo();
   const router = useRouter();
   const [isInviteOpen, setIsInviteOpen] = useState(false);
-  const { buildActions, openAccess, isOwner, canManageTeam, canManageAccess, isPendingInvite, modals } = useMemberActions();
+  const { buildActions, openAccess, isOwner, canManageTeam, canManageAccess, isPendingInvite, inviteFailed, inviteLoading, retryInvites, modals } = useMemberActions();
+  const teamActions = [
+    ...(!isDemoMode && canManageAccess ? [{
+      label: 'Roles & permissions', icon: <SlidersHorizontal size={16} />, onClick: () => openAccess(null),
+    }] : []),
+    ...(seesAgents && hasAgents ? [{
+      label: 'AI agents', icon: <Bot size={16} />, onClick: () => router.push(aiHomeHref('agents')),
+    }] : []),
+  ];
 
   useEffect(() => {
     setFilters(defaultFilters);
   }, [setFilters]);
 
-  const getTaskCount = (memberId: string) => {
-    return tasks.filter((t) => t.assignee_ids.includes(memberId)).length;
-  };
+  const [roles, setRoles] = useState<PersonRole[]>([]);
+  const taskCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const task of tasks) {
+      for (const id of new Set(task.assignee_ids)) counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    return counts;
+  }, [tasks]);
+  const getTaskCount = (memberId: string) => taskCounts.get(memberId) ?? 0;
 
   const searchLower = filters.search.toLowerCase();
   const filtered = (
@@ -62,6 +78,7 @@ export default function TeamPage() {
         )
       : [...team]
   )
+    .filter(member => !roles.length || roles.includes(member.role))
     // Suspended people sink below everyone active, so a long list leads with who can work.
     .sort((a, b) => Number(a.status === 'suspended') - Number(b.status === 'suspended')
       || ROLE_RANK[a.role] - ROLE_RANK[b.role] || a.name.localeCompare(b.name));
@@ -97,7 +114,7 @@ export default function TeamPage() {
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <RoleChip role={m.role} />
           {(m.status === 'suspended' || isPendingInvite(m)) && <MemberStatusChip status={m.status} invited={isPendingInvite(m)} />}
-          <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-white/[0.06] text-zinc-300">
+          <span className="text-xs tabular-nums text-zinc-400">
             {count} task{count !== 1 ? 's' : ''}
           </span>
         </div>
@@ -143,7 +160,9 @@ export default function TeamPage() {
       key: 'status',
       header: 'Status',
       className: 'hidden md:table-cell',
-      render: (m) => <MemberStatusChip status={m.status} invited={isPendingInvite(m)} dense />,
+      render: (m) => m.status !== 'suspended' && (inviteFailed || inviteLoading)
+        ? inviteFailed ? <span className="text-xs text-zinc-400">Unknown</span> : <Bone className="h-4 w-16" />
+        : <MemberStatusChip status={m.status} invited={isPendingInvite(m)} />,
     },
     {
       key: 'tasks',
@@ -173,7 +192,7 @@ export default function TeamPage() {
   if (access?.role === 'guest') {
     return (
       <div className="animate-fadeIn min-h-screen">
-        <Header title="People" />
+        <Header title="People" subtitle="See who works with you on each shared project." />
         <div className="p-4 lg:p-6">
           <EmptyState
             framed
@@ -191,46 +210,42 @@ export default function TeamPage() {
     <div className="animate-fadeIn min-h-screen">
       <Header
         title="Team"
-        subtitle={(
-          <span className="hidden sm:inline">
-            {team.length} {team.length === 1 ? 'person' : 'people'}
-            {/* Agents are not people: the count says where they are, for who can open them. */}
-            {seesAgents && agentCount > 0 && (
-              <>
-                {' · '}
-                <Link href={aiHomeHref('agents')} className="rounded text-brand-300 transition-colors hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
-                  {agentCount} AI {agentCount === 1 ? 'agent' : 'agents'} in AI Agents
-                </Link>
-              </>
-            )}
-          </span>
-        )}
+        subtitle="Find people on your team and see their roles and tasks."
         searchPlaceholder="Search people"
-        actions={
-          <div className="flex gap-2">
-            {!isDemoMode && canManageAccess && (
-              <Button
-                variant="secondary"
-                icon={<SlidersHorizontal size={16} />}
-                onClick={() => openAccess(null)}
-              >
-                Roles & permissions
-              </Button>
-            )}
-            {canManageTeam && !isDemoMode && (
-              <Button icon={<UserPlus size={16} />} onClick={() => setIsInviteOpen(true)}>
-                Invite
-              </Button>
-            )}
-          </div>
-        }
+        actions={teamActions.length > 0 && (
+          <RowActionsMenu label="Team actions" actions={teamActions}
+            triggerClassName="liquid-glass !p-0 w-9 h-9 flex items-center justify-center !text-zinc-300" />
+        )}
+        primaryAction={canManageTeam && !isDemoMode && (
+          <Button icon={<UserPlus size={16} aria-hidden="true" />} onClick={() => setIsInviteOpen(true)}>
+            Invite
+          </Button>
+        )}
       />
 
-      <TeamTabs active="people" />
+      <TeamTabs active="people">
+        {team.length > 0 && (
+          <FilterButton activeCount={roles.length} onClear={() => setRoles([])} fillOnPhone focusPanel>
+            <FilterSection label="Role">
+              {(Object.keys(ROLE_RANK) as PersonRole[]).map(role => (
+                <FilterOption key={role} selected={roles.includes(role)}
+                  onToggle={() => setRoles(current => current.includes(role) ? current.filter(r => r !== role) : [...current, role])}>
+                  {role[0].toUpperCase() + role.slice(1)}
+                </FilterOption>
+              ))}
+            </FilterSection>
+          </FilterButton>
+        )}
+      </TeamTabs>
 
       <div className="p-4 lg:p-6" {...teamPanelProps('people')}>
+        {inviteFailed && (
+          <EmptyState compact variant="error" title="Could not check pending invites" onRetry={retryInvites} />
+        )}
         {team.length === 0 ? (
           <EmptyState framed icon={<User />} title="No people yet" description="People you invite show here." />
+        ) : filtered.length === 0 ? (
+          <EmptyState framed variant="filtered" title="No people match" description="Try another name, email or role." onClearFilters={() => { setRoles([]); setFilters(defaultFilters); }} />
         ) : (
           <DataTable
             columns={columns}
@@ -239,19 +254,18 @@ export default function TeamPage() {
             noun="people"
             keyExtractor={(m) => m.id}
             onRowClick={(m) => router.push(`/team/${m.id}`)}
-            emptyState="No people match your search"
             mobileCard={mobileCard}
           />
         )}
       </div>
 
       {/* Invite Member Modal */}
-      <InviteMemberModal
+      {canManageTeam && !isDemoMode && <InviteMemberModal
         isOpen={isInviteOpen}
         onClose={() => setIsInviteOpen(false)}
         onSuccess={(member) => upsertLocalTeamMember(member)}
         canAssignOwner={isOwner}
-      />
+      />}
 
       {modals}
     </div>

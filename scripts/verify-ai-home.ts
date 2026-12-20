@@ -8,9 +8,15 @@
  *
  *   npm run -s test:ai-home
  */
+import { canWatchAiServer, agentSetupNotice } from '@/lib/agent-setup-notice';
+import type { AccessContext } from '@/lib/access-control';
+import { agentReadScopes, reduceAgentRows } from '@/lib/agent-read-scope';
 import { chatAccountGroups, type ChatConnectionCard } from '../src/lib/assistant';
+import { availableAssistantView } from '@/components/ai/assistant/assistant-view';
 import { personalSorting, sharedSorting } from '@/components/ai/assistant/inbox-status';
 import { createElement } from 'react';
+import { SubNav } from '@/components/ui/Tabs';
+import { AnalyticsFilters } from '@/components/agent/analytics/AnalyticsFilters';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { SampleTasks } from '@/components/settings/workspace/ProjectLayoutPreview';
 import { compatibility, presets, type WorkspaceDefaults } from '@/lib/project-experience';
@@ -24,7 +30,7 @@ import { AGENT_HEIGHT, AGENT_WIDTH, layoutAgents } from '@/lib/agent-canvas';
 import {
   ASSISTANT_VIEWS, ASSISTANT_VIEW_LABELS, AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, PROVIDER_PLANS_HREF, agentPageHref, agentPageOpens, aiHomeAccess, memberPageHref, aiTabFrom, assistantViewFrom, assistantTabLabel, blockedCommentSignals, activityViewFrom, activityViewsFor, aiTabsFor, legacyNeedsHref,
   legacyAgentProfileRedirect, legacyAgentsRedirect, legacyAssistantRedirect, legacyAssistantSettingsRedirect, legacyHireRedirect,
-  orgChartRows, orgChartSplit, orgPresence, aiHomeState, companySetup, namesInWords, companyRunByLine, companyHealthParts, companyAgentHowTo, personalHireRedirect, NO_AI_SERVER_LABEL, AGENT_NO_MANAGE_TITLE, runsOnItsOwn, knownHostKeys, companyServerConnected, type AiHomeStateInput, type AiHomeViewer,
+  orgChartRows, orgChartSplit, orgChartView, orgPresence, aiHomeState, namesInWords, companyRunByLine, companyAgentHowTo, personalHireRedirect, NO_AI_SERVER_LABEL, AGENT_NO_MANAGE_TITLE, runsOnItsOwn, knownHostKeys, companyServerConnected, type AiHomeStateInput, type AiHomeViewer,
 } from '@/lib/ai-home';
 import type { QuestionView } from '@/lib/questions';
 import { budgetWaitView, extendAmountProblem, extendedLine, extendLabel, extendStepOf, usedUpMeta, usedUpTitle, withExtension } from '@/lib/ai-budgets-ui';
@@ -215,8 +221,11 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   check('an old /settings#provider-plans link goes on to Analytics for an Owner',
     movedSectionHref('/settings', 'provider-plans', { 'provider-plans': PROVIDER_PLANS_HREF }) === PROVIDER_PLANS_HREF);
   const settingsIndex = readFileSync(join(process.cwd(), 'src', 'app', '(protected)', 'settings', 'page.tsx'), 'utf8');
+  const waiting = settingsIndex.indexOf('if (loading) return null;');
+  const target = settingsIndex.indexOf("movedSectionHref('/settings', id, movedSections)");
   check('/settings sends a moved section on, once access has loaded',
-    /movedSectionHref\('\/settings', id, movedSections\)/.test(settingsIndex) && /if \(loading\) return;/.test(settingsIndex));
+    waiting >= 0 && target > waiting && settingsIndex.includes('if (destination) router.replace(destination);')
+    && settingsIndex.includes("destination === '' ? <SettingsList /> : null"));
 }
 
 // ── Who sees which part ─────────────────────────────────────────────────
@@ -264,6 +273,15 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
     aiTabFrom('analytics', viewer) === 'agents' && aiTabFrom('company', viewer, 'analytics') !== 'analytics'));
   check('everyone with the AI page finds old updates links in Activity', [manager, member, guest, owner].every((viewer) => aiTabFrom('updates', viewer) === 'activity'));
   check('old agent updates anchors open Updates', aiTabFrom('company', manager, null, 'agent-updates') === 'activity' && aiTabFrom('assistant', member, null, 'agent-updates') === 'activity');
+  const pending = { access: memberOff, assistant: null };
+  check('assistant links keep their intended view only while checking access',
+    ASSISTANT_VIEWS.every(key => availableAssistantView(key, pending, false, true) === key)
+    && availableAssistantView('profile', pending, false) === 'overview'
+    && availableAssistantView('connections', pending, true) === 'overview'
+    && availableAssistantView('connections', pending, false) === 'connections');
+  const assigned = { access: member, assistant: { assistant: { id: 'personal' } } };
+  check('a settled assistant without memory never opens a memory bookmark',
+    availableAssistantView('memory', assigned, false) === 'overview');
   check('personal tabs put profile beside home and separate memory from settings',
     ASSISTANT_VIEWS.map((key) => ASSISTANT_VIEW_LABELS[key]).join() === 'Home,Profile,Activity,Memory,Connections,Settings');
   check('profile and memory open from links', assistantViewFrom('profile') === 'profile' && assistantViewFrom('memory') === 'memory'
@@ -391,6 +409,11 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
     { id: 'c', name: 'John', orchestrator_id: 'a', depth: 1, report_ids: [] },
     { id: 'e', name: 'Greg', orchestrator_id: null, depth: 0, report_ids: [] },
   ];
+  check('nine company agents open in Canvas', orgChartView(9, null, false) === 'canvas');
+  check('ten company agents open in List', orgChartView(10, null, false) === 'list');
+  check('phones start in List even with one agent', orgChartView(1, null, true) === 'list');
+  check('a saved choice wins even when the team size changes',
+    orgChartView(1, 'list', false) === 'list' && orgChartView(100, 'canvas', true) === 'canvas');
   check('every agent shows, teams under their orchestrator', orgChartRows(nodes).rows.map((n) => n.id).join() === 'a,b,d,c,e');
   check('a window keeps whole branches', orgChartRows(nodes, { topShown: 1 }).rows.map((n) => n.id).join() === 'a,b,d,c' && orgChartRows(nodes, { topShown: 1 }).tops === 2);
   check('a search keeps the match and the orchestrators above it', orgChartRows(nodes, { match: (n) => n.name === 'Junior' }).rows.map((n) => n.id).join() === 'a,b,d');
@@ -552,51 +575,84 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
     && !existsSync(join(process.cwd(), 'src', 'components', 'agent', 'hire', 'PersonalHireFlow.tsx')));
 }
 
-// ── Company AI's first run, who runs it, and Needs you once ─────────────
+// Boot, live sync and retry share these gates. A project grant is independent of agent oversight.
 {
-  const ownerState = (fields: Partial<AiHomeStateInput> = {}) => aiHomeState({
-    role: 'owner', agentsOn: true, assistantsOn: true, manageAgents: true, manageTeam: true,
-    chatConnections: [], companyAgents: [], hostKeys: [], ...fields,
-  });
-  const fresh = companySetup(ownerState(), { serverLive: false });
-  check('first run: an Owner with nothing set up gets the checklist, the AI server first', fresh.mode === 'checklist' && fresh.next === 'server' && fresh.done === 0 && fresh.total === 3, fresh);
-  const live = companySetup(ownerState(), { serverLive: true });
-  check('first run: a live heartbeat finishes the AI server step, hiring is next', live.mode === 'checklist' && live.steps[0].done === true && live.next === 'hire', live);
-  const usedKey = companySetup(ownerState({ hostKeys: [{ last_used_at: '2026-12-01T00:00:00Z' }] }), { serverLive: false });
-  check('first run: a used company agents key counts as a connected AI server', usedKey.steps[0].done === true, usedKey);
-  const hired = companySetup(ownerState({ companyAgents: [{ retired_at: null }] }), { serverLive: true });
-  check('first run: a hired agent finishes hiring, a chat app is next', hired.next === 'chat' && hired.done === 2, hired);
-  const retiredOnly = companySetup(ownerState({ companyAgents: [{ retired_at: '2026-11-01T00:00:00Z' }] }), { serverLive: true });
-  check('first run: a retired agent alone is not a hire', retiredOnly.steps[1].done === false, retiredOnly);
-  const offChat = companySetup(ownerState({ companyAgents: [{}], chatConnections: [{ kind: 'company', enabled: false }, { kind: 'personal', enabled: true }] }), { serverLive: true });
-  check('first run: a switched-off company bot or a personal one is not the chat app step', offChat.steps[2].done === false && offChat.mode === 'checklist', offChat);
-  const all = companySetup(ownerState({ companyAgents: [{}], chatConnections: [{ kind: 'company', enabled: true }] }), { serverLive: true });
-  check('first run: all three done collapses to the health line', all.mode === 'health' && all.next === null && all.done === 3, all);
-  const unknown = companySetup(ownerState({ chatConnections: null }), { serverLive: null });
-  check('first run: an Owner whose facts are still loading sees nothing flash', unknown.mode === 'loading', unknown);
-  check('first run: nothing in the demo', companySetup(ownerState(), { serverLive: false, demo: true }).mode === 'none');
-  check('first run: nothing with the module off', companySetup(ownerState({ agentsOn: false }), { serverLive: false }).mode === 'none');
-  check('first run: a guest sees nothing', companySetup(aiHomeState({ role: 'guest', agentsOn: true, assistantsOn: true, manageAgents: false, manageTeam: false }), { serverLive: null }).mode === 'none');
-  const member = companySetup(aiHomeState({ role: 'member', agentsOn: true, assistantsOn: true, manageAgents: false, manageTeam: false }), { serverLive: null });
-  check('first run: a member is told who runs company AI', member.mode === 'ask', member);
-  const admin = (agents: number) => companySetup(aiHomeState({ role: 'admin', agentsOn: true, assistantsOn: true, manageAgents: true, manageTeam: true, companyAgents: Array.from({ length: agents }, () => ({})) }), { serverLive: null });
-  check('first run: an admin who manages agents is told who sets it up while there are none', admin(0).mode === 'ask', admin(0));
-  check('first run: an admin with agents gets the chart, no line', admin(2).mode === 'none', admin(2));
+  const owner: AccessContext = { member_id: ME, role: 'owner', status: 'active', app_permissions: ['*'], api_permissions: ['*'], project_ids: [] };
+  const member: AccessContext = { ...owner, role: 'member', app_permissions: ['projects.read'], project_ids: [PROJECT_ID] };
+  const none = (access: AccessContext | null) => Object.values(agentReadScopes(access, false)).every(scope => scope === null);
+  check('no agent reads without grants, even with full API access', none(member) && none({ ...member, role: 'guest' }));
+  check('unknown, suspended and module-off viewers load no agent rows',
+    none(null) && none({ ...owner, status: 'suspended' }) && none({ ...owner, modules: [] }));
+  check('project data requires a project read grant', none({ ...member, app_permissions: ['goals.read', 'suggestions.manage'] }));
+  const reviewer = agentReadScopes({ ...member, app_permissions: ['projects.read', 'suggestions.manage'] }, false);
+  const writer = agentReadScopes({ ...member, app_permissions: ['projects.read_all', 'goals.read'] }, false);
+  check('suggestions and goals load independently', !!reviewer.suggestions && !reviewer.goals && !reviewer.agentActivity
+    && !!writer.goals && !writer.suggestions && !writer.agentActivity);
+  const changed = agentReadScopes({ ...member, app_permissions: ['projects.read', 'suggestions.manage'], project_ids: [] }, false);
+  check('a membership change withdraws previous rows and leaves row filtering to the database',
+    !!changed.suggestions && reviewer.suggestions !== changed.suggestions);
+  const agent = agentReadScopes({ ...member, role: 'agent', app_permissions: [] }, false);
+  const manage = agentReadScopes({ ...member, app_permissions: ['agents.manage'] }, false);
+  check('own activity and manager activity are distinct and need no project grant',
+    !!agent.agentActivity && !!manage.agentActivity && agent.agentActivity !== manage.agentActivity && !manage.suggestions);
+  const live = agentReadScopes(owner, false);
+  const demo = agentReadScopes(owner, true);
+  check('demo and live owners have separate rows', Object.values(live).every(Boolean) && Object.values(demo).every(Boolean)
+    && live.suggestions !== demo.suggestions && !agentReadScopes({ ...owner, modules: [] }, true).agentActivity);
 
+  const row = { project_id: PROJECT_ID, status: 'pending' };
+  const initial = { scope: reviewer.suggestions, generation: 0, rows: [row] };
+  const projects = (...project_ids: string[]) => agentReadScopes({
+    ...member, app_permissions: ['projects.read', 'suggestions.manage'], project_ids,
+  }, false).suggestions;
+  const more = reduceAgentRows(initial, { scope: projects(PROJECT_ID, 'b') });
+  const sorted = reduceAgentRows(more, { scope: projects('b', PROJECT_ID) });
+  check('adding a project preserves a draft in a visible row', more.rows[0] === row && more.generation !== 0);
+  check('a reordered project list keeps the same reads', sorted.generation === more.generation && sorted.rows === more.rows);
+  const both = { ...more, rows: [row, { ...row, project_id: 'b' }] };
+  const less = reduceAgentRows(both, { scope: reviewer.suggestions });
+  check('only lost projects are withdrawn', less.rows.length === 1 && less.rows[0] === row);
+  check('a change of viewer clears the complete list', !reduceAgentRows(initial, { scope: demo.suggestions }).rows.length);
+  const approved = reduceAgentRows(initial, { generation: 0, value: rows => rows.map(item => ({ ...item, status: 'approved' })) });
+  check('current optimistic updates still apply', approved.rows[0]!.status === 'approved');
+  const denied = reduceAgentRows(approved, { scope: null });
+  const restored = reduceAgentRows(denied, { scope: reviewer.suggestions });
+  check('revoking access clears existing rows and rejects late responses even after regrant', !denied.rows.length
+    && reduceAgentRows(denied, { generation: denied.generation, value: [row] }) === denied
+    && reduceAgentRows(restored, { generation: 0, value: [row] }) === restored
+    && reduceAgentRows(restored, { generation: restored.generation, value: [row] }).rows[0] === row);
+}
+
+// An incident comes from the workspace watch. An unused service or optional chat app is quiet.
+{
+  const owner: AccessContext = { member_id: ME, role: 'owner', status: 'active', app_permissions: ['*'], api_permissions: ['*'], project_ids: [] };
+  const since = '2026-12-19T10:00:00Z';
+  check('the active Owner can see a setup warning', canWatchAiServer(owner, ME, false));
+  check('no warning read for a demo, missing identity, suspended Owner or disabled Agents',
+    !canWatchAiServer(owner, ME, true) && !canWatchAiServer(owner, null, false)
+    && !canWatchAiServer({ ...owner, status: 'suspended' }, ME, false) && !canWatchAiServer({ ...owner, modules: [] }, ME, false));
+  for (const role of ['admin', 'member', 'guest', 'agent'] as const) {
+    check(`no setup warning for ${role}`, !canWatchAiServer({ ...owner, role }, ME, false));
+  }
+  const incident = agentSetupNotice(since, '/ai', 'agents', null);
+  check('a real outage links to the exact repair card', incident?.href === '/ai?tab=setup#ai-server');
+  check('no announcement before the first confirmed outage or after recovery',
+    !agentSetupNotice(undefined, '/', null, null) && !agentSetupNotice(null, '/', null, null));
+  check('no repeat on Setup, unrelated tabs with the same name still see it',
+    !agentSetupNotice(since, '/ai', 'setup', null) && !!agentSetupNotice(since, '/projects', 'setup', null));
+  check('dismissing only this outage makes room for updates, another outage returns',
+    !agentSetupNotice(since, '/projects', null, since) && !!agentSetupNotice('2026-12-19T16:00:00Z', '/', null, since));
+}
+
+// ── Who runs company AI and where to get help ────────────────────────────
+{
   check('names: one, two, three, many', namesInWords(['Ciara']) === 'Ciara' && namesInWords(['Ciara', 'Sam']) === 'Ciara and Sam'
     && namesInWords(['A', 'B', 'C']) === 'A, B and C' && namesInWords(['A', 'B', 'C', 'D', 'E']) === 'A, B and 3 others', namesInWords(['A', 'B', 'C', 'D', 'E']));
   const runBy = companyRunByLine(['Ciara'], { manageAgents: false });
   check('who runs it: names the Owner and says to ask them', runBy === 'Ciara runs the company\'s agents. To get help from one, or to change what one does, ask Ciara.', runBy);
   check('who runs it: no names known, the Owners', companyRunByLine([], { manageAgents: false }).startsWith('your workspace Owners run'), companyRunByLine([], { manageAgents: false }));
-  check('who runs it: a manager is pointed at hiring', companyRunByLine(['Ciara', 'Sam'], { manageAgents: true }).includes('Ask them to hire your first agent'));
+  check('who runs it: a manager knows who can create the first agent', companyRunByLine(['Ciara', 'Sam'], { manageAgents: true }).includes('Ask them to create your first agent'));
   check('who runs it: never an em dash', !/—/.test(runBy + companyRunByLine(['A', 'B'], { manageAgents: true })));
-
-  const health = companyHealthParts({ serverLive: true, agentsPaused: false, chatApps: ['Telegram', 'Slack', 'Telegram'] });
-  check('health: server and distinct chat apps without inferring activity from accounts', health.join(' | ') === 'AI server connected | Telegram and Slack connected', health);
-  const down = companyHealthParts({ serverLive: false, agentsPaused: false, chatApps: ['Telegram'] });
-  check('health: a disconnected server says so', down.join(' | ') === 'AI server not connected | Telegram connected', down);
-  check('health: an unknown server state never implies connected', companyHealthParts({ serverLive: null, agentsPaused: false, chatApps: [] })[0] === 'Server status unknown');
-  check('health: paused and no chat app read plainly', companyHealthParts({ serverLive: true, agentsPaused: true, chatApps: [] }).join(' | ') === 'AI server connected | Every agent paused | No chat app');
 
   const howTo = companyAgentHowTo({ title: 'Developer', description: 'Builds features from tasks. Opens pull requests for review.', projects: ['Site', 'App'],
     rules: { agent_self_assign: true, agent_close_policy: 'review', agent_create_policy: 'approval' } });
@@ -648,6 +704,23 @@ void setupChecks.then(() => {
     check('goals, suggestions and agent history can fail and retry independently', ['goals', 'suggestions', 'agentActivity'].every((key) =>
       new RegExp("safeLoad(?:<[^>]+>)?\\('" + key + "'").test(store) && store.includes("case '" + key + "':")));
     const agents = home.slice(home.indexOf("panel('agents'"), home.indexOf("panel('suggestions'"));
+    const views = { items: [{ key: 'one', label: 'One', count: 3 }, { key: 'two', label: 'Two' }], active: 'one', label: 'Views', onChange: () => {} };
+    const switcher = renderToStaticMarkup(createElement(SubNav, views));
+    check('the view switch names the group and keeps its selection and count',
+      switcher.includes('role="tablist" aria-label="Views"') && switcher.includes('aria-selected="true"')
+      && switcher.includes('aria-selected="false"') && switcher.includes('>3</span>'));
+    const compact = renderToStaticMarkup(createElement(SubNav, { ...views, size: 'sm' }));
+    check('compact views keep the selected tab and count, and leave the default size alone',
+      compact.includes('seg-compact') && compact.includes('aria-selected="true"') && compact.includes('>3</span>')
+      && !renderToStaticMarkup(createElement(SubNav, views)).includes('seg-compact'));
+    const filters = renderToStaticMarkup(createElement(AnalyticsFilters, {
+      agents: [{ id: 'a', name: 'Agent' }], selectedAgentIds: new Set(['a']), onAgents: () => {},
+      projects: [{ id: 'p', name: 'Project' }], selectedProjectIds: new Set(['p']), onProjects: () => {},
+      preset: '30d', onPreset: () => {}, todayKey: '2026-03-30',
+      customStart: '', customEnd: '', onCustomStart: () => {}, onCustomEnd: () => {},
+    }));
+    check('the labeled analytics filter counts projects and agents beside the date range',
+      filters.includes('aria-label="Filter, 2 active"') && filters.includes('>Filter</span>') && filters.includes('Date range'));
     const roster = readFileSync(join(process.cwd(), 'src/components/ai/company/WhoYouCanAsk.tsx'), 'utf8');
     check('a teammate can message without team access and only sees profile links with team access',
       agents.includes('!guest && <WhoYouCanAsk') && roster.includes("hasPermission(access, 'team.read')")
@@ -659,8 +732,11 @@ void setupChecks.then(() => {
     check('an agent profile does not duplicate the review queue or badge',
       !/NeedsYouView|agentNeeds\.total/.test(readFileSync(join(process.cwd(), 'src/components/agent/profile/AgentProfile.tsx'), 'utf8')));
     check('guests without an assistant do not get an assistant guide', home.includes('guestWithout') && assistantTabLabel(false, null) === 'Your AI');
-    check('company: setup and health are inside Agents and lead the roster for owners',
-      agents.includes('{isOwner && <CompanySetupCard') && agents.indexOf('<CompanySetupCard') < agents.indexOf('<AgentOrgChart'));
+    const setup = readFileSync(join(process.cwd(), 'src/components/ai/SetupTab.tsx'), 'utf8');
+    check('setup and connection details live in Setup, outside the directory',
+      !/CompanySetupCard|AiServerCard|AiServerSetup|useAiServerLive|useAiHomeState/.test(home)
+      && setup.includes('id="ai-server"') && setup.includes('<AiServerCard') && setup.includes('<ChatConnectionsSection'));
+    check('the empty company roster still tells a manager who can help', agents.includes('emptyNote={!isOwner ? runBy : undefined}'));
   }
   // ── AI budgets, used up (slice 2): Extend reads the same everywhere ──
   {

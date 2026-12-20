@@ -26,6 +26,7 @@ import { useProjectActivity } from '@/lib/use-project-activity';
 import { useRead } from '@/lib/query-cache';
 import { projectEmailsRead, projectForecastRead, useBillingToday } from '@/lib/reads';
 import { Bone, CardLink, GroupLabel, RailCard, Skeleton } from '@/components/projects/TabLayout';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { StatStrip } from '@/components/ui/StatStrip';
 import { Avatar, AvatarGroup } from '@/components/ui/Avatar';
 import { PriorityBadge, StatusBadge } from '@/components/ui/Badge';
@@ -136,7 +137,8 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
   const emailsRead = useRead(can.inbox ? projectEmailsRead(projectId, isDemoMode) : null);
   const emails = emailsRead.data;
   const emailThreads = emails?.threads ?? [];
-  const emailsLoading = emailsRead.loading;
+  const emailError = emailsRead.failed || emailsRead.refreshFailed;
+  const followUpsReady = !can.inbox || (!!emails && !emailError && !emailsRead.revalidating);
   const needsYouCount = dueReminders.length + (emails?.total ?? 0) + unpaid.length;
 
   // ── Details ──
@@ -207,21 +209,11 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
         <RailCard
           icon={<Bell size={16} className="text-zinc-400" aria-hidden="true" />}
           title="Follow-ups"
-          action={needsYouCount > 0 ? (
+          action={followUpsReady ? (
             <span className="text-xs tabular-nums text-zinc-400">{needsYouCount}</span>
           ) : undefined}
         >
-          {needsYouCount === 0 && emailsLoading ? (
-            <Skeleton label="Loading follow-ups" className="space-y-3">
-              <Bone className="h-2.5 w-24" />
-              {[0, 1].map(i => (
-                <div key={i} className="flex items-center gap-3">
-                  <Bone className="w-4 h-4 rounded-full" />
-                  <Bone className={`h-3 flex-1 ${i ? 'max-w-[10rem]' : 'max-w-[14rem]'}`} />
-                </div>
-              ))}
-            </Skeleton>
-          ) : needsYouCount === 0 ? (
+          {followUpsReady && needsYouCount === 0 ? (
             // With reminders listed under Later, "nothing is waiting" would contradict them.
             <p className="text-sm text-zinc-500">
               {laterReminders.length > 0 ? 'Nothing due now.' : 'No follow-ups due.'}
@@ -239,6 +231,15 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
                 </div>
               )}
 
+              {(emailsRead.loading || (emailsRead.revalidating && !emailThreads.length)) && (
+                <Skeleton label="Loading email follow-ups" className="space-y-3">
+                  <Bone className="h-2.5 w-24" />
+                  <Bone className="h-3 w-2/3" />
+                </Skeleton>
+              )}
+              {emailError && (
+                <EmptyState compact variant="error" title={emails ? 'Email follow-ups may be out of date' : 'Couldn’t load email follow-ups'} onRetry={emailsRead.reload} />
+              )}
               {emailThreads.length > 0 && (
                 <div>
                   <GroupLabel>Emails</GroupLabel>
@@ -296,7 +297,7 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
           {/* A reminder for the project itself, tied to no task: it shows above when due, else under Later. */}
           <div className="mt-3">
             <AddReminderRow
-              onAdd={(draft) => void addReminder({ ...draft, project_id: projectId })}
+              onAdd={(draft) => addReminder({ ...draft, project_id: projectId })}
               placeholder="Something to remember on this project"
               ownerChoices={reminderOwners}
             />
@@ -523,7 +524,7 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
                 <p className="text-sm text-zinc-200">
                   {shortDate(nextDraft.date)}
                   <span className="text-zinc-500"> · </span>
-                  <span className="tabular-nums">{money(nextDraft.exact + nextDraft.estimated)}</span>
+                  <span className="tabular-nums">{money.exact(nextDraft.exact + nextDraft.estimated, nextDraft.currency)}</span>
                   {nextDraft.estimated > 0 && <span className="text-zinc-500"> so far</span>}
                 </p>
               </div>

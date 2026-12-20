@@ -59,13 +59,13 @@ export function InvoiceDetailsSection() {
       paymentInstructions !== businessSettings.payment_instructions ||
       defaultNotes !== businessSettings.default_invoice_notes);
 
-  const guard = useDiscardGuard(isDirty && !isDemoMode, reset);
+  const guard = useDiscardGuard(isDirty && !isDemoMode, reset, undefined, { links: true });
 
   const handleSave = async () => {
     if (!isDirty) return;
     setSaving(true);
     try {
-      await updateBusinessSettings({
+      const saved = await updateBusinessSettings({
         business_name: name.trim(),
         business_address: address.trim(),
         business_email: email.trim(),
@@ -74,7 +74,7 @@ export function InvoiceDetailsSection() {
         payment_instructions: paymentInstructions.trim(),
         default_invoice_notes: defaultNotes.trim(),
       });
-      toast('success', 'Invoice details saved');
+      if (saved) toast('success', 'Invoice details saved');
     } finally {
       setSaving(false);
     }

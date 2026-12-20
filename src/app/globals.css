@@ -878,7 +878,7 @@ a.bg-brand-500 {
 /* ── iOS-style segmented control ───────────────────────────
    Container: .seg-track ; each option: .seg-item (+ .is-active when selected). */
 /* Fixed-height options so each row matches the adjacent button:
-   default 36px (Button md), `.seg-sm` 32px, `.seg-lg` 44px. The track is a light
+   default 36px (Button md), `.seg-compact` narrows labels only, `.seg-sm` 32px, `.seg-lg` 44px. The track is a light
    glass strip and the active option is a glass pill with the same rim highlight as
    the glass buttons, so the whole control reads as one family with them. */
 .seg-track {
@@ -894,6 +894,21 @@ a.bg-brand-500 {
 }
 .seg-track:where(:not(.overflow-x-auto)) {
   flex-wrap: wrap;
+}
+.seg-track.seg-compact {
+  padding-inline: 2px;
+}
+.seg-compact .seg-item {
+  padding-inline: 6px;
+  border-radius: 6px;
+  font-size: var(--text-xs);
+}
+@media (max-width: 359px) {
+  .seg-compact .seg-item { padding-inline: 4px; }
+}
+.seg-compact .seg-item:focus-visible {
+  outline: 2px solid var(--color-brand-500);
+  outline-offset: -2px;
 }
 .seg-track.seg-sm {
   --seg-item-height: 26px;
@@ -936,6 +951,79 @@ a.bg-brand-500 {
   box-shadow:
     inset 0 1px 0 rgba(var(--ink), 0.16),
     0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+/* Keep the title and tabs steady when the selected tab has no action. */
+.page-title-row,
+.page-actions :is(.liquid-glass, .liquid-primary) {
+  min-height: 2.25rem;
+}
+/* Keep page actions at their natural width. Search takes the remaining space. */
+.page-actions :is(.liquid-glass, .liquid-primary) {
+  flex-shrink: 0;
+}
+@media (width < 40rem) {
+  .page-actions > :is(button, a):not([aria-haspopup="menu"]) {
+    padding-inline: 0.75rem;
+  }
+}
+
+/* Match the regular view switch at every width. Reserve the same space for
+   a button before and after applying a filter or opening a picker. */
+.card-toolbar {
+  --toolbar-text: 0.8125rem;
+}
+.card-toolbar :is(.liquid-glass, .liquid-primary, .filter-trigger, button[role="combobox"]) {
+  min-height: 2.25rem;
+  font-size: var(--toolbar-text);
+}
+.card-toolbar :is(.liquid-glass, .seg-track, button[role="combobox"]) {
+  --control-edge: var(--color-input-border);
+  background: var(--color-input-bg);
+  color: var(--color-input-text);
+  font-weight: 500;
+  border: 0;
+  border-radius: var(--radius-input);
+  box-shadow: inset 0 0 0 1px var(--control-edge);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition: background-color 150ms, box-shadow 150ms;
+}
+.card-toolbar :is(.liquid-glass, button[role="combobox"]):where(:enabled, a):hover {
+  --control-edge: var(--color-input-border-hover);
+  background: var(--color-input-bg-hover);
+}
+.card-toolbar :is(.liquid-glass, button[role="combobox"])[aria-expanded="true"] {
+  --control-edge: var(--color-input-border-focus);
+  background: var(--color-input-bg-active);
+}
+.card-toolbar :is(.liquid-glass, button[role="combobox"], .filter-trigger, .seg-item):focus-visible {
+  outline: 2px solid var(--color-brand-500);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+.card-toolbar .seg-item {
+  font-size: var(--toolbar-text);
+  padding-inline: 0.5rem;
+  border-radius: var(--radius-input-sm);
+}
+.card-toolbar .seg-item.is-active {
+  box-shadow: none;
+}
+@media (width < 24rem) {
+  .card-toolbar { --toolbar-text: var(--text-xs); }
+  .card-toolbar .seg-item { padding-inline: 0.375rem; }
+}
+@media (width < 22.5rem) {
+  .card-toolbar:has(.seg-track) { column-gap: 0.375rem; }
+  .card-toolbar .seg-track { gap: 0; }
+  .card-toolbar .seg-item { padding-inline: 0.1875rem; }
+  .card-toolbar:has(.seg-track) :is(.liquid-glass, .filter-trigger) { padding-inline: 0.25rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-toolbar :is(.liquid-glass, .seg-track, button[role="combobox"]) {
+    transition: none;
+  }
 }
 
 /* Hairline separators that read on dark */

@@ -19,17 +19,20 @@ export const teamPanelProps = (tab: TeamTab) => ({
  * Team's sections, People and Groups, as underline tabs under the page
  * header (DESIGN.md Rule 3), in place of a Groups button in the header.
  */
-export function TeamTabs({ active }: { active: TeamTab }) {
+export function TeamTabs({ active, children }: { active: TeamTab; children?: React.ReactNode }) {
   const router = useRouter();
   return (
-    <div className="px-4 pt-4 lg:px-6">
-      <Tabs
-        label="Team sections"
-        idPrefix="team"
-        active={active}
-        onChange={(tab) => { if (tab !== active) router.push(TEAM_TAB_HREF[tab]); }}
-        tabs={[{ key: 'people', label: 'People' }, { key: 'groups', label: 'Groups' }]}
-      />
+    <div className="mx-4 flex items-center gap-2 border-b border-white/[0.08] pt-4 lg:mx-6">
+      <div className="min-w-0 flex-1 [&>div]:border-b-0">
+        <Tabs
+          label="Team sections"
+          idPrefix="team"
+          active={active}
+          onChange={(tab) => { if (tab !== active) router.push(TEAM_TAB_HREF[tab]); }}
+          tabs={[{ key: 'people', label: 'People' }, { key: 'groups', label: 'Groups' }]}
+        />
+      </div>
+      {children}
     </div>
   );
 }

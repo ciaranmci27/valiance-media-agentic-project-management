@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { CheckCircle2, History, Inbox, ListPlus, Workflow } from 'lucide-react';
 import { ICONS } from '@/lib/icons';
-import { Bone, Skeleton } from '@/components/projects/TabLayout';
+import { Bone, SkeletonRows } from '@/components/ui/Skeleton';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ShowMore } from '@/components/ui/ShowMore';
@@ -88,24 +88,15 @@ export function AssistantActivityBand({ assistantName, showInbox, isDemo = false
     }
   };
 
-  if (!read.data && read.loading) {
-    return (
-      <Skeleton label="Loading activity" className="space-y-3">
-        <Bone className="h-4 w-40" />
-        <Bone className="h-16 w-full" />
-        <Bone className="h-16 w-full" />
-      </Skeleton>
-    );
-  }
+  if (!read.data && read.loading) return <ActivitySkeleton assistantName={assistantName} />;
   if (!read.data && read.failed) {
     return <EmptyState framed variant="error" title="Could not load activity" description="Check your connection and try again." onRetry={read.reload} />;
   }
-  if (!items.length) {
-    return <EmptyState framed icon={<History />} title="No recent activity" description={`Work ${assistantName} does for you in the last 30 days will appear here.`} />;
-  }
   return (
     <Card id="assistant-did-heading" title="Recent activity" icon={<History />} description={`The latest actions by ${assistantName} in the last 30 days.`} bodyClassName="">
-      <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
+      {!items.length && <EmptyState compact icon={<History />} title="No recent activity"
+        description={`Work ${assistantName} does for you in the last 30 days will appear here.`} />}
+      <ul hidden={!items.length} className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
         {items.slice(0, shown).map((item) => {
           const Icon = KIND_ICON[item.kind];
           const doneWords = undone[item.id] ?? (item.undone ? (item.kind === 'task_created' ? 'In Trash' : 'Undone') : null);
@@ -140,6 +131,14 @@ export function AssistantActivityBand({ assistantName, showInbox, isDemo = false
       </ul>
       <ShowMore shown={Math.min(items.length, shown)} total={items.length} step={WINDOW} onMore={() => setShown((count) => count + WINDOW)}
         noun="actions" className="border-t border-white/[0.06]" />
+    </Card>
+  );
+}
+
+export function ActivitySkeleton({ assistantName }: { assistantName?: string }) {
+  return (
+    <Card id="assistant-did-heading" title="Recent activity" icon={<History />} description={assistantName ? `The latest actions by ${assistantName} in the last 30 days.` : <Bone className="h-4 w-60 max-w-full" />} bodyClassName="">
+      <SkeletonRows label="Loading activity" leading="check" className="border-t border-white/[0.06]" />
     </Card>
   );
 }

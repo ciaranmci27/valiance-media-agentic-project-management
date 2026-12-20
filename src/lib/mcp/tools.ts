@@ -2311,8 +2311,8 @@ export const PM_TOOLS: PmTool[] = [
   }),
   routeTool({
     name: 'hire_agent',
-    lead: 'Hire an agent in one call, as the Hire screen does.',
-    progressLabel: 'Hiring an agent',
+    lead: 'Create an agent in one call, as the New agent wizard does.',
+    progressLabel: 'Creating an agent with its settings',
     detail:
       "Needs team.manage and agents.hire (Owners by default, grantable), with the AI agents module on. Makes the agent (no sign-in), applies template_key (list_agent_templates: its role, profile, rules and limits), makes owner_ids its owners (you when none are named), gives it project_ids with each project's settings and instructions in project_settings (keyed by project id, checked against the template's fields), sets rules, and with create_key makes a key carrying scopes (default: the template's). A scope the agent role lacks is given to this agent alone (scopes_beyond_role), such as agents.act_for to act for people. Everything is checked before anything is written; a failure partway undoes it (500 hire_incomplete names what stays). The key's secret is in this answer only: hand it to the person or the agent's host now. Answers with the agent, its assignments, the key and how its host connects. It starts with safe limits unless you send limits, and its key ends after 90 days unless you send key_expires_in_days. In an AI setup session the key carries at most the template's powers, and sensitive ones wait for the Owner's Allow (needs_owner_confirm). No idempotency_key: after a timeout, list_agents before trying again.",
     input: z.object({
@@ -2344,7 +2344,7 @@ export const PM_TOOLS: PmTool[] = [
       scopes: z.array(z.string().max(100)).max(100).optional().describe("The key's scopes; left out, the template's"),
       key_expires_in_days: z.number().int().min(1).max(3650).nullable().optional().describe('Days its key lasts, or null for until revoked; left out, the workspace agent key lifetime, else 90'),
       limits: agentLimitsPatchSchema.optional().describe('Its limits (null clears one); left out, 30 writes and 10 messages a minute (no spend budget), with the template limits over them'),
-      request_id: id('request_id').optional().describe('A UUID you make once per hire and send again on a retry of it: a second call hires nothing more (409 already_hired)'),
+      request_id: id('request_id').optional().describe('Use one UUID per new agent. Reuse it on a retry to avoid a duplicate (409 already_hired)'),
     }).strict(),
     permission: 'team.manage',
     module: 'agents',
@@ -3175,7 +3175,7 @@ export const PM_TOOLS: PmTool[] = [
       key_id: id('key_id'),
       agent_ids: z.array(id('agent_id')).max(200),
       all_assistants: z.boolean().optional().describe('Also serve every active assistant (personal agent), including ones made later; left out, unchanged'),
-      all_runtime_agents: z.boolean().optional().describe('Also serve every active company agent set to run on the AI server, including ones hired later; left out, unchanged'),
+      all_runtime_agents: z.boolean().optional().describe('Also serve every active company agent set to run on the AI server, including ones created later; left out, unchanged'),
     }).strict(),
     permission: 'api_keys.manage_all',
     module: 'agents',
@@ -3346,7 +3346,7 @@ export const PM_TOOLS: PmTool[] = [
     lead: 'Create or update an agent from an exported document.',
     progressLabel: 'Importing agent config',
     detail:
-      "Needs team.manage. Without agent_id it adds a new agent (hiring it: agents.hire, Owners by default; email is an address only it uses, name overrides the document's); with agent_id it updates that agent. Projects and the escalation target match by id, then by name, among what you reach; what does not match is listed in unmatched, and parts your key cannot change in not_applied. Projects are only added. Keys are made only with create_keys, new webhook endpoints only with create_webhooks, and their secrets are in this answer only. dry_run true answers the plan and changes nothing: run it first. No idempotency_key: on a timeout, get_agent_setup before trying again.",
+      "Needs team.manage. Without agent_id it creates an agent (requires agents.hire, Owners by default; email is an address only it uses, name overrides the document's); with agent_id it updates that agent. Projects and the escalation target match by id, then by name, among what you reach; what does not match is listed in unmatched, and parts your key cannot change in not_applied. Projects are only added. Keys are made only with create_keys, new webhook endpoints only with create_webhooks, and their secrets are in this answer only. dry_run true answers the plan and changes nothing: run it first. No idempotency_key: on a timeout, get_agent_setup before trying again.",
     input: z.object({
       document: z.record(z.string(), z.unknown()).describe('The document export_agent_config answered'),
       agent_id: id('agent_id').optional(),

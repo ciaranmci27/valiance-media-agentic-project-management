@@ -29,7 +29,7 @@ export const POST = withApi<CreateAgent>(async ({ supabase, body, access, scopes
   requireAgentsEnabled(access);
   // Adding an agent is hiring it: agents.hire on the key and its member (Owners by default, grantable).
   if (!apiKeyAllows(access, scopes, 'agents.hire')) {
-    throw forbidden('Adding an agent needs permission to hire agents', { reason: 'owner_only', needs: 'agents.hire' });
+    throw forbidden('You need the Create agents permission to add an agent', { reason: 'owner_only', needs: 'agents.hire' });
   }
   const { owner_ids: ownerIds, ...fields } = body;
   // Checked before the agent exists, so a bad owner adds nothing.

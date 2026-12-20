@@ -14,7 +14,8 @@ import type { TeamMember } from '@/lib/types';
 import { AvatarUpload } from '@/components/ui/AvatarUpload';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/inputs/Select';
-import Modal, { ModalAdvanced } from '@/components/ui/Modal';
+import { PeopleEditor } from '@/components/contacts/PeopleEditor';
+import { ModalAdvanced } from '@/components/ui/Modal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { toast } from '@/components/ui/Toast';
 import { pmStorage } from '@/lib/supabase/storage';
@@ -168,7 +169,7 @@ function EditMemberForm({ member, onClose }: { member: TeamMember; onClose: () =
     try {
       if (isDemoMode) {
         const blobUrl = URL.createObjectURL(blob);
-        updateTeamMember(member.id, { avatar: blobUrl });
+        if (!await updateTeamMember(member.id, { avatar: blobUrl })) return;
         setAvatar(blobUrl);
         toast('success', 'Avatar updated');
       } else {
@@ -183,7 +184,7 @@ function EditMemberForm({ member, onClose }: { member: TeamMember; onClose: () =
           data: { publicUrl },
         } = pmStorage(supabase).from(BUCKETS.avatars).getPublicUrl(path);
         const url = `${publicUrl}?t=${Date.now()}`;
-        updateTeamMember(member.id, { avatar: url });
+        if (!await updateTeamMember(member.id, { avatar: url })) return;
         setAvatar(url);
         toast('success', 'Avatar updated');
       }
@@ -194,26 +195,44 @@ function EditMemberForm({ member, onClose }: { member: TeamMember; onClose: () =
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim()) return;
+  const [confirmedEmail, setConfirmedEmail] = useState(member.email.toLowerCase());
+  const [profileError, setProfileError] = useState('');
+  const nextEmail = email.trim().toLowerCase();
+  const dirty = name !== member.name || title !== (member.title ?? '') || role !== member.role ||
+    memberStatus !== (member.status || 'active') || memberTz !== (member.timezone || 'UTC') ||
+    nextEmail !== confirmedEmail || !!profileError;
 
-    const emailChanged = email.trim().toLowerCase() !== member.email.toLowerCase();
-
-    if (emailChanged) {
-      setShowEmailConfirm(true);
-      return;
-    }
-
-    onClose();
+  const saveProfile = async (savedEmail: string) => {
+    setProfileError('');
+    const changedEmail = savedEmail !== member.email.toLowerCase();
     const saved = await updateTeamMember(member.id, {
       name: name.trim(),
       title: title.trim() || null,
       role,
       status: memberStatus,
       timezone: memberTz,
+      ...(changedEmail ? { email: savedEmail } : {}),
     });
-    if (saved) toast('success', 'Team member updated');
+    if (!saved) {
+      setProfileError(changedEmail
+        ? 'Sign-in email changed. Save again to retry the other changes.'
+        : 'Could not save the profile. Try again.');
+      return;
+    }
+    toast('success', 'Team member updated');
+    onClose();
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dirty || formLoading || avatarUploading || !name.trim()) return;
+    if (nextEmail !== confirmedEmail) {
+      setShowEmailConfirm(true);
+      return;
+    }
+    setFormLoading(true);
+    await saveProfile(confirmedEmail);
+    setFormLoading(false);
   };
 
   const handleConfirmEmailChange = async () => {
@@ -237,15 +256,8 @@ function EditMemberForm({ member, onClose }: { member: TeamMember; onClose: () =
         return;
       }
 
-      onClose();
-      const saved = await updateTeamMember(member.id, {
-        name: name.trim(),
-        role,
-        status: memberStatus,
-        timezone: memberTz,
-        email: email.trim().toLowerCase(),
-      });
-      if (saved) toast('success', 'Team member updated');
+      setConfirmedEmail(nextEmail);
+      await saveProfile(nextEmail);
     } catch {
       toast('error', 'Failed to update email');
     } finally {
@@ -255,13 +267,8 @@ function EditMemberForm({ member, onClose }: { member: TeamMember; onClose: () =
 
   return (
     <>
-      <Modal
-        isOpen
-        onClose={onClose}
-        title="Edit member"
-        size="md"
-        primaryAction={{ label: formLoading ? 'Saving' : 'Save changes', form: 'edit-member-form', busy: formLoading }}
-      >
+      <PeopleEditor title="Edit member" form="edit-member-form" dirty={dirty}
+        saving={formLoading || avatarUploading} onClose={onClose}>
         <form id="edit-member-form" onSubmit={handleSubmit} className="space-y-4">
           <div className="flex justify-center">
             <AvatarUpload
@@ -272,8 +279,11 @@ function EditMemberForm({ member, onClose }: { member: TeamMember; onClose: () =
               uploading={avatarUploading}
               onRemove={
                 isUploadedAvatar(avatar)
-                  ? () => {
-                      updateTeamMember(member.id, { avatar: '' });
+                  ? async () => {
+                      setAvatarUploading(true);
+                      const removed = await updateTeamMember(member.id, { avatar: '' });
+                      setAvatarUploading(false);
+                      if (!removed) return;
                       setAvatar('');
                       toast('success', 'Avatar removed');
                     }
@@ -421,8 +431,9 @@ function EditMemberForm({ member, onClose }: { member: TeamMember; onClose: () =
           </div>
 
           </ModalAdvanced>
+          {profileError && <p role="alert" className="text-sm text-input-error">{profileError}</p>}
         </form>
-      </Modal>
+      </PeopleEditor>
 
       {/* Outside the modal: a fixed dialog inside its transformed panel would be trapped there. */}
       <ConfirmDialog
@@ -430,7 +441,7 @@ function EditMemberForm({ member, onClose }: { member: TeamMember; onClose: () =
         onClose={() => setShowEmailConfirm(false)}
         onConfirm={handleConfirmEmailChange}
         title="Change sign-in email?"
-        message={`This will change the login email for ${member.name || 'this member'} from "${member.email}" to "${email.trim().toLowerCase()}". They'll need to use the new email to sign in.`}
+        message={`This will change the login email for ${member.name || 'this member'} from "${confirmedEmail}" to "${email.trim().toLowerCase()}". They'll need to use the new email to sign in.`}
         confirmLabel="Change email"
         variant="default"
       />

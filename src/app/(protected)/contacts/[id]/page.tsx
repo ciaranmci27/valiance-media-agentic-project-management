@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 
 import { useParams, useRouter } from 'next/navigation';
 import { useApp } from '@/lib/store';
@@ -14,7 +15,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Avatar } from '@/components/ui/Avatar';
 import { FileAttachments } from '@/components/ui/FileAttachments';
 import { Textarea } from '@/components/ui/inputs/Textarea';
-import { Edit, Mail, Phone, Building2, StickyNote, Plus, FolderKanban, Target, UserCircle, Receipt } from 'lucide-react';
+import { Edit, Mail, Phone, StickyNote, Plus, FolderKanban, Target, UserCircle, Receipt } from 'lucide-react';
 import { Project } from '@/lib/types';
 import { formatPhone } from '@/lib/format-phone';
 import { excludedNote, totalInCurrency } from '@/lib/format';
@@ -28,7 +29,7 @@ import { useUndoTrash } from '@/components/projects/useUndoTrash';
 export default function ContactDetailPage() {
   const params = useParams();
   const router = useRouter();
-  const { getContact, getContactEmails, getProjectsByContact, getInvoicesByContact, getProject, leads, deleteProject, addProjectContact, updateContact, homeOnly } = useApp();
+  const { getContact, getContactEmails, getProjectsByContact, getInvoicesByContact, getProject, leads, leadContacts, deleteProject, updateContact, homeOnly } = useApp();
   const { access } = useAuth();
   const canManageContacts = hasPermission(access, 'contacts.manage');
   const canManageProjects = hasPermission(access, 'projects.manage');
@@ -42,21 +43,27 @@ export default function ContactDetailPage() {
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const undoTrash = useUndoTrash();
   const [isEditingNotes, setIsEditingNotes] = useState(false);
+  const [savingNotes, setSavingNotes] = useState(false);
   const [notesValue, setNotesValue] = useState('');
 
   const contactId = params.id as string;
   const contact = getContact(contactId);
 
+  const subtitle = 'See how to reach this person and review their projects.';
+
   if (!contact) {
     return (
-      <div className="animate-fadeIn min-h-screen p-4 lg:p-6">
-        <EmptyState
-          framed
-          icon={<UserCircle />}
-          title="Contact not found"
-          description="It may have moved to Trash, or it is not shared with you."
-          action={<Button size="sm" variant="secondary" onClick={() => router.push('/contacts')}>Back to contacts</Button>}
-        />
+      <div className="animate-fadeIn min-h-screen">
+        <Header title="Contact details" subtitle="Check the contact link or ask a teammate for access." />
+        <div className="p-4 lg:p-6">
+          <EmptyState
+            framed
+            icon={<UserCircle />}
+            title="Contact not found"
+            description="It may have moved to Trash, or it is not shared with you."
+            action={<Button size="sm" variant="secondary" onClick={() => router.push('/contacts')}>Back to contacts</Button>}
+          />
+        </div>
       </div>
     );
   }
@@ -68,7 +75,8 @@ export default function ContactDetailPage() {
   const otherEmails = savedEmails.filter(row => row.email !== primaryEmail);
 
   const linkedProjects = getProjectsByContact(contactId);
-  const linkedLeads = leads.filter(l => l.contact_id === contactId);
+  const linkedIds = new Set(leadContacts.filter(row => row.contact_id === contactId).map(row => row.lead_id));
+  const linkedLeads = leads.filter(lead => lead.contact_id === contactId || linkedIds.has(lead.id));
 
   const handleEditProject = (project: Project) => {
     setEditingProject(project);
@@ -98,13 +106,13 @@ export default function ContactDetailPage() {
   return (
     <div className="animate-fadeIn min-h-screen">
       <Header
-        title="Contact Details"
-        actions={canManageContacts ? (
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" onClick={() => setIsEditOpen(true)} icon={<Edit size={16} />}>
-              <span className="hidden [@media(min-width:400px)]:inline">Edit</span>
-            </Button>
-          </div>
+        title="Contact details"
+        wrapTitle
+        subtitle={subtitle}
+        primaryAction={canManageContacts ? (
+          <Button aria-label="Edit contact" onClick={() => setIsEditOpen(true)} icon={<Edit size={16} />}>
+            Edit
+          </Button>
         ) : undefined}
       />
 
@@ -115,50 +123,43 @@ export default function ContactDetailPage() {
           <div className="flex-shrink-0 px-4 sm:px-6 lg:px-7 pt-4 sm:pt-6 lg:pt-7">
             <div className="flex items-center gap-4 pb-5 border-b border-white/[0.06]">
               <Avatar name={contact.name} src={contact.avatar_url || undefined} size="lg" />
-              <div className="min-w-0">
-                <div className="flex flex-col lg:flex-row lg:items-center lg:gap-5">
-                  <h2 className="text-lg font-semibold text-white truncate">{contact.name}</h2>
-                  {contact.company && (
-                    <p className="text-sm text-zinc-400 mt-0.5 truncate lg:hidden">{contact.company}</p>
-                  )}
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm mt-1 lg:mt-0 min-w-0">
-                    {contact.email ? (
-                      <span className="flex items-center gap-1.5 min-w-0 max-w-full">
-                        <a href={`mailto:${contact.email}`} className="flex items-center gap-1.5 min-w-0 text-zinc-300 hover:text-brand-300 transition-colors">
-                          <Mail size={14} className="text-zinc-500 flex-shrink-0" aria-hidden="true" />
-                          <span className="truncate">{contact.email}</span>
-                        </a>
-                        {primaryEmailRow?.label && <Badge className="flex-shrink-0">{primaryEmailRow.label}</Badge>}
-                        {otherEmails.length > 0 && <span className="sr-only">(primary)</span>}
-                      </span>
-                    ) : (
-                      <span className="flex items-center gap-1.5 text-zinc-600 italic">
-                        <Mail size={14} />
-                        <span>No email</span>
-                      </span>
-                    )}
-                    {contact.phone ? (
-                      <a href={`tel:${contact.phone}`} className="flex items-center gap-1.5 text-zinc-300 hover:text-brand-300 transition-colors">
-                        <Phone size={14} className="text-zinc-500" />
-                        <span>{formatPhone(contact.phone)}</span>
+              <div className="min-w-0 flex-1 wrap-anywhere">
+                <h2 className="text-lg font-semibold text-white">{contact.name}</h2>
+                {contact.company && <p className="mt-0.5 text-sm text-zinc-400">{contact.company}</p>}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm mt-2 min-w-0">
+                  {contact.email ? (
+                    <span className="flex items-center gap-1.5 min-w-0 max-w-full">
+                      <a href={`mailto:${contact.email}`} className="flex items-center gap-1.5 min-w-0 text-zinc-300 hover:text-brand-300 transition-colors">
+                        <Mail size={14} className="text-zinc-500 flex-shrink-0" aria-hidden="true" />
+                        <span>{contact.email}</span>
                       </a>
-                    ) : (
-                      <span className="flex items-center gap-1.5 text-zinc-600 italic">
-                        <Phone size={14} />
-                        <span>No phone</span>
-                      </span>
-                    )}
-                  </div>
+                      {primaryEmailRow?.label && <Badge className="flex-shrink-0">{primaryEmailRow.label}</Badge>}
+                      {otherEmails.length > 0 && <span className="sr-only">(primary)</span>}
+                    </span>
+                  ) : (
+                    <span className="flex items-center gap-1.5 text-zinc-600 italic">
+                      <Mail size={14} />
+                      <span>No email</span>
+                    </span>
+                  )}
+                  {contact.phone ? (
+                    <a href={`tel:${contact.phone}`} className="flex items-center gap-1.5 text-zinc-300 hover:text-brand-300 transition-colors">
+                      <Phone size={14} className="text-zinc-500" />
+                      <span>{formatPhone(contact.phone)}</span>
+                    </a>
+                  ) : (
+                    <span className="flex items-center gap-1.5 text-zinc-600 italic">
+                      <Phone size={14} />
+                      <span>No phone</span>
+                    </span>
+                  )}
                 </div>
-                {contact.company && (
-                  <p className="text-sm text-zinc-400 mt-0.5 truncate hidden lg:block">{contact.company}</p>
-                )}
                 {otherEmails.length > 0 && (
                   <ul aria-label="Other email addresses" className="mt-2 space-y-1 text-sm">
                     {otherEmails.map(row => (
                       <li key={row.id} className="flex items-center gap-1.5 min-w-0 text-zinc-300">
                         <Mail size={14} className="text-zinc-500 flex-shrink-0" aria-hidden="true" />
-                        <span className="truncate">{row.email}</span>
+                        <span className="min-w-0 wrap-anywhere">{row.email}</span>
                         {row.label && <Badge className="flex-shrink-0">{row.label}</Badge>}
                       </li>
                     ))}
@@ -183,8 +184,8 @@ export default function ContactDetailPage() {
                 </button>
               )}
             </div>
-            {isEditingNotes ? (
-              <div className="space-y-2">
+            {canManageContacts && isEditingNotes ? (
+              <div className="space-y-2" inert={savingNotes}>
                 <Textarea
                   value={notesValue}
                   onChange={setNotesValue}
@@ -193,22 +194,18 @@ export default function ContactDetailPage() {
                   placeholder="Add notes about this contact"
                 />
                 <div className="flex justify-end gap-2">
-                  <button
-                    onClick={() => setIsEditingNotes(false)}
-                    className="px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/[0.06] rounded-lg transition-colors"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={() => {
-                      updateContact(contact.id, { notes: notesValue });
+                  <Button size="sm" variant="secondary" disabled={savingNotes} onClick={() => setIsEditingNotes(false)}>Cancel</Button>
+                  <Button size="sm" disabled={savingNotes} aria-busy={savingNotes} onClick={async () => {
+                    setSavingNotes(true);
+                    const saved = await updateContact(contact.id, { notes: notesValue });
+                    setSavingNotes(false);
+                    if (saved) {
                       setIsEditingNotes(false);
                       toast('success', 'Notes updated');
-                    }}
-                    className="px-3 py-1.5 text-xs text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors"
-                  >
-                    Save
-                  </button>
+                    }
+                  }}>
+                    {savingNotes ? 'Saving' : 'Save'}
+                  </Button>
                 </div>
               </div>
             ) : (
@@ -240,7 +237,7 @@ export default function ContactDetailPage() {
                 return (
                   <div key={lead.id} className="px-5 py-4 flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="font-medium text-white text-sm truncate">{lead.name}</p>
+                      <Link href={`/leads/${lead.id}`} className="block truncate rounded text-sm font-medium text-white hover:text-brand-300 focus-visible:ring-2 focus-visible:ring-brand-500">{lead.name}</Link>
                       <p className="text-xs text-zinc-400 truncate">{lead.company}</p>
                     </div>
                     <Badge variant={statusCfg.variant} className="flex-shrink-0">{statusCfg.label}</Badge>

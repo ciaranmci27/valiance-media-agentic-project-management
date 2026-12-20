@@ -150,7 +150,7 @@ export const Composer = forwardRef<ComposerHandle, {
   pageRef?: AppChatRef | null;
   /** The person removed the initial one (the panel stops carrying it). */
   onClearContext?: () => void;
-  /** Words to put in the box once, over any saved draft's words, for the person to change or send. */
+  /** Words to append to the saved draft once, for the person to change or send. */
   prefill?: ChatPrefill | null;
   onPrefillUsed?: () => void;
   onSend: (message: ComposerSend, interrupt?: boolean) => boolean;
@@ -289,9 +289,25 @@ export const Composer = forwardRef<ComposerHandle, {
     }).catch(() => { if (live) setQuotesToCheck([]); });
     return () => { live = false; };
   }, [quotesToCheck, agentId, setDraftQuotes]);
-  useEffect(() => {
+  // Keep typing debounced, but save the last edit when the chooser, another chat or navigation removes this box.
+  const pendingDraft = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    const flush = () => pendingDraft.current?.();
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, [key]);
+  useLayoutEffect(() => {
     if (!key || restoredKey !== key) return;
-    const timer = window.setTimeout(() => writeDraft(storage(), key, { text: draftText, refs: draftRefs, quotes: draftQuotes, files: fileCount || lostFiles }), DRAFT_SAVE_MS);
+    const save = () => {
+      if (pendingDraft.current !== save) return;
+      pendingDraft.current = null;
+      writeDraft(storage(), key, { text: draftText, refs: draftRefs, quotes: draftQuotes, files: fileCount || lostFiles });
+    };
+    pendingDraft.current = save;
+    const timer = window.setTimeout(save, DRAFT_SAVE_MS);
     return () => window.clearTimeout(timer);
   }, [key, restoredKey, draftText, draftRefs, draftQuotes, fileCount, lostFiles]);
   useEffect(() => {
@@ -392,7 +408,7 @@ export const Composer = forwardRef<ComposerHandle, {
       onNewTopic?.();
       setText('');
       setCaret(0);
-      if (key) clearDraft(storage(), key);
+      if (key) { pendingDraft.current = null; clearDraft(storage(), key); }
       box.current?.focus();
       return;
     }
@@ -417,7 +433,7 @@ export const Composer = forwardRef<ComposerHandle, {
     setDropped([]);
     setLostFiles(0);
     setLostNames([]);
-    if (key) clearDraft(storage(), key);
+    if (key) { pendingDraft.current = null; clearDraft(storage(), key); }
     box.current?.focus();
   };
   /** An example prompt: these words alone, with the chips set; the draft stays. */

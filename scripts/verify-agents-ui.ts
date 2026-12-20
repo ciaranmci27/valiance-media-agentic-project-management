@@ -15,6 +15,9 @@ import {
   settingsSummary, sortRoster, validateHireStep, validateSettings, windowOf, AVATAR_TONE_COUNT, NEEDS_YOU_GROUP_BY_AGENT_AFTER,
   NO_ROSTER_FILTERS, SELECT_SEARCH_AFTER, type NeedsYouEntry, type RosterFacts,
 } from '@/lib/agents-ui';
+import type { AccessContext } from '@/lib/access-control';
+import { accessMatches, companyHireAllowed, hireAudienceError, initialAudience, prepareHire, switchHireAudience } from '@/components/agent/hire/hire-access';
+import { audienceFromLists } from '@/lib/agent-access-ui';
 import { changedFields, emptyProjectBasics, mergeDraft, projectPayload, projectUpdatePayload, validateProjectBasics } from '@/lib/project-form';
 import { AGENT_FIELDS } from '@/lib/api/project-create';
 import { newKeyFrom, WorkspaceApiError } from '@/lib/agent-workspace';
@@ -36,6 +39,56 @@ function check(label: string, ok: boolean, detail?: unknown) {
 
 const ME = 'person-me';
 const MATE = 'person-mate';
+
+{
+  const delegated: AccessContext = { member_id: ME, role: 'member', status: 'active', project_ids: [],
+    app_permissions: ['agents.hire', 'agents.manage', 'team.manage'], api_permissions: [] };
+  check('manual hire accepts the delegated app permissions', companyHireAllowed(delegated, false));
+  check('hiring needs every permission', delegated.app_permissions.every(permission =>
+    !companyHireAllowed({ ...delegated, app_permissions: delegated.app_permissions.filter(p => p !== permission) }, false)));
+  check('an active owner can hire', companyHireAllowed({ ...delegated, role: 'owner', app_permissions: ['*'] }, false));
+  check('a suspended viewer cannot hire', !companyHireAllowed({ ...delegated, status: 'suspended' }, false));
+  check('the demo never offers real hiring', !companyHireAllowed(delegated, true));
+  const draft = { ...emptyHireDraft(ME), ownerIds: [], ownerGroupIds: ['support'], scopes: ['tasks.read'] };
+  const team = { orchestratorId: null, include: null, exclude: [] };
+  const manual = prepareHire(draft, false, team, [], 'attempt').body;
+  check('delegation never starts a host or grants a key', !manual.create_key && !('runtime_hosted' in manual) && !manual.scopes);
+  check('delegation keeps server limits', !('limits' in manual));
+  const owners = initialAudience(draft, ME, true);
+  check('manager defaults include the implicit owner and owner groups', owners.join() === 'member:person-me,group:support');
+  const custom = { ...team, include: ['member:other'] };
+  const restricted = switchHireAudience(custom, false, true);
+  check('a restricted template starts with its own narrower defaults', restricted.include === null);
+  const restored = switchHireAudience(restricted, true, false);
+  const restoredPlan = prepareHire(draft, true, restored, [], 'attempt');
+  check('round-tripping templates keeps the explicit audience and defers connection',
+    restored.include?.join() === 'member:other' && !!restoredPlan.write && !restoredPlan.body.create_key);
+  check('templates with the same audience keep the selection', switchHireAudience(custom, true, true) === custom);
+  check('returning to a restricted template keeps that separate choice',
+    switchHireAudience(switchHireAudience(custom, true, false), false, true).include?.join() === 'member:other');
+  const direct = prepareHire(draft, true, { ...team, include: [...owners].reverse() }, owners, 'attempt');
+  check('equivalent manager defaults preserve hosted powers and limits', !direct.write && 'runtime_hosted' in direct.body && direct.body.runtime_hosted === true
+    && direct.body.scopes?.join() === 'tasks.read' && !!direct.body.limits);
+  const noKey = prepareHire({ ...draft, createKey: false }, true, team, [], 'attempt');
+  check('no key also prevents fallback to hosted template powers', !noKey.body.create_key && !('runtime_hosted' in noKey.body) && !noKey.body.scopes);
+  for (const runtimeHosted of [true, false]) {
+    for (const changes of [{ include: ['member:other'] }, { exclude: ['role:guest'] }, { orchestratorId: 'lead' }]) {
+      const plan = prepareHire({ ...draft, runtimeHosted }, true, { ...team, ...changes }, [], 'attempt');
+      check('a separate access write defers hosting and keys but keeps the request id', !!plan.write && !plan.body.create_key
+        && !('runtime_hosted' in plan.body) && !plan.body.scopes && plan.body.request_id === 'attempt', changes);
+    }
+  }
+  check('removing the manager default needs an explicit empty audience', prepareHire(draft, true, { ...team, include: [] }, owners, 'attempt').write?.audience?.length === 0);
+  check('deferring does not change the draft powers', draft.scopes.join() === 'tasks.read' && draft.createKey && draft.runtimeHosted);
+  check('ordinary templates keep their default', initialAudience(draft, ME, false).length === 0);
+  check('an exclusion cannot turn a restricted audience into everyone', !!hireAudienceError(['member:one'], ['member:one']));
+  const audience = audienceFromLists(owners, ['member:other']);
+  const result = { agent_id: 'new', orchestrator_id: 'lead', audience: [...audience].reverse() };
+  check('confirmation accepts the same access in any order', accessMatches('new', 'lead', audience, result));
+  check('an unconfirmed exclusion blocks Connect', !accessMatches('new', 'lead', audience, { ...result, audience: audience.slice(0, -1) }));
+  check('an unconfirmed orchestrator blocks Connect', !accessMatches('new', 'lead', [], { ...result, audience: [], orchestrator_id: null }));
+  check('a different agent cannot confirm this hire', !accessMatches('other', 'lead', audience, result));
+}
 
 // ── Paging ────────────────────────────────────────────────────────────
 {

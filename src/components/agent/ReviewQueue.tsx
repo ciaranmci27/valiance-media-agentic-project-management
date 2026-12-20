@@ -10,13 +10,14 @@ import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { FilterButton, FilterOption, FilterSection } from '@/components/ui/FilterButton';
-import { SubNav } from '@/components/ui/Tabs';
+import { CountBadge } from '@/components/ui/CountBadge';
 import { ShowMore } from '@/components/ui/ShowMore';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { useNeedsYouActions } from '@/lib/needs-you-actions';
 import { SNOOZE_CHOICES, snoozeUntil, type SnoozeChoice } from '@/lib/notifications';
 import { formatAgo, formatDateTime } from '@/lib/time-format';
 import { Button } from '@/components/ui/Button';
+import { IconButton } from '@/components/ui/IconButton';
 import { Pill, sentenceCase, type PillTone } from '@/components/ui/Pill';
 import { PriorityBadge } from '@/components/ui/Badge';
 import { Checkbox } from '@/components/ui/inputs/Checkbox';
@@ -27,17 +28,13 @@ import {
 } from 'lucide-react';
 import { toast } from '@/components/ui/Toast';
 import { BundleApproveModal } from '@/components/agent/BundleApproveModal';
-import { awaitsReviewer, reviewSelection, reviewSuggestions, splitInfoAnswer, suggestionsInReach, type ReviewDecision, type ReviewView } from '@/lib/suggestion-reach';
+import { awaitsReviewer, reviewProjectOptions, reviewSelection, reviewSuggestions, splitInfoAnswer, suggestionsInReach, type ReviewStatus } from '@/lib/suggestion-reach';
 import { SelectionBar, SelectCheckbox } from '@/components/ui/SelectionBar';
 import { PendingFailure, PendingMark } from '@/components/ui/PendingMark';
 import { pendingFor, useOutboxEntries, useOutboxOnline } from '@/lib/action-outbox';
 
 const PAGE = 24;
-const VIEWS: { key: ReviewView; label: string }[] = [
-  { key: 'pending', label: 'Pending' },
-  { key: 'waiting', label: 'Waiting' },
-  { key: 'all', label: 'All' },
-];
+const STATUSES: ReviewStatus[] = ['pending', 'waiting', 'approved', 'rejected', 'declined'];
 
 interface ReviewQueueProps {
   hiddenIds: ReadonlySet<string>;
@@ -57,9 +54,8 @@ export function ReviewQueue({ hiddenIds, onApprove, onEdit, onDecline }: ReviewQ
   const { teamMemberId } = useAuth();
 
   const actions = useNeedsYouActions();
-  const [view, setView] = useState<ReviewView>('pending');
-  const [projectId, setProjectId] = useState('');
-  const [decision, setDecision] = useState<ReviewDecision>('');
+  const [statuses, setStatuses] = useState<ReviewStatus[]>(['pending']);
+  const [projectIds, setProjectIds] = useState<string[]>([]);
   const [shown, setShown] = useState(PAGE);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   // Only the members reviewed together can be approved in the dialog.
@@ -77,14 +73,14 @@ export function ReviewQueue({ hiddenIds, onApprove, onEdit, onDecline }: ReviewQ
   );
 
   const filtered = useMemo(
-    () => reviewSuggestions(activeSuggestions, hiddenIds, view, projectId, decision),
-    [activeSuggestions, hiddenIds, view, projectId, decision],
+    () => reviewSuggestions(activeSuggestions, hiddenIds, statuses, projectIds),
+    [activeSuggestions, hiddenIds, statuses, projectIds],
   );
-  const projectOptions = useMemo(() => {
-    const ids = new Set(activeSuggestions.filter((s) => !hiddenIds.has(s.id)).map((s) => s.project_id));
-    return projects.filter((p) => ids.has(p.id)).sort((a, b) => a.name.localeCompare(b.name));
-  }, [projects, activeSuggestions, hiddenIds]);
-  const filterCount = Number(!!projectId) + Number(!!decision);
+  const projectOptions = useMemo(
+    () => reviewProjectOptions(projects, activeSuggestions, hiddenIds, projectIds),
+    [projects, activeSuggestions, hiddenIds, projectIds],
+  );
+  const filterCount = statuses.length + projectIds.length;
 
   const groupedByProject = useMemo(() => {
     const groups: { projectId: string; projectName: string; projectColor: string | null; suggestions: typeof filtered }[] = [];
@@ -208,10 +204,9 @@ export function ReviewQueue({ hiddenIds, onApprove, onEdit, onDecline }: ReviewQ
   }
   const bundleMembers = bundle ? filtered.filter((s) => bundle.ids.has(s.id) && s.project_id === bundle.projectId && s.bundle_key === bundle.key && awaitsReviewer(s)) : [];
   if (bundle && bundleMembers.length !== bundle.ids.size) setBundle(null);
-  const changeFilters = (next: ReviewView, project: string, status: ReviewDecision = '') => {
-    setView(next);
-    setProjectId(project);
-    setDecision(status);
+  const changeFilters = (next: ReviewStatus[], nextProjects: string[]) => {
+    setStatuses(next);
+    setProjectIds(nextProjects);
     setSelectedIds(new Set());
     setShowBulkModal(false);
     anchor.current = null;
@@ -522,34 +517,35 @@ export function ReviewQueue({ hiddenIds, onApprove, onEdit, onDecline }: ReviewQ
     );
   };
 
-  const clear = () => changeFilters(view, '');
+  const clear = () => changeFilters([], []);
+  const singleStatus = !projectIds.length && statuses.length === 1 ? statuses[0] : null;
   return (
     <>
-    <Card id="suggestions-title" title="Suggestions" icon={<Lightbulb />} bodyClassName="border-t border-white/[0.06] wrap-anywhere" action={(
-      <>
-        <SubNav label="Suggestion views" items={VIEWS} active={view} onChange={(next) => changeFilters(next, projectId)} />
-        <FilterButton activeCount={filterCount} onClear={clear} focusPanel iconOnly>
-          {view === 'all' && (
-            <FilterSection label="Decision">
-              {(['approved', 'rejected', 'declined'] as const).map((status) => (
-                <FilterOption key={status} selected={decision === status}
-                  onToggle={() => changeFilters(view, projectId, decision === status ? '' : status)}>
-                  {sentenceCase(status)}
-                </FilterOption>
-              ))}
-            </FilterSection>
-          )}
+    <Card id="suggestions-title" title="Suggestions" icon={<Lightbulb />} toolbar
+      afterTitle={<CountBadge tone="neutral" showZero count={filtered.length} label={`${filtered.length} suggestion${filtered.length === 1 ? '' : 's'}`} />}
+      bodyClassName="border-t border-white/[0.06] wrap-anywhere" action={(
+        <FilterButton size="sm" activeCount={filterCount} onClear={clear} focusPanel>
+          <FilterSection label="Status">
+            <FilterOption selected={!statuses.length} onToggle={() => changeFilters([], projectIds)}>All</FilterOption>
+            {STATUSES.map((status) => (
+              <FilterOption key={status} selected={statuses.includes(status)} onToggle={() => {
+                const next = statuses.includes(status) ? statuses.filter(s => s !== status) : [...statuses, status];
+                changeFilters(next.length === STATUSES.length ? [] : next, projectIds);
+              }}>
+                {sentenceCase(status)}
+              </FilterOption>
+            ))}
+          </FilterSection>
           <FilterSection label="Project">
             <div className="flex max-h-60 w-full flex-wrap gap-1.5 overflow-y-auto">
-              <FilterOption selected={!projectId} onToggle={() => changeFilters(view, '', decision)}>All projects</FilterOption>
+              <FilterOption selected={!projectIds.length} onToggle={() => changeFilters(statuses, [])}>All projects</FilterOption>
               {projectOptions.map((p) => (
-                <FilterOption key={p.id} selected={projectId === p.id} className="wrap-anywhere"
-                  onToggle={() => changeFilters(view, projectId === p.id ? '' : p.id, decision)}>{p.name}</FilterOption>
+                <FilterOption key={p.id} selected={projectIds.includes(p.id)}
+                  onToggle={() => changeFilters(statuses, projectIds.includes(p.id) ? projectIds.filter(id => id !== p.id) : [...projectIds, p.id])}>{p.name}</FilterOption>
               ))}
             </div>
           </FilterSection>
         </FilterButton>
-      </>
     )}>
       {visibleGroups.map((group) => {
         const open = !collapsedProjects.has(group.projectId);
@@ -623,10 +619,11 @@ export function ReviewQueue({ hiddenIds, onApprove, onEdit, onDecline }: ReviewQ
         );
       })}
       {!filtered.length && (filterCount ? (
-        <EmptyState variant="filtered" title="No matching suggestions" onClearFilters={clear} />
+        <EmptyState variant="filtered" onClearFilters={clear}
+          title={singleStatus === 'waiting' ? 'No requests waiting on agents' : singleStatus === 'pending' ? 'No pending suggestions' : 'No matching suggestions'}
+          description={singleStatus === 'waiting' ? 'Requests for more information appear here until the agent answers.' : undefined} />
       ) : (
-        <EmptyState icon={<Lightbulb />} title={view === 'waiting' ? 'No requests waiting on agents' : view === 'pending' ? 'No pending suggestions' : 'No suggestions yet'}
-          description={view === 'waiting' ? 'Requests for more information appear here until the agent answers.' : 'When agents suggest tasks, you can review them here.'} />
+        <EmptyState icon={<Lightbulb />} title="No suggestions yet" description="When agents suggest tasks, you can review them here." />
       ))}
       <ShowMore shown={Math.min(rowCount, shown)} total={rowCount} step={PAGE} onMore={() => setShown((n) => n + PAGE)} noun="rows" />
     </Card>
@@ -720,8 +717,8 @@ export function ReviewQueue({ hiddenIds, onApprove, onEdit, onDecline }: ReviewQ
       {infoTarget && (
         <div className="space-y-4">
           <div>
-            <p className="text-sm font-medium text-white mb-1">{infoTarget.title}</p>
-            <p className="text-xs text-zinc-400"><span className="font-medium">Goal:</span> {getGoalTitle(infoTarget.goal_id)}</p>
+            <p className="wrap-anywhere text-sm font-medium text-white mb-1">{infoTarget.title}</p>
+            {infoTarget.goal_id && <p className="wrap-anywhere text-xs text-zinc-400"><span className="font-medium">Goal:</span> {getGoalTitle(infoTarget.goal_id)}</p>}
           </div>
           <Textarea
             label="What info do you need?"
@@ -762,13 +759,8 @@ export function ReviewQueue({ hiddenIds, onApprove, onEdit, onDecline }: ReviewQ
                   <p className="text-sm text-white truncate">{s.title}</p>
                   {!inBundle && <p className="text-xs text-zinc-500 truncate">{project?.name}</p>}
                 </div>
-                <button
-                  onClick={() => removeFromSelection(s.id)}
-                  aria-label={`Remove ${s.title} from selection`}
-                  className="p-0.5 text-zinc-500 hover:text-zinc-300 flex-shrink-0"
-                >
-                  <X size={12} aria-hidden="true" />
-                </button>
+                <IconButton size="sm" icon={<X />} label={`Remove ${s.title} from selection`}
+                  onClick={() => removeFromSelection(s.id)} />
               </div>
             );
           };

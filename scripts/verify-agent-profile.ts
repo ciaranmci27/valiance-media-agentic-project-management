@@ -3,20 +3,21 @@
  * they grant, what owners Change opens on and offers (a suspended owner
  * stays visible and removable, and the server lets one stay), who an agent
  * escalates to by default, what holds it back, and how the Rules and powers
- * form follows changes elsewhere without saving identity fields. Pure, apart from
- * checkOwnerIds over a stand-in for its one read.
+ * form follows changes elsewhere without saving identity fields. Server reads use synthetic stand-ins.
  *
  *   npm run -s test:agent-profile
  */
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { agentDetail } from '@/lib/api/agent-workspace';
 import {
   activeKeys, agentHolds, dropsViewer, endedKeys, escalateDefaultLabel, heldKeyScopes, keyState, newKeyPresetScopes, startingKeyScopes,
   ownerPickerOptions, ownersEditorStart, ownersSaveBody, rulesDraftOf, rulesPatch, startRulesForm, syncRulesForm,
   agentSubtitle, instancesLine, profileTabOf, profileTabs, PROFILE_TABS, demoProfileView,
 } from '@/lib/agent-profile';
+import { draftAfterSave, ownerGroupState, profileChat, profileDestination, profileProjects } from '@/components/agent/profile/profile-state';
 import { statusSentence } from '@/lib/agent-status';
 import { DEFAULT_AGENT_RULES, type AgentRulesDraft } from '@/lib/agent-rules';
-import { checkOwnerIds } from '@/lib/api/agent-owners';
+import { checkOwnerIds, type AgentCaller } from '@/lib/api/agent-owners';
 import { applyAgentSample, demoAgentDetail } from '@/lib/demo-agent-profile';
 
 let passed = 0;
@@ -24,6 +25,37 @@ const failures: string[] = [];
 function check(label: string, ok: boolean, detail?: unknown) {
   if (ok) passed++;
   else failures.push(detail === undefined ? label : `${label}: ${JSON.stringify(detail)}`);
+}
+
+{
+  const project = { id: 'site', name: 'Site', status: 'active' as const, member_ids: ['one'] };
+  const legacy = profileProjects('one', undefined, [project, { ...project, id: 'old', status: 'archived' },
+    { ...project, id: 'other', member_ids: ['two'] }]);
+  check('older profiles count the same visible memberships as the Projects list',
+    legacy.total === 1 && legacy.visible.length === 1 && legacy.visible[0].id === 'site', legacy);
+  const hidden = profileProjects('one', { projects: [], hidden_count: 2 }, [project]);
+  check('a partial access summary counts withheld projects without exposing store rows',
+    hidden.total === 2 && !hidden.visible.length, hidden);
+  check('a server total takes precedence over the loaded membership window',
+    profileProjects('one', { projects: [project], hidden_count: 2, total: 7 }, []).total === 7);
+  const first = { include: ['role:admin'], exclude: [] };
+  const later = { include: ['role:member'], exclude: [] };
+  check('audience clears the submitted selection', draftAfterSave(first, first) === null);
+  check('a slow save keeps the new audience', draftAfterSave(later, first) === later);
+  check('a slow save keeps a later model reset', draftAfterSave('', 'model-a') === '');
+  check('model clears its own submission', draftAfterSave('model-a', 'model-a') === null);
+
+  const agent = { id: 'one', name: 'One', kind: 'company' as const, state_words: null };
+  check('pending chat access has a loading state', profileChat(false, false, undefined, agent.id).status === 'loading');
+  check('failed chat access offers retry', profileChat(false, true, undefined, agent.id).status === 'failed');
+  check('demo never offers chat', profileChat(true, false, [{ agent }], agent.id).status === 'demo');
+  check('access to a different chat does not enable this one', profileChat(false, false, [{ agent }], 'two').status === 'missing');
+  check('chat opens for the matching agent', profileChat(false, false, [{ agent }], agent.id).status === 'ready');
+  const unavailable = { reason: 'key_lapsed' as const, fixer: 'you' as const, fix_href: '/ai/agents/one' };
+  const down = profileChat(false, false, [{ agent: { ...agent, unavailable } }], agent.id);
+  check('expired key points the manager to repair instead of chat', down.status === 'unavailable' && down.repair && down.words.includes('key expired'));
+  const locked = profileChat(false, false, [{ agent: { ...agent, unavailable: { ...unavailable, fixer: 'admin', fix_href: null } } }], agent.id);
+  check('repair requires permission', locked.status === 'unavailable' && !locked.repair);
 }
 
 const NOW = Date.parse('2026-11-26T12:00:00Z');
@@ -78,6 +110,22 @@ const people = [
   check('a suspended person who is not an owner is not offered', !options.some((o) => o.value === 'p-gone'));
   check('agents are never offered as owners', !options.some((o) => o.value === 'a-bot'));
   check('groups are offered by their prefix', options.some((o) => o.value === 'group:g-design'));
+
+  const selection = ['group:g-design', 'p-ana'];
+  const pending = ownerGroupState(groups, undefined, selection);
+  check('saved owner groups wait for a membership answer', !pending.ready);
+  check('an incomplete group answer cannot authorize owner edits', !ownerGroupState(groups, [], selection).ready);
+  const lostDraftGroup = ownerGroupState([], [], selection);
+  check('a draft group also needs a membership answer', !lostDraftGroup.ready);
+  check('an unavailable draft addition can be removed without losing person edits', lostDraftGroup.canEdit
+    && ownerGroupState([], [], selection.filter(id => id !== 'group:g-design')).ready);
+  check('unavailable saved groups still lock editing', !ownerGroupState(groups, [], selection).canEdit);
+  check('person-only edits do not wait for groups', ownerGroupState([], undefined, ['p-ana']).ready);
+  const withLabels = ownerPickerOptions(people, pending.choices, []);
+  const visible = selection.map(value => withLabels.find(option => option.value === value)?.label).filter(Boolean);
+  check('removing Ana by visible chip index keeps the saved group', visible[0] === 'Design (any member)' && selection[visible.indexOf('Ana')] === 'p-ana');
+  const resolved = ownerGroupState(groups, [{ ...groups[0], is_member: true }], selection);
+  check('resolved owner groups show once', resolved.ready && resolved.choices.length === 1);
 
   const mine = new Set(['g-design']);
   check('removing yourself is noticed', dropsViewer(['p-ana', 'p-cy'], ['p-cy'], 'p-ana', new Set()));
@@ -171,6 +219,14 @@ async function serverOwners() {
   check('an old Agent notes link lands on Rules', profileTabOf('notes').tab === 'rules' && profileTabOf('notes').anchor === 'rp-notes');
   check('an old Connect link lands on Access', profileTabOf('connect').tab === 'access' && profileTabOf('connect').anchor === 'cn-host');
   check('a runs link opens Activity', profileTabOf('runs').tab === 'activity');
+  const managerTabs = profileTabs(true, false);
+  const runs = profileDestination('runs', '', managerTabs);
+  check('a run bookmark selects Runs under Activity', runs.active === 'activity' && runs.view === 'runs');
+  const anchored = profileDestination('runs', '#ov-activity', managerTabs);
+  check('a legacy activity anchor selects recent activity over runs', anchored.view === 'activity' && anchored.anchor === 'ov-activity');
+  const blocked = profileDestination('runs', '', profileTabs(false, true));
+  check('billing access cannot open or warm a bookmarked run feed', blocked.active === 'overview' && blocked.view === 'overview');
+  check('profile bookmark waits for profile access', profileDestination('profile', '', ['overview']).view === 'overview');
   check('anything else is Overview', profileTabOf('nope').tab === 'overview' && profileTabOf(null).tab === 'overview');
   const idleNow = statusSentence({ mood: 'idle', since: NOW - 5_000, sinceMeans: 'idle', telemetry: 'live' } as never, NOW);
   check('a fresh idle never says a clock reading', !/under a minute|0s/.test(idleNow) && idleNow === 'Idle, active just now', idleNow);
@@ -178,7 +234,59 @@ async function serverOwners() {
   check('working keeps how long', working === 'Working for 16 min', working);
 }
 
-serverOwners().then(() => {
+// The profile must decide both ownership flags from one lookup. Stall usage
+// until the next turn to catch independent reads waiting behind the whole profile.
+async function profileReads() {
+  const calls: string[] = [];
+  let groupMember = true;
+  let liveGroup = true;
+  let overlap = false;
+  const agent = { id: 'a-bot', role: 'agent', name: 'Bot', agent_template_key: 'builder', ask_first: true, reachable_directly: false };
+  const service = createClient('https://example.invalid', 'synthetic', {
+    auth: { persistSession: false },
+    global: { fetch: async (url) => {
+      const { pathname, searchParams } = new URL(String(url));
+      const table = pathname.split('/').pop()!;
+      calls.push(table);
+      if (table === 'agent_limit_state') {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        overlap = calls.includes('agent_copies_state') && calls.includes('agent_instances');
+      }
+      if (table === 'team_members' && searchParams.has('orchestrator_id')) return Response.json([]);
+      if (table === 'team_members') return Response.json(searchParams.get('id') === 'eq.p-ana'
+        ? [{ role: 'member', status: 'active' }] : [agent]);
+      if (table === 'agent_owner_groups' && liveGroup && searchParams.get('group.deleted_at') === 'is.null') return Response.json([{ agent_id: agent.id, group_id: 'g', group: { name: 'Design' } }]);
+      if (table === 'group_members' && groupMember) return Response.json([{ group_id: 'g' }]);
+      return Response.json([]);
+    } },
+  });
+  const access: AgentCaller['access'] = { member_id: 'p-ana', role: 'member', status: 'active', app_permissions: [], api_permissions: [], project_ids: [] };
+  const viewer = { memberId: 'p-ana', access, scopes: null };
+  const detail = await agentDetail(service, viewer, agent.id);
+  check('profile: ownership and the displayed groups share a single live lookup', detail.owner_groups[0]?.id === 'g'
+    && calls.filter((name) => name === 'agent_owner_groups').length === 1, calls);
+  check('profile: group membership grants both flags in one lookup', detail.is_owner && detail.can_manage && calls.filter((name) => name === 'group_members').length === 1, calls);
+  check('profile: worker counts and copies start without waiting for usage', overlap, calls);
+  check('profile: the loaded agent supplies its template and hierarchy', detail.template_key === 'builder' && detail.ask_first && !detail.reachable_directly
+    && calls.filter((name) => name === 'team_members').length <= 3, calls);
+  check('profile: no privileged reads for a group owner', !calls.some((name) => ['api_keys', 'webhook_endpoints', 'agent_history'].includes(name)) && !detail.keys && !detail.webhooks);
+  groupMember = false;
+  const after = await agentDetail(service, viewer, agent.id);
+  check('profile: removal from the group clears both flags on the next request', !after.is_owner && !after.can_manage);
+  calls.length = 0;
+  groupMember = true;
+  liveGroup = false;
+  const unowned = await agentDetail(service, viewer, agent.id);
+  check('profile: no live group skips both person and membership checks', !unowned.is_owner && !unowned.can_manage && !unowned.owner_groups.length
+    && !calls.includes('group_members') && calls.filter((name) => name === 'team_members').length <= 2, calls);
+  access.app_permissions.push('team.manage');
+  access.api_permissions.push('team.manage');
+  const manager = await agentDetail(service, viewer, agent.id);
+  const scoped = await agentDetail(service, { ...viewer, scopes: [] }, agent.id);
+  check('profile: team management does not imply ownership or override key scope', manager.can_manage && !manager.is_owner && !scoped.can_manage);
+}
+
+Promise.all([serverOwners(), profileReads()]).then(() => {
   if (failures.length) {
     console.error(`agent-profile: ${failures.length} failed, ${passed} passed`);
     for (const f of failures) console.error(`  FAIL ${f}`);

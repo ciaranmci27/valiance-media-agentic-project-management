@@ -79,7 +79,9 @@ export default function InviteMemberModal({
     <Modal
       isOpen={isOpen}
       onClose={handleClose}
-      title={sent ? 'Invite sent' : 'Invite a person'}
+      preventDismiss={loading}
+      title={!sent ? 'Invite a person' : !sent.invite ? 'Member added' : sent.invite.emailed ? 'Invite sent'
+        : sent.invite.emailStatus === 'failed' ? 'Email delivery failed' : 'Share invite link'}
       size="md"
       primaryAction={sent ? undefined : { label: loading ? 'Sending invite' : 'Send invite', form: 'invite-member-form', busy: loading }}
     >
@@ -131,6 +133,8 @@ export default function InviteMemberModal({
 
           <Select
             label="Role"
+            error={errors.role}
+            disabled={loading}
             value={role}
             onChange={(value) => setRole(value as InviteRole)}
             options={[
@@ -146,10 +150,10 @@ export default function InviteMemberModal({
             </p>
           )}
 
-          {/* Agents are hired, not invited: their own guided setup (template, projects, powers, a key). */}
-          {canAssignOwner && (
+          {/* Agents have their own setup flow. */}
+          {canAssignOwner && !loading && (
             <p className="text-xs text-zinc-400">
-              Adding an AI agent? <Link href="/ai/agents/new" className="font-medium text-brand-300 hover:text-brand-200" onClick={handleClose}>Hire one</Link> instead.
+              Adding an AI agent? <Link href="/ai/agents/new" className="font-medium text-brand-300 hover:text-brand-200" onClick={handleClose}>Create an agent</Link>.
             </p>
           )}
         </form>

@@ -1,6 +1,7 @@
 'use client';
 
-import type { Read } from '@/lib/query-cache';
+import { permissionTables } from '@/lib/agent-read-scope';
+import { optimistic, type Read } from '@/lib/query-cache';
 import { workspaceApi } from '@/lib/agent-workspace';
 import { openAsk } from '@/lib/chat/app-chat-client';
 import { NO_FORGOTTEN, type AssistantMemoryView, type AssistantRequestView } from '@/lib/assistant-setup';
@@ -23,13 +24,26 @@ export function assistantRequestRead(isDemo: boolean): Read<AssistantRequestView
 }
 
 /** What the person's assistant remembers about them. The demo remembers nothing. */
-export function assistantMemoryRead(isDemo: boolean): Read<AssistantMemoryView> {
+export function assistantMemoryRead(isDemo: boolean, memberId: string): Read<AssistantMemoryView> {
   return {
-    key: `my-assistant-memory${isDemo ? ':demo' : ''}`,
+    key: `my-assistant-memory:${isDemo ? 'demo' : memberId}`,
+    discardOn: permissionTables,
     tables: ['project_context', 'assistant_preferences'],
     ttlMs: 60_000,
     load: async () => (isDemo ? { remembering: false, total: 0, groups: [], forgotten: NO_FORGOTTEN } : workspaceApi<AssistantMemoryView>('/api/workspace/assistant/memory')),
   };
+}
+
+export function changeAssistantMemory(
+  read: Read<AssistantMemoryView>,
+  update: (view: AssistantMemoryView) => AssistantMemoryView,
+  write: () => Promise<unknown>,
+) {
+  // A failed write removes only its own change, even after a refresh or sign-out.
+  return optimistic({
+    applies: key => key === read.key,
+    apply: data => update(data as AssistantMemoryView),
+  }, write, { tables: ['project_context'] });
 }
 
 /** The composer appends the suggestion after restoring the person's draft. */

@@ -1,5 +1,6 @@
 'use client';
 
+import { useOverlayHost } from './OverlayScope';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -50,6 +51,7 @@ export function Popover({
   ignoreOutsideSelector,
   children,
 }: PopoverProps) {
+  const overlayHost = useOverlayHost();
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<Pos | null>(null);
 
@@ -145,6 +147,6 @@ export function Popover({
     >
       {children}
     </div>,
-    document.body,
+    overlayHost ?? document.body,
   );
 }

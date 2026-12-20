@@ -1,6 +1,7 @@
 'use client';
 
-import { useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
+import { Button } from './Button';
 import { EmptyState } from './EmptyState';
 
 /**
@@ -8,7 +9,7 @@ import { EmptyState } from './EmptyState';
  * each split into the series a person can switch on and off in the legend
  * below. Values under zero hang below a stronger zero line. Hover or tap a
  * bar for its tooltip (the caller draws what is in it); a tap pins it, and a
- * bar the caller can open further (range to day to hour) drills instead. On a
+ * separate action opens a closer view (range to day to hour). On a
  * phone the plot shows about 30 bars and scrolls sideways, with the labels
  * following. Pure presentation: pass new bars and it redraws, so live
  * numbers tick in place. Loading and empty, it says what will appear.
@@ -51,7 +52,12 @@ export interface BarChartProps<T> {
   ticks?: (max: number, min: number) => number[];
   /** Tooltip body for a bar; the visible values are passed in. Return null for none. */
   renderTooltip?: (bar: T, visible: Record<string, number>) => ReactNode;
-  /** Whether a bar opens a closer view; then a tap drills instead of pinning the tooltip. */
+  /** Full date and exact values for users who cannot read the plot. */
+  barDescription?: (bar: T) => string;
+  formatValue?: (value: number) => string;
+  /** Depth in the caller's drill history, for returning to the same bar. */
+  drillLevel?: number;
+  drillLabel?: string;
   canDrill?: (bar: T) => boolean;
   onDrill?: (bar: T) => void;
   /** Label every Nth bar (hours: 6). Defaults to about six labels, first and last included. */
@@ -111,6 +117,10 @@ export function BarChart<T>({
   formatTick,
   ticks: makeTicks = defaultTicks,
   renderTooltip,
+  barDescription = barLabel,
+  formatValue = formatTick,
+  drillLevel = 0,
+  drillLabel = 'View details',
   canDrill,
   onDrill,
   labelEvery,
@@ -124,28 +134,59 @@ export function BarChart<T>({
   className = '',
 }: BarChartProps<T>) {
   const [pinned, setPinned] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const previousLevel = useRef(drillLevel);
+  const history = useRef(new Map<number, string>());
   const barsScroll = useRef<HTMLDivElement>(null);
   const labelsScroll = useRef<HTMLDivElement>(null);
 
-  const byKey = new Map(series.map((s) => [s.key, s]));
-  const stack = (stackOrder ?? series.map((s) => s.key)).filter((k) => byKey.has(k));
+  const { rows, stack, byKey, anyData } = useMemo(() => {
+    const byKey = new Map(series.map((s) => [s.key, s]));
+    const stack = (stackOrder ?? series.map((s) => s.key)).filter((k) => byKey.has(k));
+    const enabled = series.filter((item) => visible[item.key]);
+    // Compute exact labels once per dataset, not again on every pointer move.
+    const rows = bars.map((bar) => {
+      const values: Record<string, number> = {};
+      let positive = 0;
+      let negative = 0;
+      let hasSourceData = false;
+      for (const key of stack) {
+        const raw = value(bar, key);
+        if (Math.abs(raw) > 0.005) hasSourceData = true;
+        const v = visible[key] ? raw : 0;
+        values[key] = v;
+        if (v > 0) positive += v;
+        else negative += v;
+      }
+      const amounts = enabled.map((item) => `${item.label} ${formatValue(values[item.key] ?? 0)}`);
+      const description = [barDescription(bar), ...amounts].join(', ');
+      return { bar, values, positive, negative, description, hasSourceData, hasData: positive > 0 || negative < -0.005 };
+    });
+    return { rows, stack, byKey, anyData: rows.some((row) => row.hasSourceData) };
+  }, [bars, series, stackOrder, visible, value, formatValue, barDescription]);
 
-  // Visible values per bar, split by sign.
-  const rows = bars.map((bar) => {
-    const values: Record<string, number> = {};
-    let positive = 0;
-    let negative = 0;
-    for (const key of stack) {
-      const v = visible[key] ? value(bar, key) : 0;
-      values[key] = v;
-      if (v > 0) positive += v;
-      else negative += v;
-    }
-    return { bar, values, positive, negative, hasData: positive > 0 || negative < -0.005 };
-  });
+  // One tab stop for the whole plot. Moving focus pins a single detail card,
+  // outside the scrolling plot so even the edge bars can show full amounts.
+  const pinnedIndex = rows.findIndex(({ bar }) => barKey(bar) === pinned);
+  const firstData = rows.findIndex(({ hasData }) => hasData);
+  const activeIndex = pinnedIndex >= 0 ? pinnedIndex : Math.max(0, firstData);
+  const detailIndex = pinnedIndex >= 0 ? pinnedIndex : rows.findIndex(({ bar }) => barKey(bar) === hovered);
+  const detail = rows[detailIndex];
+  const tip = detail?.hasData && renderTooltip?.(detail.bar, detail.values);
+  const drillable = detail?.hasData && onDrill && canDrill?.(detail.bar);
+
+  useLayoutEffect(() => {
+    if (previousLevel.current === drillLevel) return;
+    const returning = drillLevel < previousLevel.current;
+    previousLevel.current = drillLevel;
+    const buttons = barsScroll.current?.querySelectorAll('button');
+    if (!buttons) return;
+    const target = returning ? history.current.get(drillLevel) : undefined;
+    const restored = Array.from(buttons).find((button) => button.dataset.bar === target);
+    (restored ?? buttons[Math.max(0, firstData)])?.focus();
+  }, [drillLevel, firstData]);
 
   const anyOn = stack.some((k) => visible[k]);
-  const anyData = bars.some((bar) => stack.some((k) => Math.abs(value(bar, k)) > 0.005));
 
   const ticks = makeTicks(
     Math.max(1, ...rows.map((r) => r.positive)),
@@ -157,7 +198,8 @@ export function BarChart<T>({
   const zeroBottomPct = (Math.abs(axisMin) / axisRange) * 100;
   const positiveAreaPct = (axisMax / axisRange) * 100;
   const negativeAreaPct = (Math.abs(axisMin) / axisRange) * 100;
-  const step = labelEvery ?? Math.max(1, Math.floor(bars.length / 6));
+  const step = labelEvery ?? Math.max(1, Math.min(10, Math.ceil(bars.length / 5)));
+  const stripStyle = { '--bar-count': bars.length, width: `max(100%, ${bars.length * 7}px)` } as CSSProperties;
 
   let body: ReactNode;
   if (loading) {
@@ -169,9 +211,25 @@ export function BarChart<T>({
   } else {
     body = (
       <>
-        <div role="group" aria-label={label} className={`flex ${plotClassName}`}>
+        <div
+          role="group"
+          aria-label={label}
+          className={`relative flex ${plotClassName}`}
+          onMouseLeave={() => setHovered(null)}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setPinned(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && detail) {
+              event.preventDefault();
+              barsScroll.current?.querySelectorAll('button')[activeIndex]?.focus();
+              setPinned(null);
+              setHovered(null);
+            }
+          }}
+        >
           {/* Y-axis labels */}
-          <div className="flex flex-col justify-between flex-shrink-0 pr-2" aria-hidden="true">
+          <div className="flex w-11 flex-col justify-between flex-shrink-0 pr-2" aria-hidden="true">
             {[...ticks].reverse().map((tick) => (
               <span key={tick} className="text-[11px] text-zinc-500 font-medium leading-none text-right" style={{ minWidth: 36 }}>
                 {formatTick(tick)}
@@ -195,13 +253,14 @@ export function BarChart<T>({
                 if (labelsScroll.current) labelsScroll.current.scrollLeft = e.currentTarget.scrollLeft;
               }}
               onClick={() => setPinned(null)}
-              className="absolute inset-0 overflow-x-auto sm:overflow-visible no-scrollbar"
+              tabIndex={-1}
+              className="absolute inset-0 overflow-x-auto no-scrollbar"
             >
               <div
                 className="chart-scroll-content flex items-end gap-[3px] relative z-[1] h-full"
-                style={{ '--bar-count': bars.length } as CSSProperties}
+                style={stripStyle}
               >
-                {rows.map(({ bar, values, positive, negative, hasData }, index) => {
+                {rows.map(({ bar, values, positive, negative, hasData, description }, index) => {
                   const key = barKey(bar);
                   const isPinned = pinned === key;
                   const pct = (v: number) => (axisMax > 0 ? (v / axisMax) * 100 : 0);
@@ -209,20 +268,28 @@ export function BarChart<T>({
                   const top = positiveSegments[positiveSegments.length - 1];
                   const negativeSegments = stack.filter((k) => values[k] < 0);
                   const sheenPct = positiveSegments.reduce((sum, k) => sum + Math.max(pct(values[k]), MIN_SEGMENT), 0) / 100 * positiveAreaPct;
-                  const tip = hasData && renderTooltip ? renderTooltip(bar, values) : null;
-
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={key}
-                      className="flex-1 flex flex-col justify-end group relative h-full cursor-pointer"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (hasData && canDrill?.(bar) && onDrill) {
-                          setPinned(null);
-                          onDrill(bar);
-                          return;
-                        }
-                        setPinned(isPinned ? null : key);
+                      data-bar={key}
+                      aria-label={description}
+                      aria-pressed={isPinned}
+                      tabIndex={index === activeIndex ? 0 : -1}
+                      className="flex-1 min-w-0 flex flex-col justify-end group relative h-full cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500 aria-pressed:bg-white/[0.06]"
+                      onFocus={() => setPinned(key)}
+                      onMouseEnter={() => setHovered(key)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setPinned(key);
+                      }}
+                      onKeyDown={(event) => {
+                        const target = event.key === 'ArrowRight' ? index + 1
+                          : event.key === 'ArrowLeft' ? index - 1
+                            : event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : null;
+                        if (target === null) return;
+                        event.preventDefault();
+                        barsScroll.current?.querySelectorAll('button')[target]?.focus();
                       }}
                     >
                       {hasData ? (
@@ -267,50 +334,43 @@ export function BarChart<T>({
                       ) : (
                         <div className="absolute inset-x-0 bg-white/[0.06]" style={{ bottom: `${zeroBottomPct}%`, height: 2 }} />
                       )}
-
-                      {tip && (() => {
-                        // Edge-aware: bars in the outer thirds anchor the tooltip to
-                        // their own edge so it never spills out of the card. A bar
-                        // too tall for the tooltip above it gets it at the top.
-                        const edgeZone = Math.max(4, Math.floor(bars.length / 3));
-                        const nearLeft = index < edgeZone;
-                        const nearRight = !nearLeft && index >= bars.length - edgeZone;
-                        const alignCls = nearRight ? 'right-0' : nearLeft ? 'left-0' : 'left-1/2 -translate-x-1/2';
-                        const totalPct = axisRange > 0 ? (positive / axisRange) * 100 : 0;
-                        const flipBelow = totalPct > 65;
-                        const posStyle: CSSProperties = flipBelow ? { top: 0 } : { bottom: `${Math.min(zeroBottomPct + totalPct, 95)}%` };
-                        return (
-                          <div
-                            className={`absolute ${flipBelow ? 'mt-1' : 'mb-1'} z-10 pointer-events-none ${isPinned ? 'block' : 'hidden group-hover:block'} ${alignCls}`}
-                            style={posStyle}
-                          >
-                            <div
-                              className="bg-surface-overlay border border-white/[0.08] text-white text-[11px] leading-relaxed px-2.5 py-1.5 rounded-md whitespace-nowrap shadow-lg max-w-[300px] max-h-[60vh] flex flex-col pointer-events-auto"
-                              // Taps inside the tooltip (scrolling it on a phone) must not drill or unpin the bar.
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              {tip}
-                            </div>
-                          </div>
-                        );
-                      })()}
-                    </div>
+                    </button>
                   );
                 })}
               </div>
             </div>
           </div>
+          {detail && (tip || pinnedIndex >= 0) && (
+            <div
+              className={`absolute top-1 z-10 flex max-h-[min(60vh,95%)] max-w-full flex-col rounded-md border border-white/[0.08] bg-surface-overlay px-2.5 py-1.5 text-[11px] leading-relaxed text-white shadow-lg [overflow-wrap:anywhere] sm:max-w-[300px] ${detailIndex < bars.length / 2 ? 'right-0' : 'left-0'} ${pinnedIndex < 0 ? 'pointer-events-none' : ''}`}
+            >
+              {tip || <p>{detail.description}</p>}
+              {pinnedIndex >= 0 && drillable && (
+                <Button size="sm" variant="secondary" className="mt-2 shrink-0" onClick={() => {
+                  history.current.set(drillLevel, barKey(detail.bar));
+                  setPinned(null);
+                  setHovered(null);
+                  onDrill?.(detail.bar);
+                }}>
+                  {drillLabel}
+                </Button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Bar labels, aligned to the bars; they follow the bars' sideways scroll on a phone. */}
         <div className="mt-2" style={{ marginLeft: 44 }} aria-hidden="true">
-          <div ref={labelsScroll} className="overflow-x-hidden sm:overflow-visible no-scrollbar">
-            <div className="chart-scroll-content flex gap-[3px]" style={{ '--bar-count': bars.length } as CSSProperties}>
+          <div ref={labelsScroll} className="overflow-x-hidden no-scrollbar">
+            <div className="chart-scroll-content flex gap-[3px]" style={stripStyle}>
               {bars.map((bar, i) => {
-                const show = labelEvery ? i % step === 0 : i === 0 || i === bars.length - 1 || i % step === 0;
+                const last = i === bars.length - 1;
+                const show = labelEvery ? i % step === 0 : i === 0 || last || (i % step === 0 && bars.length - i - 1 >= step);
+                const skipOnPhone = !last && i % (2 * step) !== 0;
+                const align = i === 0 ? 'left-0' : last ? 'right-0' : 'left-1/2 -translate-x-1/2';
                 return (
-                  <div key={`lbl-${barKey(bar)}`} className="flex-1 text-center">
-                    <span className="text-[11px] text-zinc-500 font-medium truncate block">{show ? barLabel(bar) : ''}</span>
+                  <div key={`lbl-${barKey(bar)}`} className="relative h-4 min-w-0 flex-1">
+                    {show && <span className={`absolute whitespace-nowrap text-[11px] text-zinc-500 font-medium ${align} ${skipOnPhone ? 'hidden sm:block' : ''}`}>{barLabel(bar)}</span>}
                   </div>
                 );
               })}

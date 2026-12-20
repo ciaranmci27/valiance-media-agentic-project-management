@@ -15,6 +15,7 @@ import {
   type ProjectSectionEntryView,
 } from '@/lib/project-sections';
 import { timeAgo, taskTimesTooltip } from '@/lib/task-times';
+import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
 import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Textarea } from '@/components/ui/inputs/Textarea';
@@ -25,6 +26,7 @@ import { LinkedText } from '@/components/ui/LinkedText';
 import { toast } from '@/components/ui/Toast';
 import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { CardHeader } from '@/components/ui/Card';
+import { ShowMore } from '@/components/ui/ShowMore';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { FilterButton, FilterOption, FilterSection } from '@/components/ui/FilterButton';
 import { addProjectSectionEntry, trashProjectSectionEntry, updateProjectSectionEntry, writeError, restoreDemoProjectSectionEntry } from './project-section-actions';
@@ -63,7 +65,7 @@ export function ProjectSectionLog({ projectId, sectionId, canLog, openIssueCount
   sectionId: string;
   canLog: boolean;
   /** For the Open issues filter's count. */
-  openIssueCount: number;
+  openIssueCount: number | null;
   /** Tasks an entry can point at: the section's own. */
   linkableTasks: Task[];
   onOpenTask: (taskId: string) => void;
@@ -74,7 +76,6 @@ export function ProjectSectionLog({ projectId, sectionId, canLog, openIssueCount
   const first = useRead(projectSectionEntriesRead(projectId, sectionId, isDemoMode, { ...filtersOf(filter), page: 1 }));
   const total = first.data?.total ?? 0;
   const pageSize = PROJECT_SECTION_READ_LIMITS.entriesPage;
-  const remaining = Math.max(0, total - pages * pageSize);
 
   const pick = (key: FilterKey) => {
     setFilter(key);
@@ -91,14 +92,14 @@ export function ProjectSectionLog({ projectId, sectionId, canLog, openIssueCount
           id="section-log-heading"
           title={filter === 'all' ? 'All entries' : FILTERS.find((f) => f.key === filter)?.label}
           icon={<ScrollText size={16} aria-hidden="true" />}
-          afterTitle={!first.loading && total > 0 ? <span className="text-xs font-normal tabular-nums text-zinc-400">{total}</span> : null}
+          afterTitle={first.data ? <span className="text-xs font-normal tabular-nums text-zinc-400">{total}</span> : null}
           action={(
             <FilterButton label="Show" title="Show entries" activeCount={filter === 'all' ? 0 : 1} onClear={() => pick('all')} width={280}>
               <FilterSection label="Kind">
                 {FILTERS.filter((item) => item.key !== 'all').map((item) => (
                   <FilterOption key={item.key} selected={filter === item.key} onToggle={() => pick(filter === item.key ? 'all' : item.key)}>
                     {item.label}
-                    {item.key === 'open' && openIssueCount > 0 && <span className="tabular-nums text-amber-300">{openIssueCount}</span>}
+                    {item.key === 'open' && openIssueCount !== null && <span className="tabular-nums text-zinc-400">{openIssueCount}</span>}
                   </FilterOption>
                 ))}
               </FilterSection>
@@ -155,13 +156,8 @@ export function ProjectSectionLog({ projectId, sectionId, canLog, openIssueCount
             ))}
           </ul>
         )}
-        {remaining > 0 && (
-          <div className="border-t border-white/[0.06] px-5 py-3 text-center">
-            <Button variant="ghost" size="sm" onClick={() => setPages((n) => n + 1)}>
-              Show {Math.min(pageSize, remaining)} more of {remaining}
-            </Button>
-          </div>
-        )}
+        <ShowMore shown={pages * pageSize} total={total} step={pageSize} noun="entries"
+          className="border-t border-white/[0.06]" onMore={() => setPages(n => n + 1)} />
       </section>
     </div>
   );
@@ -187,8 +183,8 @@ function LogPage({ page, projectId, sectionId, filters, canLog, onOpenTask }: {
   }
   if (read.failed) {
     return (
-      <li className="px-5 py-4 text-sm text-zinc-400">
-        Couldn&apos;t load more. <button type="button" onClick={read.reload} className="font-medium text-brand-300 hover:text-brand-200 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Try again</button>
+      <li>
+        <EmptyState compact variant="error" title="Couldn’t load more entries" onRetry={read.reload} />
       </li>
     );
   }
@@ -264,7 +260,7 @@ function EntryItem({ entry, projectId, canLog, onOpenTask }: {
     <li className="flex gap-3 px-4 py-4 sm:px-5">
       <KindBadge kind={entry.kind} />
       <div className="min-w-0 flex-1">
-        {editing ? (
+        {editing && isAuthor ? (
           <EntryEditor entry={entry} projectId={projectId} onDone={() => setEditing(false)} />
         ) : (
           <>
@@ -354,6 +350,8 @@ function EntryEditor({ entry, projectId, onDone }: { entry: ProjectSectionEntryV
   const [saving, setSaving] = useState(false);
   const dirty = title.trim() !== entry.title || body !== entry.body;
 
+  const { requestClose, dialog } = useDiscardGuard(dirty, onDone);
+
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || saving) return;
@@ -373,13 +371,14 @@ function EntryEditor({ entry, projectId, onDone }: { entry: ProjectSectionEntryV
   };
 
   return (
-    <form onSubmit={save} className="space-y-3" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onDone(); } }}>
-      <TextInput label="Title" value={title} onChange={(v) => setTitle(v.slice(0, PROJECT_SECTION_ENTRY_TITLE_MAX))} autoFocus error={title.trim() ? undefined : 'Give it a title'} />
-      <Textarea label="Details" value={body} onChange={(v) => setBody(v.slice(0, PROJECT_SECTION_ENTRY_BODY_MAX))} rows={3} autoResize maxHeight={360} />
+    <form onSubmit={save} className="space-y-3" onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); if (!saving) requestClose(); } }}>
+      <TextInput disabled={saving} label="Title" value={title} onChange={(v) => setTitle(v.slice(0, PROJECT_SECTION_ENTRY_TITLE_MAX))} autoFocus error={title.trim() ? undefined : 'Give it a title'} />
+      <Textarea disabled={saving} label="Details" value={body} onChange={(v) => setBody(v.slice(0, PROJECT_SECTION_ENTRY_BODY_MAX))} rows={3} autoResize maxHeight={360} />
       <div className="flex items-center justify-end gap-2">
-        <Button type="button" variant="ghost" size="sm" onClick={onDone}>Cancel</Button>
+        <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={requestClose}>Cancel</Button>
         <Button type="submit" size="sm" disabled={!title.trim() || saving}>{saving ? 'Saving' : 'Save'}</Button>
       </div>
+      {dialog}
     </form>
   );
 }

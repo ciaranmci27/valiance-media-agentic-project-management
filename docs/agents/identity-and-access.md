@@ -158,7 +158,7 @@ Minting a pass is REST only. There is no MCP tool for it.
 
 Company agents can form an org chart, and each one says who may use it. Nothing changes until someone sets it: an agent with no orchestrator and no audience works exactly as before.
 
-In **AI Agents > Agents**, switch between **Canvas view** for reporting lines and **List view** for access and status. Canvas opens first on larger screens and List opens first on phones. This browser remembers your choice.
+In **AI Agents > Agents**, choose **Canvas** for reporting lines or **Table** for access and status. Phones start in Table. On larger screens, Canvas opens first for up to 9 company agents and Table for 10 or more. Once you choose a view, this browser remembers it even if the team grows.
 
 Drag the background to pan. Drag an agent to arrange the chart, or press Tab to focus an agent and use the arrow keys to move it. **Fit all agents** brings everyone into view. **Reset agent positions** restores the automatic layout. Positions are personal to this browser and reset when the team changes. Moving a node leaves assignments, reporting lines and permissions intact. Open an agent to change its settings.
 
@@ -214,7 +214,7 @@ In the app, assigning a company agent a task (a new assignment, or one changed t
 
 Reading needs `team.read`. Changing needs an Owner, `team.manage` or `agents.manage`, or being one of the agent's owners; an agent never changes its own. `list_agents` and the agent's profile carry `orchestrator_id`, `reachable_directly`, `ask_first` and `audience_summary`.
 
-Agents hired from a template that touches code or money (Builder, External agent) start usable by their managers only. The others start open to everyone, as before.
+Agents created from a template that touches code or money (Builder, External agent) start usable by their managers only. The others start open to everyone, as before.
 
 ## Personal agents
 

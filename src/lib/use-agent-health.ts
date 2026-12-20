@@ -47,7 +47,7 @@ const missingColumn = (error: { code?: string; message?: string } | null) =>
 // One cached read for every consumer (query-cache): the store's live sync
 // marks it stale on each agent_health change and it re-reads (a few rows),
 // instead of each consumer opening its own realtime channel.
-const agentHealthRead: Read<Record<string, AgentHealth>> = {
+export const agentHealthRead: Read<Record<string, AgentHealth>> = {
   key: 'agent-health',
   tables: ['agent_health'],
   ttlMs: 60_000,

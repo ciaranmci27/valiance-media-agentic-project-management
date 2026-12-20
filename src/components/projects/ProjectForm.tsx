@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { Calendar, ChevronDown, Clock, FileText, History, Plus, Receipt, Users, type LucideIcon } from 'lucide-react';
-import { Project, ProjectBudgetHistoryEntry } from '@/lib/types';
+import { Project } from '@/lib/types';
 import { useApp } from '@/lib/store';
 import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/inputs/TextInput';
@@ -11,7 +11,8 @@ import { Textarea } from '@/components/ui/inputs/Textarea';
 import { MultiSelect } from '@/components/ui/inputs/MultiSelect';
 import { DateInput } from '@/components/ui/inputs/DateInput';
 import { Toggle } from '@/components/ui/inputs/Toggle';
-import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { toast } from '@/components/ui/Toast';
+import { remainingProjectDraft } from './project-edit';
 import { ContactForm } from '@/components/contacts/ContactForm';
 import { TaskPanelShell } from '@/components/tasks/TaskPanelShell';
 import { PanelHeader } from '@/components/ui/PanelHeader';
@@ -23,7 +24,7 @@ import { useBrand } from '@/lib/brand/context';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
-import { homeRuleMembersRead } from '@/lib/reads';
+import { budgetHistoryRead, homeRuleMembersRead } from '@/lib/reads';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { formatMoney, formatNumber, moneyAffix } from '@/lib/format';
 import { appLocale } from '@/lib/region';
@@ -87,9 +88,10 @@ interface ProjectFormState {
   sections: FormSection[];
   dirty: boolean;
   saving: boolean;
+  blocked?: boolean;
   submit: (e: FormEvent) => void;
   discard: () => void;
-  /** Dialogs that belong to the form (new contact, the status confirm). */
+  /** Dialogs that belong to the form. */
   after?: ReactNode;
 }
 
@@ -112,26 +114,6 @@ function PanelSection({ icon: Icon, title, description, children }: {
   );
 }
 
-/** The save bar pinned under the panel's scrolling body. */
-function PanelFooter({ dirty, saving, saveLabel, onCancel }: {
-  dirty: boolean;
-  saving: boolean;
-  saveLabel: string;
-  onCancel: () => void;
-}) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] px-5 py-3">
-      <p className="text-xs text-zinc-400" aria-live="polite">{dirty ? 'Unsaved changes' : ''}</p>
-      <div className="ml-auto flex items-center gap-2">
-        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
-        <Button type="submit" form={PANEL_FORM_ID} size="sm" disabled={!dirty || saving}>
-          {saving ? 'Saving' : saveLabel}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 interface ProjectFormProps {
   isOpen: boolean;
   onClose: () => void;
@@ -145,8 +127,11 @@ interface ProjectFormProps {
  * only edits.
  */
 export function ProjectForm({ isOpen, onClose, project }: ProjectFormProps) {
-  if (!isOpen || !project) return null;
-  return <ProjectEditPanel key={project.id} project={project} onClose={onClose} />;
+  const { getProject } = useApp();
+  const { access } = useAuth();
+  const live = isOpen && project ? getProject(project.id) : null;
+  if (!live || (!hasPermission(access, 'projects.manage') && !membersOnly(access))) return null;
+  return <ProjectEditPanel key={live.id} project={live} onClose={onClose} />;
 }
 
 /**
@@ -184,14 +169,15 @@ function FormPanel({ form, formRef, project, title, saveLabel, onClose }: {
   saveLabel: string;
   onClose: () => void;
 }) {
-  const { requestClose, dialog } = useDiscardGuard(form.dirty, onClose, PROJECT_DISCARD);
+  const { requestClose, dialog } = useDiscardGuard(form.dirty || form.saving, onClose, PROJECT_DISCARD);
+  const dismiss = () => { if (!form.saving) requestClose(); };
   return (
     <TaskPanelShell
       labelledBy="edit-project-title"
-      onClose={requestClose}
+      onClose={dismiss}
       after={<>{dialog}{form.after}</>}
-      header={<PanelHeader id="edit-project-title" title={title} detail={project.name} onClose={requestClose} />}
-      footer={<PanelFooter dirty={form.dirty} saving={form.saving} saveLabel={saveLabel} onCancel={requestClose} />}
+      header={<PanelHeader id="edit-project-title" title={title} detail={project.name} onClose={dismiss} />}
+      footer={<SaveBar placement="panel" form={PANEL_FORM_ID} dirty={form.dirty} saving={form.saving} disabled={form.blocked} saveLabel={saveLabel} onDiscard={form.discard} />}
     >
       <form id={PANEL_FORM_ID} ref={formRef} onSubmit={form.submit} noValidate>
         {form.sections.map(({ key, body, ...section }) => <PanelSection key={key} {...section}>{body}</PanelSection>)}
@@ -230,7 +216,7 @@ function FormCards({ form, formRef, saveLabel }: { form: ProjectFormState; formR
   // Following a link away with unsaved edits asks first (the app's dialog;
   // closing or reloading the page, the browser's own). Another of the
   // project's tabs keeps the edits, and Discard on the bar drops them here.
-  const { dialog: discardDialog } = useDiscardGuard(form.dirty, () => {}, PROJECT_DISCARD, { links: true });
+  const { dialog: discardDialog } = useDiscardGuard(form.dirty || form.saving, () => {}, PROJECT_DISCARD, { links: true });
   const odd = form.sections.length % 2 === 1;
   return (
     <>
@@ -248,7 +234,7 @@ function FormCards({ form, formRef, saveLabel }: { form: ProjectFormState; formR
           })}
         </CardRow>
       </form>
-      <SaveBar dirty={form.dirty} saving={form.saving} onDiscard={form.discard} form={SETTINGS_FORM_ID} saveLabel={saveLabel} className="mt-6" />
+      <SaveBar dirty={form.dirty} saving={form.saving} disabled={form.blocked} onDiscard={form.discard} form={SETTINGS_FORM_ID} saveLabel={saveLabel} className="mt-6" />
       {form.after}
       {discardDialog}
     </>
@@ -265,16 +251,19 @@ function useProjectMembersForm(project: Project, onSaved?: () => void): ProjectF
   const { team, updateProject } = useApp();
   // Only what was changed is held; the rest follows the project as it is.
   const [draft, setDraft] = useState<string[] | null>(null);
+  const revision = useRef(0);
   const memberIds = draft ?? project.member_ids;
   const [saving, setSaving] = useState(false);
   const dirty = JSON.stringify(memberIds) !== JSON.stringify(project.member_ids);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (saving || !dirty) return;
+    const submitted = revision.current;
     setSaving(true);
     const saved = await updateProject(project.id, { member_ids: memberIds });
     setSaving(false);
-    if (saved) {
+    if (saved && submitted === revision.current) {
       setDraft(null);
       onSaved?.();
     }
@@ -295,7 +284,10 @@ function useProjectMembersForm(project: Project, onSaved?: () => void): ProjectF
           options={team.map(memberOption)}
           value={memberIds}
           // Set back to the project's own list, the draft goes and it follows the project again.
-          onChange={(ids) => setDraft(JSON.stringify(ids) === JSON.stringify(project.member_ids) ? null : ids)}
+          onChange={(ids) => {
+            revision.current++;
+            setDraft(!saving && JSON.stringify(ids) === JSON.stringify(project.member_ids) ? null : ids);
+          }}
           placeholder="Select team members"
           selectAll
           searchable={team.length > 4}
@@ -363,21 +355,26 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
   const [draft, setDraft] = useState<Partial<ProjectBasics> | null>(null);
   const fields: ProjectBasics = { ...base, ...draft };
   // A field set back to the project's value leaves the draft and follows the project again.
-  const set = (patch: Partial<ProjectBasics>) => setDraft((current) => mergeDraft(current, patch, base));
+  // Track each later edit even when it matches the optimistic store value.
+  const duringSave = useRef<Partial<ProjectBasics> | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState('');
+  const blocked = !!unconfirmed && fields.clientId === unconfirmed
+    && JSON.stringify({ ...fields, clientId: base.clientId }) === JSON.stringify(base);
+  const set = (patch: Partial<ProjectBasics>) => {
+    if (duringSave.current) {
+      Object.assign(duringSave.current, patch);
+      setDraft(current => ({ ...current, ...patch }));
+    } else {
+      setDraft(current => mergeDraft(current, patch, base));
+    }
+  };
   const dirty = JSON.stringify(fields) !== JSON.stringify(base);
 
   const [saving, setSaving] = useState(false);
   // Problems show once a save was tried, then follow every change.
   const [showErrors, setShowErrors] = useState(false);
   const errors = showErrors ? validateProjectBasics(fields, { creating: false, rights }) : {};
-  const [confirmStatusChange, setConfirmStatusChange] = useState(false);
   const [showNewContactForm, setShowNewContactForm] = useState(false);
-  const [contactsCountBefore, setContactsCountBefore] = useState(contacts.length);
-  // ContactForm closes from inside its own submit, so read the store's latest list, not this render's.
-  const contactsRef = useRef(contacts);
-  useEffect(() => {
-    contactsRef.current = contacts;
-  }, [contacts]);
   // The form scrolls and the save bar is pinned: after a blocked save, bring the
   // first error into view once it has rendered.
   const [errorTick, setErrorTick] = useState(0);
@@ -388,76 +385,55 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
     if (first?.matches('input, textarea, select')) first.focus({ preventScroll: true });
   }, [errorTick, formRef]);
   const [showBudgetHistory, setShowBudgetHistory] = useState(false);
-  const [budgetHistory, setBudgetHistory] = useState<ProjectBudgetHistoryEntry[] | null>(null);
-
-  // Read again when the budget changes, so a save on the Settings tab shows in its history.
-  useEffect(() => {
-    if (!rights.manageBilling) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(`/api/projects/${project.id}/budget-history`);
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!cancelled) setBudgetHistory(data.entries ?? []);
-      } catch {
-        // Silent fail: the toggle will just stay hidden.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [rights.manageBilling, project.id, project.budget_type, project.budget_value]);
-
-  const doSave = async () => {
-    setSaving(true);
-    // One mapping for this form and the guided setup (lib/project-form). Only
-    // what changed is sent, so a field this form did not touch is never
-    // written back over a newer value.
-    const self = teamMemberId || null;
-    const changes = projectUpdatePayload(
-      changedFields(projectPayload(fields, rights, project, self), projectPayload(base, rights, project, self)),
-      rights,
-    );
-    const saved = Object.keys(changes).length ? await updateProject(project.id, changes) : true;
-    if (saved && rights.manageContacts && fields.clientId) {
-      const currentPrimary = getPrimaryClient(project.id);
-      if (currentPrimary?.contact_id !== fields.clientId) {
-        await addProjectContact(project.id, fields.clientId, 'Client', null, true);
-      }
-    }
-    setSaving(false);
-    // On failure the store has toasted and rolled back; keep the edits so
-    // nothing typed is lost.
-    if (saved) {
-      setDraft(null);
-      setShowErrors(false);
-      onSaved?.();
-    }
-  };
+  const history = useRead(rights.manageBilling && !isDemoMode ? budgetHistoryRead(project.id) : null);
+  const budgetHistory = history.data;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (duringSave.current || !dirty || blocked) return;
     setShowErrors(true);
     if (Object.keys(validateProjectBasics(fields, { creating: false, rights })).length > 0) {
-      setErrorTick((t) => t + 1);
+      setErrorTick(t => t + 1);
       return;
     }
-
-    // Confirm when moving an active project to completed or archived.
-    if (project.status === 'active' && fields.status !== 'active') {
-      setConfirmStatusChange(true);
-      return;
+    const edits: Partial<ProjectBasics> = {};
+    duringSave.current = edits;
+    setSaving(true);
+    try {
+      const self = teamMemberId || null;
+      const changes = projectUpdatePayload(
+        changedFields(projectPayload(fields, rights, project, self), projectPayload(base, rights, project, self)),
+        rights,
+      );
+      if (Object.keys(changes).length && !await updateProject(project.id, changes)) return;
+      if (changes.status) {
+        toast('success', `${fields.name} marked ${changes.status}`, {
+          action: { label: 'Undo', onClick: () => { void updateProject(project.id, { status: project.status }); } },
+        });
+      }
+      // A previous attempt may already have changed the primary. Never
+      // replay that write while saving unrelated project fields.
+      const link = rights.manageContacts && fields.clientId && fields.clientId !== base.clientId;
+      const linked = !link || (fields.clientId !== unconfirmed
+        && await addProjectContact(project.id, fields.clientId, 'Client', null, true));
+      const remaining = remainingProjectDraft(fields, edits, linked);
+      setDraft(remaining);
+      setUnconfirmed(linked ? '' : fields.clientId);
+      if (!linked) setErrorTick(t => t + 1);
+      if (!remaining) {
+        setShowErrors(false);
+        onSaved?.();
+      }
+    } finally {
+      duringSave.current = null;
+      setSaving(false);
     }
-
-    await doSave();
   };
 
   const clientOptions = [...contacts]
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((c) => ({ value: c.id, label: c.name, keywords: c.company ?? undefined, detail: c.company || undefined }));
   const showTimeAndBudget = rights.timeOn || rights.manageBilling;
-  const displayName = fields.name.trim() || project.name;
 
   const sections: FormSection[] = [{
     key: 'basics',
@@ -479,6 +455,9 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
             value={fields.status}
             onChange={(status) => set({ status: status as Project['status'] })}
             options={STATUS_OPTIONS}
+            helperText={fields.status === project.status ? undefined : fields.status === 'archived'
+              ? 'Archiving hides this project from the sidebar and active views.'
+              : fields.status === 'completed' ? 'This moves the project to Completed.' : 'This returns the project to active views.'}
           />
         )}
         <Textarea
@@ -502,7 +481,7 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
     ),
   }];
 
-  if (rights.manageContacts || rights.manageMembers) sections.push({
+  if ((rights.manageContacts && !project.is_home) || rights.manageMembers) sections.push({
     key: 'people',
     icon: Users,
     title: 'People',
@@ -521,16 +500,18 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
               options={clientOptions}
               emptyText="No contacts match."
             />
+            {unconfirmed && fields.clientId === unconfirmed && (
+              <p role="alert" className="mt-1.5 text-xs text-input-error">
+                Project saved. The primary client couldn’t be confirmed. Check project contacts before linking again.
+              </p>
+            )}
             <Button
               type="button"
               variant="ghost"
               size="sm"
               className="mt-1.5 -ml-2.5"
               icon={<Plus size={13} aria-hidden="true" />}
-              onClick={() => {
-                setContactsCountBefore(contacts.length);
-                setShowNewContactForm(true);
-              }}
+              onClick={() => setShowNewContactForm(true)}
             >
               New contact
             </Button>
@@ -619,7 +600,13 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
                 suffix={fields.budgetType === 'amount' ? (budgetAffix.position === 'suffix' ? budgetAffix.symbol : undefined) : 'hrs'}
               />
             )}
-          {budgetHistory && budgetHistory.length >= 2 && (
+          {(history.failed || history.refreshFailed) && (
+            <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+              <span>Budget history unavailable</span>
+              <Button size="sm" variant="secondary" aria-label="Retry budget history" onClick={history.reload}>Retry</Button>
+            </div>
+          )}
+          {!history.refreshFailed && budgetHistory && budgetHistory.length >= 2 && (
             <div>
               <button
                 type="button"
@@ -716,6 +703,7 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
 
   return {
     sections,
+    blocked,
     dirty,
     saving,
     submit: (e) => void handleSubmit(e),
@@ -728,27 +716,10 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
         {rights.manageContacts && (
           <ContactForm
             isOpen={showNewContactForm}
-            onClose={() => {
-              setShowNewContactForm(false);
-              // Pick the new contact if one was added: the store puts new contacts first.
-              const latest = contactsRef.current;
-              if (latest.length > contactsCountBefore && latest[0]) set({ clientId: latest[0].id });
-            }}
+            onCreated={clientId => set({ clientId })}
+            onClose={() => setShowNewContactForm(false)}
           />
         )}
-        <ConfirmDialog
-          isOpen={confirmStatusChange}
-          onClose={() => setConfirmStatusChange(false)}
-          onConfirm={doSave}
-          title={fields.status === 'archived' ? 'Archive project' : 'Complete project'}
-          message={
-            fields.status === 'archived'
-              ? `Archive "${displayName}"? It will be hidden from the sidebar and active views.`
-              : `Mark "${displayName}" as completed? It will move to the completed section.`
-          }
-          confirmLabel={fields.status === 'archived' ? 'Archive' : 'Complete'}
-          variant="default"
-        />
       </>
     ),
   };

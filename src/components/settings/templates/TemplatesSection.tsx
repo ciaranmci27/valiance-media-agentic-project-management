@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { LayoutTemplate, Plus, RefreshCw, Repeat, Rocket, Search } from 'lucide-react';
+import { LayoutTemplate, Plus, Repeat, Rocket, Search } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -15,7 +15,9 @@ import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/inputs/Select';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
-import { NoMatches, SubNav } from '@/components/projects/TabLayout';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { ShowMore } from '@/components/ui/ShowMore';
+import { SubNav } from '@/components/projects/TabLayout';
 import { TemplatePanel, type TemplateDraft } from '@/components/templates/TemplatePanel';
 import { UseTemplatePanel } from '@/components/templates/UseTemplatePanel';
 import { RepeatsChip, TemplateRow, useTemplateRowActions } from '@/components/templates/TemplateLibrary';
@@ -134,10 +136,7 @@ export function TemplatesSection() {
       {isDemoMode && <p className="mb-4 rounded-lg bg-white/[0.04] px-3 py-2 text-xs text-zinc-400">The demo shows templates to try. Using one works; saving changes to a template is off.</p>}
 
       {list.failed && !list.data ? (
-        <div role="alert" className="flex flex-col items-center gap-3 rounded-lg bg-white/[0.03] py-10 text-center">
-          <p className="text-sm text-zinc-300">Could not load the templates.</p>
-          <Button variant="secondary" size="sm" icon={<RefreshCw size={13} aria-hidden="true" />} onClick={list.reload}>Try again</Button>
-        </div>
+        <EmptyState compact variant="error" title="Could not load the templates" onRetry={list.reload} />
       ) : !list.data ? (
         <div role="status" aria-label="Loading templates" className="space-y-2">
           {[0, 1, 2].map((i) => <div key={i} className="h-16 rounded-lg bg-white/[0.03] motion-safe:animate-pulse" />)}
@@ -202,12 +201,12 @@ export function TemplatesSection() {
             </div>
           )}
           {rows.length === 0 ? (
-            <div className="rounded-lg border border-white/[0.06]">
-              <NoMatches>
-                {needle ? 'No templates match your search.' : filter === 'workspace' ? 'No company-wide templates yet.'
-                  : projectFilter ? 'This project has no templates of its own yet.' : 'No project has its own templates yet.'}
-              </NoMatches>
-            </div>
+            <EmptyState compact variant="filtered" title="No templates match these filters" onClearFilters={() => {
+              setQuery('');
+              setFilter('all');
+              setProjectFilter('');
+              setLimit(PAGE);
+            }} />
           ) : (
             <ul className="divide-y divide-white/[0.06] rounded-lg border border-white/[0.06]">
               {visible.map((template) => (
@@ -221,11 +220,7 @@ export function TemplatesSection() {
               ))}
             </ul>
           )}
-          {rows.length > visible.length && (
-            <Button variant="ghost" size="sm" className="mt-2 -ml-2.5" onClick={() => setLimit((n) => n + PAGE)}>
-              Show {Math.min(PAGE, rows.length - visible.length)} more of {rows.length - visible.length}
-            </Button>
-          )}
+          <ShowMore shown={visible.length} total={rows.length} step={PAGE} noun="templates" onMore={() => setLimit((n) => n + PAGE)} />
         </>
       )}
 

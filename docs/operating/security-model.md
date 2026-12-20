@@ -21,7 +21,7 @@ What the app guarantees on its own, what you set up once as the person running a
 - A run's reported spend only goes up, and usage reported under a run counts even when the run itself reports less.
 - Writes and messages are counted per agent across all its keys. MCP handshakes count against the key's rate.
 
-**New agents start with safe defaults.** Pre-filled at hire; an Owner can clear or change each one there or later under the agent's Limits. Agents and keys made before these defaults keep what they had.
+**New agents start with safe defaults.** Pre-filled during setup; an Owner can clear or change each one there or later under the agent's Limits. Agents and keys made before these defaults keep what they had.
 
 | Default | Value | Where it lives |
 |---|---|---|
@@ -35,7 +35,7 @@ What the app guarantees on its own, what you set up once as the person running a
 - A key with "manage every API key" that is not an Owner's never pauses, revokes, edits or strips an Owner's key, or the key of an agent an Owner manages. Its own keys and the keys it made stay its to manage.
 - Keys are random, stored only as a hash, and checked on every request. A paused, expired or revoked key stops at once.
 
-**AI setup is boxed in.** During a one-hour setup session your AI tool can hire and configure agents, but:
+**AI setup is boxed in.** During a one-hour setup session your AI tool can create and configure agents, but:
 
 - A key it makes carries at most the agent's template powers.
 - Powers over money, people, settings, acting for someone, keys, webhooks and stored credentials are left off and wait for your Allow on the setup screen.

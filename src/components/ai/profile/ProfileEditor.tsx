@@ -1,7 +1,7 @@
 'use client';
 
 import { useLayoutEffect, useRef, useState } from 'react';
-import { CardRow } from '@/components/ui/Card';
+import { ProfileRows } from './ProfileLayout';
 import { SaveBar } from '@/components/ui/SaveBar';
 import { toast } from '@/components/ui/Toast';
 import { profileDraftSchema, type ProfileSave, type ProfileView } from '@/lib/agent-personalization';
@@ -12,6 +12,7 @@ import { ProfilePreview } from './ProfilePreview';
 
 type Props = {
   view: ProfileView;
+  checking?: boolean;
   onSave: (body: ProfileSave) => Promise<ProfileView>;
   onDirtyChange: (dirty: boolean) => void;
   onReload: () => void;
@@ -33,14 +34,14 @@ export function ProfileEditor(props: Props) {
   return <ProfileForm key={[agent_id, can_edit, can_edit_style, can_edit_timezone, props.isDemo].join('/')} {...props} />;
 }
 
-function ProfileForm({ view, onSave, onDirtyChange, onReload, isDemo, allowEmail }: Props) {
+function ProfileForm({ view, checking, onSave, onDirtyChange, onReload, isDemo, allowEmail }: Props) {
   const [state, setState] = useState(() => startEditing(view));
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<{ message: string; conflict: boolean; fields: Record<string, string> }>();
   const mounted = useRef(false);
   const { draft, picture, base } = state;
   // If access changes mid-edit, keep the other fields and discard only the hidden edits.
-  if (!allowEmail) {
+  if (!checking && !allowEmail) {
     const { emailTone, emailLength, greeting, signature, avoid, example } = base.draft;
     const saved = { emailTone, emailLength, greeting, signature, avoid, example };
     if (Object.entries(saved).some(([key, value]) => draft[key as keyof typeof saved] !== value)) {
@@ -64,6 +65,7 @@ function ProfileForm({ view, onSave, onDirtyChange, onReload, isDemo, allowEmail
     return () => { mounted.current = false; };
   }, []);
   useLayoutEffect(() => { onDirtyChange(dirty || saving); }, [dirty, saving, onDirtyChange]);
+  if (checking) return null;
 
   function clearError() {
     if (failure && !failure.conflict) setFailure(undefined);
@@ -108,19 +110,17 @@ function ProfileForm({ view, onSave, onDirtyChange, onReload, isDemo, allowEmail
   };
   return (
     <div className="space-y-6">
-      <CardRow className={view.can_edit_style ? 'lg:grid-cols-2' : ''}>
-        <IdentityCard {...fields} isDemo={isDemo} picture={picture} onPicture={(next) => {
+      <ProfileRows
+        identity={<IdentityCard {...fields} isDemo={isDemo} picture={picture} onPicture={(next) => {
           clearError();
           setState((current) => ({ ...current, picture: next }));
-        }} />
-        {view.can_edit_style && <PersonalityCard {...fields} />}
-      </CardRow>
-      {view.can_edit_style && (
-        <CardRow className={allowEmail ? 'lg:grid-cols-2' : ''}>
-          {allowEmail && <EmailCard {...fields} />}
+        }} />}
+        personality={view.can_edit_style && <PersonalityCard {...fields} />}
+        email={view.can_edit_style && allowEmail && <EmailCard {...fields} />}
+        preview={view.can_edit_style && (
           <ProfilePreview key={String(allowEmail)} allowEmail={allowEmail} view={view} draft={draft} blocked={blocked} isDemo={isDemo} />
-        </CardRow>
-      )}
+        )}
+      />
       {(conflict || failure) && (
         <p role="alert" className="text-sm text-red-300">
           {conflict ? 'This profile changed elsewhere. Copy any edits you need, then discard and reload.' : failure?.message}

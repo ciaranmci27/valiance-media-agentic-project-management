@@ -1,5 +1,6 @@
 'use client';
 
+import { useOverlayHost } from './OverlayScope';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -32,19 +33,14 @@ export function Tooltip({
 }: TooltipProps) {
   const [isVisible, setIsVisible] = useState(false);
   const [shouldRender, setShouldRender] = useState(false);
-  const [mounted, setMounted] = useState(false);
   const [coords, setCoords] = useState({ top: 0, left: 0 });
-  const [actualPosition, setActualPosition] = useState(position);
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
   const hideTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const triggerRef = useRef<HTMLElement>(null);
   /** Pressed since the pointer came in: focus from that press shows nothing. */
   const pressedRef = useRef(false);
+  const overlayHost = useOverlayHost();
   const tooltipRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   const calculatePosition = useCallback(() => {
     if (!triggerRef.current) return;
@@ -127,7 +123,6 @@ export function Tooltip({
       top = Math.max(viewportPadding, Math.min(top, viewport.height - tooltipHeight - viewportPadding));
     }
 
-    setActualPosition(bestPosition);
     setCoords({ top, left });
   }, [position, offset]);
 
@@ -170,15 +165,11 @@ export function Tooltip({
     };
   }, []);
 
-  useEffect(() => {
-    setActualPosition(position);
-  }, [position]);
-
   if (disabled) {
     return <>{children}</>;
   }
 
-  const tooltipContent = shouldRender && mounted ? (
+  const tooltipContent = shouldRender ? (
     <div
       ref={tooltipRef}
       role="tooltip"
@@ -202,7 +193,7 @@ export function Tooltip({
     onFocus: () => { if (!pressedRef.current) showTooltip(); },
     onBlur: hideTooltip,
   };
-  const portal = mounted && tooltipContent && createPortal(tooltipContent, document.body);
+  const portal = tooltipContent && createPortal(tooltipContent, overlayHost ?? document.body);
 
   if (inline) {
     return (

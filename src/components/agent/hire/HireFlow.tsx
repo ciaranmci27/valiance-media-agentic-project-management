@@ -1,11 +1,12 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { aiServerHealth } from '@/components/ai/AiServerSetup';
 import { InboxPowersNote } from '@/components/agent/InboxPowersNote';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  Activity, ArrowRight, Bot, ChevronDown, ExternalLink, FileText, Hammer, Inbox, KeyRound, Lock, Network, PartyPopper, Plug, Plus, Search, Server, Webhook,
+  Activity, ArrowRight, Bot, ChevronDown, ExternalLink, FileText, Hammer, Inbox, Network, PartyPopper, Plug, Plus, Search, Server, Webhook,
 } from 'lucide-react';
 import { ICONS } from '@/lib/icons';
 import { useApp } from '@/lib/store';
@@ -16,16 +17,17 @@ import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { apiScopesFor, hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { buildConnectInfo } from '@/lib/agent-connect';
-import { invalidateTables, loadRead, useRead, type ReadState } from '@/lib/query-cache';
-import { aiServerRead, agentContextRead, agentKeyLifetimeRead, agentNewScopesRead, agentRolesRead, agentTemplatesRead, allGroupsRead, assistantSettingsReadFor } from '@/lib/reads';
+import { clientUuid } from '@/lib/client-uuid';
+import { invalidateTables, loadRead, useRead, warmRead, type ReadState } from '@/lib/query-cache';
+import { useIntent, aiSetupRead, aiServerReadFor, agentContextRead, agentKeyLifetimeRead, agentNewScopesRead, agentRolesRead, agentTemplatesRead, allGroupsRead, assistantSettingsReadFor } from '@/lib/reads';
 import {
-  applyTemplate, emptyHireDraft, firstInvalidHireStep, hireLimitsRequest, hireRefusal, hireRequestFrom, hireTemplates, keyExpiryLine, limitsLine, listOf, normalizeRole,
+  applyTemplate, emptyHireDraft, firstInvalidHireStep, hireLimitsRequest, hireRefusal, hireTemplates, keyExpiryLine, limitsLine, listOf, normalizeRole,
   ownerPickerValue, projectFromLink, roleLabel, roleSuggestions, freeAgentName, sameNameMember, scopeLabel, scopesBeyondRole, setDraftProjects,
   settingsSummary, showMoreLabel, splitOwnerPicker, validateHireStep, windowOf, worksOutsideProjects, HIRE_OWNERS_MAX,
   type HireDraft, type HireRefusal, type HireStep,
 } from '@/lib/agents-ui';
 import {
-  audienceFromLists, COMPANY_HIRE_STEPS, orchestratorSuggestion, pickIncludes,
+  COMPANY_HIRE_STEPS, orchestratorSuggestion, pickIncludes,
 } from '@/lib/agent-access-ui';
 import { agentTreeRead } from '@/lib/agent-access-reads';
 import type { GrantLimits } from '@/lib/permission-grid';
@@ -44,11 +46,14 @@ import { NumberInput } from '@/components/ui/inputs/NumberInput';
 import { AvatarUpload } from '@/components/ui/AvatarUpload';
 import { ChoiceCard, ChoiceGroup, FlowShell, StepFooter, StepPanel, Stepper } from '@/components/ui/Stepper';
 import { HIRE_HREF, aiHomeHref } from '@/lib/ai-home';
-import { Bone, Skeleton } from '@/components/projects/TabLayout';
+import { Bone, Skeleton, SkeletonRows } from '@/components/ui/Skeleton';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { accessMatches, hireAudienceError, hireDefaults, initialAudience, prepareHire, switchHireAudience, type TeamDraft } from './hire-access';
+import type { AgentAccessView } from '@/lib/api/agent-hierarchy';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { InstructionsField, SettingsForm } from '@/components/agent/SettingsForm';
 import { RulesFields } from '@/components/agent/PowersFields';
-import { ConnectSnippets, downloadText, SecretOnce } from '@/components/agent/ConnectPanel';
+import { ConnectSnippets, CopyButton, downloadText, SecretOnce } from '@/components/agent/ConnectPanel';
 import { toast } from '@/components/ui/Toast';
 import { AiSetupFlow } from './AiSetupFlow';
 
@@ -68,11 +73,11 @@ export const STRUCTURE_DOC_HREF = 'https://github.com/ciaranmci27/valiance-media
  * grid, rules as switches), review (everything together
  * before the one step that cannot be undone), connect (the key once, the
  * snippets carrying it while it shows, an optional webhook, AGENTS.md),
- * then "It works, try it". Works for and who can use it are saved right
+ * then the hiring confirmation. Works for and who can use it are saved right
  * after the hire (PUT /api/workspace/agents/{id}/access). Each step checks itself before Next with the server's own rules,
  * and a refusal returns to the step that can fix it. The agent is created
- * from Review, so nothing half-made is left behind by Back. Owners only,
- * like the server. In the demo every step works and the hire is pretend.
+ * from Review. Delegated hirers prepare it for an Owner to connect.
+ * In the demo every step works and the hire is pretend.
  */
 
 const TEMPLATE_ICONS: Record<string, typeof Bot> = {
@@ -90,10 +95,18 @@ const WEBHOOKS_HREF = '/settings/developers#webhooks';
 type CompanyStep = (typeof COMPANY_HIRE_STEPS)[number]['key'];
 const STEP_INDEX = Object.fromEntries(COMPANY_HIRE_STEPS.map((s, i) => [s.key, i])) as Record<CompanyStep, number>;
 const BEFORE_HIRE = STEP_INDEX.connect;
-/** Who it works for and who can use it, set on the hire screen and saved right after the hire. */
-interface TeamDraft { orchestratorId: string | null; include: string[]; exclude: string[]; touched: boolean }
+const STEPS_WITHOUT_CONNECTION = COMPANY_HIRE_STEPS.filter(step => step.key !== 'connect');
 
 const randomHex = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, '0')).join('');
+
+// Reloading after creation must never start a new hire in place of a retry.
+// Keep only the profile link, never the one-time key or audience selections.
+function rememberHire(agentId: string) {
+  const url = new URL(window.location.href);
+  url.searchParams.set('created', agentId);
+  try { window.history.replaceState(null, '', url); }
+  catch { /* Browser history can be unavailable. Keep confirming access in this session. */ }
+}
 
 export function HireFlow() {
   const router = useRouter();
@@ -101,19 +114,28 @@ export function HireFlow() {
   const { team, projects, visibleProjects, updateTeamMember, loading: storeLoading } = useApp();
   const { access, teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
-  const templates = useRead(agentTemplatesRead(isDemoMode));
-  const roles = useRead(agentRolesRead(isDemoMode));
-  const agentScopes = useRead(agentNewScopesRead(isDemoMode));
-  const lifetime = useRead(isDemoMode ? null : agentKeyLifetimeRead);
-  const groups = useRead(allGroupsRead(isDemoMode)).data ?? [];
   const grantable = useMemo(() => apiScopesFor(access), [access]);
   const isOwner = access?.role === 'owner' && hasPermission(access, 'team.manage');
+  const mayGrantProjects = isOwner || hasPermission(access, 'project_members.manage');
   const mayAddWebhook = hasPermission(access, 'webhooks.manage');
 
   // Step by step unless set up with AI (?mode=ai keeps that choice).
-  const [mode, setMode] = useState<HireMode>(searchParams.get('mode') === 'ai' ? 'ai' : 'manual');
-  const tree = useRead(agentTreeRead(isDemoMode));
-  const [teamDraft, setTeamDraft] = useState<TeamDraft>({ orchestratorId: null, include: [], exclude: [], touched: false });
+  const [mode, setMode] = useState<HireMode>(isOwner && searchParams.get('mode') === 'ai' ? 'ai' : 'manual');
+  const [reached, setReached] = useState(0);
+  const created = searchParams.get('created');
+  const manual = mode === 'manual';
+  const templates = useRead(manual ? agentTemplatesRead(isDemoMode) : null);
+  const tree = useRead(manual ? agentTreeRead(isDemoMode) : null);
+  const roles = useRead(manual ? agentRolesRead(isDemoMode) : null);
+  const groups = useRead(manual ? allGroupsRead(isDemoMode) : null).data ?? [];
+  // Start later steps once the person moves past Template. Keep them ready on Back.
+  const preparingAccess = manual && isOwner && reached >= STEP_INDEX.identity;
+  const agentScopes = useRead(preparingAccess ? agentNewScopesRead(isDemoMode) : null);
+  const lifetime = useRead(preparingAccess && !isDemoMode ? agentKeyLifetimeRead : null);
+  const aiServer = useRead(preparingAccess ? aiServerReadFor(isDemoMode) : null);
+  const intent = useIntent();
+  const aiIntent = !isOwner || isDemoMode ? {} : intent(() => { void warmRead(aiSetupRead); });
+  const [teamDraft, setTeamDraft] = useState<TeamDraft>({ orchestratorId: null, include: null, exclude: [] });
   const pickMode = (next: HireMode) => {
     setMode(next);
     const params = new URLSearchParams(searchParams.toString());
@@ -124,14 +146,14 @@ export function HireFlow() {
   };
 
   const [draft, setDraft] = useState<HireDraft>(() => {
-    const base = emptyHireDraft(teamMemberId || null);
+    const base = hireDefaults(emptyHireDraft(teamMemberId || null), isOwner);
     const fromProject = searchParams.get('project');
-    return fromProject ? { ...base, projectIds: [fromProject], projects: { [fromProject]: { settings: {}, instructions: '' } } } : base;
+    return mayGrantProjects && fromProject ? { ...base, projectIds: [fromProject], projects: { [fromProject]: { settings: {}, instructions: '' } } } : base;
   });
-  const pristine = useRef(JSON.stringify(draft));
+  const serialized = useMemo(() => JSON.stringify(draft), [draft]);
+  const pristine = useRef(serialized);
   const [linkDropped, setLinkDropped] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
-  const [reached, setReached] = useState(0);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -150,9 +172,33 @@ export function HireFlow() {
   const people = useMemo(() => team.filter((m) => m.role !== 'agent' && m.status !== 'suspended').sort((a, b) => a.name.localeCompare(b.name)), [team]);
   const openProjects = useMemo(() => visibleProjects.filter((p) => p.status !== 'archived').sort((a, b) => a.name.localeCompare(b.name)), [visibleProjects]);
   const done = hired !== null;
-  // Whether an AI server is connected, for the hosting choice and what follows the hire. Owners only read it.
-  const aiServer = useRead(!isDemoMode && access?.role === 'owner' ? aiServerRead : null).data;
-  const aiServerConnected = (aiServer?.keys.length ?? 0) > 0;
+  const managersOnly = template?.audience === 'managers';
+  const [requestId] = useState(clientUuid);
+  const defaults = initialAudience(draft, teamMemberId ?? access?.member_id ?? null, managersOnly);
+  const include = teamDraft.include ?? defaults;
+  const plan = prepareHire(draft, isOwner, teamDraft, defaults, requestId);
+  // With no key or host, the result after Review is already the last screen.
+  // All editable steps keep the same indices for Back and Change.
+  const progressSteps = (hired ? hired.key || hired.runtime_hosted : plan.effective.createKey)
+    ? COMPANY_HIRE_STEPS : STEPS_WITHOUT_CONNECTION;
+  const audienceError = hireAudienceError(include, teamDraft.exclude);
+  const awaitingAccess = done && step === 'review';
+  const [pendingAccess, setPendingAccess] = useState<{
+    agentId: string; orchestratorId: string | null; audience: typeof plan.audience; reviewed: string;
+  } | null>(null);
+  const [checkedAccess, setCheckedAccess] = useState<AgentAccessView | null>(null);
+  // A key alone does not mean the server is running. Use the checks shown in Setup.
+  const checkingServer = aiServer.loading || aiServer.revalidating;
+  const serverFailed = aiServer.failed || aiServer.refreshFailed;
+  const serverStatus = checkingServer || serverFailed || !aiServer.data ? null : !aiServer.data.keys.length ? 'missing' : aiServerHealth(aiServer.data).status;
+  const serverMessage = serverStatus === 'connected' ? 'Your AI server is connected'
+    : serverStatus === 'missing' ? 'Set up your AI server in AI Agents > Setup first, or right after'
+    : serverStatus ? 'Check the server in AI Agents > Setup before assigning work' : null;
+  const serverErrorNotice = !checkingServer && serverFailed && (
+    <div role="alert" className="mt-3 flex flex-wrap items-center gap-3 text-sm text-zinc-300">
+      Could not check your AI server. <Button variant="secondary" size="sm" onClick={aiServer.reload}>Try again</Button>
+    </div>
+  );
 
   // A ?project= link to an archived, trashed or unknown project is dropped once projects load, and the Projects step says so.
   const fromProject = searchParams.get('project');
@@ -169,8 +215,9 @@ export function HireFlow() {
 
   // Leaving loses a draft before the hire, and a key shown once while it is on screen.
   const keyAtRisk = done && !!secret && !secretSaved;
-  const draftAtRisk = !done && JSON.stringify(draft) !== pristine.current;
-  const atRisk = mode === 'manual' && (keyAtRisk || draftAtRisk);
+  const draftAtRisk = !done && (serialized !== pristine.current || !!teamDraft.orchestratorId || teamDraft.include !== null
+    || teamDraft.alternateInclude != null || !!teamDraft.exclude.length);
+  const atRisk = mode === 'manual' && (keyAtRisk || draftAtRisk || awaitingAccess);
   useEffect(() => {
     if (!atRisk) return;
     const handler = (e: BeforeUnloadEvent) => { e.preventDefault(); };
@@ -181,17 +228,11 @@ export function HireFlow() {
   // One hire per attempt: a second click in the same tick finds the first under way and does nothing,
   // and the server makes one agent per request id however many calls arrive.
   const hiring = useRef(false);
-  const [requestId] = useState(() => crypto.randomUUID());
 
-  if (!isOwner) {
-    return (
-      <div className="flex min-h-[70vh] flex-col items-center justify-center px-6 text-center">
-        <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/[0.06] text-zinc-300" aria-hidden="true"><Lock size={20} /></span>
-        <h1 className="mt-4 text-lg font-semibold text-white">Only an Owner can hire an agent</h1>
-        <p className="mt-1.5 max-w-sm text-sm text-zinc-400">An agent gets its own keys and powers, so a workspace Owner sets it up. Ask one to hire it, then they can make you its owner.</p>
-        <Button variant="secondary" className="mt-5" href={AGENTS_HREF}>Back to agents</Button>
-      </div>
-    );
+  if (!hired && created && /^[a-f0-9-]{36}$/i.test(created)) {
+    return <EmptyState framed icon={<Network />} title="Check the existing agent"
+      description="Review who can use it before connecting it. If you lost a key, ask an Owner to revoke and replace it."
+      action={<Button href={`/ai/agents/${created}?tab=access`}>Open agent access</Button>} />;
   }
 
   if (mode === 'ai') {
@@ -200,6 +241,12 @@ export function HireFlow() {
   }
 
   const go = (index: number) => {
+    // A long draft can outlive the heartbeat loaded at Identity. Recheck
+    // only when showing hosting, and never treat a failed refresh as proof.
+    if (preparingAccess && aiServer.data && plan.effective.createKey &&
+        (index === STEP_INDEX.review || (index === STEP_INDEX.connect && plan.effective.runtimeHosted))) {
+      void warmRead(aiServerReadFor(isDemoMode));
+    }
     setErrors({});
     setServerError(null);
     setStepIndex(index);
@@ -208,7 +255,7 @@ export function HireFlow() {
   };
 
   const next = async () => {
-    const found = validateHireStep(step as HireStep, draft, template, grantable);
+    const found = validateHireStep(step as HireStep, plan.effective, template, grantable);
     setErrors(found);
     if (Object.keys(found).length) return;
     if (step === 'review') return hire();
@@ -219,12 +266,23 @@ export function HireFlow() {
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name;
 
   const hire = async () => {
-    if (hiring.current || busy) return;
+    if (hiring.current || busy || hired || incomplete) return;
+    if (audienceError) { go(STEP_INDEX.audience); return; }
+    if (teamDraft.orchestratorId && !tree.data?.agents.some(agent => agent.id === teamDraft.orchestratorId)) {
+      go(STEP_INDEX.team);
+      setServerError('Choose an available orchestrator or remove it to continue.');
+      return;
+    }
+    if (draft.templateKey && !template) {
+      go(STEP_INDEX.template);
+      setErrors({ template: 'Choose an available template to continue.' });
+      return;
+    }
     // Every earlier step must still pass (a template change can unsettle the projects step).
-    const bad = firstInvalidHireStep(draft, template, grantable, 'review');
+    const bad = firstInvalidHireStep(plan.effective, template, grantable, 'review');
     if (bad) {
       go(STEP_INDEX[bad as CompanyStep]);
-      setErrors(validateHireStep(bad, draft, template, grantable));
+      setErrors(validateHireStep(bad, plan.effective, template, grantable));
       return;
     }
     hiring.current = true;
@@ -232,21 +290,33 @@ export function HireFlow() {
     setServerError(null);
     setIncomplete(null);
     try {
-      const result = isDemoMode ? demoHire(draft) : await workspaceApi<HireResponse>('/api/workspace/agents', { method: 'POST', body: hireRequestFrom(draft, requestId) });
+      const result = isDemoMode ? demoHire(plan.effective) : await workspaceApi<HireResponse>('/api/workspace/agents', { method: 'POST', body: plan.body });
       if (!isDemoMode) invalidateTables(['team_members', 'project_agents', 'agent_owners', 'team_member_permissions']);
       setHired(result);
+      if (!isDemoMode) rememberHire(result.agent.id);
       if (picture && !isDemoMode) void uploadPicture(result.agent.id, picture.blob);
-      if (!isDemoMode) void saveTeam(result.agent.id);
       // The agent exists now; a key without its secret is reported, never shown as an empty box.
       try {
         setSecret(result.key ? newKeyFrom(result.key) : null);
       } catch (error) {
         toast('error', error instanceof Error ? error.message : 'The key secret did not arrive');
       }
-      go(STEP_INDEX.connect);
+      if (!isDemoMode && (plan.write || managersOnly)) {
+        const pending = { agentId: result.agent.id, orchestratorId: teamDraft.orchestratorId, audience: plan.audience,
+          reviewed: `Works for ${orchestratorName ?? 'no one'}. Who can use it: ${audienceWordsText}.` };
+        setPendingAccess(pending);
+        await confirmAccess(pending, plan.write);
+      } else {
+        go(STEP_INDEX.connect);
+      }
     } catch (error) {
+      const details = (error as { details?: { reason?: string; agent_id?: string } })?.details;
+      if (details?.reason === 'already_hired' && details.agent_id) {
+        rememberHire(details.agent_id);
+        return;
+      }
       const refusal = hireRefusal(
-        { message: error instanceof Error ? error.message : 'Could not hire the agent', details: (error as { details?: unknown })?.details },
+        { message: error instanceof Error ? error.message : 'Could not create the agent', details },
         { member: memberName, project: projectName },
       );
       // The refusal is shown on the step that can fix it.
@@ -260,17 +330,27 @@ export function HireFlow() {
     }
   };
 
-  // Who it works for and who can use it, set on their own steps, saved once the agent exists.
-  const saveTeam = async (agentId: string) => {
-    const body: Record<string, unknown> = {};
-    if (teamDraft.orchestratorId) body.orchestrator_id = teamDraft.orchestratorId;
-    if (teamDraft.touched) body.audience = audienceFromLists(teamDraft.include, teamDraft.exclude).map(({ kind: k, ref, effect }) => ({ kind: k, ...(ref ? { ref } : {}), effect }));
-    if (Object.keys(body).length === 0) return;
+  // Only the initial submit may write. A retry checks for a lost response or a
+  // manual correction in Access without replaying over another person's change.
+  const confirmAccess = async (pending: NonNullable<typeof pendingAccess>, write: typeof plan.write = null) => {
+    const { agentId, orchestratorId, audience } = pending;
+    setCheckedAccess(null);
+    setBusy(true);
+    setServerError(null);
     try {
-      await workspaceApi(`/api/workspace/agents/${encodeURIComponent(agentId)}/access`, { method: 'PUT', body });
-      invalidateTables(['team_members', 'agent_audience']);
+      const saved = await workspaceApi<AgentAccessView>(`/api/workspace/agents/${encodeURIComponent(agentId)}/access`,
+        write ? { method: 'PUT', body: write } : undefined);
+      setCheckedAccess(saved.agent_id === agentId ? saved : null);
+      if (!accessMatches(agentId, orchestratorId, audience, saved)) {
+        throw new Error('The saved access differs from your review.');
+      }
+      setPendingAccess(null);
+      go(STEP_INDEX.connect);
     } catch (error) {
-      toast('error', `Hired. Who it works for or who can use it did not save: set it on its Access tab. ${error instanceof Error ? error.message : ''}`.trim());
+      setServerError(error instanceof Error ? error.message : 'Could not confirm access.');
+    } finally {
+      invalidateTables(['team_members', 'agent_audience']);
+      setBusy(false);
     }
   };
 
@@ -285,25 +365,7 @@ export function HireFlow() {
       const { data: { publicUrl } } = pmStorage(supabase).from(BUCKETS.avatars).getPublicUrl(path);
       if (!(await updateTeamMember(memberId, { avatar: `${publicUrl}?t=${Date.now()}` }))) throw new Error('avatar not saved');
     } catch {
-      toast('error', "Hired. The picture didn't upload; add it from the agent's page.");
-    }
-  };
-
-  const createKeyNow = async () => {
-    if (!hired) return;
-    setBusy(true);
-    try {
-      const key = isDemoMode
-        ? demoKey(draft.scopes, draft.name, draft.keyDays)
-        : newKeyFrom(await workspaceApi<{ key: NewKey }>(`/api/workspace/agents/${hired.agent.id}/keys`, { method: 'POST', body: { name: `${draft.name.trim()} key`, scopes: draft.scopes } }));
-      setSecret(key);
-      setSecretSaved(false);
-      if (!isDemoMode) invalidateTables(['api_keys']);
-    } catch (error) {
-      const refusal = hireRefusal({ message: error instanceof Error ? error.message : 'Could not make a key', details: (error as { details?: unknown })?.details }, { member: memberName, project: projectName });
-      toast('error', refusal.message);
-    } finally {
-      setBusy(false);
+      toast('error', "Agent created. The picture didn't upload. Add it from the agent's profile.");
     }
   };
 
@@ -326,21 +388,22 @@ export function HireFlow() {
   const pickTemplate = (t: AgentTemplateView | null) => {
     // Picking the template already chosen changes nothing; any other rebuilds the draft from it.
     if ((t?.key ?? '') === draft.templateKey) return;
-    setDraft(applyTemplate(draft, template, t, grantable));
+    setDraft(hireDefaults(applyTemplate(draft, template, t, grantable), isOwner));
+    setTeamDraft(current => switchHireAudience(current, managersOnly, t?.audience === 'managers'));
     setErrors({});
   };
 
   const leave = () => router.push(AGENTS_HREF);
-  const requestExit = () => { if (atRisk) setConfirmLeave(true); else leave(); };
+  const requestExit = () => { if (busy) return; if (atRisk) setConfirmLeave(true); else leave(); };
 
   const name = draft.name.trim() || 'your agent';
   const outside = worksOutsideProjects(template);
-  const draftLimits = limitsLine(hireLimitsRequest(draft.limits));
+  const draftLimits = isOwner ? limitsLine(hireLimitsRequest(draft.limits)) : null;
   const setLimit = (key: 'budget_usd' | 'write_rate_per_minute' | 'send_rate_per_minute', value: number | '') =>
     setDraft({ ...draft, limits: { ...draft.limits, [key]: value } });
   const firstOwner = draft.ownerIds[0] ? memberName(draft.ownerIds[0]) : null;
   const escalateLabel = `Its owners (first: ${draft.ownerIds[0] === teamMemberId || !firstOwner ? 'you' : firstOwner})`;
-  const beyondRole = scopesBeyondRole(draft.createKey ? draft.scopes : [], agentScopes.data);
+  const beyondRole = scopesBeyondRole(plan.effective.scopes, agentScopes.data);
   const duplicate = sameNameMember(draft.name, team);
   const namePlaceholder = freeAgentName(team);
   const expiry = keyExpiryLine(secret?.expires_at, secret?.expires_at === undefined ? lifetime.data?.agent_key_lifetime_days : null);
@@ -353,7 +416,7 @@ export function HireFlow() {
   };
   const scopePicker = (
     agentScopes.loading && !agentScopes.data
-      ? <Skeleton label="Loading powers" className="space-y-2">{[0, 1, 2].map((i) => <Bone key={i} className="h-12 rounded-xl" />)}</Skeleton>
+      ? <SkeletonRows label="Loading powers" leading="check" detail={false} rows={6} />
       : (
         <div className="space-y-2">
           {errors.scopes && <p role="alert" className="text-xs text-input-error">{errors.scopes}</p>}
@@ -374,40 +437,51 @@ export function HireFlow() {
     ...(tree.data?.agents ?? []).map((a) => ({ value: a.id, label: a.name })),
   ];
   const orchestratorName = teamDraft.orchestratorId ? orchestratorOptions.find((o) => o.value === teamDraft.orchestratorId)?.label ?? null : null;
+  const savedAccess = checkedAccess?.audience_summary && (
+    <p className="text-sm text-zinc-300">
+      <strong>Saved</strong> · Works for {checkedAccess.orchestrator?.name ?? 'no one'}. Who can use it: {checkedAccess.audience_summary.words}.
+      {checkedAccess.inherited_words && ` ${checkedAccess.inherited_words}`}
+    </p>
+  );
   const audienceSubjects = [
     { value: 'role:owner', label: 'Owners' }, { value: 'role:admin', label: 'Admins' }, { value: 'role:member', label: 'Members' }, { value: 'role:guest', label: 'Guests' },
     ...groups.map((g) => ({ value: `group:${g.id}`, label: groupTargetLabel(g.name) })),
     ...people.map((p) => ({ value: `member:${p.id}`, label: p.name })),
   ];
+  const subjectNames = (values: string[]) => values.map(value => audienceSubjects.find(o => o.value === value)?.label ?? 'Someone').join(', ');
+  const audienceWordsText = teamDraft.include === null && !teamDraft.exclude.length && managersOnly
+    ? 'Its owners only'
+    : [include.length ? subjectNames(include) : 'Everyone', teamDraft.exclude.length ? `except ${subjectNames(teamDraft.exclude)}` : null].filter(Boolean).join(', ');
 
   return (
     <FlowShell
-      title="Hire a company agent"
-      subtitle={isDemoMode ? 'A teammate that works alongside you. In the demo, every step works and the hire is pretend.' : 'A teammate that works alongside you. About three minutes.'}
+      title="New agent"
+      subtitle={isDemoMode ? 'Try creating a company agent without saving changes.' : 'Set up a company agent for your team.'}
       exitHref={AGENTS_HREF}
       exitLabel={done ? 'Close' : 'Cancel'}
       onExit={requestExit}
-      stepper={<Stepper steps={COMPANY_HIRE_STEPS} current={stepIndex} reached={done ? stepIndex : Math.min(reached, BEFORE_HIRE - 1)} onJump={done ? undefined : go} label="Hiring steps" />}
+      stepper={<Stepper steps={progressSteps} current={stepIndex} reached={done ? stepIndex : Math.min(reached, BEFORE_HIRE - 1)} onJump={done || busy || incomplete ? undefined : go} label="Agent setup steps" />}
       aside={stepIndex < STEP_INDEX.review ? (
         <div className="hidden space-y-4 lg:block">
-          <HirePreview draft={draft} template={template} pictureUrl={picture?.url ?? null} outside={outside} />
-          <button
+          <HirePreview draft={plan.effective} template={template} pictureUrl={picture?.url ?? null} outside={outside} />
+          {isOwner && <button
             type="button"
+            {...aiIntent}
             onClick={() => pickMode('ai')}
             className="group flex w-full items-center gap-3 rounded-2xl bg-white/[0.02] p-4 text-left ring-1 ring-inset ring-white/[0.06] transition-colors hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
           >
             <ICONS.ai size={16} className="flex-shrink-0 text-brand-300" aria-hidden="true" />
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-medium text-white">Rather have AI do it?</span>
-              <span className="block text-xs text-zinc-400">Describe it in a sentence; your AI tool sets it up</span>
+              <span className="block text-xs text-zinc-400">Describe the agent you want your AI tool to create.</span>
             </span>
             <ArrowRight size={15} className="flex-shrink-0 text-zinc-500 group-hover:text-zinc-300" aria-hidden="true" />
-          </button>
+          </button>}
         </div>
       ) : undefined}
     >
       {step === 'template' && (
-        <StepPanel key="template" stepKey="template" title="What will this agent do?" description="A template sets sensible rules, powers and settings to start from. You can change all of it before hiring.">
+        <StepPanel key="template" stepKey="template" title="What will this agent do?" description="Start with a template or a blank agent. You can edit the defaults before you create it.">
           {suggestion && (
             <div role="status" className="mb-4 flex flex-col gap-3 rounded-xl bg-white/[0.04] px-4 py-3 sm:flex-row sm:items-center">
               <p className="min-w-0 flex-1 text-sm text-zinc-300">
@@ -426,7 +500,7 @@ export function HireFlow() {
           </p>
           <StepFooter
             onNext={next}
-            extra={<Button variant="ghost" icon={<ICONS.ai size={14} aria-hidden="true" />} onClick={() => pickMode('ai')}>Set it up with AI</Button>}
+            extra={isOwner && <Button {...aiIntent} variant="ghost" icon={<ICONS.ai size={14} aria-hidden="true" />} onClick={() => pickMode('ai')}>Set it up with AI</Button>}
           />
         </StepPanel>
       )}
@@ -438,7 +512,7 @@ export function HireFlow() {
               <div>
                 <TextInput label="Name *" value={draft.name} onChange={(v) => setDraft({ ...draft, name: v })} placeholder={namePlaceholder} error={errors.name} autoFocus maxLength={80} />
                 {duplicate && !errors.name && (
-                  <p role="status" className="mt-1.5 text-xs text-amber-300">{duplicate.role === 'agent' ? 'An agent' : 'Someone'} on the team is already called {duplicate.name}. You can still hire it; a different name keeps mentions clear.</p>
+                  <p role="status" className="mt-1.5 text-xs text-amber-300">{duplicate.role === 'agent' ? 'An agent' : 'Someone'} on the team is already called {duplicate.name}. You can keep this name, but a different one makes mentions clearer.</p>
                 )}
               </div>
               <TextInput label="Title" value={draft.title} onChange={(v) => setDraft({ ...draft, title: v })} placeholder="Builder" error={errors.title} maxLength={80} />
@@ -496,44 +570,48 @@ export function HireFlow() {
 
       {step === 'team' && (
         <StepPanel key="team" stepKey="team" title="Who does it work for?" description="Its orchestrator hands it work and settles its questions first. Optional: an agent at the top works for no one.">
-          <div className="space-y-3">
-            <Select
-              label="Orchestrator"
-              value={teamDraft.orchestratorId ?? ''}
-              onChange={(value) => setTeamDraft({ ...teamDraft, orchestratorId: value || null })}
-              options={orchestratorOptions}
-              searchable={orchestratorOptions.length > 8}
-              placeholder="No one: it is at the top"
-            />
-            <p className="text-xs text-zinc-400">
-              {orchestratorName
-                ? `No skipping levels: work reaches ${name} through ${orchestratorName}, and ${name} hands work only to agents directly under it.`
-                : (tree.data?.agents.length ?? 0) === 0 ? 'It is your first company agent, so it starts at the top.' : `${name} starts at the top. You can put it under an orchestrator any time on its Access tab.`}
-            </p>
-          </div>
-          <StepFooter onBack={() => go(stepIndex - 1)} onNext={next} error={serverError} />
+          {tree.loading ? (
+            <Skeleton label="Loading orchestrators" className="space-y-2"><Bone className="h-4 w-28" /><Bone className="h-10 w-full rounded-lg" /></Skeleton>
+          ) : tree.failed ? <EmptyState compact variant="error" title="Could not load orchestrators" onRetry={tree.reload} /> : (
+            <div className="space-y-3">
+              <Select
+                label="Orchestrator"
+                value={teamDraft.orchestratorId ?? ''}
+                onChange={(value) => setTeamDraft({ ...teamDraft, orchestratorId: value || null })}
+                options={orchestratorOptions}
+                searchable={orchestratorOptions.length > 8}
+                placeholder="No one: it is at the top"
+              />
+              <p className="text-xs text-zinc-400">
+                {orchestratorName
+                  ? `No skipping levels: work reaches ${name} through ${orchestratorName}, and ${name} hands work only to agents directly under it.`
+                  : (tree.data?.agents.length ?? 0) === 0 ? 'It is your first company agent, so it starts at the top.' : `${name} starts at the top. You can put it under an orchestrator any time on its Access tab.`}
+              </p>
+            </div>
+          )}
+          <StepFooter onBack={() => go(stepIndex - 1)} onNext={next} nextDisabled={!tree.data || (!!teamDraft.orchestratorId && !orchestratorName)} error={serverError} />
         </StepPanel>
       )}
 
       {step === 'audience' && (
-        <StepPanel key="audience" stepKey="audience" title="Who can use it?" description="Who may hand it work or talk to it. Leave it as Everyone unless it touches something sensitive.">
+        <StepPanel key="audience" stepKey="audience" title="Who can use it?" description="Choose who may hand it work or talk to it.">
           <div className="space-y-4">
-            {template?.audience === 'managers' && !teamDraft.touched && (
+            {managersOnly && teamDraft.include === null && (
               <p className="rounded-xl bg-white/[0.04] px-4 py-3 text-sm text-zinc-300">{template.label} works with code or money, so it starts with its owners only. Pick others here to widen it.</p>
             )}
             <div className="grid gap-4 sm:grid-cols-2">
               <MultiSelect
                 label="Who can use it"
-                value={teamDraft.include.length ? teamDraft.include : ['everyone']}
-                onChange={(include) => setTeamDraft({ ...teamDraft, include: pickIncludes(teamDraft.include, include), touched: true })}
-                options={[{ value: 'everyone', label: template?.audience === 'managers' && !teamDraft.touched ? 'Its owners' : 'Everyone' }, ...audienceSubjects]}
+                value={include.length ? include : ['everyone']}
+                onChange={(next) => setTeamDraft({ ...teamDraft, include: !next.length ? null : pickIncludes(include, next) })}
+                options={[{ value: 'everyone', label: 'Everyone' }, ...audienceSubjects]}
                 searchable
                 placeholder="Everyone"
               />
               <MultiSelect
                 label="Except"
                 value={teamDraft.exclude}
-                onChange={(exclude) => setTeamDraft({ ...teamDraft, exclude, touched: true })}
+                onChange={(exclude) => setTeamDraft({ ...teamDraft, exclude })}
                 options={audienceSubjects}
                 searchable
                 placeholder="Nobody"
@@ -541,35 +619,39 @@ export function HireFlow() {
             </div>
             {orchestratorName && <p className="text-xs text-zinc-400">Only people who can use {orchestratorName} can use it too.</p>}
           </div>
-          <StepFooter onBack={() => go(stepIndex - 1)} onNext={next} error={serverError} />
+          <StepFooter onBack={() => go(stepIndex - 1)} onNext={next} nextDisabled={!!audienceError} error={audienceError ?? serverError} />
         </StepPanel>
       )}
 
       {step === 'projects' && (
-        <StepPanel key="projects" stepKey="projects" title="Where does it work?" description="Pick its projects. Each gets its own settings and instructions; it reads each project's brief too.">
-          {linkDropped && (
+        <StepPanel key="projects" stepKey="projects" title="Where does it work?" description={mayGrantProjects ? "Pick its projects. Each gets its own settings and instructions." : undefined}>
+          {mayGrantProjects && linkDropped && (
             <p className="mb-4 rounded-xl bg-amber-500/[0.10] px-4 py-3 text-sm text-amber-300">The project in the link is archived, in Trash or gone, so it was left off. Pick another below.</p>
           )}
-          <ProjectsStep draft={draft} setDraft={setDraft} template={template} projects={openProjects} errors={errors} outside={outside} />
+          {mayGrantProjects
+            ? <ProjectsStep draft={draft} setDraft={setDraft} template={template} projects={openProjects} errors={errors} outside={outside} />
+            : <EmptyState compact icon={<Network />} title="No projects assigned" description="An Owner or someone who manages project members can assign projects later." />}
           <StepFooter onBack={() => go(stepIndex - 1)} onNext={next} nextLabel={draft.projectIds.length ? 'Next' : 'Skip for now'} error={serverError} />
         </StepPanel>
       )}
 
       {step === 'powers' && (
-        <StepPanel key="powers" stepKey="powers" title="What may it do?" description="One list: its key carries exactly this. Its rules decide how it works with people. The template ticks a sensible start.">
+        <StepPanel key="powers" stepKey="powers" title="What may it do?" description={!isOwner ? 'Choose how the agent works with people. An Owner can set limits and connect it later.'
+          : plan.write ? 'The agent will start disconnected. Check who can use it in Access before choosing its powers.'
+          : 'Choose the powers on its key and how it works with people.'}>
           <div className="space-y-8">
-            <section aria-labelledby="powers-key">
+            {isOwner && !plan.write && <section aria-labelledby="powers-key">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h3 id="powers-key" className="text-sm font-semibold text-white">Its access</h3>
                 <Toggle checked={draft.createKey} onChange={(createKey) => setDraft({ ...draft, createKey })} label="Give it access now (a key)" size="sm" />
               </div>
               <p className="mt-1 text-xs text-zinc-500">
-                {draft.createKey ? `${draft.scopes.length} ${draft.scopes.length === 1 ? 'power' : 'powers'} on. ${draft.runtimeHosted ? 'Your AI server gets the key, unless you choose to connect it yourself on the last step.' : 'The key is shown once, after hiring.'}` : 'You can make its key on the next steps, or later from its profile.'}
+                {draft.createKey ? `${draft.scopes.length} ${draft.scopes.length === 1 ? 'power' : 'powers'} on. ${draft.runtimeHosted ? 'Your AI server gets the key, unless you choose to connect it yourself on the last step.' : 'You’ll see the key once, after you create the agent.'}` : 'No key or hosting. Connect it later from Access on its profile.'}
               </p>
               {draft.createKey && <div className="mt-3">{scopePicker}</div>}
-              <InboxPowersNote scopes={draft.scopes} className="mt-3" />
-            </section>
-            <section aria-labelledby="powers-limits">
+              {draft.createKey && <InboxPowersNote scopes={draft.scopes} className="mt-3" />}
+            </section>}
+            {isOwner && <section aria-labelledby="powers-limits">
               <h3 id="powers-limits" className="text-sm font-semibold text-white">Its limits</h3>
               <p className="mt-1 mb-3 text-xs text-zinc-500">
                 Safe limits to start with. Clear one for no limit, or change them any time on its profile. Spend is what its host reports, so set a limit with your AI provider too.
@@ -578,11 +660,11 @@ export function HireFlow() {
                 <NumberInput label="Budget a month" description="Its writes stop once it is spent." value={draft.limits.budget_usd} onChange={(v) => setLimit('budget_usd', v)} min={0.01} step={5} precision={2} prefix="$" placeholder="No budget" />
                 <NumberInput label="Writes a minute" description="Across all its keys." value={draft.limits.write_rate_per_minute} onChange={(v) => setLimit('write_rate_per_minute', v)} min={1} max={10000} step={1} placeholder="No limit" />
                 <NumberInput label="Messages a minute" description="Chat, notifications, questions and approvals." value={draft.limits.send_rate_per_minute} onChange={(v) => setLimit('send_rate_per_minute', v)} min={1} max={10000} step={1} placeholder="No limit" />
-                {draft.createKey && (
+                {plan.effective.createKey && (
                   <NumberInput label="Key lasts (days)" description="Replace it before then to keep it working." value={draft.keyDays} onChange={(keyDays) => setDraft({ ...draft, keyDays })} min={1} max={3650} step={1} placeholder="Until revoked" />
                 )}
               </div>
-            </section>
+            </section>}
             <section aria-labelledby="powers-rules">
               <h3 id="powers-rules" className="text-sm font-semibold text-white">Its rules</h3>
               <p className="mt-1 mb-3 text-xs text-zinc-500">
@@ -602,106 +684,150 @@ export function HireFlow() {
         </StepPanel>
       )}
 
-      {step === 'review' && (
-        <StepPanel key="review" stepKey="review" title={`Hire ${name}?`} description="Everything together before it joins. An agent can be suspended later, never deleted.">
-          <ReviewStep
-            draft={draft}
-            template={template}
-            pictureUrl={picture?.url ?? null}
-            ownerNames={draft.ownerIds.map((id) => (id === teamMemberId ? `${memberName(id) ?? 'You'} (you)` : memberName(id) ?? 'Someone'))}
-            groupNames={draft.ownerGroupIds.map((id) => groups.find((g) => g.id === id)?.name ?? 'A group')}
-            projectNames={draft.projectIds.map((id) => projectName(id) ?? 'Project')}
-            escalateTo={draft.rules.agent_escalate_to_group
-              ? groupTargetLabel(groups.find((g) => g.id === draft.rules.agent_escalate_to_group)?.name ?? 'a group')
-              : draft.rules.agent_escalate_to ? memberName(draft.rules.agent_escalate_to) ?? 'Someone' : escalateLabel}
-            beyondRole={beyondRole}
-            limits={draftLimits}
-            outside={outside}
-            onEdit={(s) => go(STEP_INDEX[s])}
-            teamWords={orchestratorName ? `${orchestratorName} (orchestrator)` : 'No one: it is at the top'}
-            audienceWordsText={teamDraft.touched
-              ? [teamDraft.include.length ? teamDraft.include.map((v) => audienceSubjects.find((o) => o.value === v)?.label ?? 'Someone').join(', ') : 'Everyone',
-                teamDraft.exclude.length ? `except ${teamDraft.exclude.map((v) => audienceSubjects.find((o) => o.value === v)?.label ?? 'Someone').join(', ')}` : null].filter(Boolean).join(', ')
-              : template?.audience === 'managers' ? 'Its owners only' : 'Everyone'}
-          />
-          <section aria-labelledby="hire-host" className="mt-6">
-            <h3 id="hire-host" className="text-sm font-semibold text-white">Where does it run?</h3>
-            <ChoiceGroup label="Where it runs" className="mt-3 grid gap-3 sm:grid-cols-2">
-              <ChoiceCard id="host-ai-server" selected={draft.runtimeHosted} focusable={draft.runtimeHosted} onSelect={() => setDraft({ ...draft, runtimeHosted: true })}
-                icon={<Server size={18} />} title="Run it on the AI server (recommended)"
-                description="Your AI server picks it up within a minute and gets its key itself. Nothing to copy."
-                meta={aiServerConnected ? 'Your AI server is connected' : 'Set up your AI server in AI Agents > Setup first, or right after'} />
-              <ChoiceCard id="host-self" selected={!draft.runtimeHosted} focusable={!draft.runtimeHosted} onSelect={() => setDraft({ ...draft, runtimeHosted: false })}
-                icon={<Plug size={18} />} title="I'll connect its host myself"
-                description="You get its key once, after hiring, and point your own program at this workspace."
-                meta="For an agent that runs somewhere else" />
-            </ChoiceGroup>
-          </section>
+      {awaitingAccess && pendingAccess && (
+        <StepPanel key="access-check" stepKey="review" title="Confirm access" description={`${name} already exists. Until access is confirmed, more people may be able to use it than you chose.`}>
+          {busy ? (
+            <SkeletonRows label="Confirming access" rows={2} leading="check" />
+          ) : (
+            <>
+              <EmptyState compact variant="error" title="Could not confirm access" description={serverError}
+                onRetry={() => void confirmAccess(pendingAccess)} />
+              <div className="space-y-3 text-center">
+                <p className="text-sm text-zinc-300"><strong>Reviewed</strong> · {pendingAccess.reviewed}</p>
+                {savedAccess}
+                <p className="text-sm text-zinc-400">Correct any differences in Access, then try again here. This only checks what’s saved.</p>
+                <Button href={`/ai/agents/${pendingAccess.agentId}?tab=access`} target="_blank" rel="noopener noreferrer" variant="secondary">Open agent access</Button>
+              </div>
+            </>
+          )}
+        </StepPanel>
+      )}
+
+      {step === 'review' && !done && (
+        <StepPanel key="review" stepKey="review" title={`Create ${name}?`} description="Review the settings and access for this agent.">
+          <div inert={busy || !!incomplete}>
+            <ReviewStep
+              draft={plan.effective}
+              template={template}
+              pictureUrl={picture?.url ?? null}
+              ownerNames={(draft.ownerIds.length || !teamMemberId ? draft.ownerIds : [teamMemberId]).map((id) => (id === teamMemberId ? `${memberName(id) ?? 'You'} (you)` : memberName(id) ?? 'Someone'))}
+              groupNames={draft.ownerGroupIds.map((id) => groups.find((g) => g.id === id)?.name ?? 'A group')}
+              projectNames={draft.projectIds.map((id) => projectName(id) ?? 'Project')}
+              escalateTo={draft.rules.agent_escalate_to_group
+                ? groupTargetLabel(groups.find((g) => g.id === draft.rules.agent_escalate_to_group)?.name ?? 'a group')
+                : draft.rules.agent_escalate_to ? memberName(draft.rules.agent_escalate_to) ?? 'Someone' : escalateLabel}
+              beyondRole={beyondRole}
+              limits={draftLimits}
+              outside={outside}
+              onEdit={(s) => go(STEP_INDEX[s])}
+              teamWords={orchestratorName ? `${orchestratorName} (orchestrator)` : 'No one: it is at the top'}
+              audienceWordsText={audienceWordsText}
+            />
+            {plan.effective.createKey && <section aria-labelledby="hire-host" className="mt-6">
+              <h3 id="hire-host" className="text-sm font-semibold text-white">Where does it run?</h3>
+              <ChoiceGroup label="Where it runs" className="mt-3 grid gap-3 sm:grid-cols-2">
+                <ChoiceCard id="host-ai-server" selected={draft.runtimeHosted} focusable={draft.runtimeHosted} onSelect={() => setDraft({ ...draft, runtimeHosted: true })}
+                  icon={<Server size={18} />} title="Run it on the AI server (recommended)"
+                  description="Once connected, your AI server picks up the agent and its key automatically. Nothing to copy."
+                  meta={serverMessage ?? (checkingServer && (
+                    <span role="status" aria-label="Checking your AI server" aria-busy="true"><Bone className="h-4 w-36 max-w-full" /></span>
+                  ))} />
+                <ChoiceCard id="host-self" selected={!draft.runtimeHosted} focusable={!draft.runtimeHosted} onSelect={() => setDraft({ ...draft, runtimeHosted: false })}
+                  icon={<Plug size={18} />} title="I'll connect its host myself"
+                  description="Copy the key when you create the agent. You’ll need it to connect your own program."
+                  meta="For an agent that runs somewhere else" />
+              </ChoiceGroup>
+              {serverErrorNotice}
+            </section>}
+            {!isDemoMode && plan.write && (
+              <p className="mt-4 rounded-xl bg-amber-500/[0.10] px-4 py-3 text-sm text-amber-300">
+                The agent is created before these access changes are saved. More people may be able to use it until then. No key or hosting will start. Check its Access tab before connecting it.
+              </p>
+            )}
+          </div>
           {incomplete && (
             <div role="alert" className="mt-6 rounded-xl bg-amber-500/[0.10] px-4 py-3 text-sm text-amber-300">
-              <p>{incomplete.remains[0] ?? 'The agent stays in Team, suspended.'} Hiring again makes a new agent.</p>
+              <p>{incomplete.remains[0] ?? 'The agent stays in Team, suspended.'} Starting over creates a separate agent.</p>
               <Link href={`/ai/agents/${incomplete.agentId}`} className="mt-1.5 inline-flex items-center gap-1 font-medium text-amber-300 underline-offset-2 hover:underline">
                 Open the suspended agent <ExternalLink size={12} aria-hidden="true" />
               </Link>
             </div>
           )}
-          <StepFooter onBack={() => go(stepIndex - 1)} onNext={next} nextLabel={`Hire ${name}`} busy={busy} busyLabel="Hiring" error={incomplete ? null : serverError} />
+          {!incomplete && <StepFooter onBack={() => go(stepIndex - 1)} onNext={next} nextLabel="Create agent" busy={busy} busyLabel="Creating" error={serverError} />}
         </StepPanel>
       )}
 
-      {step === 'connect' && hired && hired.runtime_hosted && (
-        <StepPanel key="connect" stepKey="connect" title={`${hired.agent.name} runs on your AI server`}
-          description={aiServerConnected
-            ? 'Your AI server picks it up within a minute: it gets its key and starts listening for its work. Nothing to copy.'
-            : 'Set up your AI server once, and it runs this agent and every other one on it. Until then it waits.'}>
-          <div className="flex flex-col items-start gap-4 rounded-2xl bg-white/[0.025] p-5 ring-1 ring-inset ring-white/[0.06] sm:flex-row sm:items-center">
-            <Server size={18} className="flex-shrink-0 text-zinc-400" aria-hidden="true" />
-            <p className="min-w-0 flex-1 text-sm text-zinc-300">
-              {aiServerConnected ? 'It shows as Idle once the AI server has it. People answer its questions in My Tasks.' : 'The AI server setup takes about ten minutes, with one file to download.'}
-            </p>
-            {!aiServerConnected && <Button variant="secondary" size="sm" href="/ai?tab=setup#ai-server">Set up AI server</Button>}
-          </div>
+      {step === 'connect' && hired && isOwner && hired.runtime_hosted && (
+        <StepPanel key="connect" stepKey="connect" title={`${hired.agent.name} is set to run on your AI server`}
+          description="Once connected, your AI server picks up the agent and its key automatically. Nothing to copy.">
+          {serverErrorNotice || (checkingServer ? (
+            <SkeletonRows label="Checking your AI server" rows={1} leading="icon" action />
+          ) : (
+            <div className="flex flex-col items-start gap-4 rounded-2xl bg-white/[0.025] p-5 ring-1 ring-inset ring-white/[0.06] sm:flex-row sm:items-center">
+              <Server size={18} className="flex-shrink-0 text-zinc-400" aria-hidden="true" />
+              <p className="min-w-0 flex-1 text-sm text-zinc-300">
+                {serverStatus === 'connected' ? 'It shows as Idle once the AI server has it. People answer its questions in My Tasks.'
+                  : serverStatus === 'missing' ? 'The AI server setup takes about ten minutes, with one file to download.'
+                  : 'Your AI server is not ready yet. Check its connection before assigning work.'}
+              </p>
+              {serverStatus !== 'connected' && <Button variant="secondary" size="sm" href="/ai?tab=setup#ai-server">
+                {serverStatus === 'missing' ? 'Set up AI server' : 'Check AI server'}
+              </Button>}
+            </div>
+          ))}
           <InboxPowersNote scopes={draft.scopes} className="mt-4" saved />
           <StepFooter onNext={() => go(STEP_INDEX.done)} nextLabel="Next" />
         </StepPanel>
       )}
 
-      {step === 'connect' && hired && !hired.runtime_hosted && (
+      {step === 'connect' && hired && !hired.runtime_hosted && !secret && (
+        <StepPanel key="connect" stepKey="connect" title={isDemoMode ? 'Demo complete' : `${hired.agent.name} was created`}
+          description={isDemoMode ? 'No agent was saved.' : hired.key
+            ? 'The key did not arrive. Revoke it in Access before making another.'
+            : 'No key or hosting was set up. An Owner can review who can use this agent and connect it in Access.'}>
+          <div className="space-y-3">
+            {savedAccess}
+            {isOwner && !hired.key && draft.scopes.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-sm text-zinc-400">Draft powers for reference only. They were not granted or saved.</p>
+                <p className="text-sm text-zinc-300">{listOf(draft.scopes.map(scopeLabel))}</p>
+                <CopyButton label="Copy powers" text={draft.scopes.join('\n')} what="Powers" />
+              </div>
+            )}
+            {isDemoMode ? <Button href={AGENTS_HREF}>Back to agents</Button> : (
+              <Button href={`/ai/agents/${hired.agent.id}?tab=access`} target="_blank" rel="noopener noreferrer" icon={<ExternalLink size={14} />}>Open agent access</Button>
+            )}
+          </div>
+        </StepPanel>
+      )}
+
+      {step === 'connect' && hired && isOwner && !hired.runtime_hosted && secret && (
         <StepPanel key="connect" stepKey="connect" title={`Connect ${hired.agent.name}`} description="Point the agent's host at this workspace. While the key shows, the snippets carry it, so they paste and work.">
           <div className="space-y-5">
-            {secret ? (
-              <SecretOnce
-                secret={secret}
-                heading={isDemoMode ? 'A sample key: the demo makes no real one.' : 'Copy the key now. It is not shown again.'}
-                hint={isDemoMode ? 'It does not work anywhere. The snippets below show where a real key goes.' : <>
-                  Paste one of the snippets below as is, or put it in the agent&apos;s environment as PM_API_KEY. Lost it? Make a new key and revoke this one.{' '}
-                  {expiry ? <span className="font-medium">{expiry}.</span> : 'It works until it is revoked.'}
-                </>}
-              />
-            ) : (
-              <MakeKeyPanel
-                busy={busy}
-                count={draft.scopes.length}
-                onMake={createKeyNow}
-                picker={scopePicker}
-              />
-            )}
-            <ConnectSnippets connect={hired.connect} agentName={hired.agent.name} onDownloadBrief={downloadBrief} briefBusy={briefBusy} secret={secret?.secret ?? null} />
+            <SecretOnce
+              secret={secret}
+              heading={isDemoMode ? 'A sample key: the demo makes no real one.' : 'Copy the key now. It is not shown again.'}
+              hint={isDemoMode ? 'It does not work anywhere. The snippets below show where a real key goes.' : <>
+                Paste one of the snippets below as is, or put it in the agent&apos;s environment as PM_API_KEY. Lost it? Make a new key and revoke this one.{' '}
+                {expiry ? <span className="font-medium">{expiry}.</span> : 'It works until it is revoked.'}
+              </>}
+            />
+            <ConnectSnippets connect={hired.connect} agentName={hired.agent.name} onDownloadBrief={downloadBrief} briefBusy={briefBusy} secret={secret.secret} />
             {template?.webhook_events?.length ? (
               <WebhookField agentId={hired.agent.id} events={template.webhook_events} mayAdd={mayAddWebhook} isDemo={isDemoMode} />
             ) : null}
             <InboxPowersNote scopes={draft.scopes} saved />
           </div>
-          <StepFooter onNext={() => { setSecretSaved(true); go(STEP_INDEX.done); }} nextLabel={secret ? 'I saved the key' : 'Next'} />
+          <StepFooter onNext={() => { setSecretSaved(true); go(STEP_INDEX.done); }} nextLabel="I saved the key" />
         </StepPanel>
       )}
 
       {step === 'done' && hired && (
-        <StepPanel key="done" stepKey="done" title="It works, try it" description={`${hired.agent.name} shows as Idle once your AI server runs it. Give it a first task: it shows Working within a minute. People answer its questions in My Tasks.`}>
+        <StepPanel key="done" stepKey="done" title={isDemoMode ? 'Demo complete' : 'Agent created'} description={isDemoMode ? 'No agent was saved.' : 'Check that the agent is connected before assigning its first task.'}>
           <div className="flex flex-col items-start gap-6 rounded-2xl bg-white/[0.025] p-6 ring-1 ring-inset ring-white/[0.06] sm:flex-row sm:items-center">
-            <AgentAvatar id={hired.agent.id} name={hired.agent.name} src={picture?.url ?? null} presence="idle" size="xl" />
+            <AgentAvatar id={hired.agent.id} name={hired.agent.name} src={picture?.url ?? null} size="xl" />
             <div className="min-w-0 flex-1">
-              <p className="flex items-center gap-2 text-lg font-semibold text-white"><PartyPopper size={18} className="text-brand-300" aria-hidden="true" />{isDemoMode ? 'Hired (demo)' : 'Hired'}</p>
+              <p className="flex items-center gap-2 text-lg font-semibold text-white"><PartyPopper size={18} className="shrink-0 text-brand-300" aria-hidden="true" /><span className="wrap-anywhere">{hired.agent.name}</span></p>
               <p className="mt-1 text-sm text-zinc-400">
                 {[normalizeRole(draft.role) ? roleLabel(normalizeRole(draft.role)!) : null, template?.label, `${hired.assignments.length} ${hired.assignments.length === 1 ? 'project' : 'projects'}`].filter(Boolean).join(' · ')}
               </p>
@@ -709,11 +835,11 @@ export function HireFlow() {
           </div>
           <InboxPowersNote scopes={draft.scopes} className="mt-4" saved />
           <div className="mt-8 flex flex-wrap gap-3">
+            <Button variant="ghost" icon={<Plus size={15} aria-hidden="true" />} onClick={() => window.location.assign(HIRE_HREF)}>Create another</Button>
+            {!isDemoMode && <Button variant={draft.projectIds[0] ? 'secondary' : 'primary'} href={`/ai/agents/${hired.agent.id}`}>Open agent</Button>}
             {draft.projectIds[0]
               ? <Button href={`/projects/${draft.projectIds[0]}?tab=tasks`} icon={<ArrowRight size={15} aria-hidden="true" />}>Give it a first task</Button>
-              : !isDemoMode && <Button href={`/ai/agents/${hired.agent.id}`} icon={<ArrowRight size={15} aria-hidden="true" />}>Open its page</Button>}
-            {draft.projectIds[0] && !isDemoMode && <Button variant="secondary" href={`/ai/agents/${hired.agent.id}`}>Open its page</Button>}
-            <Button variant="ghost" icon={<Plus size={15} aria-hidden="true" />} onClick={() => window.location.assign(HIRE_HREF)}>Hire another</Button>
+              : isDemoMode && <Button href={AGENTS_HREF}>Back to agents</Button>}
           </div>
         </StepPanel>
       )}
@@ -722,11 +848,13 @@ export function HireFlow() {
         isOpen={confirmLeave}
         onClose={() => setConfirmLeave(false)}
         onConfirm={leave}
-        title={keyAtRisk ? 'Leave without the key?' : 'Discard this hire?'}
-        message={keyAtRisk
+        title={awaitingAccess ? 'Leave before confirming access?' : keyAtRisk ? 'Leave without the key?' : 'Discard this draft?'}
+        message={awaitingAccess
+          ? `The agent already exists and access may be broader than you chose. Check its Access tab before using it.${keyAtRisk ? ' Its key cannot be shown again.' : ''}`
+          : keyAtRisk
           ? 'The key is not shown again. If you leave now, make a new key from its profile and revoke this one.'
           : 'What you filled in is not saved. Discarding it cannot be undone.'}
-        confirmLabel={keyAtRisk ? 'Leave' : 'Discard'}
+        confirmLabel={keyAtRisk || awaitingAccess ? 'Leave' : 'Discard'}
       />
     </FlowShell>
   );
@@ -745,24 +873,6 @@ function demoHire(draft: HireDraft): HireResponse {
 
 function demoKey(scopes: string[], name: string, days: number | '' = ''): NewKey {
   return { id: `demo-key-${randomHex(4)}`, name: `${name.trim()} key`, prefix: 'pk_demo_', scopes, secret: `pk_demo_${randomHex(20)}`, expires_at: days === '' ? null : new Date(Date.now() + days * 86_400_000).toISOString() };
-}
-
-/** Connect with no key yet: pick its powers right here, then make it. */
-function MakeKeyPanel({ busy, count, onMake, picker }: { busy: boolean; count: number; onMake: () => void; picker: ReactNode }) {
-  return (
-    <section aria-labelledby="connect-key" className="rounded-2xl bg-white/[0.025] p-4 ring-1 ring-inset ring-white/[0.06] sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h3 id="connect-key" className="text-sm font-semibold text-white">No key yet</h3>
-          <p className="mt-0.5 text-xs text-zinc-400">It needs one to connect. Pick what it may do, then make the key.</p>
-        </div>
-        <Button size="sm" icon={<KeyRound size={13} aria-hidden="true" />} onClick={onMake} disabled={busy || count === 0}>
-          {count === 0 ? 'Pick a power first' : `Make a key with ${count} ${count === 1 ? 'power' : 'powers'}`}
-        </Button>
-      </div>
-      <div className="mt-4">{picker}</div>
-    </section>
-  );
 }
 
 /** An optional webhook that wakes the agent for its own work, for the events its template names. */
@@ -832,13 +942,21 @@ function TemplateStep({ templates, selected, onPick, error }: {
   error?: string;
 }) {
   const [q, setQ] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
   const { isDemoMode } = useDemo();
   // A personal assistant is never hired here: while assistants are on, the template list points to Your assistant.
   const assistantsOn = useRead(assistantSettingsReadFor(isDemoMode)).data?.enabled === true;
   if (templates.loading && !templates.data) {
     return (
       <Skeleton label="Loading templates" className="grid gap-3 sm:grid-cols-2">
-        {[0, 1, 2, 3].map((i) => <Bone key={i} className="h-44 rounded-2xl" />)}
+        {[0, 1, 2, 3].map(i => (
+          <div key={i} className="space-y-3 rounded-2xl bg-white/[0.02] p-4 ring-1 ring-inset ring-white/[0.06]">
+            <Bone className="h-9 w-9 rounded-xl" />
+            <Bone className="h-4 w-1/2" />
+            <Bone className="h-4 w-full" />
+            <Bone className="h-3 w-2/3" />
+          </div>
+        ))}
       </Skeleton>
     );
   }
@@ -846,24 +964,29 @@ function TemplateStep({ templates, selected, onPick, error }: {
   const hidesAssistant = assistantsOn && (templates.data ?? []).length > list.length;
   const needle = q.trim().toLowerCase();
   const shown = needle ? list.filter((t) => `${t.label} ${t.description} ${t.role ?? ''}`.toLowerCase().includes(needle)) : list;
+  // Filtering can hide the selected radio. Keep one visible tab stop without changing the draft.
+  const focusKey = selected === '' || shown.some((t) => t.key === selected) ? selected : shown[0]?.key ?? '';
   return (
     <div className="space-y-4">
       {templates.failed && (
         <p role="alert" className="text-sm text-amber-300">Templates did not load. You can start blank, or <button type="button" className="underline" onClick={templates.reload}>try again</button>.</p>
       )}
-      {list.length > 8 && (
-        <div className="w-full sm:w-72"><TextInput type="search" aria-label="Search templates" placeholder="Search templates" value={q} onChange={setQ} leftIcon={Search} clearable /></div>
+      {(list.length > 8 || q) && (
+        <TextInput ref={searchRef} type="search" aria-label="Search templates" placeholder="Search templates" value={q} onChange={setQ} leftIcon={Search} clearable />
+      )}
+      {needle && !shown.length && !templates.failed && (
+        <EmptyState compact variant="filtered" title="No matching templates" onClearFilters={() => { setQ(''); searchRef.current?.focus(); }} />
       )}
       {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
       <ChoiceGroup label="Templates" className="grid gap-3 sm:grid-cols-2">
-        {shown.map((t, index) => {
+        {shown.map((t) => {
           const Icon = TEMPLATE_ICONS[t.key] ?? Bot;
           const limits = limitsLine(t.limits);
           return (
             <ChoiceCard
               key={t.key}
               id={`template-${t.key}`}
-              focusable={selected === t.key || (!selected && selected !== '' && index === 0)}
+              focusable={focusKey === t.key}
               selected={selected === t.key}
               onSelect={() => onPick(t)}
               icon={<Icon size={18} />}
@@ -875,7 +998,7 @@ function TemplateStep({ templates, selected, onPick, error }: {
         })}
         <ChoiceCard
           id="template-blank"
-          focusable={selected === '' || (shown.length === 0 && selected === null)}
+          focusable={focusKey === ''}
           selected={selected === ''}
           onSelect={() => onPick(null)}
           icon={<Bot size={18} />}
@@ -1062,14 +1185,14 @@ function ReviewStep({ draft, template, pictureUrl, ownerNames, groupNames, proje
         {audienceWordsText && <ReviewRow label="Who can use it" onEdit={() => onEdit('audience')}>{audienceWordsText}</ReviewRow>}
         <ReviewRow label="Projects" onEdit={() => onEdit('projects')}>{projectNames.length ? listOf(projectNames) : outside ? 'None: it works in another system' : 'None yet'}</ReviewRow>
         <ReviewRow label="Access" onEdit={() => onEdit('powers')}>
-          {draft.runtimeHosted && !draft.createKey ? 'Its template\'s powers. Your AI server gets its key.' : draft.createKey ? (
+          {draft.createKey ? (
             <>
               <span>A key with {draft.scopes.length} {draft.scopes.length === 1 ? 'power' : 'powers'}: {listOf(draft.scopes.map(scopeLabel))}.</span>
               {beyondRole.length > 0 && (
                 <span className="mt-1 block text-amber-300">Given to this agent beyond what agents have by default: {listOf(beyondRole.map(scopeLabel))}.</span>
               )}
             </>
-          ) : 'No key yet. You can make one on the next step.'}
+          ) : 'No key or hosting. An Owner can connect the agent later in Access.'}
         </ReviewRow>
         <ReviewRow label="Rules" onEdit={() => onEdit('powers')}>{rules.join(' · ')}</ReviewRow>
         {limits && <ReviewRow label="Limits" onEdit={() => onEdit('powers')}>{limits}</ReviewRow>}

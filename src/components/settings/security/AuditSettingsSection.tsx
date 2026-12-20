@@ -3,13 +3,13 @@
 import { useEffect, useState } from 'react';
 import { Archive } from 'lucide-react';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
-import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { SettingsSaveBar } from '@/components/settings/SettingsSaveBar';
 import { Select } from '@/components/ui/inputs/Select';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { toast } from '@/components/ui/Toast';
 import { workspaceApi } from '@/lib/agent-workspace';
-import { invalidateTables, setReadData, useRead } from '@/lib/query-cache';
+import { invalidateTables, peekReadBase, setReadData, useRead } from '@/lib/query-cache';
 import { auditSettingsRead } from '@/lib/reads';
 import { AUDIT_RETENTION_CHOICES, type AuditSettings } from '@/lib/audit-log';
 import { AUDIT_RETENTION_RUN_UTC, shortenedRetention } from '@/lib/data-retention';
@@ -24,17 +24,14 @@ const FOREVER = 'forever';
  * passwords, keys and authorization. Shortening the period asks first, with
  * about how many rows go and when.
  */
-export function AuditSettingsSection() {
+export function AuditSettingsSection({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   const read = useRead(auditSettingsRead);
   const settings = read.data;
-  const [retention, setRetention] = useState(FOREVER);
-  const [keys, setKeys] = useState('');
+  const [retentionDraft, setRetention] = useState<string | null>(null);
+  const [keysDraft, setKeys] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (!settings) return;
-    setRetention(settings.retention_days === null ? FOREVER : String(settings.retention_days));
-    setKeys(settings.redact_keys.join(', '));
-  }, [settings]);
+  const retention = retentionDraft ?? String(settings?.retention_days ?? FOREVER);
+  const keys = keysDraft ?? settings?.redact_keys.join(', ') ?? '';
 
   const parsedKeys = keys.split(/[\s,]+/).map((key) => key.trim()).filter(Boolean);
   const dirty = !!settings && ((retention === FOREVER ? null : Number(retention)) !== settings.retention_days
@@ -44,18 +41,27 @@ export function AuditSettingsSection() {
     : [...AUDIT_RETENTION_CHOICES, { value: Number(retention), label: `${retention} days` }];
 
   const discard = () => {
-    if (!settings) return;
-    setRetention(settings.retention_days === null ? FOREVER : String(settings.retention_days));
-    setKeys(settings.redact_keys.join(', '));
+    setRetention(null);
+    setKeys(null);
   };
-  const guard = useDiscardGuard(dirty, discard);
+  useEffect(() => {
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
 
   const confirm = useRetentionConfirm(AUDIT_RETENTION_RUN_UTC);
   const save = () => {
     if (!settings) return;
     const days = retention === FOREVER ? null : Number(retention);
     const shorter = shortenedRetention({ audit_retention_days: settings.retention_days }, { audit_retention_days: days }, ['audit_retention_days']);
-    void confirm.ask(shorter.map((key) => ({ key, label: 'Audit log', days: days as number })), () => { void write(); });
+    void confirm.ask(shorter.map((key) => ({ key, label: 'Audit log', days: days as number })), () => {
+      // A live refresh can change which periods are shorter during the count.
+      if (JSON.stringify(peekReadBase(auditSettingsRead)) !== JSON.stringify(settings)) {
+        toast('error', 'Retention settings changed. Check the new values and save again.');
+        return;
+      }
+      void write();
+    });
   };
 
   const write = async () => {
@@ -65,6 +71,7 @@ export function AuditSettingsSection() {
         method: 'PUT',
         body: { retention_days: retention === FOREVER ? null : Number(retention), redact_keys: parsedKeys },
       });
+      discard();
       setReadData(auditSettingsRead, () => next);
       invalidateTables(['business_settings', 'api_audit_log']);
       toast('success', 'Audit settings saved');
@@ -83,14 +90,17 @@ export function AuditSettingsSection() {
         title="Keeping the log"
         description="How long the audit log keeps rows, and which fields it never stores. Secrets, tokens, passwords, keys and authorization are always left out."
       />
-      {!settings ? (
-        <p className="text-sm text-zinc-400" role="status">{read.failed ? 'Could not load the settings.' : 'Loading'}</p>
+      {!settings && read.failed ? (
+        <EmptyState compact variant="error" title="Could not load the settings" onRetry={read.reload} />
+      ) : !settings ? (
+        <p className="text-sm text-zinc-400" role="status">Loading</p>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2">
           <Select
             label="Keep rows for"
             value={retention}
-            onChange={setRetention}
+            disabled={busy || confirm.counting}
+            onChange={(value) => setRetention(value === String(settings.retention_days ?? FOREVER) ? null : value)}
             options={choices.map((c) => ({ value: c.value === null ? FOREVER : String(c.value), label: c.label }))}
             helperText="Older rows are removed once a day."
           />
@@ -99,7 +109,8 @@ export function AuditSettingsSection() {
               label="More fields to leave out"
               placeholder="ssn, iban"
               value={keys}
-              onChange={setKeys}
+              disabled={busy || confirm.counting}
+              onChange={(value) => setKeys(value === settings.redact_keys.join(', ') ? null : value)}
               aria-describedby="audit-redact-help"
             />
             <p id="audit-redact-help" className="text-xs text-input-text-subtle">Field names, separated by commas.</p>
@@ -107,7 +118,6 @@ export function AuditSettingsSection() {
         </div>
       )}
       {confirm.dialog}
-      {guard.dialog}
       <SettingsSaveBar
         dirty={dirty}
         saving={busy || confirm.counting}

@@ -60,7 +60,8 @@ export function useMemberActions() {
   // Roles & permissions: Owners, and anyone an Owner gave Manage access (never for their own row).
   const canManageAccess = isOwner || hasPermission(access, 'access.manage');
   const pendingRead = useRead(canManageTeam && !isDemoMode ? pendingInvitesRead : null);
-  const pending = new Set(pendingRead.data ?? []);
+  const inviteFailed = pendingRead.failed || pendingRead.refreshFailed;
+  const pending = new Set(inviteFailed ? [] : pendingRead.data);
 
   const openAccess = (memberId: string | null) => {
     setAccessMemberId(memberId);
@@ -114,7 +115,7 @@ export function useMemberActions() {
   const modals = (
     <>
       <EditMemberModal member={editing} onClose={() => setEditing(null)} />
-      <AccessControlModal isOpen={accessOpen} onClose={() => setAccessOpen(false)} team={team} initialMemberId={accessMemberId} />
+      <AccessControlModal isOpen={accessOpen && canManageAccess} onClose={() => setAccessOpen(false)} team={team} initialMemberId={accessMemberId} />
       <CompensationRateModal isOpen={Boolean(compensation)} onClose={() => setCompensation(null)} member={compensation} />
       <ConfirmDialog
         isOpen={Boolean(suspending)}
@@ -128,6 +129,7 @@ export function useMemberActions() {
         variant="danger"
       />
       <Modal
+        preventDismiss={inviteDialog?.state === 'working'}
         isOpen={Boolean(inviteDialog)}
         onClose={() => setInviteDialog(null)}
         title={inviteDialog?.send ? 'Resend invite' : 'Invite link'}
@@ -146,6 +148,9 @@ export function useMemberActions() {
     reactivate: (member: TeamMember) => setStatus(member, 'active'),
     canSuspend,
     /** Not signed in yet: shows "Invited" and offers Resend invite. */
+    inviteFailed,
+    inviteLoading: pendingRead.loading,
+    retryInvites: pendingRead.reload,
     isPendingInvite: (member: TeamMember) => pending.has(member.id),
     isOwner,
     canManageTeam,

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EMAIL_GUIDES } from '@/components/settings/email/email-links';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Bot, ChevronDown, Inbox, Mail, ShieldCheck, UserRound, UserX } from 'lucide-react';
@@ -66,6 +66,22 @@ function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
+export function selectedInbox<T extends { id: string }>(loaded: T | null, id: string | null) {
+  return loaded?.id === id ? loaded : null;
+}
+
+function stepHref(key: StepKey, id: string | null) {
+  const query = new URLSearchParams();
+  if (id) query.set('inbox', id);
+  query.set('step', key);
+  return `${EMAIL_PAGES.newShared}?${query.toString()}`;
+}
+
+export function rememberCreatedInbox(history: Pick<History, 'replaceState'>, id: string) {
+  // Replace synchronously before pushing Readers. Back edits this inbox.
+  history.replaceState(null, '', stepHref('details', id));
+}
+
 export function NewSharedInboxWizard() {
   const router = useRouter();
   const params = useSearchParams();
@@ -83,7 +99,8 @@ export function NewSharedInboxWizard() {
 
   const [relay, setRelay] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [inbox, setInbox] = useState<InboxSettings | null>(null);
+  const [loadedInbox, setInbox] = useState<InboxSettings | null>(null);
+  const inbox = selectedInbox(loadedInbox, inboxParam);
   const [form, setForm] = useState<InboxFormState>(() => ({ ...emptyInboxForm([]), handler_kind: 'none', handler_member_id: '' }));
   const [errors, setErrors] = useState<InboxFormErrors>({});
   const [advanced, setAdvanced] = useState(false);
@@ -96,17 +113,29 @@ export function NewSharedInboxWizard() {
   const [stale, setStale] = useState(false);
 
   const go = useCallback((key: StepKey, id: string | null = inboxParam) => {
-    const query = new URLSearchParams();
-    if (id) query.set('inbox', id);
-    query.set('step', key);
     setServerError(null);
     // Each step is its own history entry, so the browser's Back goes back a step.
-    router.push(`${EMAIL_PAGES.newShared}?${query.toString()}`, { scroll: false });
+    router.push(stepHref(key, id), { scroll: false });
   }, [router, inboxParam]);
 
+  const generation = useRef(0);
+  const invalidate = useCallback(() => { generation.current++; }, []);
   const load = useCallback(async (quiet = false) => {
+    const request = ++generation.current;
+    if (!quiet) {
+      setLoadFailed(false);
+      setRelay(null);
+      setInbox(current => selectedInbox(current, inboxParam));
+      setHandler(null);
+      setHandlerId('');
+      setErrors({});
+      setServerError(null);
+      if (inboxParam) setStale(false);
+      else setForm({ ...emptyInboxForm([]), handler_kind: 'none', handler_member_id: '' });
+    }
     try {
       const list = await client.list();
+      if (request !== generation.current) return;
       setSortingAgents(list.sorting_agents);
       setRelay(list.relay_domain);
       setLoadFailed(false);
@@ -114,47 +143,50 @@ export function NewSharedInboxWizard() {
         const found = list.inboxes.find((item) => item.id === inboxParam) ?? null;
         setInbox(found);
         // An old link to an inbox that is gone (or never was): start again, and say why.
-        if (!found && !quiet) {
+        if (!found) {
           setStale(true);
           router.replace(`${EMAIL_PAGES.newShared}?step=details`);
         }
-        return found;
+        if (found && !quiet) {
+          setForm((current) => ({
+            ...current, name: found.name, address: found.address, routing_local_part: found.routing_local_part,
+            routing_domain: configuredRelay(found.routing_domain),
+            retention_days: found.retention_days, max_attachment_mb: found.max_attachment_mb, summary_interval_minutes: found.summary_interval_minutes,
+            agent_readable_types: [...found.agent_readable_types], filter_auto_mail: found.filter_auto_mail, triage_mode: found.triage_mode,
+          }));
+        }
       }
     } catch {
-      if (!quiet) setLoadFailed(true);
+      if (!quiet && request === generation.current) setLoadFailed(true);
     }
-    return null;
   }, [client, inboxParam, router]);
 
-  // First load, and the form from the inbox when resuming one.
   useEffect(() => {
-    void load().then((found) => {
-      if (!found) return;
-      setForm((current) => ({
-        ...current, name: found.name, address: found.address, routing_local_part: found.routing_local_part,
-        routing_domain: configuredRelay(found.routing_domain),
-        retention_days: found.retention_days, max_attachment_mb: found.max_attachment_mb, summary_interval_minutes: found.summary_interval_minutes,
-        agent_readable_types: [...found.agent_readable_types], filter_auto_mail: found.filter_auto_mail, triage_mode: found.triage_mode,
-      }));
-    });
-  }, [load]);
+    void load();
+    return invalidate;
+  }, [invalidate, load]);
 
   // Without an inbox only the first step makes sense.
   useEffect(() => {
     if (!inboxParam && step !== 'details' && step !== 'how') router.replace(`${EMAIL_PAGES.newShared}?step=how`);
   }, [inboxParam, step, router]);
 
-  // Live: while waiting on the forward step, look again every few seconds.
+  // Keep a test sent after skipping forwarding visible on the final step.
   const destination = forwardingAddress(inbox?.routing_address);
   const needsRelay = !!inbox && !destination && !isDemoMode;
-  const waiting = !!inbox && receivingState(inbox) !== 'receiving';
+  const status = inbox && receivingState(inbox);
+  const waiting = !!inbox && status !== 'receiving';
   useEffect(() => {
-    if (step !== 'forward' || !waiting || !destination) return;
+    if ((step !== 'forward' && step !== 'done') || !waiting || !destination || !inboxParam) return;
+    let checking = false;
     const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') void load(true);
+      if (!checking && document.visibilityState === 'visible') {
+        checking = true;
+        void load(true).finally(() => { checking = false; });
+      }
     }, POLL_MS);
-    return () => clearInterval(timer);
-  }, [step, waiting, destination, load]);
+    return () => { clearInterval(timer); invalidate(); };
+  }, [step, waiting, destination, load, inboxParam, invalidate]);
 
   // The handler step starts from the inbox's main handler.
   useEffect(() => {
@@ -181,6 +213,7 @@ export function NewSharedInboxWizard() {
       if (found.routing_local_part || found.retention_days || found.max_attachment_mb || found.summary_interval_minutes) setAdvanced(true);
       return;
     }
+    const requestGeneration = generation.current;
     setBusy(true);
     setServerError(null);
     try {
@@ -194,16 +227,25 @@ export function NewSharedInboxWizard() {
           retention_days: request.retention_days, max_attachment_mb: request.max_attachment_mb, summary_interval_minutes: request.summary_interval_minutes,
           agent_readable_types: request.agent_readable_types, triage_mode: request.triage_mode, filter_auto_mail: request.filter_auto_mail,
         });
+        announceInboxChange();
+        if (generation.current !== requestGeneration) return;
         setInbox(saved);
         go('readers', saved.id);
       } else {
         const created = await client.create(inboxRequest(form, true, { decisions: false }));
+        announceInboxChange();
+        if (generation.current !== requestGeneration) return;
         setInbox(created);
         toast('success', `${created.name} created`);
-        go('readers', created.id);
+        try {
+          rememberCreatedInbox(window.history, created.id);
+          go('readers', created.id);
+        } catch {
+          router.replace(stepHref('readers', created.id), { scroll: false });
+        }
       }
-      announceInboxChange();
     } catch (error) {
+      if (generation.current !== requestGeneration) return;
       setServerError(errorMessage(error, 'Could not save the inbox'));
     } finally {
       setBusy(false);
@@ -220,11 +262,13 @@ export function NewSharedInboxWizard() {
     }
     const chosen = handler === 'none' ? null : handlerId;
     if (chosen === inbox.handler_member_id) { go('forward'); return; }
+    const requestGeneration = generation.current;
     setBusy(true);
     setServerError(null);
     try {
       // Read the members as they are now (the list above saves on its own).
       const list = await client.list();
+      if (generation.current !== requestGeneration) return;
       setSortingAgents(list.sorting_agents);
       const fresh = list.inboxes.find(item => item.id === inbox.id);
       if (!fresh) throw new Error('This inbox is no longer available.');
@@ -236,10 +280,12 @@ export function NewSharedInboxWizard() {
       const problem = chosen ? handlerIssue(selected, list.sorting_agents) : null;
       if (problem) throw new Error('Choose another handler or Nobody yet.');
       const saved = await client.update(inbox.id, { ...inboxInput(fresh), handler_member_id: chosen });
-      setInbox(saved);
       announceInboxChange();
+      if (generation.current !== requestGeneration) return;
+      setInbox(saved);
       go('forward');
     } catch (error) {
+      if (generation.current !== requestGeneration) return;
       setServerError(errorMessage(error, 'Could not save who sorts it'));
     } finally {
       setBusy(false);
@@ -254,7 +300,7 @@ export function NewSharedInboxWizard() {
   if (loadFailed) {
     return <section className="glass-card rounded-xl p-4 lg:p-5"><EmptyState variant="error" title="Couldn't load your inboxes" description="Check your connection and try again." onRetry={() => void load()} /></section>;
   }
-  if (relay === null || (inboxParam && !inbox && step !== 'details')) {
+  if (relay === null || ((inboxParam || loadedInbox) && !inbox)) {
     return <section className="glass-card rounded-xl p-4 lg:p-5"><div aria-busy="true" aria-label="Loading" className="h-64 rounded-lg bg-white/[0.03] motion-safe:animate-pulse" /></section>;
   }
   if (!isDemoMode && !destination && !configuredRelay(relay)) {
@@ -278,7 +324,7 @@ export function NewSharedInboxWizard() {
   return (
     <section className="glass-card rounded-xl p-4 lg:p-5" aria-label="New team inbox">
       {isDemoMode && <RelayPreviewNotice />}
-      <Stepper steps={STEPS} current={stepIndex} reached={inbox ? STEPS.length - 1 : stepIndex} onJump={(index) => { if (inbox || index <= stepIndex) go(STEPS[index].key); }} label="New team inbox" />
+      <Stepper steps={STEPS} current={stepIndex} reached={inbox ? STEPS.length - 1 : stepIndex} onJump={busy ? undefined : (index) => { if (inbox || index <= stepIndex) go(STEPS[index].key); }} label="New team inbox" />
       <div className="mt-8">
         {step === 'how' && (
           <StepPanel stepKey="how" title="How a team inbox works" description="An address the team shares, like support@ or billing@, read here next to your work.">
@@ -308,12 +354,12 @@ export function NewSharedInboxWizard() {
                 That inbox isn&apos;t there any more. Start a new one here.
               </p>
             )}
-            <div className="grid max-w-3xl gap-4 sm:grid-cols-2">
+            <div inert={busy} className="grid max-w-3xl gap-4 sm:grid-cols-2">
               <TextInput label="Name" value={form.name} onChange={(value) => update('name', value)} placeholder="Support" error={errors.name} autoComplete="off" />
               <TextInput label="Address" type="email" value={form.address} onChange={(value) => update('address', value)} placeholder="support@yourcompany.com" error={errors.address} autoComplete="off" spellCheck={false} />
             </div>
 
-            <div className="mt-6 max-w-3xl">
+            <div inert={busy} className="mt-6 max-w-3xl">
               <button type="button" onClick={() => setAdvanced((value) => !value)} aria-expanded={advanced}
                 className="inline-flex items-center gap-1.5 rounded-md text-sm text-zinc-400 transition-colors hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
                 <ChevronDown size={15} aria-hidden="true" className={`transition-transform motion-reduce:transition-none ${advanced ? 'rotate-180' : ''}`} />
@@ -373,7 +419,7 @@ export function NewSharedInboxWizard() {
 
         {step === 'answers' && inbox && (
           <StepPanel stepKey="answers" title="Who sorts it" description="They sort each new email first: file it on its project and turn requests into tasks. You can change it later.">
-            <div className="max-w-3xl">
+            <div inert={busy} className="max-w-3xl">
               <div>
                 <ChoiceGroup label="Who sorts new mail" className="grid gap-3 sm:grid-cols-3">
                   <ChoiceCard id="handler-agent" selected={handler === 'agent'} focusable={handler === 'agent' || handler === null} onSelect={() => { setHandler('agent'); setHandlerId(''); }}
@@ -402,11 +448,15 @@ export function NewSharedInboxWizard() {
         )}
 
         {step === 'done' && inbox && (
-          <StepPanel stepKey="done" title={isDemoMode ? 'Preview complete' : `${inbox.name} is ready`} description={isDemoMode ? 'No forwarding rule was created. You can review the steps again at any time.' : waiting ? 'One thing left: forward mail to it. It turns to Receiving on its own.' : 'Mail sent to it arrives in the Inbox for everyone who reads it.'}>
+          <StepPanel stepKey="done"
+            title={isDemoMode ? 'Preview complete' : status === 'off' ? 'Inbox turned off' : status === 'error' ? 'Check forwarding' : waiting ? 'Waiting for mail' : `${inbox.name} is ready`}
+            description={isDemoMode ? 'No forwarding rule was created. You can review the steps again at any time.'
+              : status === 'off' ? 'Turn this inbox on in Team inboxes before testing.'
+              : waiting ? `Check forwarding for ${inbox.address}, then send a test email.` : 'Open the Inbox to see your mail.'}>
             <div className="max-w-3xl space-y-6">
               {destination && <ReceivingStatus inbox={inbox} testAddress={inbox.address} />}
               <div className="flex flex-wrap gap-2">
-                {waiting
+                {status === 'off' && !isDemoMode ? <Button href={EMAIL_PAGES.handler}>Team inboxes</Button> : waiting
                   ? <Button onClick={() => go('forward')}>{isDemoMode ? 'Review forwarding' : 'Finish forwarding'}</Button>
                   : <Button href="/inbox" icon={<Inbox size={15} aria-hidden="true" />}>Open the Inbox</Button>}
                 <Button variant="secondary" href={EMAIL_PAGES.overview}>Back to Email</Button>

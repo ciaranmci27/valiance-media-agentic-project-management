@@ -74,7 +74,7 @@ export function connectAbilities(scopes: readonly string[]): string[] {
 }
 
 /** What a connection never does, said once under the list. */
-export const CONNECT_NEVER = 'It cannot change settings, manage people or agents, or make keys. It acts as you, so it never sees more than you do. An Owner can later let it set up agents for one hour, from Hire an agent.';
+export const CONNECT_NEVER = 'It cannot change settings, manage people or agents, or make keys. It acts as you, so it never sees more than you do. An Owner can choose New in AI Agents to allow one hour of agent setup.';
 
 /** How long things last. */
 export const CONNECT_ACCESS_TOKEN_SECONDS = 60 * 60;
@@ -264,7 +264,7 @@ export interface MyConnectionsView {
   /** What a new connection of theirs would get. */
   scopes: string[];
   connections: ConnectionView[];
-  /** Live AI setup sessions (Hire an agent > Set it up with AI), each with End now here too. */
+  /** Live AI setup sessions (New agent > Set it up with AI), each with End now here too. */
   setup_sessions?: AiSetupSessionView[];
 }
 

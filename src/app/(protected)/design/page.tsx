@@ -121,7 +121,7 @@ export default function DesignPatternsPage() {
     <div className="animate-fadeIn min-h-screen">
       <Header
         title="Design patterns"
-        subtitle={<span className="hidden sm:inline">Every pattern from DESIGN.md, with the real components</span>}
+        subtitle="Explore the components and patterns used across the app."
         actions={(
           <SubNav<Theme>
             label="Preview theme"
@@ -1003,16 +1003,16 @@ function FlowBlock() {
   return (
     <Block title="Guided flows" components="Stepper, StepPanel, StepFooter" rule="Rule 11">
       <div className="glass-card space-y-6 rounded-xl p-4 lg:p-5">
-        <Stepper steps={STEPS} current={step} reached={reached} onJump={go} label="Hiring progress" />
-        <StepPanel stepKey={STEPS[step].key} title={step === 3 ? 'Review and hire' : `Step: ${STEPS[step].label}`} description="One step at a time, each checked before Next.">
+        <Stepper steps={STEPS} current={step} reached={reached} onJump={go} label="Agent setup steps" />
+        <StepPanel stepKey={STEPS[step].key} title={step === 3 ? 'Review and create' : `Step: ${STEPS[step].label}`} description="One step at a time, each checked before Next.">
           <div className="max-w-md">
             <TextInput label="Agent name" value="Nova" onChange={() => {}} />
           </div>
         </StepPanel>
         <StepFooter
           onBack={step > 0 ? () => go(step - 1) : undefined}
-          onNext={() => (step < STEPS.length - 1 ? go(step + 1) : toast('success', 'Hired Nova'))}
-          nextLabel={step === STEPS.length - 1 ? 'Hire Nova' : 'Next'}
+          onNext={() => (step < STEPS.length - 1 ? go(step + 1) : toast('success', 'Agent created'))}
+          nextLabel={step === STEPS.length - 1 ? 'Create agent' : 'Next'}
           error={step === 2 ? 'Pick at least one area Nova may view.' : null}
         />
       </div>

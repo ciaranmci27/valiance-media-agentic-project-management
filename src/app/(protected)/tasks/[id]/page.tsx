@@ -1,11 +1,13 @@
 'use client';
 
+import { useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { canEditTask } from '@/lib/access-control';
 import { Header } from '@/components/layout/Header';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { Button } from '@/components/ui/Button';
 import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { useTrashTask } from '@/components/tasks/useTrashTask';
@@ -27,13 +29,15 @@ import { canGoBackInApp } from '@/lib/tab-history';
  * link, it goes to the task's project.
  */
 export default function TaskPage() {
+  const subtitle = 'Review the task details, subtasks and latest comments.';
+  const closeRef = useRef<((action?: () => void) => void) | null>(null);
   const params = useParams();
   const router = useRouter();
   const taskId = params.id as string;
   const { getProject, updateTask } = useApp();
   const { teamMemberId, access } = useAuth();
   const trashTask = useTrashTask();
-  const { task, missing } = useTaskById(taskId);
+  const { task, missing, failed, retry } = useTaskById(taskId);
 
   const project = task ? getProject(task.project_id) : undefined;
   const boardHref = task ? `/projects/${task.project_id}` : '/my-tasks';
@@ -50,9 +54,10 @@ export default function TaskPage() {
   if (!task) {
     return (
       <div className="animate-fadeIn min-h-screen">
-        <Header title={missing ? 'Task not available' : 'Task'} />
+        <Header title={missing ? 'Task not available' : 'Task'}
+          subtitle={missing ? 'Check the task link or ask a teammate for access.' : subtitle} />
         <div className="p-4 lg:p-6">
-          {missing ? (
+          {failed ? <EmptyState framed variant="error" title="Could not load the task" onRetry={retry} /> : missing ? (
             <TaskUnavailable framed action={<Button variant="secondary" href="/my-tasks">Go to My Tasks</Button>} />
           ) : (
             <Skeleton label="Loading the task" className="space-y-3">
@@ -73,6 +78,7 @@ export default function TaskPage() {
       <div>
         <Header
           wrapTitle
+          subtitle={subtitle}
           title={
             <TitleField
               key={task.id}
@@ -83,20 +89,13 @@ export default function TaskPage() {
               className="block text-2xl lg:text-title font-bold text-white tracking-tight leading-tight"
             />
           }
-          actions={
-            <div className="flex items-center gap-1.5">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={goBack}
-                icon={<ArrowLeft size={14} aria-hidden="true" />}
-                aria-label={backLabel}
-              >
-                <span className="hidden sm:inline max-w-[14rem] truncate">{backLabel}</span>
-              </Button>
-              <TaskActionsMenu task={task} onDelete={trash} />
-            </div>
-          }
+          back={(
+            <Button variant="ghost" size="sm" onClick={() => (closeRef.current ?? goBack)()} icon={<ArrowLeft size={14} aria-hidden="true" />}
+              className="max-w-full">
+              <span className="truncate">{backLabel}</span>
+            </Button>
+          )}
+          titleAction={<TaskActionsMenu task={task} onDelete={() => closeRef.current ? closeRef.current(trash) : trash()} />}
         />
       </div>
 
@@ -104,7 +103,8 @@ export default function TaskPage() {
         <TaskDetailPanel
           variant="page"
           task={task}
-          onClose={() => router.push(boardHref)}
+          closeRef={closeRef}
+          onClose={goBack}
           onDelete={trash}
         />
       </div>

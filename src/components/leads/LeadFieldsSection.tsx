@@ -1,7 +1,7 @@
 'use client';
 
 import { useUndoTrash } from '@/components/projects/useUndoTrash';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useApp } from '@/lib/store';
 import { LEAD_FIELD_DEFINITIONS, LeadFieldDefinition, LeadFieldCategory } from '@/lib/types';
 import Modal from '@/components/ui/Modal';
@@ -128,11 +128,12 @@ export function LeadFieldsSection({ leadId, readOnly = false }: LeadFieldsSectio
                           className={`${needsTopBorder ? 'sm:border-t sm:border-white/[0.06]' : ''} ${i % 2 === 0 ? 'sm:border-r sm:border-white/[0.06]' : ''}`}
                         >
                           <LeadFieldItem
+                            key={`${field.id}:${editingKey === def.key}`}
                             definition={def}
                             value={field.value}
                             fieldId={field.id}
                             leadId={leadId}
-                            isEditing={editingKey === def.key}
+                            isEditing={!readOnly && editingKey === def.key}
                             onStartEdit={() => setEditingKey(def.key)}
                             onStopEdit={() => setEditingKey(null)}
                             onSave={(val) => {
@@ -157,12 +158,12 @@ export function LeadFieldsSection({ leadId, readOnly = false }: LeadFieldsSectio
                       if (!field) return null;
                       return (
                         <LeadFieldItem
-                          key={def.key}
+                          key={`${field.id}:${editingKey === def.key}`}
                           definition={def}
                           value={field.value}
                           fieldId={field.id}
                           leadId={leadId}
-                          isEditing={editingKey === def.key}
+                          isEditing={!readOnly && editingKey === def.key}
                           onStartEdit={() => setEditingKey(def.key)}
                           onStopEdit={() => setEditingKey(null)}
                           onSave={(val) => {
@@ -222,12 +223,6 @@ interface LeadFieldItemProps {
 function LeadFieldItem({ definition, value, isEditing, onStartEdit, onStopEdit, onSave, onRemove, categoryConfig, readOnly }: LeadFieldItemProps) {
   const [editValue, setEditValue] = useState(value);
 
-  useEffect(() => {
-    if (isEditing) {
-      setEditValue(value);
-    }
-  }, [isEditing, value]);
-
   const handleSave = () => {
     onSave(editValue);
   };
@@ -251,6 +246,7 @@ function LeadFieldItem({ definition, value, isEditing, onStartEdit, onStopEdit, 
         </div>
         {!readOnly && <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity ml-2 flex-shrink-0">
           <button
+            aria-label={`Edit ${definition.label}`}
             onClick={onStartEdit}
             className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.06] transition-all"
           >
@@ -276,6 +272,7 @@ function LeadFieldItem({ definition, value, isEditing, onStartEdit, onStopEdit, 
         <div className="flex items-center gap-2">
           <TextInput
             type={definition.type === 'url' ? 'url' : 'text'}
+            aria-label={definition.label}
             value={editValue}
             onChange={setEditValue}
             onKeyDown={handleKeyDown}
@@ -284,16 +281,17 @@ function LeadFieldItem({ definition, value, isEditing, onStartEdit, onStopEdit, 
             autoFocus
             className="flex-1"
           />
-          <button onClick={handleSave} className="p-1.5 rounded-lg text-emerald-400 hover:bg-emerald-500/15 transition-all">
+          <button aria-label="Save field" onClick={handleSave} className="p-1.5 rounded-lg text-emerald-400 hover:bg-emerald-500/15 transition-all">
             <Check size={16} />
           </button>
-          <button onClick={onStopEdit} className="p-1.5 rounded-lg text-zinc-500 hover:bg-white/[0.06] transition-all">
+          <button aria-label="Cancel field edit" onClick={onStopEdit} className="p-1.5 rounded-lg text-zinc-500 hover:bg-white/[0.06] transition-all">
             <X size={16} />
           </button>
         </div>
       ) : definition.type === 'textarea' ? (
         <div className="space-y-2">
           <Textarea
+            aria-label={definition.label}
             value={editValue}
             onChange={setEditValue}
             placeholder={definition.placeholder || ''}

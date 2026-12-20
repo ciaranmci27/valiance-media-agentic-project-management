@@ -40,12 +40,14 @@ const ICON_TILE = 'vm-tile flex h-10 w-10 shrink-0 items-center justify-center v
 /* The form is its own view, never mixed with the list. */
 function CredentialForm({
   token,
+  checkAccess,
   pin,
   editingCredential,
   onDone,
   onCancel,
 }: {
   token: string;
+  checkAccess: (response: Response) => Promise<boolean>;
   pin?: string;
   editingCredential: SubmittedCredential | null;
   onDone: (cred: SubmittedCredential, mode: 'add' | 'edit') => void;
@@ -59,6 +61,7 @@ function CredentialForm({
   const [fields, setFields] = useState<Record<string, string>>({});
   const [visibleSecrets, setVisibleSecrets] = useState<Set<string>>(new Set());
   const [submitting, setSubmitting] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [loadingFields, setLoadingFields] = useState(isEditing);
   // Whether the edit prefill actually loaded; if it failed we must not send
   // blank values for fields the client never saw
@@ -88,13 +91,14 @@ function CredentialForm({
       try {
         const headers: Record<string, string> = pin ? { 'x-portal-pin': pin } : {};
         const res = await fetch(`/api/portal/${token}/credentials/${editingId}`, { headers });
+        if (!await checkAccess(res)) return;
         if (!res.ok) throw new Error();
         const data = await res.json();
         if (cancelled) return;
         setFields(data.fields || {});
         setPrefillLoaded(true);
       } catch {
-        // If fetch fails, fields stay empty; they can still re-enter values
+        if (!cancelled) setPrefillLoaded(false);
       } finally {
         if (!cancelled) setLoadingFields(false);
       }
@@ -102,7 +106,7 @@ function CredentialForm({
     return () => {
       cancelled = true;
     };
-  }, [isEditing, editingId, token, pin]);
+  }, [isEditing, editingId, token, pin, attempt, checkAccess]);
 
   // Only submit values for the active category (plus notes). In edit mode,
   // blank sensitive fields are omitted so the stored secrets are preserved,
@@ -122,7 +126,7 @@ function CredentialForm({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!label.trim()) return;
+    if (!label.trim() || submitting || !prefillLoaded) return;
     setSubmitting(true);
 
     try {
@@ -139,6 +143,7 @@ function CredentialForm({
             fields: collectFields(),
           }),
         });
+        if (!await checkAccess(res)) return;
         if (!res.ok) throw new Error();
         const json = await res.json();
         onDone({ ...editingCredential, ...json.data }, 'edit');
@@ -153,6 +158,7 @@ function CredentialForm({
             submitted_by_name: '',
           }),
         });
+        if (!await checkAccess(res)) return;
         if (!res.ok) throw new Error();
         const json = await res.json();
         onDone(
@@ -269,6 +275,7 @@ function CredentialForm({
         <button
           type="button"
           onClick={onCancel}
+          disabled={submitting}
           aria-label="Back to credentials"
           className="vm-icon-btn -ml-2"
         >
@@ -283,98 +290,111 @@ function CredentialForm({
         <div className="flex items-center justify-center py-10">
           <Loader2 size={20} className="vm-faint animate-spin" role="img" aria-label="Loading" />
         </div>
+      ) : !prefillLoaded ? (
+        <div className="space-y-4">
+          <p role="alert" className="vm-muted text-sm">Could not load the credential. Your saved details are unchanged.</p>
+          <button
+            type="button"
+            onClick={() => { setLoadingFields(true); setAttempt(value => value + 1); }}
+            className="vm-btn vm-btn-ghost vm-btn-sm"
+          >
+            Try again
+          </button>
+        </div>
       ) : (
-        <form onSubmit={handleSubmit} className="@container space-y-5">
-          <div role="group" aria-labelledby={`${uid}-type`}>
-            <span id={`${uid}-type`} className="vm-label mb-2">
-              Type
-            </span>
-            <div className="grid grid-cols-2 gap-2 @md:grid-cols-3">
-              {CREDENTIAL_CATEGORIES.map((cat) => {
-                const TypeIcon = cat.icon;
-                const selected = category === cat.value;
-                return (
-                  <button
-                    key={cat.value}
-                    type="button"
-                    onClick={() => setCategory(cat.value)}
-                    aria-pressed={selected}
-                    className={`vm-tile flex items-center gap-2 px-2 py-3 text-left text-sm @md:gap-2.5 @md:px-3.5 transition-colors ${
-                      selected ? 'vm-tile-teal' : 'vm-soft hover:bg-white/[0.05]'
-                    }`}
-                  >
-                    <TypeIcon
-                      size={15}
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                      className={selected ? 'text-(--vm-teal-200)' : ''}
-                    />
-                    <span>{cat.label}</span>
-                  </button>
-                );
-              })}
+        <form onSubmit={handleSubmit} className="@container">
+          <fieldset disabled={submitting} className="min-w-0 space-y-5">
+            <div role="group" aria-labelledby={`${uid}-type`}>
+              <span id={`${uid}-type`} className="vm-label mb-2">
+                Type
+              </span>
+              <div className="grid grid-cols-2 gap-2 @md:grid-cols-3">
+                {CREDENTIAL_CATEGORIES.map((cat) => {
+                  const TypeIcon = cat.icon;
+                  const selected = category === cat.value;
+                  return (
+                    <button
+                      key={cat.value}
+                      type="button"
+                      onClick={() => setCategory(cat.value)}
+                      aria-pressed={selected}
+                      className={`vm-tile flex items-center gap-2 px-2 py-3 text-left text-sm @md:gap-2.5 @md:px-3.5 transition-colors ${
+                        selected ? 'vm-tile-teal' : 'vm-soft hover:bg-white/[0.05]'
+                      }`}
+                    >
+                      <TypeIcon
+                        size={15}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                        className={selected ? 'text-(--vm-teal-200)' : ''}
+                      />
+                      <span>{cat.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
 
-          <div>
-            <label htmlFor={`${uid}-label`} className="vm-label mb-2">
-              Name
-            </label>
-            <input
-              id={`${uid}-label`}
-              type="text"
-              value={label}
-              onChange={(e) => setLabel(e.target.value)}
-              placeholder="e.g. Email login"
-              required
-              autoFocus={!isEditing}
-              className="vm-input"
-            />
-          </div>
+            <div>
+              <label htmlFor={`${uid}-label`} className="vm-label mb-2">
+                Name
+              </label>
+              <input
+                id={`${uid}-label`}
+                type="text"
+                value={label}
+                onChange={(e) => setLabel(e.target.value)}
+                placeholder="e.g. Email login"
+                required
+                autoFocus={!isEditing}
+                className="vm-input"
+              />
+            </div>
 
-          {/* Type-specific fields; pair fields when the card has enough space */}
-          <div className="grid grid-cols-1 gap-4 @md:grid-cols-2">{fieldDefs.map(renderField)}</div>
-          {isEditing && fieldDefs.some((d) => d.sensitive) && (
-            <p className="vm-faint text-xs">
-              Secret fields stay hidden. Leave them blank to keep the current values.
-            </p>
-          )}
+            {/* Type-specific fields; pair fields when the card has enough space */}
+            <div className="grid grid-cols-1 gap-4 @md:grid-cols-2">{fieldDefs.map(renderField)}</div>
+            {isEditing && fieldDefs.some((d) => d.sensitive) && (
+              <p className="vm-faint text-xs">
+                Secret fields stay hidden. Leave them blank to keep the current values.
+              </p>
+            )}
 
-          <div>
-            <label htmlFor={`${uid}-notes`} className="vm-label mb-2">
-              Notes
-            </label>
-            <textarea
-              id={`${uid}-notes`}
-              value={fields.notes ?? ''}
-              onChange={(e) => setField('notes', e.target.value)}
-              placeholder="Optional"
-              rows={2}
-              className="vm-input"
-            />
-          </div>
+            <div>
+              <label htmlFor={`${uid}-notes`} className="vm-label mb-2">
+                Notes
+              </label>
+              <textarea
+                id={`${uid}-notes`}
+                value={fields.notes ?? ''}
+                onChange={(e) => setField('notes', e.target.value)}
+                placeholder="Optional"
+                rows={2}
+                className="vm-input"
+              />
+            </div>
 
-          <div className="flex flex-col-reverse gap-2.5 pt-1 @md:flex-row @md:justify-end">
-            <button
-              type="button"
-              onClick={onCancel}
-              className="vm-btn vm-btn-ghost w-full @md:w-auto"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={!label.trim() || submitting}
-              className="vm-btn vm-btn-primary w-full @md:w-auto"
-            >
-              {submitting ? (
-                <Loader2 size={15} className="animate-spin" aria-hidden="true" />
-              ) : (
-                <KeyRound size={15} aria-hidden="true" />
-              )}
-              {isEditing ? 'Update credential' : 'Submit securely'}
-            </button>
-          </div>
+            <div className="flex flex-col-reverse gap-2.5 pt-1 @md:flex-row @md:justify-end">
+              <button
+                type="button"
+                onClick={onCancel}
+                className="vm-btn vm-btn-ghost w-full @md:w-auto"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!label.trim() || submitting}
+                className="vm-btn vm-btn-primary w-full @md:w-auto"
+              >
+                {submitting ? (
+                  <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <KeyRound size={15} aria-hidden="true" />
+                )}
+                {isEditing ? 'Update credential' : 'Submit securely'}
+              </button>
+            </div>
+          </fieldset>
         </form>
       )}
     </div>
@@ -384,10 +404,12 @@ function CredentialForm({
 /* Two distinct views: the list, or the add/edit form. */
 export function CredentialsSection({
   token,
+  checkAccess,
   pin,
   credentialsSubmitted,
 }: {
   token: string;
+  checkAccess: (response: Response) => Promise<boolean>;
   pin?: string;
   credentialsSubmitted: SubmittedCredential[];
 }) {
@@ -481,6 +503,7 @@ export function CredentialsSection({
         <CredentialForm
           key={view === 'edit' ? editTarget?.id : 'add'}
           token={token}
+          checkAccess={checkAccess}
           pin={pin}
           editingCredential={view === 'edit' ? editTarget : null}
           onDone={handleDone}

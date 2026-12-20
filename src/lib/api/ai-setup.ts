@@ -135,7 +135,7 @@ export async function assertAiSetupCall(service: SupabaseClient, input: { method
 
 function requireMayStart(access: AccessContext) {
   if (!mayStartAiSetup(access)) {
-    throw forbidden('Only someone who may hire agents (an Owner) can let an AI tool set them up', { reason: 'owner_only' });
+    throw forbidden('Only an Owner with permission to create agents can let an AI tool set them up', { reason: 'owner_only' });
   }
 }
 

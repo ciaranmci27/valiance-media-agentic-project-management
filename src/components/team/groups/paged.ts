@@ -11,30 +11,31 @@ import type { GroupPage } from '@/lib/reads';
  * members, which can run to hundreds.
  */
 export function usePagedRead<T>(readFor: (page: number) => Read<GroupPage<T>> | null, query: string) {
-  const first = useRead(readFor(1));
-  const [more, setMore] = useState<{ query: string; rows: T[]; page: number }>({ query, rows: [], page: 1 });
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [moreFailed, setMoreFailed] = useState(false);
-
-  // A new query drops the pages loaded for the old one.
-  const extra = more.query === query ? more : { query, rows: [], page: 1 };
-  const rows = [...(first.data?.rows ?? []), ...extra.rows];
+  const firstRead = readFor(1);
+  const first = useRead(firstRead);
+  const scope = firstRead?.key ?? query;
+  const empty = { scope, first: first.data, rows: [] as T[], page: 1, loading: false, failed: false };
+  const [more, setMore] = useState(empty);
+  // A new group, query or refreshed first page invalidates the rest of that window.
+  // Compare the request object too, so an old A response cannot replace a newer A after A → B → A.
+  if (more.scope !== scope || more.first !== first.data) setMore(empty);
+  const rows = [...(first.data?.rows ?? []), ...more.rows];
   const total = first.data?.total ?? 0;
 
   const loadMore = useCallback(async () => {
-    const next = readFor(extra.page + 1);
-    if (!next) return;
-    setLoadingMore(true);
-    setMoreFailed(false);
+    const next = readFor(more.page + 1);
+    if (!next || more.loading) return;
+    const request = { ...more, loading: true, failed: false };
+    setMore(request);
     try {
       const page = await loadRead(next);
-      setMore({ query, rows: [...extra.rows, ...page.rows], page: extra.page + 1 });
+      setMore(current => current === request
+        ? { ...more, rows: [...more.rows, ...page.rows], page: more.page + 1, failed: false }
+        : current);
     } catch {
-      setMoreFailed(true);
-    } finally {
-      setLoadingMore(false);
+      setMore(current => current === request ? { ...more, failed: true } : current);
     }
-  }, [readFor, extra.page, extra.rows, query]);
+  }, [readFor, more]);
 
   return {
     rows,
@@ -42,10 +43,10 @@ export function usePagedRead<T>(readFor: (page: number) => Read<GroupPage<T>> | 
     hidden: Math.max(0, total - rows.length),
     loading: first.loading,
     failed: first.failed,
-    reload: () => { setMore({ query, rows: [], page: 1 }); first.reload(); },
+    reload: () => { setMore(empty); first.reload(); },
     loadMore,
-    loadingMore,
-    moreFailed,
+    loadingMore: more.loading,
+    moreFailed: more.failed,
   };
 }
 

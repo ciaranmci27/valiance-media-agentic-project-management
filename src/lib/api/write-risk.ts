@@ -179,7 +179,7 @@ tag(5, 'change who has access', 'POST /team-members', 'PATCH /team-members/{id}'
   'POST /groups', 'PATCH /groups/{id}', 'POST /groups/{id}/members', 'PATCH /groups/{id}/members/{memberId}',
   'POST /identities', 'POST /identities/{id}/move', 'PUT /projects/{id}/agents/{agentId}', 'PATCH /agents/{id}/projects',
   'PUT /projects/{id}/credentials/{credentialId}/members', 'POST /projects/{id}/credentials', 'PATCH /projects/{id}/credentials/{credentialId}');
-tag(5, 'hire or change agents', 'POST /agents', 'POST /agents/hire', 'POST /agents/import', 'POST /agents/{id}/template', 'PUT /agents/{id}/powers', 'PUT /agents/{id}/access',
+tag(5, 'create or change agents', 'POST /agents', 'POST /agents/hire', 'POST /agents/import', 'POST /agents/{id}/template', 'PUT /agents/{id}/powers', 'PUT /agents/{id}/access',
   'POST /agents/{id}/retire', 'POST /agents/{id}/restore', 'PUT /agents/pause-all', 'POST /agent-profiles', 'PATCH /agent-profiles/{value}', 'POST /agent-templates',
   'PATCH /agent-templates/{key}', 'POST /agent-registries/import');
 tag(5, 'change how much an agent asks', 'PUT /agents/{id}/autonomy', 'POST /agents/{id}/autonomy/request', 'POST /agents/{id}/autonomy/hint/dismiss');

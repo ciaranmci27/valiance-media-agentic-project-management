@@ -2,9 +2,10 @@
 
 import { useState } from 'react';
 import { Bell, CheckCheck } from 'lucide-react';
-import { Bone, Skeleton } from '@/components/projects/TabLayout';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
+import { CountBadge } from '@/components/ui/CountBadge';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ShowMore } from '@/components/ui/ShowMore';
 import { toast } from '@/components/ui/Toast';
@@ -27,7 +28,7 @@ const STEP = 5;
  * leaves them out, so each notice lives in one place. Unread status
  * stays in the feed.
  */
-export function AgentUpdatesCard() {
+export function AgentUpdatesCard({ paired }: { paired: boolean }) {
   const { team } = useApp();
   const { teamMemberId } = useAuth();
   const updates = useUpdates('updates', 'agents');
@@ -49,53 +50,49 @@ export function AgentUpdatesCard() {
     toast('success', 'Marked done', { action: { label: 'Undo', onClick: () => void updates.setDone(n.id, false) } });
   };
 
-  if (!listed && !updates.failed) {
-    return (
-      <div id="agent-updates">
-        {updates.loading ? (
-          <Skeleton label="Loading agent updates" className="space-y-3">
-            <Bone className="h-5 w-36" />
-            <Bone className="h-16 w-full" />
-            <Bone className="h-16 w-full" />
-          </Skeleton>
-        ) : (
-          <EmptyState framed icon={<Bell />} title="No agent updates" description="New drafts, suggestions and changes to your agents will appear here." />
-        )}
-      </div>
-    );
-  }
-
   const showMore = async () => {
     const next = shown + STEP;
-    if (next > listed && updates.hasMore) await updates.loadMore();
+    if (next > listed && updates.hasMore && !(await updates.loadMore())) return;
     setShown(next);
   };
 
   return (
-    <Card
-      title="Agent updates"
-      icon={<Bell />}
-      id="agent-updates"
-      afterTitle={updates.unread > 0 ? <span className="text-xs font-normal text-zinc-400">{updates.unread} unread</span> : undefined}
-      action={updates.unread > 0 ? (
-        <Button variant="ghost" size="sm" icon={<CheckCheck size={14} aria-hidden="true" />} onClick={() => void updates.markAllRead()}>
+    <Card toolbar scrollBody={paired} title="Agent updates" id="agent-updates" icon={<Bell />}
+      className={paired ? undefined : 'mx-auto max-w-4xl'}
+      bodyClassName={paired
+        ? 'border-t border-white/[0.06] @3xl/history:max-h-[clamp(20rem,45dvh,36rem)] @3xl/history:overflow-y-auto'
+        : 'border-t border-white/[0.06]'}
+      afterTitle={<CountBadge count={updates.unread} label={`${updates.unread} unread`} />}
+      action={updates.unread > 0 && (
+        <Button variant="secondary" size="sm" onClick={() => void updates.markAllRead()}>
+          <CheckCheck className="hidden sm:block" size={14} aria-hidden="true" />
           Mark all read
         </Button>
-      ) : undefined}
-      bodyClassName=""
+      )}
     >
-      {updates.failed && listed === 0 ? (
+      {updates.failed && listed > 0 && (
+        <EmptyState compact variant="error" title="Could not refresh agent updates" description="Showing the last updates we received." onRetry={updates.reload} />
+      )}
+      {!listed && !updates.failed ? (updates.loading ? (
+        <SkeletonRows label="Loading agent updates" leading="icon" rows={STEP} />
+      ) : (
+        <EmptyState icon={<Bell />} title="No agent updates" description="New drafts, suggestions and changes to your agents will appear here." />
+      )) : updates.failed && listed === 0 ? (
         <EmptyState compact variant="error" title="Could not load agent updates" description="Check your connection, then try again." onRetry={updates.reload} className="pb-4" />
       ) : (
         <>
-          <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
+          <ul className="divide-y divide-white/[0.06]">
             {updates.items.slice(0, shown).map((n) => (
               <li key={n.id}>
                 <UpdateRow notification={n} team={team} viewerId={teamMemberId ?? null} onOpen={open} onDone={(row) => void done(row)} />
               </li>
             ))}
           </ul>
-          <ShowMore shown={Math.min(shown, listed)} total={total} step={STEP} busy={updates.loadingMore} onMore={() => void showMore()} noun="agent updates" className="border-t border-white/[0.06]" />
+          {updates.moreFailed ? (
+            <EmptyState compact variant="error" title="Could not load more updates" onRetry={() => void showMore()} retrying={updates.loadingMore} />
+          ) : (
+            <ShowMore shown={Math.min(shown, listed)} total={total} step={STEP} busy={updates.loadingMore} onMore={() => void showMore()} noun="agent updates" />
+          )}
         </>
       )}
     </Card>

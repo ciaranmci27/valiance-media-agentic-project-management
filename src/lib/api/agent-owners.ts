@@ -95,14 +95,26 @@ async function ownsThroughGroups(service: SupabaseClient, memberId: string): Pro
 }
 
 /** Whether the member owns the agent: by name, or as an active person in a live group that owns it. */
-export async function isAgentOwner(service: SupabaseClient, agentId: string, memberId: string): Promise<boolean> {
+export function isAgentOwner(service: SupabaseClient, agentId: string, memberId: string): Promise<boolean> {
+  return checkOwnership(service, agentId, memberId);
+}
+
+/** The profile shows the same live groups used to decide ownership. */
+export async function profileOwnership(service: SupabaseClient, caller: AgentCaller, agentId: string) {
+  const groups = ownerGroupsOf(service, [agentId]).then(map => map.get(agentId) ?? []);
+  const [isOwner, ownerGroups] = await Promise.all([checkOwnership(service, agentId, caller.memberId, groups), groups]);
+  return { isOwner, ownerGroups, canManage: canManageEveryAgent(caller) || isOwner };
+}
+
+async function checkOwnership(service: SupabaseClient, agentId: string, memberId: string, liveGroups?: Promise<{ id: string }[]>): Promise<boolean> {
   if (agentId === memberId) return false;
   const { data, error } = await service.from('agent_owners').select('agent_id').eq('agent_id', agentId).eq('member_id', memberId).maybeSingle();
   if (missingTable(error)) return false;
   if (error) throw error;
   if (data) return true;
-  if (!(await ownsThroughGroups(service, memberId))) return false;
-  const groups = await ownerGroupIds(service, agentId);
+  const known = liveGroups ? await liveGroups : null;
+  if (known?.length === 0 || !(await ownsThroughGroups(service, memberId))) return false;
+  const groups = known ? known.map(group => group.id) : await ownerGroupIds(service, agentId);
   if (groups.length === 0) return false;
   const { data: membership, error: membershipError } = await service.from('group_members').select('group_id')
     .eq('member_id', memberId).in('group_id', groups).limit(1);
@@ -206,12 +218,14 @@ export async function setOwnerGroups(service: SupabaseClient, caller: AgentCalle
   return { added, removed };
 }
 
+/** Management that does not depend on who owns the agent. */
+function canManageEveryAgent(caller: AgentCaller): boolean {
+  return (caller.access.role === 'owner' && caller.access.status === 'active') || callerHolds(caller, 'team.manage');
+}
+
 /** Whether the caller may manage this agent: a workspace Owner, team.manage, or one of its owners. */
 export async function canManageAgent(service: SupabaseClient, caller: AgentCaller, agentId: string): Promise<boolean> {
-  if (caller.access.role === 'owner' && caller.access.status === 'active') return true;
-  if (callerHolds(caller, 'team.manage')) return true;
-  if (caller.memberId === agentId) return false;
-  return isAgentOwner(service, agentId, caller.memberId);
+  return canManageEveryAgent(caller) || isAgentOwner(service, agentId, caller.memberId);
 }
 
 /** canManageAgent, or a 403 that says who may. */

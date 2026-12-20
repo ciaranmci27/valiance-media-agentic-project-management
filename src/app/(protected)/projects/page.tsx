@@ -5,7 +5,7 @@ import { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { useApp, defaultFilters } from '@/lib/store';
-import { Header } from '@/components/layout/Header';
+import { Header, HeaderCreate } from '@/components/layout/Header';
 import { ProjectForm } from '@/components/projects/ProjectForm';
 import { CustomProjectBadges } from '@/components/projects/CustomProjectBadges';
 import { HomeProjectPill } from '@/components/projects/HomeProjectPill';
@@ -25,7 +25,7 @@ import { useAuth } from '@/lib/auth-context';
 import { hasPermission } from '@/lib/access-control';
 import { parseDateOnly } from '@/lib/date-utils';
 import { useUnreadByProject } from '@/components/tasks/TaskUnread';
-import { useWarmProject } from '@/lib/reads';
+import { useProjectIntent } from '@/components/projects/useProjectExperience';
 import { CountBadge } from '@/components/ui/CountBadge';
 import { appLocale } from '@/lib/region';
 
@@ -35,14 +35,14 @@ function ProjectsContent() {
   const { visibleProjects: projects, team, deleteProject, getTasksByProject, getPrimaryClient, filters, setFilters, homeOnly, getProject, loading } = useApp();
   const { access } = useAuth();
   const unreadByProject = useUnreadByProject();
-  const warmProject = useWarmProject();
+  const projectIntent = useProjectIntent();
   const canManageProjects = hasPermission(access, 'projects.manage');
   const canReadContacts = hasPermission(access, 'contacts.read') || hasPermission(access, 'contacts.read_all');
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const undoTrash = useUndoTrash();
 
-  useEffect(() => { setFilters(defaultFilters); }, []);
+  useEffect(() => { setFilters(defaultFilters); }, [setFilters]);
 
   // New projects are set up in the guided flow; an old ?new=true link goes there.
   useEffect(() => {
@@ -109,8 +109,7 @@ function ProjectsContent() {
               <Link
                 href={`/projects/${p.id}`}
                 onClick={(e) => e.stopPropagation()}
-                onMouseEnter={() => warmProject(p.id)}
-                onFocus={() => warmProject(p.id)}
+                {...projectIntent(p)}
                 className="font-semibold text-white inline-flex items-center gap-2 truncate focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 rounded"
               >
                 {p.color && <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: p.color }} />}
@@ -169,8 +168,7 @@ function ProjectsContent() {
           <Link
             href={`/projects/${p.id}`}
             onClick={(e) => e.stopPropagation()}
-            onMouseEnter={() => warmProject(p.id)}
-            onFocus={() => warmProject(p.id)}
+            {...projectIntent(p)}
             className="font-semibold text-white hover:text-brand-300 transition-colors truncate focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 rounded"
           >
             {p.name}
@@ -283,21 +281,9 @@ function ProjectsContent() {
     <>
       <Header
         title="Projects"
-        subtitle={<span className="hidden sm:inline">{projects.length} {projects.length === 1 ? 'project' : 'projects'}</span>}
+        subtitle="Find a project and check its progress, team and due date."
         searchPlaceholder="Search projects"
-        // One primary action; Trash sits in the page menu so a phone keeps one header row (Rule 17).
-        actions={canManageProjects ? (
-          <div className="flex items-center gap-2">
-            <Button href="/projects/new" icon={<Plus size={16} aria-hidden="true" />}>
-              New project
-            </Button>
-            <RowActionsMenu
-              label="More project actions"
-              triggerClassName="liquid-glass !p-0 w-9 h-9 flex items-center justify-center !text-zinc-300"
-              actions={[{ label: 'Projects in Trash', icon: <Trash2 size={14} />, onClick: () => router.push('/settings/trash?group=projects') }]}
-            />
-          </div>
-        ) : undefined}
+        primaryAction={canManageProjects && <HeaderCreate noun="project" href="/projects/new" />}
       />
 
       <div className="p-4 lg:p-6 space-y-6">

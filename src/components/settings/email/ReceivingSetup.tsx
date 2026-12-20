@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AtSign, Globe, Inbox, Pencil, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
@@ -29,7 +29,7 @@ import type { MxStatus } from '@/lib/communications/inbox-types';
  * Settings > Email > Mail server > Receiving: the one-time setup behind every
  * inbox. Choose the relay domain mail arrives on, add its MX record (copy
  * buttons, a live check that turns green), and connect the receiving key.
- * Once all three hold, it folds to one line, "Receiving is set up", with
+ * Once all three hold, it folds to one line, "{finished ? 'Domain and keys configured' : 'Domain verified'}", with
  * Change. Opened from an inbox wizard (?next=, only an inbox wizard's path),
  * it returns there once done. Saving the keys is an Owner's: they are secrets saved with the app
  * key, never handled by anyone else or by an agent.
@@ -87,13 +87,16 @@ export function ReceivingSetup() {
   }, [client]);
   useEffect(() => { void load(); }, [load]);
 
+  const lookup = useRef(0);
   const check = useCallback(async (domain: string) => {
     if (!domain) return;
+    const request = ++lookup.current;
     setMx({ state: 'checking' });
     try {
-      setMx({ state: 'done', result: await client.mx(domain) });
+      const result = await client.mx(domain);
+      if (request === lookup.current) setMx({ state: 'done', result });
     } catch (error) {
-      setMx({ state: 'failed', message: error instanceof Error ? error.message : 'Lookup failed' });
+      if (request === lookup.current) setMx({ state: 'failed', message: error instanceof Error ? error.message : 'Lookup failed' });
     }
   }, [client]);
 
@@ -111,8 +114,7 @@ export function ReceivingSetup() {
     const status = secretStatus(secrets.data ?? undefined, name);
     return status.source !== null && !status.unreadable;
   };
-  // Non-Owners can't read the keys' state: the domain and record decide for them.
-  const keysReady = !isOwner || (keySet('resend_api_key') && keySet('resend_webhook_secret'));
+  const keysReady = isOwner && (keySet('resend_api_key') && keySet('resend_webhook_secret'));
   const finished = !!relay && mxFound && keysReady;
 
   const goTo = (index: number) => {
@@ -138,6 +140,8 @@ export function ReceivingSetup() {
     setServerError(null);
     try {
       const saved = await client.setRelayDomain(domain);
+      lookup.current++;
+      setMx({ state: 'idle' });
       setRelay(saved.relay_domain);
       goTo(1);
     } catch (error) {
@@ -151,7 +155,7 @@ export function ReceivingSetup() {
     <>
       <SettingsSectionHeader icon={Inbox} title="Turn on email for your company"
         description="Forwarding needs somewhere to forward to. This gives the app an address mail can arrive at: done once for the whole company." />
-      <EmailLayers current={relay ? 2 : 1} relay={relay} />
+      <EmailLayers current={finished ? 2 : 1} relay={relay} />
     </>
   );
 
@@ -163,19 +167,19 @@ export function ReceivingSetup() {
     return <section className="glass-card rounded-xl p-4 lg:p-5">{header}<div aria-busy="true" aria-label="Loading receiving" className="h-40 rounded-lg bg-white/[0.03] motion-safe:animate-pulse" /></section>;
   }
 
-  if (finished && !editing) {
+  if ((finished || (!isOwner && relay && mxFound)) && !editing) {
     return (
       <section className="glass-card rounded-xl p-4 lg:p-5">
         {header}
         <div className="flex flex-wrap items-center gap-4 rounded-xl bg-white/[0.03] p-4 ring-1 ring-inset ring-white/[0.06]">
-          <ProviderLogo provider="resend" size="lg" tile badge="done" />
+          <ProviderLogo provider="resend" size="lg" tile badge={finished ? "done" : "waiting"} />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-white">Receiving is set up</p>
-            <p className="mt-0.5 break-all text-xs text-zinc-400">Mail arrives on {relay}. New inboxes get an address there.</p>
+            <p className="text-sm font-semibold text-white">{finished ? 'Domain and keys configured' : 'Domain verified'}</p>
+            <p className="mt-0.5 break-words text-xs text-zinc-400">{relay}. {finished ? 'Send a test to a connected inbox to confirm delivery.' : 'Ask an Owner to confirm both receiving keys before forwarding mail.'}</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            {next ? <Button size="sm" href={next}>{next === EMAIL_PAGES.newShared ? 'Continue to your team inbox' : next === EMAIL_PAGES.mine ? 'Continue to your inbox' : 'Continue setting up your assistant'}</Button>
-              : show.emailInboxes && <Button size="sm" href={EMAIL_PAGES.newShared}>New team inbox</Button>}
+            {finished && (next ? <Button size="sm" href={next}>{next === EMAIL_PAGES.newShared ? 'Continue to your team inbox' : next === EMAIL_PAGES.mine ? 'Continue to your inbox' : 'Continue setting up your assistant'}</Button>
+              : show.emailInboxes && <Button size="sm" href={EMAIL_PAGES.newShared}>New team inbox</Button>)}
             <Button size="sm" variant="secondary" icon={<Pencil size={13} aria-hidden="true" />} onClick={() => { setEditing(true); goTo(0); }}>Change</Button>
           </div>
         </div>
@@ -212,7 +216,7 @@ export function ReceivingSetup() {
 
         {step === 'mx' && relay && (
           <StepPanel stepKey="mx" title={isResendDomain(relay) ? 'Nothing to add' : 'Add one DNS record'}
-            description={isResendDomain(relay) ? 'Resend already receives mail for this address.' : 'At your DNS provider (where you bought the domain), add this MX record. Then add the domain in Resend under Domains, with receiving on.'}>
+            description={isResendDomain(relay) ? 'Resend manages the DNS record for this address.' : 'At your DNS provider (where you bought the domain), add this MX record. Then add the domain in Resend under Domains, with receiving on.'}>
             {!isResendDomain(relay) && (
               <div className="max-w-3xl overflow-hidden rounded-xl ring-1 ring-inset ring-white/[0.08]">
                 <dl className="divide-y divide-white/[0.06] text-sm">
@@ -271,8 +275,8 @@ export function ReceivingSetup() {
                 )}
               </div>
             ) : (
-              <EmptyState compact icon={<Inbox />} title="An Owner saves the receiving key"
-                description="It is a secret saved with the app key, so only an Owner adds it. Everything else here is done." />
+              <EmptyState compact icon={<Inbox />} title="An Owner checks the receiving keys"
+                description="Ask an Owner to confirm the API key and webhook secret before forwarding mail." />
             )}
             <StepFooter onBack={() => goTo(1)} onNext={() => { if (finished && next) router.push(next); else if (finished) { setEditing(false); goTo(0); } else router.push(EMAIL_PAGES.overview); }} nextLabel={finished ? (next ? 'Continue' : 'Finish') : 'Finish later'} />
           </StepPanel>
@@ -304,7 +308,7 @@ function RecordRow({ label, value, note, copy = false }: { label: string; value:
  */
 export function EmailLayers({ current, relay }: { current: 1 | 2; relay?: string | null }) {
   const layers = [
-    { n: 1, title: 'Once for the company', line: relay ? `The app receives mail on ${relay}.` : 'The app gets a mail address (this page).' },
+    { n: 1, title: 'Once for the company', line: relay ? `Saved relay domain: ${relay}.` : 'The app gets a mail address (this page).' },
     { n: 2, title: 'For each inbox', line: 'People forward their mail to their inbox’s address on it, in Gmail, Outlook or their mail host.' },
   ];
   return (

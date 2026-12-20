@@ -6,7 +6,7 @@ For admins and harness builders. How an AI server connects to this app, what it 
 
 The app keeps your agents' work, settings and chat. It does not run a model. The **AI server** (an agent runtime) runs the AI: it hears each agent's messages and work, calls your model, and answers with that agent's own key.
 
-One AI server runs every assistant (personal agent) and every company agent set to **Run it on the AI server** when it was hired. A company agent set to **I'll connect its host myself** runs on a host you connect by hand ([Bring your own agent](README.md)), and the AI server never sees it.
+One AI server runs every assistant (personal agent) and every company agent set to **Run it on the AI server** when it was created. A company agent set to **I'll connect its host myself** runs on a host you connect by hand ([Bring your own agent](README.md)), and the AI server never sees it.
 
 ## The AI server key
 

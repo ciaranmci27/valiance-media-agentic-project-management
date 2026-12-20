@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { LogIn } from 'lucide-react';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { RadioGroup } from '@/components/ui/inputs/RadioGroup';
 import { toast } from '@/components/ui/Toast';
@@ -93,7 +94,7 @@ export function SignInMethodsSection() {
       description: (
         <>
           {DESCRIPTIONS[methods]}
-          {blocked && !(providerOff && allowsGoogle(methods)) && <span className="mt-1 block text-zinc-500">{blocked}</span>}
+          {mine.data && blocked && !(providerOff && allowsGoogle(methods)) && <span className="mt-1 block text-zinc-500">{blocked}</span>}
           {left && <span className="mt-1 block text-amber-300">{left}</span>}
         </>
       ),
@@ -108,14 +109,19 @@ export function SignInMethodsSection() {
         title="Sign-in methods"
         description="How people sign in to this workspace. Only people on the team get in either way: signing in with Google never adds anyone."
       />
-      {!state ? (
-        <p className="text-sm text-zinc-400" role="status">{read.failed ? 'Could not load the setting.' : 'Loading'}</p>
+      {!state && read.failed ? (
+        <EmptyState compact variant="error" title="Could not load sign-in methods" onRetry={read.reload} />
+      ) : !state ? (
+        <p className="text-sm text-zinc-400" role="status">Loading</p>
       ) : !state.ready ? (
         <p role="status" className="rounded-lg bg-amber-500/[0.14] px-3.5 py-3 text-sm text-amber-300">
           This needs the latest database update. Apply it from Settings &gt; Updates, then come back here.
         </p>
       ) : (
         <div className="space-y-4">
+          {!mine.data && (mine.failed
+            ? <EmptyState compact variant="error" title="Could not check your sign-in methods" onRetry={mine.reload} />
+            : <p role="status" className="text-sm text-zinc-400">Checking your sign-in methods</p>)}
           <RadioGroup<SignInMethods>
             ariaLabel="Sign-in methods"
             value={state.methods}

@@ -15,8 +15,9 @@ import { PortalEmpty, PortalError, PortalLoading } from '@/components/portal/Por
 import { visitorProgress } from '@/lib/portal-schedule';
 import { ProgressSection } from '@/components/portal/ProgressSection';
 import { UpdatesSection } from '@/components/portal/UpdatesSection';
-import { downloadFile, type PreviewFile } from '@/components/portal/format';
-import { getStoredPin, usePortalData } from '@/components/portal/usePortalData';
+import { downloadFile } from '@/lib/storage/download-file';
+import type { PreviewFile } from '@/components/portal/format';
+import { usePortalData } from '@/components/portal/usePortalData';
 
 // The wide column carries the story of the work. The sidebar keeps the two
 // compact reference lists; three cards made it run long past the main column.
@@ -27,9 +28,10 @@ const MAIN_SECTIONS = new Set<PortalSectionKey>(['show_progress', 'show_invoices
 // "missing-suspense-with-csr-bailout" build error. The inner component
 // holds all the actual page logic.
 export default function PortalPage() {
+  const token = (useParams().token as string).toLowerCase();
   return (
     <Suspense fallback={null}>
-      <PortalPageInner />
+      <PortalPageInner key={token} token={token} />
     </Suspense>
   );
 }
@@ -49,73 +51,11 @@ function sectionVisibility(data: PortalData): Record<PortalSectionKey, boolean> 
   };
 }
 
-function PortalPageInner() {
-  const params = useParams();
-  const token = (params.token as string).toLowerCase();
+function PortalPageInner({ token }: { token: string }) {
   const portal = usePortalData(token);
-  const { data, pinRequired, track } = portal;
-
-  // File preview. Emitting file_preview from an effect keeps the tracking in
-  // one place so every call-site (project files, update attachments) gets it.
-  const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null);
-  useEffect(() => {
-    if (!previewFile || !data || pinRequired) return;
-    track('file_preview', previewFile.id ? { file_id: previewFile.id } : {});
-  }, [previewFile, data, pinRequired, track]);
-
-  const handleDownload = useCallback((file: PreviewFile & { id: string }) => {
-    track('file_download', { file_id: file.id });
-    downloadFile(file.file_url, file.name);
-  }, [track]);
-
-  // Invoice preview deep-linking via ?invoice=INV-001 search param so clients
-  // can share a link to a specific invoice. Resolves to actual invoice data
-  // when the portal payload is loaded.
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const pathname = usePathname();
-  const activeInvoiceNumber = searchParams.get('invoice');
-  const activeInvoice = activeInvoiceNumber && data
-    ? data.invoices.find(i => i.invoice_number === activeInvoiceNumber) ?? null
-    : null;
-  const activePdfData = activeInvoice && data ? data.invoice_pdfs?.[activeInvoice.id] ?? null : null;
-  const activePdfError = activeInvoice && data ? data.invoice_pdf_errors?.[activeInvoice.id] ?? null : null;
-
-  // Opening pushes a new history entry so the browser back button closes the
-  // modal, the conventional deep-linkable modal behaviour.
-  const openInvoice = useCallback((invoiceNumber: string) => {
-    const next = new URLSearchParams(searchParams.toString());
-    next.set('invoice', invoiceNumber);
-    router.push(`${pathname}?${next.toString()}`, { scroll: false });
-  }, [router, searchParams, pathname]);
-
-  // Fires once each time an invoice opens. The ref is cleared whenever the
-  // modal closes so closing and reopening the same invoice in one session
-  // counts as a fresh view; only back-to-back state changes that resolve to
-  // the same id (e.g. a deep-link refresh that keeps it open) are deduped.
-  const lastInvoiceTrackedRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!data || pinRequired) return;
-    if (!activeInvoice) {
-      lastInvoiceTrackedRef.current = null;
-      return;
-    }
-    if (lastInvoiceTrackedRef.current === activeInvoice.id) return;
-    lastInvoiceTrackedRef.current = activeInvoice.id;
-    track('invoice_view', { invoice_id: activeInvoice.id, invoice_number: activeInvoice.invoice_number });
-  }, [activeInvoice, data, pinRequired, track]);
-
-  // Closing replaces (no extra history entry) so users don't end up with a
-  // pile of modal-open/close states cluttering their back stack.
-  const closeInvoice = useCallback(() => {
-    const next = new URLSearchParams(searchParams.toString());
-    next.delete('invoice');
-    const qs = next.toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
-  }, [router, searchParams, pathname]);
-
-  if (portal.phase !== 'done') {
-    return <PortalLoading leaving={portal.phase === 'leaving'} onLeft={portal.onLoaderLeft} />;
+  const { data, pinRequired } = portal;
+  if (portal.loading) {
+    return <PortalLoading />;
   }
 
   if (portal.error) {
@@ -123,6 +63,7 @@ function PortalPageInner() {
       <PortalError
         title="Portal unavailable"
         message={portal.error}
+        onRetry={portal.retry}
       />
     );
   }
@@ -145,14 +86,84 @@ function PortalPageInner() {
 
   if (!data) return null;
 
+  return <PortalContent data={data} token={token} portal={portal} />;
+}
+
+function PortalContent({ data, token, portal }: {
+  data: PortalData;
+  token: string;
+  portal: ReturnType<typeof usePortalData>;
+}) {
+  const { track, refreshLinks, signal } = portal;
+
+  // File preview. Emitting file_preview from an effect keeps the tracking in
+  // one place so every call-site (project files, update attachments) gets it.
+  const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null);
+  useEffect(() => {
+    if (!previewFile) return;
+    track('file_preview', previewFile.id ? { file_id: previewFile.id } : {});
+  }, [previewFile, track]);
+
+  const handleDownload = useCallback((file: PreviewFile) => {
+    if (!file.id) return downloadFile(file.file_url, file.name, undefined, signal);
+    const id = file.id;
+    track('file_download', { file_id: file.id });
+    return downloadFile(file.file_url, file.name, async () => {
+      const links = await refreshLinks();
+      return links?.files[id] ?? links?.attachments[id];
+    }, signal);
+  }, [track, refreshLinks, signal]);
+
+  // Invoice preview deep-linking via ?invoice=INV-001 search param so clients
+  // can share a link to a specific invoice. Resolves to actual invoice data
+  // when the portal payload is loaded.
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const activeInvoiceNumber = searchParams.get('invoice');
+  const activeInvoice = activeInvoiceNumber && data.settings.show_invoices
+    ? data.invoices.find(i => i.invoice_number === activeInvoiceNumber) ?? null
+    : null;
+  const activePdfData = activeInvoice && data ? data.invoice_pdfs?.[activeInvoice.id] ?? null : null;
+  const activePdfError = activeInvoice && data ? data.invoice_pdf_errors?.[activeInvoice.id] ?? null : null;
+
+  // Opening pushes a new history entry so the browser back button closes the
+  // modal, the conventional deep-linkable modal behaviour.
+  const openInvoice = useCallback((invoiceNumber: string) => {
+    const next = new URLSearchParams(searchParams.toString());
+    next.set('invoice', invoiceNumber);
+    router.push(`${pathname}?${next.toString()}`, { scroll: false });
+  }, [router, searchParams, pathname]);
+
+  // Fires once each time an invoice opens. The ref is cleared whenever the
+  // modal closes so closing and reopening the same invoice in one session
+  // counts as a fresh view; only back-to-back state changes that resolve to
+  // the same id (e.g. a deep-link refresh that keeps it open) are deduped.
+  const lastInvoiceTrackedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!activeInvoice) {
+      lastInvoiceTrackedRef.current = null;
+      return;
+    }
+    if (lastInvoiceTrackedRef.current === activeInvoice.id) return;
+    lastInvoiceTrackedRef.current = activeInvoice.id;
+    track('invoice_view', { invoice_id: activeInvoice.id, invoice_number: activeInvoice.invoice_number });
+  }, [activeInvoice, track]);
+
+  // Closing replaces (no extra history entry) so users don't end up with a
+  // pile of modal-open/close states cluttering their back stack.
+  const closeInvoice = useCallback(() => {
+    const next = new URLSearchParams(searchParams.toString());
+    next.delete('invoice');
+    const qs = next.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }, [router, searchParams, pathname]);
+
   const visible = sectionVisibility(data);
   const order = (data.settings.section_order ?? DEFAULT_SECTION_ORDER).filter(key => visible[key]);
   const mainOrder = order.filter(key => MAIN_SECTIONS.has(key));
   const asideOrder = order.filter(key => !MAIN_SECTIONS.has(key));
   const hasAside = asideOrder.length > 0;
-
-
-  const storedPin = getStoredPin(token) || undefined;
 
   const renderSection = (key: PortalSectionKey) => {
     switch (key) {
@@ -201,7 +212,8 @@ function PortalPageInner() {
           <CredentialsSection
             key={key}
             token={token}
-            pin={storedPin}
+            pin={portal.accessPin}
+            checkAccess={portal.checkAccess}
             credentialsSubmitted={data.credentials_submitted}
           />
         );
@@ -216,6 +228,14 @@ function PortalPageInner() {
       welcomeMessage={data.settings.welcome_message}
       logoUrl={data.settings.logo_url || undefined}
     >
+      {activeInvoiceNumber !== null && !activeInvoice && (
+        <div role="status" className="vm-glass vm-card mb-6 flex flex-wrap items-center justify-between gap-3 p-5">
+          <p className="text-sm">This invoice is unavailable.</p>
+          <button type="button" className="vm-btn vm-btn-ghost vm-btn-sm" onClick={closeInvoice}>
+            Back to portal
+          </button>
+        </div>
+      )}
       {order.length > 0 ? (
         // One column on phones, in section order with the aside after the main
         // cards. From lg the lists take eight columns and the aside four; when
@@ -246,6 +266,7 @@ function PortalPageInner() {
         isOpen={!!previewFile}
         onClose={() => setPreviewFile(null)}
         file={previewFile}
+        onDownload={previewFile ? () => handleDownload(previewFile) : undefined}
       />
 
       {/* Invoice preview, opened via the ?invoice=INV-001 deep link or a row click. */}

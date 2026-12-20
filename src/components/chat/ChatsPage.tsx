@@ -1,12 +1,11 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, Minimize2, Search } from 'lucide-react';
 import { useDemo } from '@/lib/demo-context';
-import { useRead, warmRead } from '@/lib/query-cache';
+import { peekRead, useRead, warmRead } from '@/lib/query-cache';
 import { appChatThreadRead, appChatsOpenAgent, appChatsRead } from '@/lib/reads';
-import { workspaceApi } from '@/lib/agent-workspace';
 import { formatAgo } from '@/lib/time-format';
 import { chatProviderLabel } from '@/lib/chat/types';
 import { plainPreview, type AppChatSearchHit, type AppChatSummary } from '@/lib/chat/app-chat';
@@ -22,11 +21,12 @@ import { PanelDock, useDockSlot } from '@/components/ui/panel-stack';
 import { closeRecord } from '@/lib/panels';
 import { ICONS } from '@/lib/icons';
 import { ChatThread } from './ChatThread';
-import { ChatHeaderMenu, ChatPreview, useAwayAction } from './AgentChooser';
+import { ChatHeaderMenu, ChatListSkeleton, ChatPreview, useAwayAction, useConversationSearch } from './AgentChooser';
 import type { RowAction } from '@/components/ui/RowActionsMenu';
 import { openAsk } from '@/lib/chat/app-chat-client';
 import { useNewTopicAction } from './Topics';
-import { agentLine, agentRole, chatPresence } from './chat-ui';
+import { agentLine, agentRole, chatPresence, chatSelectionHref, openChatId } from './chat-ui';
+import { useChatSearch } from './ThreadSearch';
 import { readLast } from './AskPanel';
 
 /**
@@ -46,13 +46,14 @@ import { readLast } from './AskPanel';
  * conversation (inside the conversation, the thread hears it itself).
  */
 const WIDE = '(min-width: 1024px)';
+const CHAT_SUBTITLE = 'Start a conversation with an agent or pick up where you left off.';
 
 export function ChatsPage() {
   const { isDemoMode } = useDemo();
   if (!isDemoMode) return <WorkspaceChats />;
   return (
     <>
-      <Header title="Chats" />
+      <Header title="Chats" subtitle={CHAT_SUBTITLE} />
       <EmptyState icon={<ICONS.ai />} title="Chats are unavailable in demo mode" description="Connect an AI agent in your workspace to start a conversation." />
     </>
   );
@@ -60,22 +61,19 @@ export function ChatsPage() {
 
 function WorkspaceChats() {
   const router = useRouter();
-  const pathname = usePathname();
   const searchParams = useSearchParams();
   const agentParam = searchParams.get('agent');
   const { data: chats, loading, failed, reload } = useRead(appChatsRead(false));
   const list = useMemo(() => chats ?? [], [chats]);
   const [query, setQuery] = useState('');
-  const [searchingThread, setSearchingThread] = useState(false);
-  // The answer for the words it was asked for: older words' answers are never shown.
-  const [found, setFound] = useState<{ q: string; hits: AppChatSearchHit[] } | null>(null);
-  const term = query.trim();
-  const hits = term.length < 2 ? null : found?.q === term ? found.hits : [];
-  const searching = term.length >= 2 && found?.q !== term;
+  const results = useChatSearch(query);
+  // Search and the list refresh independently. A removed recipient's messages must disappear with them.
+  const hits = useMemo(() => {
+    const allowed = new Set(list.map(chat => chat.agent.id));
+    return results.data?.results.filter(hit => allowed.has(hit.agent.id)) ?? [];
+  }, [results.data, list]);
+  const [target, setTarget] = useState<{ agentId: string; messageId: string } | null>(null);
 
-  // The named chat opens at once (its thread reads on its own); once the list is in, only one of yours.
-  const selected = agentParam && (!chats || list.some((chat) => chat.agent.id === agentParam)) ? agentParam : null;
-  // On a wide screen something is always open: the first chat when none is named.
   // Read at once (the page renders only in the browser, after sign-in), so a phone never paints the split first.
   const [wide, setWide] = useState(() => window.matchMedia(WIDE).matches);
   useEffect(() => {
@@ -86,38 +84,38 @@ function WorkspaceChats() {
     return () => media.removeEventListener('change', update);
   }, []);
   const [last] = useState(() => readLast());
-  // ?agent= and the last one opened win; else the server's pick (open_agent_id), else the first.
-  const fallback = chats ? (list.find((chat) => chat.agent.id === last) ?? list.find((chat) => chat.agent.id === appChatsOpenAgent()) ?? list[0])?.agent.id ?? null : last;
+  const open = openChatId(agentParam, chats, wide, last, appChatsOpenAgent());
+  const search = useConversationSearch(open);
+  const { openSearch } = search;
+  const missing = agentParam !== null && !!chats && !open;
   // A first visit (nothing named, nothing remembered) on a wide screen: the server's pick starts reading the
   // moment the list answers, not a render later.
-  const firstVisit = useRef(!agentParam && !last && wide);
   useEffect(() => {
-    if (!firstVisit.current) return;
-    firstVisit.current = false;
-    void warmRead(appChatsRead(false)).then((answer) => {
+    if (agentParam !== null || last || !wide || chats) return;
+    let current = true;
+    const read = appChatsRead(false);
+    void warmRead(read).then((answer) => {
+      if (!current || !answer || answer !== peekRead(read)) return;
       const id = appChatsOpenAgent();
-      if (answer && id) void warmRead(appChatThreadRead(id));
+      if (id && answer.some((chat) => chat.agent.id === id)) void warmRead(appChatThreadRead(id));
     });
-  }, []);
-  const open = selected ?? (wide ? fallback : null);
-  const openChat = list.find((chat) => chat.agent.id === open) ?? null;
-  const { data: openThread } = useRead(open ? appChatThreadRead(open) : null);
-  const openAgent = openChat?.agent ?? openThread?.agent ?? null;
+    return () => { current = false; };
+  }, [agentParam, last, wide, chats]);
+  const openAgent = list.find((chat) => chat.agent.id === open)?.agent;
 
-  const pick = (id: string | null) => {
-    setSearchingThread(false);
-    // The record beside a conversation belongs to it: another chat closes it.
+  const pick = (id: string | null, messageId?: string) => {
+    search.resetSearch();
+    setTarget(id && messageId ? { agentId: id, messageId } : null);
+    // Start on selection only. A thread GET can alert admins about an unavailable assistant.
+    if (id && id !== open && list.some((chat) => chat.agent.id === id)) void warmRead(appChatThreadRead(id));
+    // This client page reads ?agent= directly. Replace the current entry without a route request.
+    window.history.replaceState(null, '', chatSelectionHref(window.location.href, open, id));
     if (id !== open) closeRecord();
-    const next = new URLSearchParams(searchParams.toString());
-    if (id !== open) { next.delete('task'); next.delete('initiative'); }
-    if (id) next.set('agent', id);
-    else next.delete('agent');
-    router.replace(next.toString() ? `${pathname}?${next}` : pathname, { scroll: false });
   };
 
   // A record docked beside the conversation folds the list to a rail.
   const docked = useDocked();
-  const rail = docked && wide;
+  const rail = docked && wide && !!open;
   const conversation = useRef<HTMLElement>(null);
   // Opened full screen from the Ask panel (?from=, a path in this app): Exit full screen goes back there with the panel open.
   const fromParam = searchParams.get('from');
@@ -127,7 +125,7 @@ function WorkspaceChats() {
   const newTopic = useNewTopicAction(open, !!openAgent?.unavailable);
   const moreActions: RowAction[] = [
     ...(newTopic ? [newTopic] : []),
-    { label: searchingThread ? 'Close search' : 'Search', icon: <Search size={14} aria-hidden="true" className="text-zinc-400" />, onClick: () => setSearchingThread((value) => !value) },
+    search.action,
     ...(from && open ? [{
       label: 'Exit full screen',
       icon: <Minimize2 size={14} aria-hidden="true" className="text-zinc-400" />,
@@ -146,11 +144,11 @@ function WorkspaceChats() {
       event.preventDefault();
       const field = conversation.current?.querySelector<HTMLInputElement>('[data-thread-search] input');
       if (field) field.focus();
-      else setSearchingThread(true);
+      else openSearch();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
+  }, [open, openSearch]);
 
   // Escape closes the record docked beside the chat (the overlay stack has its own Escape; the dock sits outside it).
   useEffect(() => {
@@ -167,20 +165,16 @@ function WorkspaceChats() {
     return () => window.removeEventListener('keydown', onKey);
   }, [docked]);
 
-  // Search across your messages, a moment after typing stops.
-  useEffect(() => {
-    if (term.length < 2) return;
-    const timer = window.setTimeout(() => {
-      workspaceApi<{ results: AppChatSearchHit[] }>(`/api/workspace/app-chat/search?q=${encodeURIComponent(term)}`)
-        .then((data) => setFound({ q: term, hits: data.results }))
-        .catch(() => setFound({ q: term, hits: [] }));
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [term]);
+  const unavailable = missing && (
+    <div role="status" className={wide ? 'm-auto' : undefined}>
+      <EmptyState compact={!wide} icon={<ICONS.agent />} title="This chat is unavailable"
+        description={list.length ? 'Choose another chat from the list.' : 'Ask an admin for access to an agent.'} />
+    </div>
+  );
 
   return (
     <div className="animate-fadeIn flex h-dvh min-h-0 flex-col">
-      <Header title="Chats" subtitle={<span className="hidden sm:inline">Talk to your assistant and company AI. What you say in Telegram, Slack or Discord shows here too.</span>} />
+      <Header title="Chats" subtitle={CHAT_SUBTITLE} />
       <div className="flex min-h-0 flex-1 flex-col p-4 lg:p-6">
         <div className="glass-card flex min-h-0 flex-1 overflow-hidden rounded-xl">
           {/* The list */}
@@ -199,17 +193,23 @@ function WorkspaceChats() {
                 leftIcon={Search}
                 clearable
                 size="sm"
+                inputClassName="max-sm:[&_input]:text-base"
                 className="min-w-0 flex-1"
               />
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
-              {hits !== null ? (
-                <SearchResults hits={hits} searching={searching} onOpen={(id) => { pick(id); }} onClear={() => setQuery('')} />
-              ) : loading ? (
-                <ListSkeleton />
+              {!wide && unavailable}
+              {loading ? (
+                <ChatListSkeleton label="Loading chats" />
               ) : failed ? (
                 <EmptyState variant="error" compact title="Your chats did not load" description="Check your connection and try again." onRetry={reload} />
-              ) : list.length === 0 ? (
+              ) : results.loading ? (
+                <ChatListSkeleton label="Searching chats" />
+              ) : results.failed ? (
+                <EmptyState variant="error" compact title="Could not search your chats" description="Check your connection and try again." onRetry={results.retry} />
+              ) : results.data ? (
+                <SearchResults hits={hits} onOpen={pick} onClear={() => setQuery('')} />
+              ) : missing && !list.length ? null : list.length === 0 ? (
                 <EmptyState compact icon={<ICONS.agent />} title="No AI to talk to yet" description="Once you have an assistant, or a company agent is shared with you, it shows here." />
               ) : (
                 <ul className="divide-y divide-white/[0.05]">
@@ -221,31 +221,24 @@ function WorkspaceChats() {
 
           {/* The conversation */}
           <section ref={conversation} aria-label="Conversation" className={`${open ? 'flex' : 'hidden'} min-w-0 flex-1 flex-col lg:flex`}>
-            {open ? (
+            {open && openAgent ? (
               <>
                 <div className="flex h-16 flex-shrink-0 items-center gap-3 border-b border-white/[0.06] px-4 sm:px-5">
                   {!wide && <IconButton icon={<ArrowLeft />} label="All chats" onClick={() => pick(null)} />}
-                  {openAgent ? (
-                    <>
-                      <span className="flex flex-shrink-0">{/* The avatar aligns itself to the top; this box keeps it centred in the header. */}<AgentAvatar id={openAgent.id} name={openAgent.name} src={openAgent.avatar} tone={openAgent.avatar_tone} size="sm" {...chatPresence(openAgent)} /></span>
-                      <div className="min-w-0 flex-1">
-                        <h2 className="truncate text-base font-semibold leading-snug text-white">{openAgent.name}</h2>
-                        <p className="truncate text-xs text-zinc-400">{agentRole(openAgent)}</p>
-                      </div>
-                      <ChatHeaderMenu actions={moreActions} />
-                    </>
-                  ) : (
-                    <div className="flex flex-1 items-center gap-3" aria-hidden="true">
-                      <span className="h-7 w-7 animate-pulse rounded-full bg-white/[0.06]" />
-                      <span className="h-4 w-32 animate-pulse rounded bg-white/[0.06]" />
-                    </div>
-                  )}
+                  <span className="flex flex-shrink-0">{/* The avatar aligns itself to the top; this box keeps it centred in the header. */}<AgentAvatar id={openAgent.id} name={openAgent.name} src={openAgent.avatar} tone={openAgent.avatar_tone} size="sm" {...chatPresence(openAgent)} /></span>
+                  <div className="min-w-0 flex-1">
+                    <h2 className="truncate text-base font-semibold leading-snug text-white">{openAgent.name}</h2>
+                    <p className="truncate text-xs text-zinc-400">{agentRole(openAgent)}</p>
+                  </div>
+                  <ChatHeaderMenu actions={moreActions} />
                 </div>
                 <div className="min-h-0 flex-1">
-                  <ChatThread key={open} agentId={open} agentHint={openAgent} autoFocus={wide} searchOpen={searchingThread} onSearchOpen={() => setSearchingThread(true)} onSearchClose={() => setSearchingThread(false)} />
+                  <ChatThread key={open} agentId={open} agentHint={openAgent} autoFocus={wide && target?.agentId !== open}
+                    searchOpen={search.searching} onSearchOpen={search.openSearch} onSearchClose={search.closeSearch}
+                    target={target?.agentId === open ? target : null} />
                 </div>
               </>
-            ) : !loading && list.length > 0 ? (
+            ) : missing ? (wide && unavailable) : !loading && list.length > 0 ? (
               <EmptyState icon={<ICONS.ai />} title="Pick a chat" description="Choose who to talk to from the list." className="m-auto" />
             ) : null}
           </section>
@@ -317,9 +310,9 @@ function ChatRow({ chat, active, onOpen }: { chat: AppChatSummary; active: boole
   );
 }
 
-function SearchResults({ hits, searching, onOpen, onClear }: { hits: AppChatSearchHit[]; searching: boolean; onOpen: (agentId: string) => void; onClear: () => void }) {
+function SearchResults({ hits, onOpen, onClear }: { hits: AppChatSearchHit[]; onOpen: (agentId: string, messageId: string) => void; onClear: () => void }) {
   if (!hits.length) {
-    return searching ? <ListSkeleton /> : <EmptyState variant="filtered" compact title="Nothing matches" description="Try other words." onClearFilters={onClear} />;
+    return <EmptyState variant="filtered" compact title="Nothing matches" description="Try other words." onClearFilters={onClear} />;
   }
   return (
     <div className="py-2">
@@ -327,7 +320,7 @@ function SearchResults({ hits, searching, onOpen, onClear }: { hits: AppChatSear
       <ul className="divide-y divide-white/[0.05]">
         {hits.map(({ agent, message }) => (
           <li key={message.id}>
-            <button type="button" onClick={() => onOpen(agent.id)} className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-white/[0.03] focus:outline-none focus-visible:bg-white/[0.06]">
+            <button type="button" onClick={() => onOpen(agent.id, message.id)} className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-white/[0.03] focus:outline-none focus-visible:bg-white/[0.06]">
               <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} size="sm" />
               <span className="min-w-0 flex-1">
                 <span className="flex items-baseline gap-2">
@@ -340,22 +333,6 @@ function SearchResults({ hits, searching, onOpen, onClear }: { hits: AppChatSear
           </li>
         ))}
       </ul>
-    </div>
-  );
-}
-
-function ListSkeleton() {
-  return (
-    <div className="space-y-1 p-2" aria-hidden="true">
-      {[0, 1, 2].map((i) => (
-        <div key={i} className="flex items-center gap-3 px-2 py-2.5">
-          <div className="h-10 w-10 animate-pulse rounded-full bg-white/[0.06]" />
-          <div className="flex-1 space-y-1.5">
-            <div className="h-3.5 w-28 animate-pulse rounded bg-white/[0.06]" />
-            <div className="h-3 w-40 animate-pulse rounded bg-white/[0.05]" />
-          </div>
-        </div>
-      ))}
     </div>
   );
 }

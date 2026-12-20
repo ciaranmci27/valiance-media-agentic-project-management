@@ -37,6 +37,8 @@ export interface SelectProps {
   value?: string;
   onChange?: (value: string) => void;
   options: SelectOption[];
+  /** Prepare deferred choices only when a user opens the field. */
+  onOpen?: () => void;
   /** The field itself takes the search while open: typing narrows the list. */
   searchable?: boolean;
   placeholder?: string;
@@ -73,6 +75,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     value,
     onChange,
     options,
+    onOpen,
     searchable,
     placeholder = 'Select...',
     emptyText = 'No matching options.',
@@ -100,7 +103,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     listId = `${inputId}-list`;
   const [open, setOpen] = useState(false),
     [query, setQuery] = useState(''),
-    [active, setActive] = useState(0),
+    [activeIndex, setActive] = useState<number | null>(null),
     [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [position, setPosition] = useState({
     top: 0,
@@ -152,7 +155,10 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
             .map((option) => ({ option }))
         : []),
     ]);
+  // Resolve the selected value against the actual popup, including choices
+  // added by onOpen. An unknown value has no highlight until navigation.
   const rows = rowsFor(expanded),
+    active = activeIndex ?? rows.findIndex((row) => 'option' in row && row.option.value === value),
     activeRow = rows[active],
     activeOption = activeRow && 'option' in activeRow ? activeRow.option : undefined;
   // The same value may appear in two groups (a suggestion and its home), so rows key on both.
@@ -198,20 +204,8 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     );
     if (selected?.group) initial.add(selected.group);
     setExpanded(initial);
-    const initialRows = collapsibleGroups
-      ? [...new Set(ordered.map((option) => option.group))].flatMap((group) => [
-          ...(group ? [{ header: group } as SelectRow] : []),
-          ...(!group || initial.has(group)
-            ? ordered
-                .filter((option) => option.group === group && !option.disabled)
-                .map((option) => ({ option }) as SelectRow)
-            : []),
-        ])
-      : ordered.filter((option) => !option.disabled).map((option) => ({ option }) as SelectRow);
-    // Nothing is highlighted until the pointer or keyboard moves when the value is not listed.
-    setActive(
-      initialRows.findIndex((row) => 'option' in row && row.option.value === value),
-    );
+    onOpen?.();
+    setActive(null);
     updatePosition();
     setOpen(true);
   };
@@ -256,14 +250,15 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
       if (searchable && (event.key === 'Home' || event.key === 'End')) return;
       event.preventDefault();
-      setActive((index) =>
-        event.key === 'Home'
+      setActive((previous) => {
+        const index = previous ?? active;
+        return event.key === 'Home'
           ? 0
           : event.key === 'End' || (event.key === 'ArrowUp' && index < 0)
             ? Math.max(0, rows.length - 1)
             : (index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) %
-              Math.max(1, rows.length),
-      );
+              Math.max(1, rows.length);
+      });
     } else if (
       activeRow &&
       'header' in activeRow &&

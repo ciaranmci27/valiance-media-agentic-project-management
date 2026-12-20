@@ -86,7 +86,7 @@ const IDLE: LogoState = { busy: false, error: null, guard: null, outcome: null }
  * shows the unsaved draft. In the demo workspace everything stays on this
  * page until a reload.
  */
-export function BrandSection() {
+export function BrandSection({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   const router = useRouter();
   const live = useBrand();
   const { isDemoMode } = useDemo();
@@ -134,13 +134,10 @@ export function BrandSection() {
     return () => window.clearTimeout(timer);
   }, [bar]);
 
-  // Leaving with unsaved edits asks first (the browser's own prompt).
   useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
 
   const edit = (patch: Partial<BrandSettingsInput>) => {
     setDraft((previous) => ({ ...(previous ?? savedInput), ...patch }));
@@ -206,17 +203,21 @@ export function BrandSection() {
     return null;
   };
 
-  const restore = async (previous: BrandSettingsInput) => {
+  const restore = async (previous: BrandSettingsInput, unsaved: BrandSettingsInput | null) => {
     const error = await applyWhole(previous);
-    startFresh();
+    if (!error) {
+      startFresh();
+      setDraft(unsaved);
+    }
     setResetLine(error
-      ? { tone: 'error', text: `Not undone. ${error}`, onRetry: () => { void restore(previous); } }
+      ? { tone: 'error', text: `Not undone. ${error}`, onRetry: () => { void restore(previous, unsaved); } }
       : { tone: 'done', text: 'Undone. Your brand is back.' });
   };
 
   const resetAll = async () => {
     if (locked) return;
     const previous = savedInput;
+    const unsaved = dirty ? draft : null;
     setBar(null);
     const error = await applyWhole(EMPTY_INPUT);
     if (error) {
@@ -228,7 +229,7 @@ export function BrandSection() {
     setResetLine({
       tone: 'done',
       text: 'Name and colors are back to the defaults. Logos stay.',
-      onUndo: () => { void restore(previous); },
+      onUndo: () => { void restore(previous, unsaved); },
     });
   };
 

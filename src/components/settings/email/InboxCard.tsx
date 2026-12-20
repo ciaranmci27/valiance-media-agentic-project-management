@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { AlertTriangle, Loader2, Pencil, Users } from 'lucide-react';
 import { IconButton } from '@/components/ui/IconButton';
-import { Badge } from '@/components/ui/Badge';
+import { useDemo } from '@/lib/demo-context';
+import { Pill } from '@/components/ui/Pill';
 import { Toggle } from '@/components/ui/inputs/Toggle';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
@@ -12,7 +13,7 @@ import { EMAIL_PAGES } from '@/components/settings/settings-groups';
 import { HandlerNotice } from './HandlerNotice';
 import { handlerIssue, type SortingAgents } from './handler-readiness';
 import { TRIAGE_MODE_OPTIONS, handlerSentence } from '@/components/settings/email/InboxForm';
-import { currentError, inboxStatus, STATUS_DOT } from '@/components/settings/email/inbox-status';
+import { currentError, inboxStatus } from '@/components/settings/email/inbox-status';
 import { AUTO_APPLY_WORDS, type InboxSettings } from '@/lib/communications/inbox-types';
 import type { TeamMember } from '@/lib/types';
 
@@ -82,8 +83,9 @@ export function InboxCard({
     : inbox.decision_group_id ? `${groupName(inbox.decision_group_id)} (any member)` : null;
   const defaultProject = inbox.default_project_id ? projects.find((p) => p.id === inbox.default_project_id)?.name ?? 'A project' : null;
   const triage = TRIAGE_MODE_OPTIONS.find((option) => option.value === inbox.triage_mode)?.label ?? 'Current triage';
-  const status = inboxStatus(inbox);
-  const error = currentError(inbox);
+  const { isDemoMode } = useDemo();
+  const status = inboxStatus(inbox, isDemoMode);
+  const error = status.tone === 'problem' && currentError(inbox);
   const count = inbox.project_address_count;
   const switchLocked = toggling || editing;
 
@@ -94,10 +96,9 @@ export function InboxCard({
         <div className="flex-1 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-medium text-white break-words">{inbox.name}</h3>
-            <Badge variant={inbox.enabled ? 'success' : 'default'}>{inbox.enabled ? 'On' : 'Off'}</Badge>
           </div>
           <div className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-zinc-400">
-            <span title={inbox.address} className="min-w-0 truncate font-mono">{inbox.address}</span>
+            <span title={inbox.address} className="min-w-0 break-all font-mono">{inbox.address}</span>
             <CopyValueButton value={inbox.address} label={`Copy ${inbox.address}`} />
           </div>
         </div>
@@ -199,9 +200,9 @@ export function InboxCard({
         )}
       </dl>
 
-      <p className="flex items-center gap-2 text-xs">
-        <span aria-hidden="true" className={`h-2 w-2 flex-shrink-0 rounded-full ${STATUS_DOT[status.tone]}`} />
-        <span className={status.tone === 'on' ? 'text-emerald-300' : 'text-zinc-400'}>{status.text}</span>
+      <p className="flex flex-wrap items-center gap-2 text-xs">
+        <Pill tone={status.tone} dot>{status.label}</Pill>
+        {status.detail && <span className="text-zinc-400">{status.detail}</span>}
       </p>
 
       {error && (

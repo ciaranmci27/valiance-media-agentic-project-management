@@ -2,7 +2,10 @@
 
 import { useEffect, useId, useMemo, useState } from 'react';
 import Link from 'next/link';
-import Modal from '@/components/ui/Modal';
+import { TaskPanelShell } from '@/components/tasks/TaskPanelShell';
+import { PanelHeader } from '@/components/ui/PanelHeader';
+import { SaveBar } from '@/components/ui/SaveBar';
+import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
 import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { toast } from '@/components/ui/Toast';
@@ -37,7 +40,11 @@ const sameSet = (a: readonly string[], b: readonly string[]) =>
  * A workspace agent's key (the server says for_agent) changes its name only:
  * its permissions are edited on the agent's Access tab.
  */
-export function EditApiKeyModal({ apiKey, memberName, onClose }: EditApiKeyModalProps) {
+export function EditApiKeyModal(props: EditApiKeyModalProps) {
+  return props.apiKey ? <KeyEditor key={props.apiKey.id} {...props} apiKey={props.apiKey} /> : null;
+}
+
+function KeyEditor({ apiKey, memberName, onClose }: EditApiKeyModalProps & { apiKey: ApiKey }) {
   const { updateApiKey } = useApp();
   const { access } = useAuth();
   const owner = access?.role === 'owner';
@@ -48,11 +55,12 @@ export function EditApiKeyModal({ apiKey, memberName, onClose }: EditApiKeyModal
     const mod = moduleOfPermission(scope);
     return mod !== 'core' && !isModuleEnabled(access, mod);
   };
-  const [base, setBase] = useState<ApiKey | null>(null);
+  const [base, setBase] = useState(apiKey);
   const [available, setAvailable] = useState<string[] | null>(null);
   const [forAgent, setForAgent] = useState(false);
-  const [name, setName] = useState('');
-  const [scopes, setScopes] = useState<string[]>([]);
+  const [editedName, setName] = useState<string | null>(null);
+  const name = editedName ?? base.name;
+  const [scopes, setScopes] = useState<string[]>(apiKey.scopes ?? []);
   const [loadError, setLoadError] = useState('');
   // Each problem shows at its own field (the name, the powers); what the server says shows at the top.
   const [error, setError] = useState('');
@@ -70,34 +78,24 @@ export function EditApiKeyModal({ apiKey, memberName, onClose }: EditApiKeyModal
     element?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     if (element instanceof HTMLInputElement) element.focus({ preventScroll: true });
   });
-  const id = apiKey?.id;
+  const id = apiKey.id;
   // An agent's key: what you may give (yours) beside what it holds, its lacks marked; else the member's scopes.
   const mine = useMemo(() => apiScopesFor(access), [access]);
   const grantable = useMemo(() => (available && forAgent ? [...new Set([...available, ...mine])] : available ?? []), [available, forAgent, mine]);
   const groups = useMemo(() => (available && !forAgent ? keyScopeGroups(available) : undefined), [available, forAgent]);
   // Newly ticked powers the agent lacks, which an Owner gives it with the save.
   const given = available && forAgent && owner
-    ? scopes.filter((scope) => !available.includes(scope) && !(base?.scopes ?? []).includes(scope) && grantable.includes(scope))
+    ? scopes.filter((scope) => !available.includes(scope) && !(base.scopes ?? []).includes(scope) && grantable.includes(scope))
     : [];
   const unheld = available ? scopes.filter((scope) => !available.includes(scope) && !parked(scope) && !given.includes(scope)) : [];
 
   // A fresh form for every key opened, with the scopes its member holds now.
   useEffect(() => {
-    if (!id || !apiKey) return;
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const controller = new AbortController();
-    setBase(apiKey);
-    setName(apiKey.name);
-    setScopes(apiKey.scopes ?? []);
-    setAvailable(null);
-    setForAgent(false);
-    setLoadError('');
-    setError('');
-    setNameError('');
-    setScopesError('');
     fetch(`/api/workspace/api-keys/${encodeURIComponent(id)}`, { signal: controller.signal })
       .then(async (response) => {
         const payload = await response.json().catch(() => ({}));
+        if (controller.signal.aborted) return;
         if (!response.ok) throw new Error(payload.error || 'Could not load this key.');
         const data = payload.data as { key: ApiKey; available_scopes: string[]; for_agent?: boolean };
         // The name field is live from the start; only the scopes wait for the server.
@@ -110,24 +108,16 @@ export function EditApiKeyModal({ apiKey, memberName, onClose }: EditApiKeyModal
         if (controller.signal.aborted) return;
         setLoadError(err instanceof Error ? err.message : 'Could not load this key.');
       });
-    return () => {
-      controller.abort();
-      // Back to the Edit button that opened the form.
-      requestAnimationFrame(() => {
-        if (opener?.isConnected) opener.focus();
-      });
-    };
-    // Only when another key opens: a refreshed list must not reset an edit in progress.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => controller.abort();
   }, [id]);
 
-  const close = () => {
-    if (!saving) onClose();
-  };
+  const dirty = name !== base.name || (!forAgent && !sameSet(scopes, base.scopes ?? []));
+  const { requestClose, dialog } = useDiscardGuard(dirty, onClose, undefined, { links: true });
+  const close = () => { if (!saving) requestClose(); };
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!base || !available) return;
+    if (saving || !available) return;
     const trimmed = name.trim();
     const noName = !trimmed ? 'Give the key a name.' : '';
     const noScopes = forAgent ? '' : scopes.filter((scope) => !parked(scope)).length === 0
@@ -166,8 +156,11 @@ export function EditApiKeyModal({ apiKey, memberName, onClose }: EditApiKeyModal
       : 'Tick only what this tool needs.';
 
   return (
-    <Modal isOpen={!!apiKey} onClose={close} title={forAgent ? 'Edit key name' : 'Edit key'} size={forAgent ? 'md' : 'lg'} primaryAction={{ label: 'Save key', form: formId, disabled: !available, busy: saving }}>
-      <form id={formId} onSubmit={save} noValidate className="space-y-4">
+    <TaskPanelShell labelledBy={fieldId} onClose={close} after={dialog}
+      header={<PanelHeader id={fieldId} title={forAgent ? 'Edit key name' : 'Edit key'} onClose={close} />}
+      footer={<SaveBar placement="panel" form={formId} dirty={dirty} saving={saving} disabled={!available}
+        onDiscard={onClose} saveLabel="Save key" />}>
+      <form id={formId} onSubmit={save} noValidate className="space-y-4 p-4" inert={saving} aria-busy={saving}>
         {(loadError || error) && (
           <p id={topId} role="alert" className="rounded-lg bg-red-500/15 px-3 py-2 text-sm text-red-400">
             {loadError || error}
@@ -189,7 +182,7 @@ export function EditApiKeyModal({ apiKey, memberName, onClose }: EditApiKeyModal
         {available && forAgent ? (
           <p className="rounded-lg bg-white/[0.03] px-3.5 py-3 text-sm text-zinc-300">
             Change access for this key on {memberName ?? 'this agent'}&apos;s{' '}
-            <Link href={`/agent/${base?.team_member_id ?? apiKey?.team_member_id ?? ''}?tab=access`} className="font-medium text-brand-300 underline-offset-2 hover:underline">Access tab</Link>.
+            <Link href={`/agent/${base.team_member_id ?? ''}?tab=access`} className="font-medium text-brand-300 underline-offset-2 hover:underline">Access tab</Link>.
           </p>
         ) : available ? (
           <fieldset id={scopesId} className="scroll-mt-4 space-y-2" aria-describedby={scopesError ? `${scopesId}-error` : undefined}>
@@ -236,6 +229,6 @@ export function EditApiKeyModal({ apiKey, memberName, onClose }: EditApiKeyModal
         )}
 
       </form>
-    </Modal>
+    </TaskPanelShell>
   );
 }

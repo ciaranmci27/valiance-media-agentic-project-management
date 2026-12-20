@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, Plus, Search, X, type LucideIcon } from 'lucide-react';
 import type { AiReadiness, Task } from '@/lib/types';
 import { Popover } from '@/components/ui/Popover';
+import { Button } from '@/components/ui/Button';
 import { Avatar } from '@/components/ui/Avatar';
 import { LinkedText } from '@/components/ui/LinkedText';
 import { TextInput } from '@/components/ui/inputs/TextInput';
@@ -67,10 +68,45 @@ const TITLE_IN_PLACE = '!-mx-1.5 !px-1.5 !py-0 !border-0 !rounded-md !bg-white/[
 export const MENU = 'bg-surface-raised rounded-lg shadow-xl border border-white/[0.08] py-1';
 export const MENU_ITEM = 'w-full flex items-center gap-2.5 px-3 py-2 text-sm text-left hover:bg-white/[0.06] transition-colors focus:outline-none focus-visible:bg-white/[0.06]';
 
+type TextChange = (text: string) => void | Promise<boolean>;
+
+// New-task drafts change synchronously. Existing tasks keep their exact text
+// until the write settles, including whitespace normalized for submission.
+function useTextEdit(initial: string | null, canEdit: boolean, onChange: TextChange) {
+  const [draft, setDraft] = useState(initial);
+  const [status, setStatus] = useState<'idle' | 'saving' | 'failed'>('idle');
+  const saving = status === 'saving';
+  const discard = () => {
+    setDraft(null);
+    setStatus('idle');
+  };
+  if (!canEdit && draft !== null) discard();
+  const commit = (text: string) => {
+    if (saving) return;
+    const result = onChange(text);
+    if (!result) return discard();
+    setStatus('saving');
+    void result.then((ok) => {
+      if (ok) discard();
+      else setStatus('failed');
+    }, () => setStatus('failed'));
+  };
+  const feedback = (save: () => void) => saving ? (
+    <span role="status" className="block text-xs font-normal text-zinc-400">Saving</span>
+  ) : status === 'failed' ? (
+    <span className="mt-1 flex flex-wrap items-center gap-2 text-xs font-normal">
+      <span role="alert" className="text-input-error">Changes not saved</span>
+      <Button type="button" size="sm" variant="secondary" onClick={save}>Retry</Button>
+      <Button type="button" size="sm" variant="ghost" onClick={discard}>Discard</Button>
+    </span>
+  ) : null;
+  return { draft, setDraft, commit, saving, discard, feedback, autoSave: status === 'idle' };
+}
+
 /** The title: a heading that becomes a text field. Empty puts the old title back. */
 export function TitleField({ value, onChange, onSubmit, onTyping, canEdit, as: Tag = 'h2', id, className = '', placeholder = 'Task title', autoFocus = false }: {
   value: string;
-  onChange: (title: string) => void;
+  onChange: TextChange;
   /** Enter, after the title is saved: a new task's draft creates the task. */
   onSubmit?: (title: string) => void;
   /** Each keystroke, before anything is saved (a draft's Create button follows it). */
@@ -83,14 +119,14 @@ export function TitleField({ value, onChange, onSubmit, onTyping, canEdit, as: T
   /** Open straight in the editor (a new task's draft). */
   autoFocus?: boolean;
 }) {
-  const [draft, setDraft] = useState<string | null>(autoFocus ? value : null);
+  const { draft, setDraft, commit, saving, discard, feedback, autoSave } = useTextEdit(autoFocus ? value : null, canEdit, onChange);
   if (!canEdit) return <Tag id={id} className={className}>{value}</Tag>;
   const save = () => {
     if (draft === null) return;
     const next = draft.replace(/\s+/g, ' ').trim();
-    setDraft(null);
     onTyping?.(next || value);
-    if (next && next !== value) onChange(next);
+    if (next && next !== value) commit(next);
+    else discard();
   };
   if (draft === null) {
     return (
@@ -109,8 +145,10 @@ export function TitleField({ value, onChange, onSubmit, onTyping, canEdit, as: T
           setDraft(text);
           onTyping?.(text);
         }}
-        onBlur={save}
+        readOnly={saving}
+        onBlur={autoSave ? save : undefined}
         onKeyDown={(event) => {
+          if (saving || event.nativeEvent.isComposing) return;
           if (event.key === 'Enter') {
             event.preventDefault();
             const next = draft.replace(/\s+/g, ' ').trim();
@@ -118,7 +156,7 @@ export function TitleField({ value, onChange, onSubmit, onTyping, canEdit, as: T
             if (next) onSubmit?.(next);
           } else if (event.key === 'Escape') {
             event.preventDefault();
-            setDraft(null);
+            discard();
             onTyping?.(value);
           }
         }}
@@ -130,15 +168,16 @@ export function TitleField({ value, onChange, onSubmit, onTyping, canEdit, as: T
         aria-label="Task title"
         inputClassName={TITLE_IN_PLACE}
       />
+      {feedback(save)}
     </div>
   );
 }
 
 /** The description: its text, or a quiet prompt; a growing text box while editing. */
-export function DescriptionField({ value, onChange, canEdit }: { value: string; onChange: (description: string) => void; canEdit: boolean }) {
-  const [draft, setDraft] = useState<string | null>(null);
+export function DescriptionField({ value, onChange, canEdit }: { value: string; onChange: TextChange; canEdit: boolean }) {
+  const { draft, setDraft, commit, saving, discard, feedback, autoSave } = useTextEdit(null, canEdit, onChange);
   const text = value.trim();
-  if (draft === null) {
+  if (draft === null || !canEdit) {
     if (!canEdit) {
       return text
         ? <div className="text-sm text-zinc-300 whitespace-pre-wrap break-words leading-relaxed"><LinkedText text={value} /></div>
@@ -162,22 +201,24 @@ export function DescriptionField({ value, onChange, canEdit }: { value: string; 
   }
   const save = () => {
     const next = draft.trim();
-    setDraft(null);
-    if (next !== value.trim()) onChange(next);
+    if (next !== value.trim()) commit(next);
+    else discard();
   };
   return (
     <div>
       <Textarea
         value={draft}
         onChange={setDraft}
-        onBlur={save}
+        readOnly={saving}
+        onBlur={autoSave ? save : undefined}
         onKeyDown={(event) => {
+          if (saving || event.nativeEvent.isComposing) return;
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
             save();
           } else if (event.key === 'Escape') {
             event.preventDefault();
-            setDraft(null);
+            discard();
           }
         }}
         autoFocus
@@ -188,7 +229,7 @@ export function DescriptionField({ value, onChange, canEdit }: { value: string; 
         aria-label="Description"
         inputClassName={`${IN_PLACE} !text-sm !leading-relaxed`}
       />
-      <p className="mt-1 text-[11px] text-zinc-400">Saves when you click away. Ctrl+Enter to save now, Esc to cancel.</p>
+      {feedback(save) ?? <p className="mt-1 text-[11px] text-zinc-400">Saves when you click away. Ctrl+Enter to save now, Esc to cancel.</p>}
     </div>
   );
 }

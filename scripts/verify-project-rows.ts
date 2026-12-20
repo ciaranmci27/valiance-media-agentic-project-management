@@ -23,6 +23,24 @@ const parent = row('launch', { status: 'done', initiative_id: 'spring', due_date
 const child = row('review', { parent_task_id: 'launch', due_date: '2026-02-10' });
 const hidden = row('hidden', { status: 'backlog' });
 const tasks = [parent, child, hidden, row('active'), row('read-only')];
+// An unresolved section map must never turn assigned tasks into bulk targets for No section.
+for (const loading of [true, false]) {
+  const read = { loading, failed: !loading };
+  for (const initiativeIds of [['spring'], ['__no_initiative__']]) {
+    const pending = projectRows(tasks, () => true, { ...read, sectioned: false, initiativeIds });
+    assert.deepEqual(selectionFor(pending, () => true, () => true), []);
+    assert.deepEqual(pending.calendar, []);
+    assert.equal(pending.sectionState, loading ? 'loading' : 'failed');
+  }
+  assert.deepEqual(projectRows(tasks, null, { ...read, sectioned: true, initiativeIds: [] }).parents, []);
+  assert.deepEqual(projectRows(tasks, null, { ...read, sectioned: false, initiativeIds: [] }).calendar, tasks);
+}
+const retry = projectRows(tasks, (_, p) => p.initiative_id === 'spring', {
+  sectioned: false, initiativeIds: ['spring'], loading: false, failed: false,
+});
+assert.equal(retry.sectionState, 'ready');
+assert.deepEqual(selectionFor(retry, () => true, () => true), ['launch']);
+
 const match = projectRows(tasks, (t, p) => t.id === 'review' && p.initiative_id === 'spring');
 assert.deepEqual(match.calendar, [child]);
 assert.deepEqual(match.children.get('launch'), [child]);

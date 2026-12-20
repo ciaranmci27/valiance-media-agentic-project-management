@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ChevronDown, Inbox, Loader2, Plus, UserCheck } from 'lucide-react';
+import { AlertTriangle, ChevronDown, Inbox, Plus, UserCheck } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -24,10 +24,13 @@ import {
 import { MxStatusBlock, type MxCheck } from '@/components/settings/email/InboxSetup';
 import { InboxMembers } from '@/components/settings/email/InboxMembers';
 import { EMAIL_PAGES, useSettingsAccess } from '@/components/settings/settings-groups';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { PanelHeader } from '@/components/ui/PanelHeader';
 import { TaskPanelShell } from '@/components/tasks/TaskPanelShell';
 import Link from 'next/link';
-import { isWaiting } from '@/components/settings/email/inbox-status';
+import { useTurnOnLine } from './ForwardingGuide';
+import { currentError, isWaiting } from '@/components/settings/email/inbox-status';
 import { configuredRelay, forwardingAddress } from '@/lib/communications/email/relay';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -59,6 +62,7 @@ function domainsOf(data: InboxSettingsList): string[] {
 
 export function EmailHandlerSection() {
   const { isDemoMode } = useDemo();
+  const turnOnLine = useTurnOnLine();
   const { team, visibleProjects: projects, emailsRefreshSignal } = useApp();
   // Only an Owner chooses who gets an inbox's decisions, and makes an inbox someone's personal inbox.
   const auth = useAuth();
@@ -354,13 +358,12 @@ export function EmailHandlerSection() {
     return (
       <section className="glass-card rounded-xl p-4 lg:p-5" aria-busy="true">
         <SectionHeading />
-        <div className="flex justify-center py-8">
-          <Loader2 className="animate-spin motion-reduce:animate-none text-zinc-400" size={24} aria-label="Loading the inbox" role="status" />
-        </div>
+        <SkeletonRows label="Loading team inboxes" action />
       </section>
     );
   }
 
+  const canCreate = isDemoMode || show.receiving || !!configuredRelay(relay);
   const needsSetup = !relay || inboxes.length === 0 || inboxes.some(isWaiting);
   const created = createdId ? inboxes.find((inbox) => inbox.id === createdId) ?? null : null;
   const setupOpen = setupChoice ?? needsSetup;
@@ -368,7 +371,7 @@ export function EmailHandlerSection() {
   return (
     <section id="email-inboxes" className="glass-card rounded-xl p-4 lg:p-5 scroll-mt-6">
       <SectionHeading
-        action={!showForm && loaded ? (
+        action={!showForm && loaded && canCreate && inboxes.length > 0 ? (
           <Button id={addButtonId} size="sm" className="flex-shrink-0 whitespace-nowrap" href={EMAIL_PAGES.newShared} icon={<Plus size={14} aria-hidden="true" />}>
             <span className="sm:hidden">New</span>
             <span className="hidden sm:inline">New team inbox</span>
@@ -398,7 +401,7 @@ export function EmailHandlerSection() {
         <div className="mb-6 rounded-lg border border-white/[0.08] bg-white/[0.03] p-4 space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
-              <h3 className="text-sm font-medium text-white">{created.name} is ready. One step left.</h3>
+              <h3 className="text-sm font-medium text-white">{created.name} was created. One step left.</h3>
               <p className="mt-0.5 text-xs text-zinc-400">
                 Forward its address to its relay address at your mail host, then send a test email.
               </p>
@@ -408,6 +411,7 @@ export function EmailHandlerSection() {
           <EmailConnectChecklist
             routingAddress={created.routing_address}
             publicAddress={created.address}
+            deliveryError={currentError(created)}
             lastReceivedAt={created.last_received_at}
             verification={{ code: created.verification_code, verifiedAt: created.verified_at }}
             offNote={created.enabled ? null : 'Off. Mail sent here is dropped, not queued. Turn it on to receive again.'}
@@ -452,11 +456,9 @@ export function EmailHandlerSection() {
           </p>
         </>
       ) : !showForm ? (
-        <div className="text-center py-6 text-zinc-400">
-          <Inbox className="mx-auto mb-2" size={24} aria-hidden="true" />
-          <p className="text-sm">No inbox yet</p>
-          <p className="text-xs mt-1">Add one and choose who reads the mail that reaches it</p>
-        </div>
+        <EmptyState compact icon={<Inbox />} title="No team inboxes yet"
+          description={canCreate ? "Connect a shared address and choose who reads its mail." : turnOnLine}
+          action={canCreate && <Button size="sm" id={addButtonId} href={EMAIL_PAGES.newShared}>Add a team inbox</Button>} />
       ) : null}
 
       {loaded && (
@@ -504,6 +506,7 @@ export function EmailHandlerSection() {
                       <EmailConnectChecklist
                         routingAddress={inbox.routing_address}
                         publicAddress={inbox.address}
+                        deliveryError={currentError(inbox)}
                         lastReceivedAt={inbox.last_received_at}
                         verification={{ code: inbox.verification_code, verifiedAt: inbox.verified_at }}
                         offNote={inbox.enabled ? null : 'Off. Mail sent here is dropped, not queued. Turn it on to receive again.'}

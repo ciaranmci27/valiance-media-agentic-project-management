@@ -18,7 +18,10 @@ import {
   type AccessContext, accessChannelsFor, permissionLabel, permissionLabels, permissionOffered, API_ENDPOINT_PERMISSIONS, APP_CHANNEL_PERMISSIONS, KEY_ONLY_PERMISSIONS, UNOFFERED_PERMISSIONS,
   PERMISSION_GROUPS, PERMISSIONS,
 } from '@/lib/access-control';
-import { NEVER_AGENT_SCOPES } from '@/lib/agents-ui';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ScopePicker } from '@/components/agent/PowersFields';
+import { AGENT_SCOPE_OWNER_ONLY, NEVER_AGENT_SCOPES } from '@/lib/agents-ui';
 import { capKeyLifetime, rotatedKeyLifetimeDays } from '@/lib/api/key-lifetime';
 import { keyTreeOf, type LineageKey } from '@/lib/api/key-revoke';
 import { DATA_RETENTION_RUN_UTC, nextDailyRun, retentionConfirmMessage, rowsInWords, shortenedRetention } from '@/lib/data-retention';
@@ -123,6 +126,24 @@ function key(id: string, fields: Partial<ApiKey> = {}): ApiKey {
   const offered = new Set(everything.flatMap((g) => g.scopes.map((s) => s.key)));
   check('every API scope can be offered', API_ENDPOINT_PERMISSIONS.every((scope) => offered.has(scope)), API_ENDPOINT_PERMISSIONS.filter((scope) => !offered.has(scope)));
   check('no scope is offered twice', offered.size === everything.flatMap((g) => g.scopes).length);
+  const picker = (owner: boolean) => renderToStaticMarkup(createElement(ScopePicker, {
+    grantable: ['tasks.read', 'tasks.create', 'tasks.manage_all', 'webhooks.manage'],
+    agentHeld: ['tasks.read', 'tasks.create', 'tasks.manage_all'],
+    value: ['tasks.read'], preset: ['tasks.create'], mayGiveBeyondRole: owner,
+    beyondRoleNote: 'Grants this agent access.', onChange: () => {},
+  }));
+  const writes = ['initiatives.read', 'time.manage_own'];
+  const actions = renderToStaticMarkup(createElement(ScopePicker, {
+    grantable: writes, groups: keyScopeGroups(writes), value: [], onChange: () => {},
+  }));
+  check('permissions that can change records are never presented as simple View choices',
+    !actions.includes('View: select the whole column') && writes.every(key => actions.includes(permissionLabel(key))));
+  const limited = picker(false);
+  check('key scopes offer visible columns and separate task powers', limited.includes('View all: select the whole column')
+    && limited.includes(permissionLabel('tasks.create')) && limited.includes(permissionLabel('tasks.manage_all'))
+    && limited.includes('Suggested') && !limited.includes('Manage projects'));
+  check('key scopes keep the locked reason and sensitivity warning', limited.includes(AGENT_SCOPE_OWNER_ONLY) && limited.includes('Sensitive'));
+  check('an Owner sees what the grant does', picker(true).includes('Grants this agent access.') && !picker(true).includes(AGENT_SCOPE_OWNER_ONLY));
   check('nothing held, nothing offered', keyScopeGroups([]).length === 0);
 }
 

@@ -94,11 +94,20 @@ export function Tabs<K extends string>({ tabs, active, onChange, activeView, onV
     if (row && scrollable) {
       const button = refs.current[active];
       if (!button) return;
-      const edge = row.getBoundingClientRect();
-      const tab = button.getBoundingClientRect();
-      if (tab.left < edge.left) row.scrollLeft += tab.left - edge.left - 12;
-      if (tab.right > edge.right) row.scrollLeft += tab.right - edge.right + 12;
-      return;
+      // Keep the current view in sight on rotation and when the sidebar opens.
+      // Observe geometry only, so a person can still scroll to another tab.
+      const reveal = () => {
+        if (!row.clientWidth) return;
+        const edge = row.getBoundingClientRect();
+        const tab = button.getBoundingClientRect();
+        if (tab.left < edge.left) row.scrollLeft += tab.left - edge.left - 12;
+        else if (tab.right > edge.right) row.scrollLeft += tab.right - edge.right + 12;
+      };
+      reveal();
+      const observer = new ResizeObserver(reveal);
+      observer.observe(row);
+      observer.observe(button);
+      return () => observer.disconnect();
     }
     if (!row || !measure) return;
     const fit = () => {
@@ -412,14 +421,19 @@ export interface SubNavItem<K extends string> {
  * segmented control, so it reads as a level below the underline tab bar.
  * Arrow keys move between the options.
  */
-export function SubNav<K extends string>({ items, active, onChange, label }: {
+export function SubNav<K extends string>({ items, active, onChange, label, size = 'md' }: {
+  /** Use sm for narrower labels in an icon toolbar. Both sizes keep the full control height. */
+  size?: 'sm' | 'md';
   items: SubNavItem<K>[];
   active: K;
   onChange: (key: K) => void;
   label: string;
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const intent = useIntent();
+  const intent = useIntent(active);
+  // A filter can open another view, such as FYI. Keep a keyboard entry
+  // point without announcing a visible tab as selected in that case.
+  const focusIndex = Math.max(0, items.findIndex(item => item.key === active));
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
     let next = -1;
     if (e.key === 'ArrowRight') next = (index + 1) % items.length;
@@ -430,7 +444,7 @@ export function SubNav<K extends string>({ items, active, onChange, label }: {
     onChange(items[next].key);
   };
   return (
-    <div className="seg-track" role="tablist" aria-label={label}>
+    <div className={size === 'sm' ? 'seg-track seg-compact' : 'seg-track'} role="tablist" aria-label={label}>
       {items.map((item, index) => (
         <button
           key={item.key}
@@ -438,14 +452,14 @@ export function SubNav<K extends string>({ items, active, onChange, label }: {
           type="button"
           role="tab"
           aria-selected={item.key === active}
-          tabIndex={item.key === active ? 0 : -1}
+          tabIndex={index === focusIndex ? 0 : -1}
           aria-label={item.icon && item.hideLabelOnMobile ? item.label : undefined}
           onClick={() => onChange(item.key)}
           onKeyDown={(e) => onKeyDown(e, index)}
           {...(item.warm && item.key !== active ? intent(item.warm) : {})}
           className={`seg-item flex items-center gap-1.5 whitespace-nowrap ${item.key === active ? 'is-active' : ''}`}
         >
-          {item.icon && <item.icon size={16} aria-hidden="true" />}
+          {item.icon && <item.icon size={size === 'sm' ? 14 : 16} aria-hidden="true" />}
           <span className={item.icon && item.hideLabelOnMobile ? 'hidden sm:inline' : undefined}>{item.label}</span>
           {!!item.count && <span className="text-xs tabular-nums text-zinc-400">{item.count}</span>}
         </button>

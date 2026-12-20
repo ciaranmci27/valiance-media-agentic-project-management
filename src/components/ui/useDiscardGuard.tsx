@@ -19,7 +19,7 @@ export function useDiscardGuard(
   dirty: boolean,
   onClose: () => void,
   message = 'Your edits are not saved. Discarding them cannot be undone.',
-  { links = false }: { links?: boolean } = {},
+  { links = false, onDiscard }: { links?: boolean; onDiscard?: () => void } = {},
 ) {
   const router = useRouter();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -63,6 +63,7 @@ export function useDiscardGuard(
       isOpen={confirmDiscard}
       onClose={() => { setConfirmDiscard(false); setLeaveTo(null); }}
       onConfirm={() => {
+        onDiscard?.();
         if (leaveTo) router.push(leaveTo);
         else onClose();
       }}

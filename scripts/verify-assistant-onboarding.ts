@@ -1,5 +1,6 @@
 /** Owner choices only shape the guide. They never imply consent or a successful test. */
 import assert from 'node:assert/strict';
+import { availableAssistantView, connectionBlock, finalSetupStep } from '../src/components/ai/assistant/assistant-view';
 import type { AccessContext } from '../src/lib/access-control';
 import type { AssistantCapabilities } from '../src/lib/assistant';
 import type { FeatureOption, PersonalOptions } from '../src/lib/assistant-management';
@@ -105,3 +106,34 @@ assert.deepEqual(directory.map(g => [g.value, g.action]), [['tasks.read', 'revie
 assert.equal(personalGoals(person, 'mine', { ...narrow, inboxSetup: true })[0]?.href, '/ai?tab=assistant&view=settings#sort-inbox');
 assert.deepEqual(personalGoals({ ...person, modules: ['agents'] }, 'mine', { ...narrow, inboxSetup: true }), []);
 console.log('Personal goals: direct controls and exact requests only, including when no chat prompts are enabled.');
+
+// The header, tabs and content must agree even on an inaccessible bookmark.
+const noAssignment = { access: { assistantContent: true }, assistant: { assistant: null } };
+const assigned = { ...noAssignment, assistant: { assistant: { id: 'mine' } } };
+assert.equal(availableAssistantView('profile', noAssignment, false), 'overview');
+assert.equal(availableAssistantView('connections', noAssignment, true), 'overview');
+assert.equal(availableAssistantView('connections', noAssignment, false), 'connections');
+assert.equal(availableAssistantView('profile', assigned, false), 'profile');
+assert.equal(availableAssistantView('profile', assigned, true), 'overview');
+assert.equal(availableAssistantView('profile', { ...noAssignment, assistant: null }, true, true), 'overview');
+assert.equal(availableAssistantView('settings', assigned, true), 'settings');
+assert.equal(availableAssistantView('memory', assigned, false), 'overview');
+const remembering = { ...assigned, assistant: { ...assigned.assistant, capabilities: { configurable: ['remember'] } } };
+assert.equal(availableAssistantView('memory', remembering, false), 'memory');
+assert.equal(availableAssistantView('memory', { ...remembering, access: { assistantContent: false } }, false), 'overview');
+
+const tools = { ready: true, enabled: true, api_enabled: true, scopes: ['tasks.read'] };
+assert.equal(connectionBlock(tools), null);
+assert.equal(connectionBlock({ ...tools, ready: false }), 'not_ready');
+assert.equal(connectionBlock({ ...tools, enabled: false }), 'off');
+assert.equal(connectionBlock({ ...tools, api_enabled: false }), 'api_off');
+assert.equal(connectionBlock({ ...tools, scopes: [] }), 'no_access');
+for (const state of ['paused', 'on_hold', 'broken', 'getting_ready'] as const) {
+  assert.notEqual(finalSetupStep(state).title, 'Ask in PM');
+  assert.match(finalSetupStep(state).description, /Chat/);
+}
+assert.equal(finalSetupStep('working').title, 'Ask in PM');
+assert.match(finalSetupStep('working').description, /Profile/);
+assert.doesNotMatch(finalSetupStep('working', true).description, /Profile/);
+assert.match(finalSetupStep('working', true).description, /Settings/);
+console.log('Personal setup, bookmarked views and guest connection checks passed.');

@@ -19,11 +19,11 @@ Authentication is an API key in the `x-api-key` header. The MCP server also take
 
 ## The 5-minute path
 
-### 1. Hire the agent
+### 1. Create the agent
 
 Pick one:
 
-- **In the app**: AI Agents > Agents, then **Hire an agent** (`/ai/agents/new`). Choose a template, name it, pick its projects and rules, then connect it. The last step shows a key once, ready-to-paste setup for Claude Code, Codex or any MCP client, and the agent's briefing as an `AGENTS.md`.
+- Open **AI Agents > Agents** and select **New** (`/ai/agents/new`). Choose a template or start blank. Name the agent, choose who can use it, assign projects and review access, then select **Create agent**. If you connect its host yourself, copy the key when it appears. The AI server collects its own key automatically. You can also connect the agent later in **Access**.
 - **From a chat** (an Owner's own MCP client): `create_agent`, then `apply_agent_template` with `create_key: true`. Or `create_agent`, `set_agent_projects`, `set_agent_rules` and `create_api_key`. See [Set up from a chat](setup-by-ai.md).
 - **Over REST**: `POST /api/v1/agents`, then `POST /api/v1/api-keys`. Both need an Owner's key.
 
@@ -106,6 +106,6 @@ New inboxes run triage plans (`triage_mode` defaults to `plans`); existing inbox
 | [Company chat](company-chat.md) | Company agents in Slack and Telegram channels: connecting, mentions, listening, threads, `chat.message`, replying for the person who asked |
 | [Chat timing](chat-timing.md) | Measuring send to visible text, queueing, agent setup and delivery |
 | [The agent runtime contract](runtime.md) | The AI server: its key, collecting agent keys, the host feed, leases, heartbeat, the standard runtime image, custom agents and troubleshooting |
-| [Security model](../operating/security-model.md) | What the app guarantees (budgets on writes, who an agent may ask to approve, act-for proof, safe defaults at hire, AI setup limits), what to set up once, and the known limits: prompt injection, links, provider spend, approvals as a record |
+| [Security model](../operating/security-model.md) | What the app guarantees (budgets on writes, who an agent may ask to approve, act-for proof, safe defaults for new agents, AI setup limits), what to set up once, and the known limits: prompt injection, links, provider spend, approvals as a record |
 
 Also: [WEBHOOKS.md](../../WEBHOOKS.md) for every payload, and `/api/docs` on your install for every endpoint.

@@ -37,7 +37,8 @@ async function readSmtp(): Promise<SmtpState> {
   const response = await fetch('/api/smtp', { cache: 'no-store' });
   if (!response.ok) throw new Error('Could not load sending');
   const data = await response.json();
-  return { accounts: data.accounts ?? [], encryptionConfigured: !!data.encryptionConfigured };
+  if (!Array.isArray(data.accounts) || typeof data.encryptionConfigured !== 'boolean') throw new Error('Could not check sending');
+  return { accounts: data.accounts, encryptionConfigured: data.encryptionConfigured };
 }
 
 // Poll only the list waiting for mail. A repair or newer read wins over an in-flight check.
@@ -112,7 +113,11 @@ export function EmailOverview() {
         if (error instanceof Error && error.message.includes('not set up in Supabase')) setSetupError(error.message);
       });
     };
-    settle(show.myInbox, () => settings.myInboxes(), setMine);
+    settle(show.myInbox, async () => {
+      const data = await settings.myInboxes();
+      if (typeof data.owners_read_personal !== 'boolean') throw new Error('Could not check access to personal mail');
+      return data;
+    }, setMine);
     // Whoever manages team inboxes sees every one, so only someone who reads them needs their own list.
     settle(show.sharedYoureIn && !show.emailInboxes, () => settings.memberships(), setMemberships);
     settle(show.emailInboxes, () => settings.list(), setInboxes);
@@ -128,6 +133,7 @@ export function EmailOverview() {
   useWaitingInboxes(!isDemoMode && show.sharedYoureIn && !show.emailInboxes, memberships, settings.memberships, setMemberships);
 
   const retry = () => {
+    setSetupError(null);
     setMine(undefined); setMemberships(undefined); setInboxes(undefined); setAddresses(undefined);
     setRules(undefined); setRelay(undefined); setSmtp(undefined);
     setAttempt((n) => n + 1);

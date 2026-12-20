@@ -1,24 +1,22 @@
 'use client';
 
 import { useCallback, useMemo, useState, type SetStateAction } from 'react';
-import {
-  Activity, Ban, BarChart3, CircleCheck, Clock, Coins, Cpu, DollarSign, GitMerge, MessageCircleQuestion, RotateCcw,
-  SlidersHorizontal, Timer, TrendingUp, TriangleAlert, type LucideIcon,
-} from 'lucide-react';
+import { BarChart3, ChevronDown, Clock } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
-import { hasPermission, isModuleEnabled } from '@/lib/access-control';
+import { canAccessProject, hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { useCustomAgentAnalyticsCards } from '@/lib/extensions/hooks';
 import { useRead } from '@/lib/query-cache';
 import { agentsListRead } from '@/lib/reads';
-import { useRemembered } from '@/lib/use-remembered';
+import type { AnalyticsScope } from '@/lib/agent-analytics-prefs';
+import { useAnalyticsPrefs } from './warm-analytics';
 import { roleLabel } from '@/lib/agents-ui';
-import { toDateKey } from '@/lib/finance/vesting';
+import { canCompareMetric, periodBuckets, reportMetrics, type Granularity } from '@/lib/agent-analytics-series';
 import { toLocalDateKey } from '@/lib/date-utils';
 import { formatMoney, formatNumber } from '@/lib/format';
-import { appLocale, startOfWeek } from '@/lib/region';
-import { DEFAULT_PRESET, PRESET_OPTIONS, resolveRange, type RangePreset } from '@/lib/agent-range';
+import { appLocale } from '@/lib/region';
+import { PRESET_OPTIONS, recentActivityStart, resolveRange, type RangePreset } from '@/lib/agent-range';
 import { NO_RUN_FILTERS } from '@/lib/agents-tab';
 import { demoRunFeedPage } from '@/lib/demo-agents-home';
 import { computePipelineLatency } from '@/lib/agent-analytics';
@@ -26,17 +24,17 @@ import { computeTelemetryAnalytics } from '@/lib/agent-telemetry-analytics';
 import { useAgentAnalyticsEvents, useTaskReopens } from '@/lib/use-agent-analytics-events';
 import { useAnalyticsReads } from '@/lib/agent-analytics-reads';
 import {
-  METRIC_FORMAT, MIXED_LABEL, SUBSCRIPTION_LABEL, analyticsRunRows, arrangeTiles, buildAgentAnalytics, changeMetrics, costLabel, dailyByAgent, groupOf,
-  marginOf, median, metricValue, periodChange, previousRange, profitCaveat, rangeDays, resolveSelectedMetric, runOutcomeLine, runRowFromFeed,
+  METRIC_FORMAT, MIXED_LABEL, SUBSCRIPTION_LABEL, analyticsRunRows, arrangeTiles, buildAgentAnalytics, changeMetrics, costLabel, dailyTotals, groupOf,
+  marginOf, median, metricValue, periodChange, previousRange, profitCaveat, rangeDays, reportCoverage, resolveSelectedMetric, runOutcomeLine, runRowFromFeed,
   runsListHref, scopeNotes, UNPRICED_LABEL, type BreakdownLabels, type Dimension, type MetricKey,
 } from '@/lib/agent-analytics-model';
 import { StatStrip } from '@/components/ui/StatStrip';
 import { Button } from '@/components/ui/Button';
 import { CardHeader } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { Card, CardSkeleton, fmtCount, fmtDuration, fmtPct } from '@/components/agent/analytics/shared';
+import { Card, fmtCount, fmtDuration, fmtPct } from '@/components/agent/analytics/shared';
 import { AnalyticsFilters } from '@/components/agent/analytics/AnalyticsFilters';
-import { AnalyticsChart, formatMetric, type ChartPoint } from '@/components/agent/analytics/AnalyticsChart';
+import { AnalyticsChart, formatMetric } from '@/components/agent/analytics/AnalyticsChart';
 import { AnalyticsBreakdown } from '@/components/agent/analytics/AnalyticsBreakdown';
 import { QualityCard } from '@/components/agent/analytics/QualityCard';
 import { ProviderPlans } from '@/components/agent/analytics/ProviderPlans';
@@ -45,9 +43,8 @@ import { profileTimeZone } from '@/lib/time-zone';
 /**
  * The Agents page's Analytics tab: how the agents work, at a glance. One
  * Overview card: its header holds the filters (agents and projects, date
- * range) and its actions; a stat strip of the figures with data, each with
- * change against the last period where that can be measured, picks the one
- * brand line charted below it (DESIGN.md Rules 16 and 17). Then a breakdown
+ * range) and its actions. Passive totals are followed by a metric picker
+ * that drives the time series and the breakdown (DESIGN.md Rule 16). Group
  * by agent, project, model, role and label, and delivery quality. Work
  * leads; money shows only where agents bill. Every number comes from
  * agent-analytics-model, and Runs counts what Agents > Runs lists.
@@ -58,32 +55,23 @@ import { profileTimeZone } from '@/lib/time-zone';
  * plans the subscription estimate is made from (ProviderPlans).
  */
 
-/** Each stat's name in plain words, its icon, and the unit a count's chart axis shows. */
-const TILE_META: Record<MetricKey, { label: string; icon: LucideIcon; unit: string }> = {
-  revenue: { label: 'Revenue', icon: DollarSign, unit: '' },
-  profit: { label: 'Profit', icon: TrendingUp, unit: '' },
-  runs: { label: 'Runs', icon: Activity, unit: 'runs' },
-  busy: { label: 'Time working', icon: Timer, unit: '' },
-  tasks: { label: 'Tasks done', icon: CircleCheck, unit: 'tasks' },
-  prs: { label: 'PRs merged', icon: GitMerge, unit: 'PRs' },
-  tokens: { label: 'AI usage', icon: Cpu, unit: '' },
-  cost: { label: 'AI cost', icon: Coins, unit: '' },
-  questions: { label: 'Questions asked', icon: MessageCircleQuestion, unit: 'questions' },
-  incidents: { label: 'Incidents', icon: TriangleAlert, unit: 'incidents' },
-  reopened: { label: 'Reopened', icon: RotateCcw, unit: 'tasks' },
-  blocked: { label: 'Blocked', icon: Ban, unit: 'times' },
+/** Each stat's name in plain words and the unit a count's chart axis shows. */
+const TILE_META: Record<MetricKey, { label: string; unit: string }> = {
+  revenue: { label: 'Revenue', unit: '' },
+  profit: { label: 'Profit', unit: '' },
+  runs: { label: 'Runs', unit: 'runs' },
+  busy: { label: 'Time working', unit: '' },
+  tasks: { label: 'Tasks done', unit: 'tasks' },
+  prs: { label: 'PRs merged', unit: 'PRs' },
+  tokens: { label: 'AI usage', unit: '' },
+  cost: { label: 'AI cost', unit: '' },
+  questions: { label: 'Questions', unit: 'questions' },
+  incidents: { label: 'Incidents', unit: 'incidents' },
+  reopened: { label: 'Reopened', unit: 'tasks' },
+  blocked: { label: 'Blocked', unit: 'times' },
 };
 
 const NO_FLEET: never[] = [];
-
-type Granularity = 'day' | 'week' | 'month';
-
-function bucketOf(dateKey: string, gran: Granularity): string {
-  if (gran === 'day') return dateKey;
-  const [y, m, d] = dateKey.split('-').map(Number);
-  if (gran === 'month') return `${y}-${String(m).padStart(2, '0')}-01`;
-  return toDateKey(startOfWeek(new Date(y, m - 1, d)));
-}
 
 function dayLabel(key: string, gran: Granularity, todayKey: string, long = false): string {
   const [y, m, d] = key.split('-').map(Number);
@@ -95,25 +83,7 @@ function dayLabel(key: string, gran: Granularity, todayKey: string, long = false
   return long && gran === 'week' ? `Week of ${text}` : text;
 }
 
-/** The report's remembered view in this browser: its range and its project and agent filters. */
-interface AnalyticsPrefs {
-  preset: RangePreset;
-  customStart: string;
-  customEnd: string;
-  projects: string[];
-  agents: string[];
-}
-
-const NO_PREFS: AnalyticsPrefs = { preset: DEFAULT_PRESET, customStart: '', customEnd: '', projects: [], agents: [] };
-const PRESETS: readonly RangePreset[] = ['7d', '30d', '90d', 'mtd', 'all', 'custom'];
-const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
-const isAnalyticsPrefs = (v: unknown): v is AnalyticsPrefs => {
-  const p = v as AnalyticsPrefs | null;
-  return !!p && typeof p === 'object' && PRESETS.includes(p.preset) && typeof p.customStart === 'string' && typeof p.customEnd === 'string'
-    && isStrings(p.projects) && isStrings(p.agents);
-};
-
-export function AgentAnalytics() {
+export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
   // Reporting stays whole in <name> only: every project and every task.
   const { agentActivity: recentActivity, timeEntries, team, projects, allTasks: tasks, taskSuggestions } = useApp();
   const { isDemoMode } = useDemo();
@@ -128,7 +98,7 @@ export function AgentAnalytics() {
   const todayKey = toLocalDateKey(new Date(now).toISOString(), timezone);
 
   // The range and filters come back on the next visit (this browser only).
-  const [prefs, setPrefs] = useRemembered<AnalyticsPrefs>('pm:agent-analytics', NO_PREFS, isAnalyticsPrefs);
+  const [prefs, setPrefs] = useAnalyticsPrefs(prefsScope);
   const { preset, customStart, customEnd } = prefs;
   const selectedProjectIds = useMemo(() => new Set(prefs.projects), [prefs.projects]);
   const selectedAgentIds = useMemo(() => new Set(prefs.agents), [prefs.agents]);
@@ -146,19 +116,14 @@ export function AgentAnalytics() {
   const [selectedLabels, setSelectedLabels] = useState<Set<string>>(() => new Set());
   const [picked, setPicked] = useState<MetricKey | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [comparePeriods, setComparePeriods] = useState(false);
 
   const roster = useMemo(() => team.filter((m) => m.role === 'agent').sort((a, b) => a.name.localeCompare(b.name)), [team]);
   const agentList = useRead(agentsListRead(isDemoMode)).data;
   const roleById = useMemo(() => new Map((agentList ?? []).map((a) => [a.id, a.agent_role ? roleLabel(a.agent_role) : null])), [agentList]);
 
-  const earliestDateKey = useMemo(() => {
-    let earliest: string | null = null;
-    for (const a of recentActivity) {
-      const k = toLocalDateKey(a.created_at, timezone);
-      if (!earliest || k < earliest) earliest = k;
-    }
-    return earliest;
-  }, [recentActivity, timezone]);
+  const earliestDateKey = useMemo(() => preset === 'all' ? recentActivityStart(recentActivity, timezone) : null,
+    [preset, recentActivity, timezone]);
   const range = useMemo(() => resolveRange(preset, customStart, customEnd, earliestDateKey, todayKey),
     [preset, customStart, customEnd, earliestDateKey, todayKey]);
 
@@ -173,7 +138,7 @@ export function AgentAnalytics() {
   // database's feed, or the demo's own. Only where no feed exists (not
   // migrated) are runs taken from turns, by its own rule. A failed read shows
   // no run figures at all rather than short ones.
-  const runsAvailable = !reads.runsFailed;
+  const runsAvailable = !reads.runsFailed && !(reads.runs?.unavailable && events.failed);
   const demoFeed = useMemo(() => (isDemoMode ? demoRunFeedPage(NO_RUN_FILTERS, null, 10_000).runs.map(runRowFromFeed) : null), [isDemoMode]);
   const runs = useMemo(() => analyticsRunRows({
     runsFailed: reads.runsFailed,
@@ -213,13 +178,16 @@ export function AgentAnalytics() {
   // feed) measures as fully as this range; the event window does not reach back.
   const lastRange = useMemo(() => previousRange(range), [range]);
   const compare = preset !== 'all';
-  const lastReads = useAnalyticsReads(lastRange, { enabled: !isDemoMode && compare, timezone, projectIds: projectFilterIds });
+  const lastReads = useAnalyticsReads(lastRange, { enabled: !isDemoMode && compare, statsOnly: true, timezone, projectIds: projectFilterIds });
   const comparable = useMemo(() => (compare ? changeMetrics({
-    runStats: !!reads.runStats && !!lastReads.runStats,
+    runStats: !!reads.runStats && !!lastReads.runStats && !reads.runsFailed && !lastReads.runsFailed,
     spend: !!reads.runStats?.spend && !!lastReads.runStats?.spend,
-    questionStats: !!reads.questionStats && !!lastReads.questionStats,
+    questionStats: !!reads.questionStats && reads.questionStats.scope === lastReads.questionStats?.scope
+      && !reads.questionsFailed && !lastReads.questionsFailed,
     feedRows: !!demoFeed,
-  }) : []), [compare, reads.runStats, lastReads.runStats, reads.questionStats, lastReads.questionStats, demoFeed]);
+  }).filter(key => !selectedLabels.size || key === 'tokens' || key === 'cost') : []),
+  [compare, reads.runStats, lastReads.runStats, reads.runsFailed, lastReads.runsFailed, reads.questionStats, lastReads.questionStats,
+    reads.questionsFailed, lastReads.questionsFailed, demoFeed, selectedLabels]);
   const lastModel = useMemo(() => (comparable.length === 0 ? null : buildAgentAnalytics({
     range: lastRange, timezone, now, agents, projects,
     runs: demoFeed ?? [],
@@ -246,9 +214,15 @@ export function AgentAnalytics() {
   const customCards = useCustomAgentAnalyticsCards();
 
   const s = model.totals.sums;
-  const arranged = arrangeTiles(model.tiles, { expanded });
-  const withData = model.tiles.filter((t) => t.hasData).map((t) => t.key);
-  const selected = resolveSelectedMetric(arranged.shown, picked, withData);
+  const underLabel = selectedLabels.size > 0;
+  const reportTiles = useMemo(() => reportMetrics(model.tiles, underLabel), [model.tiles, underLabel]);
+  const coverage = reportCoverage(reportTiles, events, reads);
+  const { arranged, available, selected, hasData } = useMemo(() => {
+    const arranged = arrangeTiles(coverage.tiles, { expanded, cap: 6 });
+    const available = coverage.tiles.map(t => t.key);
+    const withData = coverage.tiles.filter(t => t.hasData).map(t => t.key);
+    return { arranged, available, selected: resolveSelectedMetric(available, picked, withData), hasData: withData.length > 0 };
+  }, [coverage.tiles, expanded, picked]);
   const days = useMemo(() => rangeDays(range), [range]);
 
   // ── Tiles ─────────────────────────────────────────────────
@@ -327,30 +301,33 @@ export function AgentAnalytics() {
     }
   };
 
-  const sparks = useMemo(() => {
-    const out = new Map<MetricKey, number[]>();
-    for (const key of arranged.shown) out.set(key, dailyByAgent(model.facts, key, days).map((d) => d.total));
-    return out;
-  }, [arranged.shown, model.facts, days]);
-
-  // ── Chart: the picked stat as one brand line, per day, week or month ──
+  // Compute the current series once. A change of metric or expansion of the totals
+  // only selects an array. The prior series is needed only with comparison on.
   const gran: Granularity = days.length <= 90 ? 'day' : days.length <= 365 ? 'week' : 'month';
-  const points = useMemo<ChartPoint[]>(() => {
-    if (!selected) return [];
-    const order: string[] = [];
-    const buckets = new Map<string, ChartPoint>();
-    for (const point of dailyByAgent(model.facts, selected, days)) {
-      const key = bucketOf(point.dateKey, gran);
-      let bucket = buckets.get(key);
-      if (!bucket) {
-        bucket = { label: dayLabel(key, gran, todayKey), title: dayLabel(key, gran, todayKey, true), value: 0 };
-        buckets.set(key, bucket);
-        order.push(key);
-      }
-      bucket.value += point.total;
-    }
-    return order.map((k) => buckets.get(k)!);
-  }, [selected, days, gran, model.facts, todayKey]);
+  const daily = useMemo(() => measuring ? null : dailyTotals(model.facts, reportTiles.map(t => t.key), days),
+    [measuring, model.facts, reportTiles, days]);
+  const canCompare = !measuring && selected && canCompareMetric(selected, comparable, s, lastModel?.totals.sums);
+  const showPrevious = !!canCompare && comparePeriods;
+  const previous = useMemo(() => {
+    if (!showPrevious || !lastModel || !selected) return undefined;
+    const priorDays = rangeDays(lastRange);
+    const values = dailyTotals(lastModel.facts, [selected], priorDays).get(selected);
+    return values && { days: priorDays, values };
+  }, [showPrevious, lastModel, lastRange, selected]);
+  const points = useMemo(() => {
+    const values = selected && daily?.get(selected);
+    if (!values) return [];
+    const unpriced = selected === 'cost' ? new Set(model.facts.filter(f => f.kind === 'unpricedTokens' && f.value > 0).map(f => f.dateKey)) : undefined;
+    const periodLabel = (start: string, end: string) => start === end ? dayLabel(start, 'day', '', true)
+      : [start, end].map(day => dayLabel(day, 'day', '', true)).join(' – ');
+    return periodBuckets(gran, days, values, previous, unpriced).map(p => ({
+      label: dayLabel(p.start, gran, todayKey),
+      title: periodLabel(p.start, p.end),
+      value: p.value,
+      note: p.partial ? 'priced usage only' : undefined,
+      previous: p.previous && { title: periodLabel(p.previous.start, p.previous.end), value: p.previous.value },
+    }));
+  }, [selected, days, gran, daily, todayKey, previous, model.facts]);
   const rangeWords = preset === 'custom' || preset === 'all'
     ? `${dayLabel(range.startKey, 'day', '', true)} to ${dayLabel(range.endKey, 'day', '', true)}`
     : (PRESET_OPTIONS.find((o) => o.value === preset)?.label ?? '').toLowerCase();
@@ -389,20 +366,56 @@ export function AgentAnalytics() {
     reopenTrackingSince: reopenQuery.since,
   }).quality : null), [hasDelivery, activities, team, range, now, timezone, selectedAgentIds, selectedProjectIds, taskSuggestions, isDemoMode, reopenQuery.rows, reopenQuery.since]);
 
-  const filterProjects = useMemo(() => projects.filter((p) => p.status !== 'archived').sort((a, b) => a.name.localeCompare(b.name))
-    .map((p) => ({ id: p.id, name: p.name, color: p.color })), [projects]);
+  const filterProjects = useMemo(() => projects.filter((p) => p.status !== 'archived' && canAccessProject(access, p.id)).sort((a, b) => a.name.localeCompare(b.name))
+    .map((p) => ({ id: p.id, name: p.name, color: p.color })), [projects, access]);
   const filterAgents = useMemo(() => roster.map((m) => ({ id: m.id, name: m.name, avatar: m.avatar || null })), [roster]);
   const filtered = selectedAgentIds.size > 0 || selectedProjectIds.size > 0 || selectedLabels.size > 0;
   // The same runs in Agents > Runs, when it can list exactly this selection.
   const runsHref = useMemo(() => runsListHref(range, { agentIds: selectedAgentIds, projectIds: selectedProjectIds, labels: selectedLabels }),
     [range, selectedAgentIds, selectedProjectIds, selectedLabels]);
   const clearFilters = () => { setSelectedAgentIds(new Set()); setSelectedProjectIds(new Set()); setSelectedLabels(new Set()); };
-  const changeOf = (key: MetricKey) => {
-    if (!lastModel || !comparable.includes(key)) return undefined;
-    const change = periodChange(key, metricValue(key, s), metricValue(key, lastModel.totals.sums));
-    return change ? { ...change, against: undefined } : undefined;
+  const selectedView = selected ? tileView(selected) : null;
+  const dateSpan = (r: typeof range) => {
+    const dates = r.startKey === r.endKey ? [r.startKey] : [r.startKey, r.endKey];
+    return dates.map(day => {
+      const [y, m, d] = day.split('-').map(Number);
+      return new Date(y, m - 1, d).toLocaleDateString(appLocale(), {
+        month: 'short', day: 'numeric', year: lastRange.startKey.slice(0, 4) === range.endKey.slice(0, 4) ? undefined : 'numeric',
+      });
+    }).join(' – ');
   };
-  const noData = !measuring && arranged.shown.length === 0;
+  const comparison = canCompare && selected && lastModel ? {
+    days: days.length,
+    change: periodChange(selected, metricValue(selected, s), metricValue(selected, lastModel.totals.sums)),
+    active: comparePeriods,
+    toggle: () => setComparePeriods(value => !value),
+    currentDates: comparePeriods ? dateSpan(range) : '',
+    priorDates: comparePeriods ? dateSpan(lastRange) : '',
+    includesToday: range.endKey === todayKey,
+  } : undefined;
+  const unavailable = !measuring && coverage.unavailable;
+  const noData = !measuring && !hasData;
+  const missing = [
+    events.failed && 'agent events',
+    reads.runsFailed && 'runs',
+    reads.questionsFailed && 'questions',
+  ].filter(Boolean).join(', ');
+  const pricing = costLabel(s).kind;
+  const summaryLabel = (key: MetricKey) => {
+    if (key === 'busy') return 'Run time';
+    if (key === 'cost' && pricing === 'partial') return 'AI cost (partial)';
+    if (key === 'cost' && pricing === 'mixed') return 'AI cost (mixed)';
+    if (key === 'profit' && (pricing === 'unpriced' || pricing === 'partial')) return 'Profit (partial)';
+    return TILE_META[key].label;
+  };
+  const summaryNotes = [
+    pricing === 'mixed' && arranged.shown.some(key => key === 'cost' || key === 'profit') && 'AI cost may exclude unpriced usage.',
+    arranged.shown.includes('profit') && (pricing === 'unpriced' || pricing === 'partial') && 'Profit excludes unpriced usage.',
+    arranged.shown.includes('profit') && caveat,
+    (arranged.shown.includes('revenue') || arranged.shown.includes('profit')) && scope.revenue,
+    arranged.shown.includes('tasks') && scope.tasks,
+    arranged.shown.includes('questions') && scope.questions,
+  ].filter(Boolean);
   const notes = [
     focusedLabel && (
       <div key="label" role="status" className="flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-400">
@@ -415,14 +428,10 @@ export function AgentAnalytics() {
         This range holds more agent records than one read can take, so figures under-report. Narrow the date range for complete numbers.
       </p>
     ),
-    !measuring && (events.failed || reads.runsFailed || reads.questionsFailed) && (
+    !measuring && coverage.incomplete && !unavailable && (
       <div key="failed" role="status" className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-red-300">
-          {reads.runsFailed
-            ? 'Runs could not be read, so runs, time working, AI usage, cost and incidents are left out.'
-            : 'Part of this report could not be read, so some figures are missing.'}
-        </p>
-        <Button variant="secondary" size="sm" onClick={reads.reload}>Try again</Button>
+        <p className="text-xs text-red-300">Could not load {missing}. Figures that depend on them are hidden.</p>
+        <Button variant="secondary" size="sm" onClick={coverage.retry}>Try again</Button>
       </div>
     ),
   ].filter(Boolean);
@@ -431,32 +440,27 @@ export function AgentAnalytics() {
     <div className="flex flex-col gap-6">
       <section className="glass-card rounded-xl" aria-labelledby="analytics-overview">
         <CardHeader
+          toolbar
           id="analytics-overview"
           icon={<BarChart3 />}
           title="Overview"
+          description={preset === 'all' ? `${rangeWords}. ${earliestDateKey ? 'Starts with the oldest event in recent activity.' : 'No recent events available. Showing the last 90 days.'} Choose Custom for older dates.` : undefined}
           action={(
-            <>
-              {runsAvailable && runsHref && s.run > 0 && !measuring && (
-                <Button variant="ghost" size="sm" href={runsHref}>See these runs</Button>
-              )}
-              {!measuring && (arranged.more > 0 || expanded) && (
-                <Button variant="ghost" size="sm" icon={<SlidersHorizontal size={14} aria-hidden="true" />} aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
-                  {expanded ? 'Fewer stats' : `More stats (${arranged.more})`}
-                </Button>
-              )}
-              <AnalyticsFilters
-                preset={preset} onPreset={setPreset}
-                customStart={customStart} customEnd={customEnd} onCustomStart={setCustomStart} onCustomEnd={setCustomEnd}
-                earliestDateKey={earliestDateKey} todayKey={todayKey}
-                projects={filterProjects} selectedProjectIds={selectedProjectIds} onProjects={setSelectedProjectIds}
-                agents={filterAgents} selectedAgentIds={selectedAgentIds} onAgents={setSelectedAgentIds}
-              />
-            </>
+            <AnalyticsFilters
+              preset={preset} onPreset={setPreset}
+              customStart={customStart} customEnd={customEnd} onCustomStart={setCustomStart} onCustomEnd={setCustomEnd}
+              todayKey={todayKey}
+              projects={filterProjects} selectedProjectIds={selectedProjectIds} onProjects={setSelectedProjectIds}
+              agents={filterAgents} selectedAgentIds={selectedAgentIds} onAgents={setSelectedAgentIds}
+            />
           )}
         />
-        <div className="flex min-w-0 flex-col gap-4 px-4 pb-4 lg:px-5 lg:pb-5">
-          {notes}
-          {noData ? (
+        <div className="min-w-0 border-t border-white/[0.06]">
+          {notes.length > 0 && <div className="space-y-3 px-4 pt-4 lg:px-5">{notes}</div>}
+          {unavailable ? (
+            <EmptyState variant="error" title="Could not load the report"
+              description={`Could not load ${missing}. Try again with the same dates and filters.`} onRetry={coverage.retry} />
+          ) : noData ? (
             filtered ? (
               <EmptyState variant="filtered" title="No agent work for these filters"
                 description="Try a wider date range, or clear the agent and project filters." onClearFilters={clearFilters} />
@@ -467,30 +471,34 @@ export function AgentAnalytics() {
           ) : (
             <>
               <StatStrip
-                bare
-                label="Headline numbers. Pick one to chart it."
-                loading={measuring}
-                stats={(measuring ? model.tiles.slice(0, 6).map((t) => t.key) : arranged.shown).map((key) => {
+                bare layout="summary" label="Report totals" loading={measuring}
+                stats={(measuring ? reportTiles.slice(0, 6).map(t => t.key) : arranged.shown).map(key => {
                   const view = tileView(key);
-                  const spark = sparks.get(key);
-                  return {
-                    id: key,
-                    label: TILE_META[key].label,
-                    icon: TILE_META[key].icon,
-                    value: view.value,
-                    empty: view.empty,
-                    context: view.context,
-                    change: changeOf(key),
-                    spark: view.value !== null && spark?.some((v) => v !== 0) ? spark : undefined,
-                    selected: selected === key,
-                    onSelect: () => setPicked(key),
-                  };
+                  return { id: key, label: summaryLabel(key), value: view.value, empty: view.empty };
                 })}
               />
+              {!measuring && summaryNotes.length > 0 && (
+                <p className="px-4 pb-3 text-xs text-zinc-400 lg:px-5">{summaryNotes.join(' · ')}</p>
+              )}
               {(measuring || selected) && (
                 <AnalyticsChart
-                  title={measuring ? 'Loading' : chartTitle}
-                  note={selected === 'profit' ? caveat : null}
+                  title={measuring ? `Agent work, ${rangeWords}` : chartTitle}
+                  metric={selected}
+                  options={available.map(value => ({ value, label: `${TILE_META[value].label} per ${gran}` }))}
+                  onPick={setPicked}
+                  totalsAction={!measuring && (arranged.more > 0 || expanded) && (
+                    <Button variant="ghost" size="sm" className="min-h-8 max-sm:min-h-9"
+                      aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
+                      {expanded ? 'Fewer totals' : 'All totals'}
+                      <ChevronDown aria-hidden="true" size={14} className={expanded ? 'rotate-180' : undefined} />
+                    </Button>
+                  )}
+                  context={selected && selectedView ? [
+                    !arranged.shown.includes(selected) && (selectedView.value ?? selectedView.empty),
+                    selectedView.context,
+                  ].filter(Boolean).join(' · ') : undefined}
+                  comparison={comparison}
+                  runsHref={runsAvailable && s.run > 0 && !measuring ? runsHref : null}
                   points={points}
                   format={selected ? METRIC_FORMAT[selected] : 'count'}
                   unit={selected ? TILE_META[selected].unit : ''}
@@ -504,11 +512,12 @@ export function AgentAnalytics() {
       </section>
 
       <AnalyticsBreakdown
+        incomplete={coverage.incomplete}
         facts={model.facts}
         totals={model.totals}
         metric={selected}
         metricLabel={selected ? TILE_META[selected].label : null}
-        showMoney={model.money.show}
+        showMoney={model.money.show && !underLabel}
         projectCaveat={projectRowsCaveat}
         labels={labels}
         entity={entity}
@@ -521,7 +530,7 @@ export function AgentAnalytics() {
       />
 
       {/* Cards side by side share one height (DESIGN.md Rule 14): each cell stretches, and its card fills it. */}
-      {customCards.length > 0 && (
+      {!coverage.incomplete && customCards.length > 0 && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {customCards.map(({ key, title, size, component: Body }) => (
             <div key={key} aria-label={title} role="region" className={`${size === 'half' ? '' : 'lg:col-span-2'} flex min-w-0 flex-col [&>*]:flex-1`}>
@@ -546,7 +555,9 @@ export function AgentAnalytics() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6" role="region" aria-label="Delivery quality">
             <QualityCard quality={quality} measuring={reopenQuery.loading} />
             <Card icon={Clock} title="Where work waits">
-              {latency.length === 0 ? <CardSkeleton rows={3} /> : (
+              {latency.length === 0 ? (
+                <EmptyState compact title="No handoffs in this range" description="Wait times appear after a review, fix or merge." />
+              ) : (
                 <div className="divide-y divide-white/[0.06]">
                   {latency.map((stage) => (
                     <div key={stage.key} className="px-4 lg:px-5 py-3 flex items-center justify-between gap-3">

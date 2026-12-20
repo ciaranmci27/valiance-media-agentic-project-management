@@ -52,7 +52,7 @@ export const AGENT_ACCESS_TOOLS: PmTool[] = [
   routeTool({
     name: 'hire_personal_assistant',
     lead: 'Give one person their personal assistant.',
-    progressLabel: 'Hiring a personal assistant',
+    progressLabel: 'Creating a personal assistant',
     detail: 'One per person: when they have one, created is false and nothing is made. An Owner key only; assistants must be on. Its harness collects a key separately.',
     input: z.object({ person_id: id('person_id'), name: z.string().trim().min(1).max(80).optional() }).strict(),
     permission: 'assistants.provision',

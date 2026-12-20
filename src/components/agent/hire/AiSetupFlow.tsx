@@ -25,7 +25,8 @@ import { Textarea } from '@/components/ui/inputs/Textarea';
 import { FlowShell, Stepper } from '@/components/ui/Stepper';
 import { StepNumber } from '@/components/ui/StepNumber';
 import { Tabs, tabId, tabPanelId } from '@/components/ui/Tabs';
-import { Bone, Skeleton } from '@/components/projects/TabLayout';
+import { SkeletonRows } from '@/components/ui/Skeleton';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { ConnectSnippets, CopyButton, SecretOnce } from '@/components/agent/ConnectPanel';
 import { toast } from '@/components/ui/Toast';
@@ -193,21 +194,19 @@ export function AiSetupFlow({ exitHref, onManual, projectName }: { exitHref: str
     <FlowShell
       title="Set it up with AI"
       subtitle={isDemoMode
-        ? 'Describe the agent you want. In the demo, access and the agents your AI makes are pretend.'
-        : 'Describe the agent you want. Your AI tool asks what it needs, then sets it up here while you watch.'}
+        ? 'Try setting up a sample agent without granting real access.'
+        : 'Describe the agent you want your AI tool to set up.'}
       exitHref={exitHref}
       exitLabel={agents.length ? 'Close' : 'Cancel'}
       stepper={<Stepper steps={STEPS} current={current} reached={current} label="Setting up with AI" />}
       aside={<Aside onManual={onManual} />}
     >
       <div className="space-y-5">
-        <Part n={1} done={!!live} title="Let your AI in" description={`For one hour it may hire agents and set them up for you, and nothing else beyond what it already does. It ends on its own.`}>
+        <Part n={1} done={!!live} title="Let your AI in" description={`For one hour, your AI tool can also create and set up agents. This extra access ends automatically.`}>
           {!view && (read.loading || isDemoMode) ? (
-            <Skeleton label="Loading" className="space-y-2"><Bone className="h-16 rounded-xl" /></Skeleton>
+            <SkeletonRows label="Loading AI connections" rows={1} leading="icon" action />
           ) : !view ? (
-            <p role="alert" className="flex flex-wrap items-center gap-3 text-sm text-zinc-300">
-              Could not load this. <Button variant="secondary" size="sm" onClick={read.reload}>Try again</Button>
-            </p>
+            <EmptyState compact variant="error" title="Could not load AI connections" onRetry={read.reload} />
           ) : !view.ready ? (
             <p className="rounded-xl bg-amber-500/[0.10] px-4 py-3 text-sm text-amber-300">
               This needs the workspace&apos;s latest database update. <Link href="/settings/updates" className="font-medium underline underline-offset-2">Open Updates</Link>, or set it up step by step.
@@ -265,7 +264,7 @@ export function AiSetupFlow({ exitHref, onManual, projectName }: { exitHref: str
           <PromptBox projectName={projectName} />
         </Part>
 
-        <Part n={3} done={false} title="Watch it work" description="Each agent it hires shows up here as it goes. Open one to check it, or change anything later on its profile.">
+        <Part n={3} done={false} title="Watch it work" description="Agents appear here as your AI tool creates them. Open a profile to review or change its settings.">
           <AgentList agents={agents} live={!!live} toolName={toolName} isDemo={isDemoMode} />
           <SetupConfirms confirms={pending} busyId={deciding} onDecide={decide} />
           <SetupKeys keys={keys} onRevoke={setRevoking} />
@@ -457,7 +456,7 @@ function AgentList({ agents, live, toolName, isDemo }: { agents: AiSetupAgentVie
       <div className="flex items-center gap-3 rounded-xl border border-dashed border-white/[0.10] px-4 py-5">
         <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-white/[0.04] text-zinc-400" aria-hidden="true"><Bot size={16} /></span>
         <p className="text-sm text-zinc-400" role="status">
-          {live ? `Waiting for ${toolName}. Ask it with the prompt above; agents show up here as it hires them.` : 'Agents your AI hires show up here.'}
+          {live ? `Waiting for ${toolName}. Send it the prompt above to start creating agents.` : 'Agents your AI tool creates appear here.'}
         </p>
       </div>
     );

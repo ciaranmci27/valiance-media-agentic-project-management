@@ -25,7 +25,7 @@ function SimpleTable({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
         <thead>
           <tr className="bg-zinc-50 border-b border-zinc-200">
             {head.map(h => (
-              <th key={h} className="text-left py-2 px-3 text-xs font-medium text-zinc-500">{h}</th>
+              <th key={h} className="text-left py-2 px-3 text-xs font-medium text-zinc-600">{h}</th>
             ))}
           </tr>
         </thead>
@@ -70,7 +70,7 @@ export default function WebhooksDocsPage() {
                   Events
                 </span>
               </div>
-              <p className="text-sm text-zinc-500 mt-1">
+              <p className="text-sm text-zinc-600 mt-1">
                 Receive signed events on your own server when work or invoices change.
               </p>
             </div>
@@ -90,7 +90,7 @@ export default function WebhooksDocsPage() {
                 </div>
                 <div>
                   <h2 className="font-semibold text-zinc-900">How it works</h2>
-                  <p className="text-sm text-zinc-500">Create an endpoint, subscribe to events, verify the signature</p>
+                  <p className="text-sm text-zinc-600">Create an endpoint, subscribe to events, verify the signature</p>
                 </div>
               </div>
 
@@ -122,7 +122,7 @@ export default function WebhooksDocsPage() {
                 </div>
                 <div>
                   <h2 className="font-semibold text-zinc-900">Event types</h2>
-                  <p className="text-sm text-zinc-500">Work events for agents, invoice events for accounting</p>
+                  <p className="text-sm text-zinc-600">Work events for agents, invoice events for accounting</p>
                 </div>
               </div>
 
@@ -191,7 +191,7 @@ export default function WebhooksDocsPage() {
                 </div>
                 <div>
                   <h2 className="font-semibold text-zinc-900">Payload</h2>
-                  <p className="text-sm text-zinc-500">POST body, Content-Type: application/json</p>
+                  <p className="text-sm text-zinc-600">POST body, Content-Type: application/json</p>
                 </div>
               </div>
 
@@ -266,14 +266,14 @@ export default function WebhooksDocsPage() {
                 </div>
                 <div>
                   <h2 className="font-semibold text-zinc-900">Verifying signatures</h2>
-                  <p className="text-sm text-zinc-500">Prove the request came from us, unaltered</p>
+                  <p className="text-sm text-zinc-600">Prove the request came from us, unaltered</p>
                 </div>
               </div>
 
               <SimpleTable
                 head={['Header', 'Value']}
                 rows={[
-                  [<code key="h" className="text-brand-600 font-mono text-xs">X-VM-Signature</code>, <code key="v" className="text-zinc-500 font-mono text-xs">t=&lt;unix&gt;,v1=&lt;hex hmac&gt;</code>],
+                  [<code key="h" className="text-brand-600 font-mono text-xs">X-VM-Signature</code>, <code key="v" className="text-zinc-600 font-mono text-xs">t=&lt;unix&gt;,v1=&lt;hex hmac&gt;</code>],
                   [<code key="h" className="text-brand-600 font-mono text-xs">X-VM-Event-Id</code>, 'The event id (evt_...), stable across retries.'],
                   [<code key="h" className="text-brand-600 font-mono text-xs">X-VM-Event-Type</code>, 'The event type.'],
                 ]}
@@ -312,7 +312,7 @@ export function verify(secret: string, header: string, rawBody: string, toleranc
                 </div>
                 <div>
                   <h2 className="font-semibold text-zinc-900">Delivery</h2>
-                  <p className="text-sm text-zinc-500">What we expect back, and how failures work</p>
+                  <p className="text-sm text-zinc-600">What we expect back, and how failures work</p>
                 </div>
               </div>
 

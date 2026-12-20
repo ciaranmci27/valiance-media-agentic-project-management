@@ -54,7 +54,7 @@ export default function ForgotPasswordPage() {
           <Logo variant="dark" className="hidden h-12 w-auto dark:block" />
         </div>
         <h1 className="text-2xl font-bold tracking-tight text-white">{sent ? 'Check your email' : 'Reset your password'}</h1>
-        <p className="mt-1.5 text-sm text-zinc-400">
+        <p role="status" className="mt-1.5 text-sm text-zinc-400 [overflow-wrap:anywhere]">
           {sent ? sent : 'Enter the email you sign in with and we will send a link to choose a new password.'}
         </p>
       </div>

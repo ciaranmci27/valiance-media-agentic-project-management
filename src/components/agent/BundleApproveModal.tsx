@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useApp } from '@/lib/store';
 import { TaskSuggestion } from '@/lib/types';
 import Modal from '@/components/ui/Modal';
-import { Input } from '@/components/ui/Input';
+import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Select } from '@/components/ui/inputs/Select';
 
 /**
@@ -75,15 +75,15 @@ export function BundleApproveModal({
           {suggestions.map((s) => (
             <li key={s.id} className="flex items-center gap-2 text-xs text-zinc-300">
               <span className="w-1 h-1 rounded-full bg-zinc-500 flex-shrink-0" aria-hidden="true" />
-              <span className="truncate">{s.title}</span>
+              <span className="min-w-0 wrap-anywhere">{s.title}</span>
             </li>
           ))}
         </ul>
 
-        <Input
+        <TextInput
           label="Task title"
           value={title}
-          onChange={(e) => setTitle(e.target.value)}
+          onChange={setTitle}
           placeholder={`${suggestions[0]?.title ?? 'Task'} (+${Math.max(suggestions.length - 1, 0)} bundled)`}
           autoFocus
         />

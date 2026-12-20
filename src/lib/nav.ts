@@ -46,7 +46,7 @@ export function aiNudge(input: AiNudgeInput): AiNudge | null {
 export const AI_NUDGE_COPY: Record<AiNudge, { title: string; line: string; action: string; href: string }> = {
   owner: {
     title: 'Put AI to work',
-    line: 'Give your team assistants or hire an agent. It takes a few minutes.',
+    line: 'Give your team personal assistants or create a company agent.',
     action: 'Set up AI',
     href: '/ai?tab=setup',
   },

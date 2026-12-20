@@ -25,6 +25,10 @@ export interface CardHeaderProps {
    * fragment; they sit 8px apart and wrap together.
    */
   action?: ReactNode;
+  /** Give view switches, filters and pickers the same control height and surface. */
+  toolbar?: boolean;
+  /** Give a group of actions the whole row below the title on phones. */
+  mobileActionRow?: boolean;
   /** A muted line under the title saying what the card is for. */
   description?: ReactNode;
   /** The heading level; h2 by default. */
@@ -34,9 +38,9 @@ export interface CardHeaderProps {
   className?: string;
 }
 
-export function CardHeader({ title, icon, afterTitle, action, description, as: Heading = 'h2', id, className = '' }: CardHeaderProps) {
+export function CardHeader({ title, icon, afterTitle, action, toolbar, mobileActionRow, description, as: Heading = 'h2', id, className = '' }: CardHeaderProps) {
   const heading = (
-    <Heading id={id} className="flex min-w-0 items-center gap-2 text-sm font-semibold text-white">
+    <Heading id={id} className={`flex min-w-0 items-center gap-2 text-sm font-semibold text-white ${toolbar && !description ? 'min-h-9' : ''}`}>
       {icon && <span className="inline-flex flex-shrink-0 text-zinc-400 [&>svg]:h-4 [&>svg]:w-4" aria-hidden="true">{icon}</span>}
       <span className="min-w-0 break-words">{title}</span>
       {afterTitle}
@@ -51,7 +55,7 @@ export function CardHeader({ title, icon, afterTitle, action, description, as: H
           <p className="mt-1 text-xs text-zinc-400">{description}</p>
         </div>
       ) : heading}
-      {action && <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{action}</div>}
+      {action && <div className={`flex min-w-0 max-w-full flex-wrap items-center gap-2 ${toolbar ? 'card-toolbar' : ''} ${mobileActionRow ? 'max-sm:w-full' : ''}`}>{action}</div>}
     </div>
   );
 }
@@ -63,6 +67,8 @@ export interface CardProps extends Omit<CardHeaderProps, 'className' | 'title'> 
   className?: string;
   /** Replaces the body's padding (px-4 pb-4, lg:px-5 lg:pb-5), e.g. for a row list that runs edge to edge (`pb-1`). */
   bodyClassName?: string;
+  /** Give a height-limited list a keyboard scroll target even when it has no links. */
+  scrollBody?: boolean;
   /**
    * In a row of cards (`.card-row`, Rule 14): the card fills its cell and its body is a flex
    * column, so a `.card-scroll` list inside scrolls in its own area and a `.card-foot` total sits
@@ -72,14 +78,14 @@ export interface CardProps extends Omit<CardHeaderProps, 'className' | 'title'> 
   children: ReactNode;
 }
 
-export function Card({ title, icon, afterTitle, action, description, as, id, className = '', bodyClassName, fill = false, children }: CardProps) {
+export function Card({ title, icon, afterTitle, action, toolbar, mobileActionRow, description, as, id, className = '', bodyClassName, scrollBody, fill = false, children }: CardProps) {
   const body = bodyClassName ?? (title !== undefined ? 'px-4 pb-4 lg:px-5 lg:pb-5' : 'p-4 lg:p-5');
   return (
     <section className={`glass-card rounded-xl ${fill ? 'card-fill' : ''} ${className}`} aria-labelledby={title && id ? id : undefined}>
       {title !== undefined && (
-        <CardHeader title={title} icon={icon} afterTitle={afterTitle} action={action} description={description} as={as} id={id} />
+        <CardHeader title={title} icon={icon} afterTitle={afterTitle} action={action} toolbar={toolbar} mobileActionRow={mobileActionRow} description={description} as={as} id={id} />
       )}
-      <div className={fill ? `card-fill-grow flex flex-col ${body}` : body}>{children}</div>
+      <div tabIndex={scrollBody ? 0 : undefined} aria-labelledby={scrollBody ? id : undefined} className={fill ? `card-fill-grow flex flex-col ${body}` : body}>{children}</div>
     </section>
   );
 }
@@ -91,4 +97,13 @@ export function Card({ title, icon, afterTitle, action, description, as, id, cla
  */
 export function CardRow({ className = '', children }: { className?: string; children: ReactNode }) {
   return <div className={`card-row ${className}`}>{children}</div>;
+}
+
+/** Equal-width toolbar actions on phones. The same row accepts placeholder controls. */
+export function CardActions({ children }: { children: ReactNode }) {
+  return (
+    <div className="card-toolbar grid w-full auto-cols-fr grid-flow-col gap-2 max-sm:[&_:is(a,button)]:px-1 sm:ml-auto sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+      {children}
+    </div>
+  );
 }

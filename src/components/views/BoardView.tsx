@@ -147,7 +147,7 @@ function ColumnFooter({
           {showDropLabel ? dropLabel : label}
         </span>
         {!showDropLabel && (
-          <span className="text-xs text-zinc-400 tabular-nums tabular-nums">
+          <span className="relative text-xs text-zinc-400 tabular-nums">
             {count}
             <span className="sr-only"> {count === 1 ? 'task' : 'tasks'}</span>
           </span>

@@ -27,6 +27,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NextRequest } from 'next/server';
 import { FROM_ASSISTANT_VALUE, GUIDES, guideBack } from '../src/components/guides/registry';
+import { assistantMemoryRead, changeAssistantMemory } from '../src/components/ai/assistant/assistant-setup-client';
+import { clearReads, peekRead, setReadData } from '../src/lib/query-cache';
 import { personalSorting } from '../src/components/ai/assistant/inbox-status';
 import { EMAIL_GUIDES } from '../src/components/settings/email/email-links';
 import { applyMigrationsFrom, createFullSchemaDatabase, schemaBeforeMigration } from './full-schema-db';
@@ -181,7 +183,29 @@ async function upgrade() {
   }
 }
 
+async function memoryRollback() {
+  const ana = assistantMemoryRead(false, id(1));
+  const ben = assistantMemoryRead(false, id(2));
+  const original = await assistantMemoryRead(true, 'demo').load();
+  const newer = { ...original, remembering: null };
+  for (const outcome of ['unchanged', 'refreshed', 'cleared'] as const) {
+    setReadData(ana, () => original);
+    let reject!: () => void;
+    const pending = changeAssistantMemory(ana, view => ({ ...view, remembering: true }),
+      () => new Promise((_, fail) => { reject = () => fail(new Error('Offline')); }));
+    check('memory: a pending edit is private to the viewer', peekRead(ana)?.remembering === true && !peekRead(ben));
+    if (outcome === 'refreshed') setReadData(ana, () => newer);
+    if (outcome === 'cleared') clearReads();
+    reject();
+    const failed = await pending.then(() => false, () => true);
+    const expected = outcome === 'cleared' ? undefined : outcome === 'refreshed' ? newer : original;
+    check('memory: late failure preserves ' + outcome + ' cache', failed && peekRead(ana) === expected);
+  }
+  clearReads();
+}
+
 async function main() {
+  await memoryRollback();
   await upgrade();
   pureRules();
 

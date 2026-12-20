@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 
 /**
  * The app's one read cache, for everything a screen fetches outside the
@@ -30,11 +30,19 @@ export interface Read<T> {
   load: () => Promise<T>;
   /** Tables whose changes make this answer stale (see invalidateTables). */
   tables?: readonly string[];
+  /** Access changes that must withdraw an answer before rechecking it. */
+  discardOn?: readonly string[];
   /** How long an answer counts as fresh before a mount refreshes it. */
   ttlMs?: number;
 }
 
-interface Entry {
+interface Dependencies {
+  tables: readonly string[];
+  discardOn?: readonly string[];
+  stale: boolean;
+}
+
+interface Entry extends Dependencies {
   /** What the server answered (or a local write put in place). */
   base: unknown;
   /** base with every optimistic change still in force on top: what screens show. */
@@ -42,17 +50,14 @@ interface Entry {
   /** The request (or write) that produced base, in the order they started: tells an answer from before a change from one after it. */
   seq: number;
   at: number;
-  /** A table it reads from changed since: shown, but refreshed on sight. */
-  stale: boolean;
-  tables: readonly string[];
 }
 
 const DEFAULT_TTL_MS = 30_000;
-/** Bounded so a long session cannot grow it without limit (least recently stored goes first). */
+/** Keep at most this many answers, unless more are in use at once. */
 const MAX_ENTRIES = 150;
 
 const entries = new Map<string, Entry>();
-const inflight = new Map<string, { request: Promise<unknown>; tables: readonly string[]; stale: boolean }>();
+const inflight = new Map<string, Dependencies & { request: Promise<unknown> }>();
 /**
  * Keys whose latest load failed. With nothing cached the screen shows the
  * failure; with an answer cached it stays shown. Either way nothing retries
@@ -60,17 +65,23 @@ const inflight = new Map<string, { request: Promise<unknown>; tables: readonly s
  * never loop.
  */
 const failures = new Set<string>();
-const listeners = new Map<string, Set<() => void>>();
+type Listener = (recheck?: boolean) => void;
+const listeners = new Map<string, Set<Listener>>();
 const versions = new Map<string, number>();
 /** Bumped by clearReads, so a load started before a sign-out never lands after it. */
 let generation = 0;
+
+/** A delayed completion may only update the session that started it. */
+export function readSession(): number {
+  return generation;
+}
 /** Each key's newest request: an older one that answers later never overwrites it. */
 const newestRequest = new Map<string, number>();
 let requestCount = 0;
 
-function notify(key: string) {
+function notify(key: string, recheck = false) {
   versions.set(key, (versions.get(key) ?? 0) + 1);
-  for (const listener of listeners.get(key) ?? []) listener();
+  for (const listener of listeners.get(key) ?? []) listener(recheck);
 }
 
 /** Which request produced each answer object, for screens that keep their own copy (answerSeq). */
@@ -93,15 +104,22 @@ export function beginSeq(): number {
   return ++requestCount;
 }
 
-function store(key: string, base: unknown, tables: readonly string[], seq: number, stale = false) {
+// A mounted read loads on subscription. Evicting it would leave the screen
+// waiting for a load that never starts. Drop the oldest unused answers first.
+function trimEntries() {
+  if (entries.size <= MAX_ENTRIES) return;
+  for (const key of entries.keys()) {
+    if (listeners.has(key)) continue;
+    entries.delete(key);
+    if (entries.size <= MAX_ENTRIES) break;
+  }
+}
+
+function store({ key, tables = [], discardOn }: Read<unknown>, base: unknown, seq: number, stale = false) {
   tagAnswer(base, seq);
   entries.delete(key);
-  entries.set(key, { base, data: withChanges(key, base, seq), seq, at: Date.now(), stale, tables });
-  while (entries.size > MAX_ENTRIES) {
-    const oldest = entries.keys().next().value;
-    if (oldest === undefined) break;
-    entries.delete(oldest);
-  }
+  entries.set(key, { base, data: withChanges(key, base, seq), seq, at: Date.now(), stale, tables, discardOn });
+  trimEntries();
   if (changes.size) pruneChanges();
   failures.delete(key);
   notify(key);
@@ -137,7 +155,7 @@ export function loadRead<T>(read: Read<T>, options: { force?: boolean } = {}): P
       tagAnswer(data, id);
       // Keep a first answer usable, but never mark it fresh across a change.
       // The subscriber refreshes once when this request leaves inflight.
-      if (current()) store(read.key, data, read.tables ?? [], id, inflight.get(read.key)?.stale);
+      if (current()) store(read, data, id, inflight.get(read.key)?.stale);
       return data;
     }, (error: unknown) => {
       if (current()) failures.add(read.key);
@@ -148,7 +166,7 @@ export function loadRead<T>(read: Read<T>, options: { force?: boolean } = {}): P
       if (newestRequest.get(read.key) === id) newestRequest.delete(read.key);
       if (started === generation) notify(read.key);
     });
-  inflight.set(read.key, { request, tables: read.tables ?? [], stale: false });
+  inflight.set(read.key, { request, tables: read.tables ?? [], discardOn: read.discardOn, stale: false });
   notify(read.key);
   return request;
 }
@@ -174,7 +192,7 @@ export function setReadData<T>(read: Read<T>, update: (current: T | undefined) =
   // A local edit of the answer it was loaded as: it keeps that answer's place in time.
   const updated = update(entry?.base as T | undefined);
   newestRequest.delete(read.key);
-  store(read.key, updated, read.tables ?? [], entry?.seq ?? ++requestCount, inflight.has(read.key) || entry?.stale);
+  store(read, updated, entry?.seq ?? ++requestCount, inflight.has(read.key) || entry?.stale);
 }
 
 /** The server's answer without the optimistic changes on top: for a screen that keeps its own copy and lays them over it. */
@@ -193,25 +211,44 @@ export function warmReads(reads: readonly Read<unknown>[]) {
  * showing one refresh it while keeping it on screen.
  */
 export function invalidateTables(tables: readonly string[]) {
-  for (const pending of inflight.values()) {
-    if (pending.tables.some(table => tables.includes(table))) pending.stale = true;
+  invalidate(tables);
+}
+
+/** A sleeping tab or disconnected live sync could have missed access changes. */
+export function invalidateAllReads() {
+  invalidate(null);
+}
+
+/* A new workspace access snapshot can arrive without a table event. */
+export function invalidateAccessReads(tables?: readonly string[]) {
+  invalidate(tables ?? [], !tables);
+}
+
+function invalidate(tables: readonly string[] | null, accessChanged = false) {
+  const changed = (dependencies: readonly string[]) => !tables || dependencies.some(table => tables.includes(table));
+  const restricted = (read: Dependencies) => !!read.discardOn?.length && (accessChanged || changed(read.discardOn));
+  // An access change also cancels the cache write of a request begun with
+  // the old permissions. Notify after iteration so the replacement is safe.
+  const discard = new Set<string>();
+  for (const [key, pending] of inflight) {
+    if (restricted(pending)) discard.add(key);
+    if (changed(pending.tables)) pending.stale = true;
   }
   for (const [key, entry] of entries) {
-    if (entry.tables.some((table) => tables.includes(table))) {
+    if (discard.has(key) || restricted(entry)) {
+      discard.add(key);
+    } else if (changed(entry.tables)) {
       entries.set(key, { ...entry, stale: true });
       failures.delete(key);
       notify(key);
     }
   }
-}
-
-/** Everything may have changed (the tab slept, live sync reconnected). */
-export function invalidateAllReads() {
-  for (const pending of inflight.values()) pending.stale = true;
-  for (const [key, entry] of entries) {
-    entries.set(key, { ...entry, stale: true });
+  for (const key of discard) {
+    newestRequest.delete(key);
+    inflight.delete(key);
+    entries.delete(key);
     failures.delete(key);
-    notify(key);
+    notify(key, true);
   }
 }
 
@@ -227,7 +264,7 @@ export function clearReads() {
   failures.clear();
   inflight.clear();
   newestRequest.clear();
-  keys.forEach(notify);
+  keys.forEach(key => notify(key));
 }
 
 /**
@@ -250,6 +287,8 @@ export interface ReadState<T> {
   revalidating: boolean;
   /** The load failed and there is nothing cached to show. */
   failed: boolean;
+  /** The last refresh failed. A stale value is available for display only. */
+  refreshFailed: boolean;
   /** The answer shown is current: within its TTL and not marked stale (or its refresh failed, so nothing newer is coming). */
   settled: boolean;
   /** Read again now, keeping what is shown. */
@@ -267,16 +306,24 @@ export function useRead<T>(read: Read<T> | null): ReadState<T> {
   const key = read?.key ?? null;
   // The key is the identity: callers rebuild the read object every render.
   const latest = useRef(read);
-  useEffect(() => { latest.current = read; });
+  // A parent can withdraw access before paint. Only recheck reads that
+  // survived that commit, even if their old subscriptions are still active.
+  useLayoutEffect(() => {
+    latest.current = read;
+    return () => { latest.current = null; };
+  });
 
-  const subscribe = useCallback((listener: () => void) => {
+  const subscribe = useCallback((listener: Listener) => {
     if (!key) return noop;
-    const set = listeners.get(key) ?? new Set<() => void>();
+    const set = listeners.get(key) ?? new Set<Listener>();
     set.add(listener);
     listeners.set(key, set);
     return () => {
       set.delete(listener);
-      if (set.size === 0 && listeners.get(key) === set) listeners.delete(key);
+      if (set.size === 0 && listeners.get(key) === set) {
+        listeners.delete(key);
+        trimEntries();
+      }
     };
   }, [key]);
   useSyncExternalStore(subscribe, () => (key ? versions.get(key) ?? 0 : 0), () => 0);
@@ -286,9 +333,9 @@ export function useRead<T>(read: Read<T> | null): ReadState<T> {
     if (!key || !latest.current) return;
     // Only a stale answer refreshes itself, and not straight after a failed
     // try: every notice (a load starting or settling) would otherwise retry.
-    const refresh = () => {
+    const refresh = (recheck = false) => {
       const current = latest.current;
-      if (current && entries.get(key)?.stale && !failures.has(key) && !inflight.has(key)) void warmRead(current);
+      if (current?.key === key && (recheck || entries.get(key)?.stale) && !failures.has(key) && !inflight.has(key)) void warmRead(current);
     };
     void warmRead(latest.current);
     return subscribe(refresh);
@@ -306,6 +353,7 @@ export function useRead<T>(read: Read<T> | null): ReadState<T> {
     settled,
     loading: !!key && !entry && !failed,
     revalidating: !!entry && inflight.has(key!),
+    refreshFailed: !!entry && failures.has(key!) && !inflight.has(key!),
     failed,
     reload,
   };

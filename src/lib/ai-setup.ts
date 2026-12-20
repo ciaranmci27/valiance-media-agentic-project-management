@@ -153,7 +153,7 @@ export function aiSetupKeyScopes(access: AccessContext | null | undefined): Perm
 
 /** What a session allows, in plain words, for the consent step (exactly what the routes above do). */
 export const AI_SETUP_ABILITIES: readonly string[] = [
-  'Hire agents and set their names, roles, rules, owners and limits',
+  'Create agents and set their names, roles, rules, owners and limits',
   'Add agents to projects, with instructions for each',
   "Make keys for those agents with their template's powers; money, people, settings and similar powers wait for your Allow here",
   'Add webhooks that wake those agents for their own work; a new web address waits for your Allow',
@@ -287,7 +287,7 @@ export const AI_SETUP_PROMPT_TAIL = [
   'Use the project management tools (the MCP server named pm).',
   'Start with pm_guide: it explains how agent setup works here and lists the agent templates.',
   'Ask me anything you need before you create anything.',
-  'Hire each agent with hire_agent, then read each one back to me with get_agent_setup.',
+  'Create each agent with hire_agent, then read each one back to me with get_agent_setup.',
   'If a key is made, show me its secret once and never put it in a task or comment.',
 ].join(' ');
 

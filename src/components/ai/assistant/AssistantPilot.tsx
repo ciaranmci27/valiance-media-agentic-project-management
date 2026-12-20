@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { Bone, Skeleton } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
-import { Card } from '@/components/ui/Card';
+import { Card, CardActions } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
 import { workspaceApi } from '@/lib/agent-workspace';
@@ -44,7 +45,7 @@ export function AssistantPilot({ onReady }: { onReady: (ready: boolean) => void 
   const { teamMemberId, access } = useAuth();
   const { isDemoMode } = useDemo();
   const read = teamMemberId && access?.role === 'owner' && !isDemoMode ? assistantPilotRead(teamMemberId) : null;
-  const { data, failed, reload } = useRead(read);
+  const { data, failed, reload, revalidating, refreshFailed } = useRead(read);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const sending = useRef(false);
@@ -57,7 +58,11 @@ export function AssistantPilot({ onReady }: { onReady: (ready: boolean) => void 
     </Card>
   ) : null;
   if (failed) return <EmptyState framed variant="error" title="Couldn’t check your assistant" description="Check your connection and try again." onRetry={reload} />;
-  if (!data) return <div className="glass-card h-28 rounded-xl motion-safe:animate-pulse" aria-busy="true" aria-label="Checking your assistant" />;
+  if (!data) return (
+    <Card mobileActionRow title="Try your assistant" icon={<Chat />} action={<Bone className="h-8 w-36 rounded-lg" />}>
+      <Skeleton label="Checking your assistant"><Bone className="h-4 w-2/3 max-w-md" /></Skeleton>
+    </Card>
+  );
 
   const { state, agent_id, message_id } = data;
   const send = async () => {
@@ -89,11 +94,13 @@ export function AssistantPilot({ onReady }: { onReady: (ready: boolean) => void 
   const waiting = state === 'waiting' || state === 'looked_up';
   const retry = state === 'unverified' || state === 'expired';
   return (
-    <Card title="Try your assistant" icon={<Chat />}
+    <Card mobileActionRow title="Try your assistant" icon={<Chat />}
       afterTitle={data.ready ? <Pill tone="good" dot>Verified</Pill> : waiting ? <Pill tone="waiting" dot>Waiting</Pill> : undefined}
-      action={<>
-        {message_id && <Button variant="secondary" size="sm" onClick={() => openAsk({ agentId: agent_id, context: null })}>Open chat</Button>}
-        {(waiting || state === 'connecting') && <Button variant="ghost" size="sm" onClick={reload}>Check again</Button>}
+      action={state !== 'manual' && state !== 'off' && <CardActions>
+        {message_id && agent_id && <Button variant="secondary" size="sm" onClick={() => openAsk({ agentId: agent_id, context: null })}>Open chat</Button>}
+        {!refreshFailed && (waiting || state === 'connecting') && <Button variant="ghost" size="sm" disabled={revalidating} onClick={reload}>
+          {revalidating ? 'Checking' : 'Check again'}
+        </Button>}
         {(state === 'paused' || state === 'no_access') && (
           <Button variant="secondary" size="sm" href={aiHomeHref('assistant', { view: 'settings' })}>Assistant settings</Button>
         )}
@@ -102,8 +109,9 @@ export function AssistantPilot({ onReady }: { onReady: (ready: boolean) => void 
             {state === 'missing' ? busy ? 'Creating' : 'Create my assistant' : busy ? 'Sending' : retry ? 'Ask again' : 'Ask about my tasks'}
           </Button>
         )}
-      </>}>
+      </CardActions>}>
       <p role="status" className="text-sm text-zinc-300">{details[state]}</p>
+      {refreshFailed && <EmptyState compact variant="error" title="Could not refresh the check" description="Showing the last known result." onRetry={reload} />}
       {error && <p role="alert" className="mt-2 text-sm text-red-300">{error}</p>}
     </Card>
   );

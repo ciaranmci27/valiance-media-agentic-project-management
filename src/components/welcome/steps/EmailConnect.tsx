@@ -116,7 +116,7 @@ function explainFailure(raw: string, provider: ProviderId, host: string, port: n
  * it shows the one fix instead. In a preview the form shows, but nothing is
  * read, saved or sent.
  */
-export function EmailConnect({ onConnected }: { onConnected: (account: ConnectedAccount) => void }) {
+export function EmailConnect({ onConnected, onConnecting }: { onConnecting: (busy: boolean) => void; onConnected: (account: ConnectedAccount) => void }) {
   const preview = useWizardPreview();
   const brand = useBrand();
   const [open, setOpen] = useState(false);
@@ -147,7 +147,7 @@ export function EmailConnect({ onConnected }: { onConnected: (account: Connected
 
   let body: React.ReactNode;
   if (preview) {
-    body = <ConnectForm brandName={brand.name} preview onCancel={close} onConnected={onConnected} onKeyMissing={() => {}} />;
+    body = <ConnectForm onConnecting={onConnecting} brandName={brand.name} preview onCancel={close} onConnected={onConnected} onKeyMissing={() => {}} />;
   } else if (setup.loading) {
     body = (
       <div aria-busy="true" aria-label="Checking sending" className="space-y-3">
@@ -160,14 +160,15 @@ export function EmailConnect({ onConnected }: { onConnected: (account: Connected
   } else if (!setup.data.encryptionConfigured) {
     body = <EncryptionFix onCheck={setup.reload} checking={setup.revalidating} onCancel={close} />;
   } else {
-    body = <ConnectForm brandName={brand.name} preview={false} onCancel={close} onConnected={onConnected} onKeyMissing={setup.reload} />;
+    body = <ConnectForm onConnecting={onConnecting} brandName={brand.name} preview={false} onCancel={close} onConnected={onConnected} onKeyMissing={setup.reload} />;
   }
 
   return <div ref={panel} className="mt-4">{body}</div>;
 }
 
 /** The form itself: provider, address, password, sender name, Connect. */
-function ConnectForm({ brandName, preview, onCancel, onConnected, onKeyMissing }: {
+function ConnectForm({ onConnecting, brandName, preview, onCancel, onConnected, onKeyMissing }: {
+  onConnecting: (busy: boolean) => void;
   brandName: string;
   preview: boolean;
   onCancel: () => void;
@@ -191,6 +192,8 @@ function ConnectForm({ brandName, preview, onCancel, onConnected, onKeyMissing }
   const resend = provider === 'resend';
 
   const pickProvider = (next: ProviderId) => {
+    if (provider === next) return;
+    setSecret('');
     setProvider(next);
     setErrors({});
     setFailure(null);
@@ -218,6 +221,7 @@ function ConnectForm({ brandName, preview, onCancel, onConnected, onKeyMissing }
     }
 
     setConnecting(true);
+    onConnecting(true);
     try {
       const response = await fetch('/api/smtp', {
         method: 'POST',
@@ -252,6 +256,7 @@ function ConnectForm({ brandName, preview, onCancel, onConnected, onKeyMissing }
       setFailure('Not connected. Could not reach the app. Check your connection and try again.');
     } finally {
       setConnecting(false);
+      onConnecting(false);
     }
   };
 
@@ -320,6 +325,7 @@ function ConnectForm({ brandName, preview, onCancel, onConnected, onKeyMissing }
 
       <div>
         <PasswordInput
+          key={provider}
           label={spec.secretLabel}
           placeholder={spec.secretPlaceholder}
           value={secret}

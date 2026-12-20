@@ -25,7 +25,7 @@ export function HiddenByHomeOnly({ home, projectName }: {
   const what = projectName ? `${projectName} is` : 'Your projects are';
   return (
     <div className="animate-fadeIn min-h-screen">
-      <Header title={projectName ?? 'Projects'} />
+      <Header title={projectName ?? 'Projects'} subtitle="Workspace settings control which projects appear here." />
       <div className="p-6 text-center">
         <p className="text-zinc-400 mb-4">
           {what} hidden, not deleted: the workspace is set to Home project only.{' '}

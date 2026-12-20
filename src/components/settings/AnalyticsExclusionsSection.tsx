@@ -11,7 +11,7 @@
  * puts the list back as it was and saves that.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Loader2, Plus, Trash2, ShieldOff } from 'lucide-react';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { useApp } from '@/lib/store';
@@ -28,6 +28,7 @@ export function AnalyticsExclusionsSection() {
   const { isDemoMode } = useDemo();
 
   const excludedIps: ExcludedIp[] = businessSettings?.excluded_ips ?? [];
+  const revision = useRef(0);
   const [newIp, setNewIp] = useState('');
   const [newLabel, setNewLabel] = useState('');
   const [detectingIp, setDetectingIp] = useState(false);
@@ -61,6 +62,7 @@ export function AnalyticsExclusionsSection() {
   };
 
   const handleAddIp = async () => {
+    const submitted = ++revision.current;
     const ip = newIp.trim();
     const label = newLabel.trim();
     if (!ip) {
@@ -76,6 +78,7 @@ export function AnalyticsExclusionsSection() {
       return;
     }
     if (await save([...excludedIps, { ip, label: label || 'Unlabeled' }], `Added ${ip}.`)) {
+      if (submitted !== revision.current) return;
       setNewIp('');
       setNewLabel('');
     }
@@ -90,6 +93,7 @@ export function AnalyticsExclusionsSection() {
   };
 
   const handleDetectMyIp = async () => {
+    const requested = ++revision.current;
     setDetectingIp(true);
     try {
       const res = await fetch('/api/whats-my-ip');
@@ -103,7 +107,7 @@ export function AnalyticsExclusionsSection() {
         return;
       }
       const bare = String(ip).replace(/\/(?:32|128)$/, '');
-      setNewIp(bare);
+      if (requested === revision.current) setNewIp(bare);
     } catch {
       toast('error', 'Could not detect your IP');
     } finally {
@@ -140,18 +144,18 @@ export function AnalyticsExclusionsSection() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto]">
+      <div className="grid grid-cols-1 gap-3 xl:grid-cols-[1fr_1fr_auto]">
         <Input
           label="IP address"
           value={newIp}
-          onChange={(e) => setNewIp(e.target.value)}
+          onChange={(e) => { revision.current++; setNewIp(e.target.value); }}
           placeholder="192.0.2.1"
           disabled={isDemoMode}
         />
         <Input
           label="Label"
           value={newLabel}
-          onChange={(e) => setNewLabel(e.target.value)}
+          onChange={(e) => { revision.current++; setNewLabel(e.target.value); }}
           placeholder="Developer's home"
           disabled={isDemoMode}
         />
@@ -160,7 +164,9 @@ export function AnalyticsExclusionsSection() {
             <Button
               variant="secondary"
               onClick={handleDetectMyIp}
-              disabled={detectingIp || isDemoMode}
+              disabled={detectingIp || isDemoMode || saving}
+              aria-label="Detect IP"
+              aria-busy={detectingIp}
             >
               {detectingIp ? <Loader2 size={14} className="animate-spin" /> : 'Detect IP'}
             </Button>

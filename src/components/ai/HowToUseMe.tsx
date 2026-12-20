@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/Button';
 import { Pill } from '@/components/ui/Pill';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { useAuth } from '@/lib/auth-context';
-import { useDemo } from '@/lib/demo-context';
+import type { profileChat } from '@/components/agent/profile/profile-state';
+import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { ICONS } from '@/lib/icons';
 import { askWithText } from './assistant/assistant-setup-client';
 import { openAsk } from '@/lib/chat/app-chat-client';
@@ -41,8 +42,9 @@ export interface HowToUseMeProps {
   examples: string[];
   /** Chat apps it answers on. */
   channels?: HowToUseMeChannel[];
-  /** In-app chat with it works for this viewer (default true): Chat now, and examples are tappable. */
-  inAppChat?: boolean;
+  chat: ReturnType<typeof profileChat>;
+  onRetry: () => void;
+  onRepair: () => void;
   /** Called after an example is tapped (the assistant wizard marks its "Try it" step). */
   onTry?: (example: string) => void;
   /** Default "How to use <name>". */
@@ -57,15 +59,14 @@ export interface HowToUseMeProps {
 /**
  * "How to use me": one card for any agent, a person's own assistant or a
  * company agent. What it does and does not do, how to reach it (in the app,
- * always; each chat app with its handle and a link), and three things to
+ * when available; each chat app with its handle and a link), and three things to
  * ask it, each opening the in-app chat with the words already typed. Plain
  * words only: no keys, scopes or ids.
  */
 export function HowToUseMe({
-  agent, kind = 'assistant', does, doesNot = [], examples, channels = [], inAppChat = true, onTry, title, afterTitle, action, id,
+  agent, kind = 'assistant', does, doesNot = [], examples, channels = [], chat, onRetry, onRepair, onTry, title, afterTitle, action, id,
 }: HowToUseMeProps) {
-  const { isDemoMode } = useDemo();
-  const chatWorks = inAppChat && !isDemoMode;
+  const chatWorks = chat.status === 'ready';
   const Icon = kind === 'assistant' ? ICONS.ai : ICONS.agent;
   const ChatIcon = ICONS.chats;
 
@@ -77,7 +78,7 @@ export function HowToUseMe({
       afterTitle={afterTitle}
       action={action}
     >
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 wrap-anywhere lg:grid-cols-2">
         <div className="space-y-4">
           <div>
             <h3 className="text-xs font-medium text-zinc-400">What it does</h3>
@@ -115,8 +116,13 @@ export function HowToUseMe({
                 </span>
                 <div className="min-w-0 flex-1 basis-20">
                   <p className="text-sm font-medium text-zinc-100">In the app</p>
-                  <p className="truncate text-xs text-zinc-500">Always on</p>
+                  <p role={chat.status === 'loading' ? undefined : 'status'} className="text-xs text-zinc-400">{chat.words}</p>
                 </div>
+                {chat.status === 'loading' && (
+                  <Skeleton label="Checking chat" className="shrink-0"><Bone className="h-7 w-20 rounded-lg" /></Skeleton>
+                )}
+                {chat.status === 'failed' && <Button size="sm" variant="secondary" onClick={onRetry}>Try again</Button>}
+                {chat.status === 'unavailable' && chat.repair && <Button size="sm" variant="secondary" onClick={onRepair}>Open Access</Button>}
                 {chatWorks && (
                   <Button size="sm" variant="secondary" onClick={() => openAsk({ agentId: agent.id, context: null })}>Chat now</Button>
                 )}

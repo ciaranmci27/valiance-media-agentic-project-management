@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useMemo, useState, type ReactNode } from 'react';
 import { Calendar, FileText, Users, type LucideIcon } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -12,7 +12,8 @@ import {
   createProjectSectionSchema, PROJECT_SECTION_DESCRIPTION_MAX, PROJECT_SECTION_HEALTH_LABELS, PROJECT_SECTION_LABEL, PROJECT_SECTION_NAME_MAX, PROJECT_SECTION_STATUS_LABELS,
   type CreateProjectSectionInput, type ProjectSectionView, type UpdateProjectSectionInput,
 } from '@/lib/project-sections';
-import { Button } from '@/components/ui/Button';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { SaveBar } from '@/components/ui/SaveBar';
 import { NumberInput } from '@/components/ui/inputs/NumberInput';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Textarea } from '@/components/ui/inputs/Textarea';
@@ -97,13 +98,27 @@ export function ProjectSectionPanel({ projectId, section = null, onClose, onSave
   const project = getProject(projectId);
   const editing = !!section;
 
-  const [initial] = useState<Fields>(() => fieldsOf(section));
+  const [initial, setInitial] = useState<Fields>(() => fieldsOf(section));
   const [fields, setFields] = useState<Fields>(initial);
-  const set = (patch: Partial<Fields>) => setFields((current) => ({ ...current, ...patch }));
+  const revision = useRef(0);
+  const set = (patch: Partial<Fields>) => {
+    revision.current++;
+    setFields((current) => ({ ...current, ...patch }));
+  };
   const dirty = JSON.stringify(fields) !== JSON.stringify(initial);
   const [saving, setSaving] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
   const { requestClose, dialog: discardDialog } = useDiscardGuard(dirty, onClose, `Your edits to this ${PROJECT_SECTION_LABEL.lower} are not saved. Discarding them cannot be undone.`);
+
+  const dismiss = () => { if (!saving) requestClose(); };
+  const form = useRef<HTMLFormElement>(null);
+  const [blocked, setBlocked] = useState(0);
+  useEffect(() => {
+    if (!blocked) return;
+    const first = form.current?.querySelector<HTMLElement>('[aria-invalid="true"], [role="alert"]');
+    first?.scrollIntoView({ block: 'center' });
+    first?.focus({ preventScroll: true });
+  }, [blocked]);
 
   const parsed = createProjectSectionSchema.safeParse(payloadOf(fields));
   const errors: Partial<Record<'name' | 'target_date' | 'sort_order' | 'owner_group_id', string>> = {};
@@ -121,13 +136,18 @@ export function ProjectSectionPanel({ projectId, section = null, onClose, onSave
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((member) => ({ value: `m:${member.id}`, label: member.name, group: 'People' }));
     const groupRows = (groups.data ?? []).map((group) => ({ value: `g:${group.id}`, label: group.name, group: 'Groups' }));
+    if (initial.owner.startsWith('g:') && !groupRows.some(row => row.value === initial.owner)) {
+      groupRows.push({ value: initial.owner, label: section?.owner?.name || 'Current group', group: 'Groups' });
+    }
     return [{ value: '', label: 'No owner' }, ...people, ...groupRows];
-  }, [team, groups.data, initial.owner]);
+  }, [team, groups.data, initial.owner, section?.owner?.name]);
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     setShowErrors(true);
-    if (!parsed.success || saving) return;
+    if (saving || (editing && !dirty)) return;
+    if (!parsed.success) { setBlocked(n => n + 1); return; }
+    const submitted = revision.current;
     setSaving(true);
     try {
       if (section) {
@@ -146,6 +166,10 @@ export function ProjectSectionPanel({ projectId, section = null, onClose, onSave
         }
         if (Object.keys(changes).length > 0) await updateProjectSection(projectId, section.id, changes, isDemoMode);
         toast('success', 'Saved');
+        if (submitted !== revision.current) {
+          setInitial(fields);
+          return;
+        }
         onSaved?.(section.id);
       } else {
         const created = await createProjectSection(projectId, parsed.data, { isDemo: isDemoMode, memberId: teamMemberId ?? null });
@@ -165,29 +189,23 @@ export function ProjectSectionPanel({ projectId, section = null, onClose, onSave
   return (
     <TaskPanelShell
       labelledBy="section-panel-title"
-      onClose={requestClose}
+      onClose={dismiss}
       after={discardDialog}
       header={(
         <PanelHeader
           id="section-panel-title"
           detail={!editing && project ? `In ${project.name}` : undefined}
           title={title}
-          onClose={requestClose}
+          onClose={dismiss}
         />
       )}
       footer={(
-        <div className="flex items-center justify-between gap-3 border-t border-white/[0.06] px-5 py-3">
-          <p className="text-xs text-zinc-400" aria-live="polite">{editing && dirty ? 'Unsaved changes' : ''}</p>
-          <div className="flex items-center gap-2">
-            <Button type="button" variant="ghost" size="sm" onClick={requestClose}>Cancel</Button>
-            <Button type="submit" form={FORM_ID} size="sm" disabled={(editing && !dirty) || saving}>
-              {saving ? 'Saving' : editing ? 'Save changes' : `Create ${PROJECT_SECTION_LABEL.lower}`}
-            </Button>
-          </div>
-        </div>
+        <SaveBar placement="panel" form={FORM_ID} dirty={dirty} saving={saving}
+          onDiscard={onClose} saveLabel={editing ? 'Save changes' : `Create ${PROJECT_SECTION_LABEL.lower}`}
+          message={showErrors && !parsed.success ? 'Check the highlighted fields' : undefined} />
       )}
     >
-      <form id={FORM_ID} onSubmit={save} noValidate>
+      <form ref={form} id={FORM_ID} onSubmit={save} noValidate inert={!editing && saving}>
         <Section icon={FileText} title="Basics">
           <TextInput
             label="Name *"
@@ -199,7 +217,7 @@ export function ProjectSectionPanel({ projectId, section = null, onClose, onSave
           />
           {editing && (
             <NumberInput label="Section order" description="Lower numbers appear first. Ties show the oldest section first."
-              value={fields.order} onChange={order => set({ order })} disabled={saving}
+              value={fields.order} onChange={order => set({ order })}
               min={0} max={1000000} precision={0} error={errors.sort_order} />
           )}
           <Textarea
@@ -227,6 +245,10 @@ export function ProjectSectionPanel({ projectId, section = null, onClose, onSave
             helperText="A person or a group answers for it."
             error={errors.owner_group_id}
           />
+          {groups.loading && <p role="status" className="text-xs text-zinc-400">Loading groups. You can still choose a person.</p>}
+          {(groups.failed || groups.refreshFailed) && (
+            <EmptyState compact variant="error" title="Couldn’t refresh groups" description="You can still choose a person." onRetry={groups.reload} />
+          )}
           <Select
             label="Status"
             value={fields.status}

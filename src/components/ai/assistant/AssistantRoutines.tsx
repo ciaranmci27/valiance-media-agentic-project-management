@@ -1,12 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bone, Skeleton } from '@/components/projects/TabLayout';
+import { useEffect, useRef, useState } from 'react';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import Modal from '@/components/ui/Modal';
 import { Checkbox } from '@/components/ui/inputs/Checkbox';
-import { Select } from '@/components/ui/inputs/Select';
+import { TimeZoneSelect } from '@/components/ui/TimeZoneSelect';
 import { TimeInput } from '@/components/ui/inputs/TimeInput';
 import { useAppTimeZone } from '@/components/layout/TimeZoneSync';
 import { isModuleEnabled } from '@/lib/access-control';
@@ -19,7 +19,6 @@ import { useDemo } from '@/lib/demo-context';
 import { invalidateTables, peekRead, setReadData, useRead } from '@/lib/query-cache';
 import { WEEKDAY_SHORT } from '@/lib/schedules';
 import { formatDateTime } from '@/lib/time-format';
-import { timeZoneChoices, timeZoneKeywords } from '@/lib/time-zone-labels';
 
 const path = '/api/workspace/assistant/routines';
 const words = {
@@ -46,7 +45,7 @@ function Routines({ assistant, identity, onChanged, triageOnly }: Props & { iden
     tables: ['assistant_preferences', 'assistant_routine_outcomes', 'assistant_key_support', 'api_keys', 'communications.inbox_access', 'business_settings', 'team_members', 'team_member_permissions', 'role_permissions'],
     load: () => workspaceApi<AssistantRoutineView>(path),
   };
-  const { data, failed, reload, revalidating } = useRead(read);
+  const { data, failed, reload, revalidating, refreshFailed } = useRead(read);
   const [editing, setEditing] = useState<{ row: Row; version: string | null } | null>(null);
   const [saving, setSaving] = useState<RoutineId | null>(null);
   const [error, setError] = useState('');
@@ -59,11 +58,12 @@ function Routines({ assistant, identity, onChanged, triageOnly }: Props & { iden
     return () => clearInterval(timer);
   }, [reload]);
   if (failed || (data && data.agent_id !== assistant.id)) return <EmptyState compact variant="error" title="Could not load routines" onRetry={reload} />;
-  if (!data) return <Skeleton label="Loading routines"><Bone className="h-16" /></Skeleton>;
+  if (!data) return <SkeletonRows label="Loading routines" rows={triageOnly ? 1 : 2} action className="-mx-4 lg:-mx-5" />;
   const rows = data.routines.filter(row => !triageOnly || row.id === 'triage');
+  if (!rows.length && refreshFailed) return <EmptyState compact variant="error" title="Could not refresh routines" onRetry={reload} />;
   if (!rows.length) return <EmptyState compact title={triageOnly ? 'Automatic sorting unavailable' : 'No routines available'}
     description="Routines appear when your assistant reports support for them."
-    action={<Button size="sm" variant="secondary" disabled={revalidating} onClick={reload}>Check again</Button>} />;
+    action={<Button size="sm" variant="secondary" disabled={revalidating} onClick={reload}>{revalidating ? 'Checking' : 'Check again'}</Button>} />;
 
   const save = async (setting: RoutineChange, version = data.version) => {
     if (lock.current) return;
@@ -87,9 +87,10 @@ function Routines({ assistant, identity, onChanged, triageOnly }: Props & { iden
   const working = assistant.state === 'working';
   return (
     <div ref={container} className="scroll-mt-24 space-y-3">
-      {!triageOnly && <p className="text-xs text-zinc-400">
+      {refreshFailed && <EmptyState compact variant="error" title="Could not refresh routines" description="Showing the last known schedules." onRetry={reload} />}
+      {!triageOnly && <p className="wrap-anywhere text-xs text-zinc-400">
         {data.manual ? 'A saved schedule replaces the local schedule for that routine. Pausing stops both.' : 'Choose a schedule to start a routine.'}
-        {rows.some(row => row.id !== 'triage') && ' Updates go to your private chat.'}
+        {rows.some(row => row.id !== 'triage') && ` Updates go to your private chat with ${assistant.name}.`}
         {' '}Asking once in chat leaves schedules unchanged.
       </p>}
       <ul className="divide-y divide-white/[0.06]">
@@ -120,7 +121,7 @@ function Routines({ assistant, identity, onChanged, triageOnly }: Props & { iden
                   {outcome && ' Last reported result ' + formatDateTime(outcome.finished_at, new Date(), zone) + ' (' + outcome.status + ').'}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 empty:hidden max-sm:w-full max-sm:[&>button]:grow">
                 {id !== 'triage' && canStart && <Button size="sm" variant="secondary" disabled={disabled}
                   onClick={() => { setError(''); setEditing({ row, version: data.version }); }}>{setting && 'time' in setting ? 'Edit schedule' : 'Set schedule'}</Button>}
                 {toggle && (canStart || pause) && (
@@ -147,13 +148,9 @@ function Schedule({ row, busy, error, onClose, onSave }: {
   const [time, setTime] = useState(current?.time ?? '');
   const [timezone, setZone] = useState(current?.timezone ?? appZone);
   const [days, setDays] = useState(current?.weekdays ?? []);
-  const [now] = useState(Date.now);
-  const zones = useMemo(() => timeZoneChoices(now, timezone).map(choice => ({
-    value: choice.id, label: choice.label, keywords: timeZoneKeywords(choice),
-  })), [timezone, now]);
   const parsed = routineSettingSchema.safeParse({ id: row.id, enabled: true, time, timezone, weekdays: days });
   return (
-    <Modal isOpen title="Set schedule" onClose={onClose} size="sm" primaryAction={{
+    <Modal isOpen title={words[row.id][0] + ' schedule'} onClose={onClose} size="sm" primaryAction={{
       label: current?.enabled ? 'Save schedule' : 'Start routine', busy, disabled: !parsed.success, onClick: () => { if (parsed.success) onSave(parsed.data); },
     }}>
       <div className="space-y-4">
@@ -166,7 +163,7 @@ function Schedule({ row, busy, error, onClose, onSave }: {
           </div>
         </fieldset>
         <TimeInput label="Time" value={time} onChange={setTime} disabled={busy} />
-        <Select visibleLabel="Time zone" searchable value={timezone} options={zones} disabled={busy} onChange={setZone} />
+        <TimeZoneSelect visibleLabel="Time zone" value={timezone} disabled={busy} onChange={setZone} />
         {error && <p role="alert" className="text-xs text-input-error">{error}</p>}
       </div>
     </Modal>

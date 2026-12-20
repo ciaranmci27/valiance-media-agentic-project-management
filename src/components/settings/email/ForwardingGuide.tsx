@@ -9,6 +9,7 @@ import { Pill } from '@/components/ui/Pill';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { ChoiceCard, ChoiceGroup } from '@/components/ui/Stepper';
 import { CopyValueButton, relativeTime } from '@/components/settings/EmailConnectChecklist';
+import { mailState } from '@/lib/email-home';
 import { currentError } from '@/components/settings/email/inbox-status';
 import { forwardingAddress } from '@/lib/communications/email/relay';
 import { useDemo } from '@/lib/demo-context';
@@ -335,13 +336,13 @@ export function ForwardingGuide({ publicAddress, relayAddress, personal = false,
   );
 }
 
-type LiveFields = Pick<InboxSettings, 'enabled' | 'verified_at' | 'last_received_at' | 'last_error' | 'last_error_at' | 'verification_code'>;
+type LiveFields = Pick<InboxSettings, 'id' | 'enabled' | 'verified_at' | 'last_received_at' | 'last_error' | 'last_error_at' | 'verification_code'>;
 
 /** Whether mail reaches this inbox yet. */
 export function receivingState(inbox: LiveFields): 'receiving' | 'waiting' | 'error' | 'off' {
-  if (!inbox.enabled) return 'off';
-  if (inbox.last_received_at || inbox.verified_at) return currentError(inbox) ? 'error' : 'receiving';
-  return currentError(inbox) ? 'error' : 'waiting';
+  const state = mailState({ id: inbox.id, enabled: inbox.enabled, last_received_at: inbox.last_received_at,
+    verified_at: inbox.verified_at, last_error: inbox.last_error, last_error_at: inbox.last_error_at });
+  return state === 'problem' ? 'error' : state;
 }
 
 /**
@@ -360,7 +361,7 @@ export function ReceivingStatus({ inbox, testAddress }: { inbox: LiveFields; tes
           <>
             <Pill tone="good" dot>Receiving</Pill>
             <p className="mt-1.5 text-sm text-zinc-300">
-              {inbox.last_received_at ? `Mail arrived ${relativeTime(inbox.last_received_at)}. It works.` : 'Verified. Mail sent to it from now on arrives here.'}
+              {inbox.last_received_at ? `Mail arrived ${relativeTime(inbox.last_received_at)}. It works.` : 'Forwarding verified. No email yet.'}
             </p>
           </>
         )}

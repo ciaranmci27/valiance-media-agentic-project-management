@@ -28,7 +28,7 @@ export interface SettingsGroup {
   /** Where someone who cannot see this group lands instead of Account (an old link to it, say). */
   fallbackHref?: string;
   /** One line under the page title on the group's own page (not its sub-pages): what the page is about. */
-  subtitle?: string;
+  subtitle: string;
 }
 
 /** The pages under Settings > Email, each linked from its overview. */
@@ -50,30 +50,37 @@ export const EMAIL_PAGES = {
 
 export const SETTINGS_GROUPS: SettingsGroup[] = [
   // Your own account first: everyone has it, so it is also where /settings opens.
-  { key: 'account', href: '/settings/account', label: 'Account', icon: User, sectionIds: ['profile', 'timezone', 'sign-in', 'password', 'appearance'] },
+  { key: 'account', href: '/settings/account', label: 'Account', icon: User,
+    subtitle: 'Manage your profile, sign-in details, time zone and appearance.', sectionIds: ['profile', 'timezone', 'sign-in', 'password', 'appearance'] },
   // New versions of the app and how to install them (Owners only).
-  { key: 'updates', href: '/settings/updates', label: 'Updates', icon: CircleArrowUp, sectionIds: ['updates'] },
+  { key: 'updates', href: '/settings/updates', label: 'Updates', icon: CircleArrowUp,
+    subtitle: 'Check for new versions and choose when to install them.', sectionIds: ['updates'] },
   // Workspace-wide: the modules, the home project, the sidebar, the brand and the region (Owners only).
   // Company knowledge lives in AI Agents > Company AI > Knowledge; it shows here only while the AI agents module is off
   // (useSettingsAccess), and an old #company-knowledge link moves on to the AI home while it is on (SettingsFrame).
   // AI provider plans moved to AI Agents > Analytics, beside the estimate they feed; sign-in methods and
   // the encryption key moved to Security. Old /settings/workspace#<id> links move on (movedSections).
-  { key: 'workspace', href: '/settings/workspace', label: 'Workspace', icon: LayoutGrid, sectionIds: ['features', 'projects-mode', 'project-experience', 'sidebar', 'brand', 'region', 'company-knowledge'] },
+  { key: 'workspace', href: '/settings/workspace', label: 'Workspace', icon: LayoutGrid,
+    subtitle: 'Choose which features your team uses and how the workspace looks.', sectionIds: ['features', 'projects-mode', 'project-experience', 'sidebar', 'brand', 'region', 'company-knowledge'] },
   // Playbooks for repeat work: company-wide ones and every project's own. Anyone who uses or writes templates.
-  { key: 'templates', href: '/settings/templates', label: 'Templates', icon: LayoutTemplate, sectionIds: ['templates'] },
-  { key: 'notifications', href: '/settings/notifications', label: 'Notifications', icon: Bell, sectionIds: ['notifications'] },
+  { key: 'templates', href: '/settings/templates', label: 'Templates', icon: LayoutTemplate,
+    subtitle: 'Browse reusable task templates for projects and recurring work.', sectionIds: ['templates'] },
+  { key: 'notifications', href: '/settings/notifications', label: 'Notifications', icon: Bell,
+    subtitle: 'Choose which updates you receive and how they reach you.', sectionIds: ['notifications'] },
   // Invoice details (Client invoicing) and hour approvals (either money
   // module). Was Business, at /settings/business, which still redirects here;
   // 'business' keeps old /settings#business links landing on this page.
-  { key: 'billing', href: '/settings/billing', label: 'Billing', icon: Receipt, sectionIds: ['invoice-details', 'hour-approvals', 'business'] },
+  { key: 'billing', href: '/settings/billing', label: 'Billing', icon: Receipt,
+    subtitle: 'Set invoice details and decide when hours need approval.', sectionIds: ['invoice-details', 'hour-approvals', 'business'] },
   // Portal-wide settings, while the Client portal is on.
-  { key: 'portal', href: '/settings/portal', label: 'Client portal', icon: Globe, sectionIds: ['analytics-exclusions'] },
+  { key: 'portal', href: '/settings/portal', label: 'Client portal', icon: Globe,
+    subtitle: 'Choose which IP addresses to exclude from portal analytics.', sectionIds: ['analytics-exclusions'] },
   {
     key: 'email',
     href: '/settings/email',
     label: 'Email',
     icon: Mail,
-    subtitle: 'Your inbox is your own address; only you see it. Team inboxes are shared, like support@. Your mail provider forwards a copy here, and your mail stays where it is.',
+    subtitle: 'Check how your workspace sends and receives email.',
     sectionIds: ['smtp', 'my-inbox', 'email-inboxes', 'personal-inboxes', 'email-addresses', 'mail-rules', 'receiving'],
     sectionHrefs: {
       smtp: EMAIL_PAGES.sending,
@@ -88,14 +95,44 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   // Assistants, chat apps and the AI server moved to AI > Setup; Connect AI and chat accounts to AI > Your assistant (AI_SECTION_HREFS).
   // Developers: one API keys section for every member but a guest (their own keys; Owners and whoever manages every key also get People and Agents),
   // then key lifetimes, webhooks and the addresses for Owners, key managers and webhook managers.
-  { key: 'developers', href: '/settings/developers', label: 'Developers', icon: Code2, sectionIds: ['my-keys', 'api-keys', 'key-lifetimes', 'webhooks', 'webhook-retries', 'developer-docs'] },
+  { key: 'developers', href: '/settings/developers', label: 'Developers', icon: Code2,
+    subtitle: 'Connect other tools to your workspace through the API.', sectionIds: ['my-keys', 'api-keys', 'key-lifetimes', 'webhooks', 'webhook-retries', 'developer-docs'] },
   // How people sign in, the kill switch for every agent, whether people may connect AI tools, the audit log and how
   // long it is kept, how long other data is kept and, while it needs attention, the encryption key (Owners only).
-  { key: 'security', href: '/settings/security', label: 'Security', icon: ShieldCheck, sectionIds: ['sign-in-methods', 'agents-pause', 'connect-ai-setting', 'audit-log', 'audit-settings', 'data-retention', 'encryption'] },
-  { key: 'data', href: '/settings/data', label: 'Data', icon: Database, sectionIds: ['trash', 'asana-import', 'demo-mode'] },
+  { key: 'security', href: '/settings/security', label: 'Security', icon: ShieldCheck,
+    subtitle: 'Choose how people sign in and how long to keep data.', sectionIds: ['sign-in-methods', 'agents-pause', 'connect-ai-setting', 'audit-log', 'audit-settings', 'data-retention', 'encryption'] },
+  { key: 'data', href: '/settings/data', label: 'Data', icon: Database,
+    subtitle: 'Find deleted work and restore it to your workspace.', sectionIds: ['trash', 'asana-import', 'demo-mode'] },
   // The install's own sections, after core's.
-  ...customSettingsGroups(),
+  ...customSettingsGroups().map(group => ({ ...group, subtitle: 'Review the settings your team added to this workspace.' })),
 ];
+
+export const SETTINGS_SUBTITLE = 'Choose your account preferences and workspace settings.';
+
+/** Describe only the controls this person can see, including direct links into Email. */
+export function settingsSubtitle(group: SettingsGroup | null, pathname: string, show: ReturnType<typeof useSettingsAccess>['show']): string {
+  if (!group) return SETTINGS_SUBTITLE;
+  if (group.key === 'workspace' && !show.features) return 'Read the company information your team shares across projects.';
+  if (group.key === 'billing') {
+    if (!show.invoiceDetails) return 'Decide when your team’s hours need approval for pay.';
+    if (!show.hourApprovals) return 'Choose which business details appear on client invoices.';
+  }
+  if (group.key === 'data' && show.asanaImport) return 'Restore deleted work or import projects from Asana.';
+  if (group.key === 'email') {
+    if (pathname === EMAIL_PAGES.mine && show.myInbox) return 'Connect your own address and check that mail arrives.';
+    if (pathname === EMAIL_PAGES.handler && show.emailInboxes) return 'Choose who reads and sorts mail in each team inbox.';
+    if (pathname === EMAIL_PAGES.personal && show.personalInboxes) return 'Check whether personal inboxes are receiving mail.';
+    if (pathname === EMAIL_PAGES.addresses && show.emailInboxes) return 'Choose where to file messages sent to each address.';
+    if (pathname === EMAIL_PAGES.rules && show.mailRules) return 'Choose how to handle mail from specific senders or domains.';
+    if (pathname === EMAIL_PAGES.sending && show.smtp) return 'Set up the accounts your workspace uses to send email.';
+    if (pathname === EMAIL_PAGES.receiving && show.receiving) return 'Set up your domain to receive mail in this workspace.';
+    if (pathname === EMAIL_PAGES.newShared && show.emailInboxes) return 'Connect a shared address and choose who can read its mail.';
+    if (!show.smtp) return 'Check how incoming mail reaches your workspace.';
+    const incoming = show.myInbox || show.sharedYoureIn || show.emailInboxes || show.receiving || show.mailRules;
+    if (!incoming) return 'Review how your workspace sends outgoing email.';
+  }
+  return group.subtitle;
+}
 
 export const DEFAULT_SETTINGS_HREF = '/settings/account';
 

@@ -1,5 +1,7 @@
 'use client';
 
+import { useState } from 'react';
+import { Select } from '@/components/ui/inputs/Select';
 import { BookA, CheckCircle2, CircleHelp, Eye, Forward, Lightbulb, Mail, PauseCircle, Route, Settings2, User, Users } from 'lucide-react';
 import { ICONS } from '@/lib/icons';
 import { Button } from '@/components/ui/Button';
@@ -29,8 +31,11 @@ import { OWNERS_READ_PERSONAL_LINE, type InboxSettings } from '@/lib/communicati
 export default function MyInboxGuide() {
   const { isDemo, domainFromEmail } = useEmailGuideViewer();
   const read = useRead(myInboxesRead(isDemo));
-  const inbox = read.data?.inboxes[0] ?? null;
-  const ownersRead = !!read.data?.owners_read_personal;
+  const [selectedId, setSelectedId] = useState('');
+  const inboxes = read.data?.inboxes ?? [];
+  const inbox = inboxes.length === 1 ? inboxes[0] : inboxes.find(item => item.id === selectedId) ?? null;
+  const needsSelection = inboxes.length > 1 && !inbox;
+  const ownersRead = read.data?.owners_read_personal;
   const domain = inbox ? inbox.address.split('@')[1] : domainFromEmail;
   const view = useAiHub().assistant;
   const sorting = view?.capabilities?.actions.includes('inbox.read');
@@ -99,12 +104,14 @@ export default function MyInboxGuide() {
                 ...(assistant ? [{ icon: <ICONS.ai />, title: assistantName, detail: sorting
                   ? 'You let it read and sort your own inbox.'
                   : 'When you ask for a draft, it can read the email you want to answer until it finishes the draft.' }] : []),
-                { icon: <Users />, title: 'People you choose', detail: 'Nobody else, unless you share your inbox with them yourself.' },
+                { icon: <Users />, title: 'People you choose', detail: 'People you share your inbox with can read your mail.' },
                 {
                   icon: <Eye />,
                   title: 'Owners of this workspace',
-                  aside: read.data ? <Pill tone={ownersRead ? 'waiting' : 'good'} dot>{ownersRead ? 'On here' : 'Off here'}</Pill> : null,
-                  detail: ownersRead
+                  aside: typeof ownersRead === 'boolean' ? <Pill tone={ownersRead ? 'waiting' : 'good'} dot>{ownersRead ? 'On here' : 'Off here'}</Pill> : null,
+                  detail: ownersRead === undefined
+                    ? read.loading ? 'Checking who can read your mail.' : 'Couldn’t check Owner access. Check your inbox settings before forwarding mail.'
+                    : ownersRead
                     ? `${OWNERS_READ_PERSONAL_LINE}. This is a workspace setting, and your inbox's settings always say so.`
                     : 'Not here. A workspace can turn this on; if it ever does, your inbox’s settings say so.',
                 },
@@ -129,7 +136,11 @@ export default function MyInboxGuide() {
               { title: 'Send yourself a test', detail: 'Setup turns to Receiving on its own when it arrives. About two minutes in all.' },
             ]}
           />
-          <PersonalForwardingTabs forwardTo={inbox?.routing_address} relayDomain={read.data?.relay_domain} />
+          {needsSelection ? (
+            <p className="text-sm text-zinc-300">Choose your inbox at the top of this guide to see its forwarding address.</p>
+          ) : (
+            <PersonalForwardingTabs key={inbox?.id} forwardTo={inbox?.routing_address} relayDomain={read.data?.relay_domain} />
+          )}
         </div>
       ),
     },
@@ -194,7 +205,20 @@ export default function MyInboxGuide() {
         <GuideHero
           icon={<Mail />}
           lead="Forward a copy of each new message to see it alongside your work."
-          live={<LiveState loading={read.loading} failed={read.failed} onRetry={read.reload} inbox={inbox} />}
+          live={(
+            <div className="space-y-3">
+              {inboxes.length > 1 && (
+                <Select
+                  label="Your inbox"
+                  placeholder="Choose an address"
+                  options={inboxes.map(item => ({ value: item.id, label: item.address }))}
+                  value={inbox?.id ?? ''}
+                  onChange={setSelectedId}
+                />
+              )}
+              {!needsSelection && <LiveState loading={read.loading} failed={read.failed} onRetry={read.reload} inbox={inbox} />}
+            </div>
+          )}
         >
           <p>You don&apos;t give us access to your email. You set up a forwarder, and only what you forward comes here.</p>
         </GuideHero>

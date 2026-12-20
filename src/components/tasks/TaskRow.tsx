@@ -114,7 +114,13 @@ export function TaskRow({ task, showStatus, priorityColumn = true, updatedColumn
                   <span className="sr-only">Subtask of </span><span aria-hidden="true">In </span>{parent.title}
                 </span>
               )}
-              {task.title}
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); onView?.(task); }}
+                className="max-w-full rounded text-left hover:text-brand-300 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500"
+              >
+                {task.title}
+              </button>
               <span className="mt-1 flex"><UnreadLabel task={task} /></span>
             </h3>
             {(menuActions.length > 0 || canDelete) && <button

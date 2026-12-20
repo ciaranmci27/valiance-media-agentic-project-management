@@ -111,7 +111,7 @@ function ViewsPanel({ projectId, layout, group, onOpenView, close }: Props & { c
   }
 
   async function addView() {
-    if (!data || !name.trim() || invalid) return;
+    if (!data || saving || !name.trim() || invalid) return;
     // Mine follows the viewer. A specific selection keeps its exact member IDs.
     const result = savedViewSchema.safeParse({
       id: clientUuid(), name, start,
@@ -171,9 +171,9 @@ function ViewsPanel({ projectId, layout, group, onOpenView, close }: Props & { c
                 <ul className="divide-y divide-white/[0.06]">
                   {lists.slice(0, shown).map(({ view, key }) => (
                     <li key={view.id} className="flex items-center gap-3 py-3">
-                      <button type="button" disabled={saving || dirty} className="min-w-0 flex-1 text-left disabled:opacity-50"
+                      <button type="button" disabled={saving || dirty} className="min-w-0 flex-1 text-left disabled:opacity-50 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
                         onClick={() => { close(); onOpenView(view.id); }}>
-                        <span className="block truncate text-sm text-white">{view.name}</span>
+                        <span className="block wrap-anywhere text-sm text-white">{view.name}</span>
                         <span className="text-xs text-zinc-400">{key === 'personal' ? 'Private' : 'Shared'} · {view.start.layout}{active === view.id ? ' · Open' : ''}</span>
                       </button>
                       <RowActionsMenu label={`Actions for ${view.name}`} actions={[

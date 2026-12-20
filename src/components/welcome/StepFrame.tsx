@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useRef, type FormEvent, type ReactNode } from 'react';
-import { ArrowLeft, Loader2 } from 'lucide-react';
+import { useEffect, useId, useRef, type FormEvent, type ReactNode } from 'react';
+import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import { OutcomeLine } from '@/components/settings/workspace/OutcomeLine';
+import { StepFooter } from '@/components/ui/Stepper';
 import { useWizardPreviewNext } from './wizard-preview';
 
 /** What the wizard hands every step: where Back, Skip and Continue lead. */
@@ -48,6 +48,7 @@ export function StepFrame({
   skipLabel?: string;
   error?: string | null;
 }) {
+  const formId = useId();
   const form = useRef<HTMLFormElement>(null);
   const previewNext = useWizardPreviewNext();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -63,6 +64,9 @@ export function StepFrame({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    // A retry control inside a step can be a button with no explicit type.
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    if (submitter && submitter.getAttribute('form') !== formId) return;
     if (previewNext) {
       previewNext();
       return;
@@ -72,39 +76,36 @@ export function StepFrame({
   };
 
   return (
-    <form ref={form} onSubmit={submit} noValidate className="flex flex-col">
-      <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight text-white focus:outline-none sm:text-title">
-        {title}
-      </h1>
-      {description && <p className="mt-2 max-w-lg text-sm leading-relaxed text-zinc-400">{description}</p>}
+    <>
+      <form id={formId} ref={form} onSubmit={submit} noValidate className="flex flex-col">
+        <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight text-white focus:outline-none sm:text-title">
+          {title}
+        </h1>
+        {description && <p className="mt-2 max-w-lg text-sm leading-relaxed text-zinc-400">{description}</p>}
 
-      {children && <div className="mt-8">{children}</div>}
-
-      {error && <OutcomeLine outcome={{ tone: 'error', text: error }} className="mt-6" />}
-
-      <div className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-5">
-        <div>
-          {onBack && (
-            <Button type="button" variant="ghost" onClick={onBack} disabled={busy} icon={<ArrowLeft size={14} aria-hidden="true" />}>
-              Back
-            </Button>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
+        {children && <div className="mt-8">{children}</div>}
+      </form>
+      <StepFooter
+        onBack={onBack}
+        busy={busy}
+        error={error}
+        extra={<>
           {onSkip && (
             <Button type="button" variant="ghost" onClick={onSkip} disabled={busy}>
               {skipLabel}
             </Button>
           )}
           <Button
+            form={formId}
             type="submit"
+            className="max-w-full !whitespace-normal"
             disabled={!previewNext && (busy || primaryDisabled)}
             icon={busy ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : undefined}
           >
             {busy ? busyLabel : primaryLabel}
           </Button>
-        </div>
-      </div>
-    </form>
+        </>}
+      />
+    </>
   );
 }

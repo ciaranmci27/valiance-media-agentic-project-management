@@ -1,5 +1,7 @@
 'use client';
 
+import { ShowMore } from '@/components/ui/ShowMore';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
@@ -9,8 +11,9 @@ import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { hasPermission } from '@/lib/access-control';
 import { invalidateTables } from '@/lib/query-cache';
+import { useAgentWarmer, type IntentHandlers } from '@/lib/reads';
 import {
-  cleanSettings, roleLabel, settingsDefaults, settingsSummary, validateSettings, windowOf, INSTRUCTIONS_MAX, showMoreLabel,
+  cleanSettings, roleLabel, settingsDefaults, settingsSummary, validateSettings, windowOf, INSTRUCTIONS_MAX,
 } from '@/lib/agents-ui';
 import { fieldErrorsFrom, workspaceApi, type ProjectAgentAssignment, type SettingsField, type SettingsValues } from '@/lib/agent-workspace';
 import { demoPutAssignment, demoRemoveAssignment, demoTakeOff } from '@/lib/demo-project-agents';
@@ -150,6 +153,7 @@ export function AssignmentList({ rows, mode, canEdit, templateLabels, empty, too
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [removed, setRemoved] = useState<AssignmentRow | null>(null);
   const [confirmPaused, setConfirmPaused] = useState<{ row: AssignmentRow; run: () => void } | null>(null);
+  const warmAgent = useAgentWarmer();
   const demoWrites = mode === 'project';
   const takeOff = useTakeOffProject({ demoWrites });
   const { isDemoMode } = useDemo();
@@ -170,7 +174,7 @@ export function AssignmentList({ rows, mode, canEdit, templateLabels, empty, too
     return [...list].sort((a, b) => Number(a.status === 'paused') - Number(b.status === 'paused')
       || (mode === 'project' ? a.agent_name : a.project_name ?? '').localeCompare(mode === 'project' ? b.agent_name : b.project_name ?? ''));
   }, [rows, q, mode, templateLabels]);
-  const { shown, hidden } = windowOf(filtered, pages, PAGE);
+  const { shown } = windowOf(filtered, pages, PAGE);
   const keyOf = (r: AssignmentRow) => `${r.project_id}:${r.agent_id}`;
   const schemaOf = (row: AssignmentRow) => (key: string | null) => (key === row.template_key ? row.settings_schema ?? [] : templates?.find((t) => t.key === key)?.schema ?? []);
 
@@ -189,9 +193,9 @@ export function AssignmentList({ rows, mode, canEdit, templateLabels, empty, too
 
   return (
     <div>
-      {(rows.length > 6 || toolbar) && (
+      {(rows.length > 6 || q || toolbar) && (
         <div className="mb-4 flex flex-wrap items-center gap-3">
-          {rows.length > 6 && (
+          {(rows.length > 6 || q) && (
             <div className="w-full sm:w-64">
               <TextInput
                 type="search"
@@ -216,7 +220,7 @@ export function AssignmentList({ rows, mode, canEdit, templateLabels, empty, too
       )}
 
       {rows.length === 0 ? empty : filtered.length === 0 ? (
-        <p className="py-10 text-center text-sm text-zinc-400">Nothing matches {`"${q}"`}.</p>
+        <EmptyState compact framed variant="filtered" title="No matching assignments" onClearFilters={() => { setQ(''); setPages(1); }} />
       ) : (
         <ul className="divide-y divide-white/[0.06] overflow-hidden rounded-2xl bg-white/[0.02] ring-1 ring-inset ring-white/[0.06]">
           {shown.map((row) => (
@@ -228,6 +232,7 @@ export function AssignmentList({ rows, mode, canEdit, templateLabels, empty, too
               templateLabel={row.template_key ? templateLabels.get(row.template_key) ?? row.template_key : null}
               templates={templates}
               linked={canOpen ? canOpen(row) : true}
+              intent={mode === 'project' ? warmAgent(row.agent_id) : undefined}
               flags={flags?.(row) ?? {}}
               demoWrites={demoWrites}
               open={openKey === keyOf(row)}
@@ -241,11 +246,7 @@ export function AssignmentList({ rows, mode, canEdit, templateLabels, empty, too
           ))}
         </ul>
       )}
-      {hidden > 0 && (
-        <div className="mt-3 flex justify-center">
-          <Button variant="ghost" size="sm" onClick={() => setPages(pages + 1)}>{showMoreLabel(hidden, PAGE)}</Button>
-        </div>
-      )}
+      <ShowMore shown={shown.length} total={filtered.length} step={PAGE} noun="assignments" onMore={() => setPages(pages + 1)} />
       {takeOff.dialog}
       <ConfirmDialog
         isOpen={!!confirmPaused}
@@ -261,13 +262,14 @@ export function AssignmentList({ rows, mode, canEdit, templateLabels, empty, too
   );
 }
 
-function AssignmentItem({ row, mode, canEdit, templateLabel, templates, linked, flags, demoWrites, open, onToggle, onRemoved, confirmPausedRemove, onTakeOff }: {
+function AssignmentItem({ row, mode, canEdit, templateLabel, templates, linked, intent, flags, demoWrites, open, onToggle, onRemoved, confirmPausedRemove, onTakeOff }: {
   row: AssignmentRow;
   mode: 'project' | 'agent';
   canEdit: boolean;
   templateLabel: string | null;
   templates?: readonly TemplateChoice[];
   linked: boolean;
+  intent?: IntentHandlers;
   flags: { suspended?: boolean; noAccess?: boolean };
   /** In the demo, change the demo's copy (a project's Agents tab). */
   demoWrites: boolean;
@@ -363,7 +365,7 @@ function AssignmentItem({ row, mode, canEdit, templateLabel, templates, linked, 
         <div className="min-w-0 flex-1 basis-32 sm:basis-0">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
             {linked
-              ? <Link href={href} className={`${titleClass} rounded hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500`}>{title}</Link>
+              ? <Link {...intent} href={href} className={`${titleClass} rounded hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500`}>{title}</Link>
               : <span className={titleClass}>{title}</span>}
             {row.agent_role && mode === 'project' && <span className="text-xs text-zinc-400">{roleLabel(row.agent_role)}</span>}
             {paused && <PresencePill presence="paused" />}

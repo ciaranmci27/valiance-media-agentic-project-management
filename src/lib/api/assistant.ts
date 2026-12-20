@@ -263,9 +263,10 @@ export async function assistantAdmins(service: SupabaseClient, agentId: string, 
  * when the person is an Owner or nobody else is there to tell, they fix it
  * themselves in Settings > Assistants.
  */
-export async function assistantFixer(service: SupabaseClient, agentId: string, person: { id: string; role: string }): Promise<AssistantFixer> {
+export async function assistantFixer(service: SupabaseClient, agentId: string, person: { id: string; role: string }, hasAdmins?: boolean): Promise<AssistantFixer> {
   if (person.role === 'owner') return 'settings';
-  return (await assistantAdmins(service, agentId, person.id)).length > 0 ? 'admin' : 'settings';
+  const available = hasAdmins ?? ((await assistantAdmins(service, agentId, person.id)).length > 0);
+  return available ? 'admin' : 'settings';
 }
 
 /**
@@ -276,9 +277,17 @@ export async function assistantFixer(service: SupabaseClient, agentId: string, p
  * Owners'). Never fails the caller.
  */
 export async function notifyAssistantBroken(service: SupabaseClient, agent: { id: string; name: string }, person: { id: string; name: string }, reason: AssistantAlert): Promise<number> {
+  return (await sendAssistantAlert(service, agent, person, reason)).sent;
+}
+
+// A recent notification means zero sends even though someone can fix the assistant.
+// Keep the recipient decision for the page without caching it across requests.
+async function sendAssistantAlert(service: SupabaseClient, agent: { id: string }, person: { id: string; name: string }, reason: AssistantAlert) {
+  let hasAdmins: boolean | undefined;
   try {
     const admins = await assistantAdminRows(service, agent.id, person.id);
-    if (admins.length === 0) return 0;
+    hasAdmins = admins.length > 0;
+    if (!hasAdmins) return { sent: 0, hasAdmins };
     const since = new Date(Date.now() - 24 * 3600_000).toISOString();
     const { data: recent } = await service.from('team_member_notifications').select('user_id').in('user_id', admins.map((admin) => admin.id))
       .eq('entity_type', 'member').eq('entity_id', agent.id).gte('created_at', since);
@@ -292,13 +301,13 @@ export async function notifyAssistantBroken(service: SupabaseClient, agent: { id
       entity_type: 'member',
       entity_id: agent.id,
     }));
-    if (rows.length === 0) return 0;
+    if (rows.length === 0) return { sent: 0, hasAdmins };
     const { error } = await service.from('team_member_notifications').insert(rows);
     if (error) throw error;
-    return rows.length;
+    return { sent: rows.length, hasAdmins };
   } catch (error) {
     console.error('[assistant] could not tell the admins', error);
-    return 0;
+    return { sent: 0, hasAdmins };
   }
 }
 
@@ -348,13 +357,15 @@ async function personalConnections(service: SupabaseClient): Promise<ChatConnect
  * paused (deliverHeldChat).
  */
 export async function myAssistantView(service: SupabaseClient, memberId: string, access: AccessContext, channel: 'app' | 'api' = 'app'): Promise<MyAssistantView> {
-  const settings = await readAssistantSettings(service);
   const agentsOn = isModuleEnabled(access, 'agents');
+  const [settings, agent] = await Promise.all([
+    readAssistantSettings(service),
+    agentsOn && access.role !== 'agent' ? findPersonalAgent(service, memberId) : null,
+  ]);
   const base: MyAssistantView = { enabled: settings.enabled, label: settings.label, agents_on: agentsOn, assistant: null, connections: [] };
-  if (!agentsOn || access.role === 'agent') return base;
-  const agent = await findPersonalAgent(service, memberId);
   if (!agent) return base;
   const [states, preferences, inboxes, connections, person, setup] = await Promise.all([
+    // Recheck the switch with the agent’s current state before releasing held chat.
     statesOf(service, [agent]),
     readStylePreferences(service, agent.id, false, memberId).then(result => result.preferences),
     accessAllows(access, 'inbound_email.personal', 'app') ? personalInboxIds(service, memberId) : [],
@@ -365,14 +376,23 @@ export async function myAssistantView(service: SupabaseClient, memberId: string,
   const status = states.get(agent.id)!;
   const { state, reason } = status;
   const alert = alertOf(status);
-  if (alert) await notifyAssistantBroken(service, { id: agent.id, name: agent.name }, { id: memberId, name: person?.name ?? 'Someone' }, alert);
-  const fixer = alert ? await assistantFixer(service, agent.id, { id: memberId, role: person?.role ?? access.role }) : 'admin';
-  const [capabilities] = await Promise.all([
+  // Recheck admins only if the alert could not resolve them. Never retry the notification.
+  const fixerRead = alert
+    ? sendAssistantAlert(service, { id: agent.id }, { id: memberId, name: person?.name ?? 'Someone' }, alert)
+      .then(({ hasAdmins }) => assistantFixer(service, agent.id, { id: memberId, role: person?.role ?? access.role }, hasAdmins))
+    : 'admin' as const;
+  // Finish notification and held-chat work even if a capability read fails.
+  const [fixerResult, capabilityResult] = await Promise.allSettled([
+    fixerRead,
     assistantCapabilities(service, agent.id, access, {
       switches: preferences.switches, running: state === 'working', inboxIds: inboxes,
     }),
     state === 'working' && deliverHeldChatSafely(service, agent.id),
   ]);
+  if (fixerResult.status === 'rejected') throw fixerResult.reason;
+  if (capabilityResult.status === 'rejected') throw capabilityResult.reason;
+  const fixer = fixerResult.value;
+  const capabilities = capabilityResult.value;
   return {
     ...base, capabilities,
     assistant: {

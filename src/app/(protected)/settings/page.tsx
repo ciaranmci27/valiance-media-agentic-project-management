@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ChevronRight } from 'lucide-react';
@@ -9,6 +9,7 @@ import { useAuth } from '@/lib/auth-context';
 import {
   DEFAULT_SETTINGS_HREF,
   SETTINGS_GROUPS,
+  SETTINGS_SUBTITLE,
   movedSectionHref,
   settingsHrefForSection,
   useSettingsAccess,
@@ -26,35 +27,39 @@ const WIDE = '(min-width: 1024px)';
  * say) opens the page that holds that section with the hash kept, so the page
  * scrolls to it. Done on the client because the hash never reaches the server.
  */
+function watchDestination(notify: () => void) {
+  const query = window.matchMedia(WIDE);
+  query.addEventListener('change', notify);
+  window.addEventListener('hashchange', notify);
+  window.addEventListener('popstate', notify);
+  return () => {
+    query.removeEventListener('change', notify);
+    window.removeEventListener('hashchange', notify);
+    window.removeEventListener('popstate', notify);
+  };
+}
+
 export default function SettingsIndexPage() {
   const router = useRouter();
-  const [showList, setShowList] = useState(false);
   const { loading } = useAuth();
   const { movedSections } = useSettingsAccess();
 
-  useEffect(() => {
-    // Where a section went depends on who is asking, so wait for their access.
-    if (loading) return;
+  // Resolve old section links before showing the menu. Recheck on rotation
+  // without an extra render or a flash of the phone menu on wider screens.
+  const destination = useSyncExternalStore(watchDestination, () => {
+    if (loading) return null;
     const { hash, search } = window.location;
     const id = hash.slice(1);
-    // A section that left Settings for this person (provider plans, say) goes straight to its new place.
     const target = movedSectionHref('/settings', id, movedSections) ?? settingsHrefForSection(id);
-    if (target) router.replace(target.includes('#') ? target : `${target}${search}${hash}`);
-    else if (window.matchMedia(WIDE).matches) router.replace(`${DEFAULT_SETTINGS_HREF}${search}`);
-    else setShowList(true);
-  }, [router, loading, movedSections]);
+    if (target) return target.includes('#') ? target : `${target}${search}${hash}`;
+    return window.matchMedia(WIDE).matches ? `${DEFAULT_SETTINGS_HREF}${search}` : '';
+  }, () => null);
 
-  // Turning a tablet sideways past lg opens Account, as a wide screen would.
   useEffect(() => {
-    if (!showList) return;
-    const query = window.matchMedia(WIDE);
-    const onChange = () => { if (query.matches) router.replace(DEFAULT_SETTINGS_HREF); };
-    query.addEventListener('change', onChange);
-    return () => query.removeEventListener('change', onChange);
-  }, [showList, router]);
+    if (destination) router.replace(destination);
+  }, [router, destination]);
 
-  if (!showList) return null;
-  return <SettingsList />;
+  return destination === '' ? <SettingsList /> : null;
 }
 
 function SettingsList() {
@@ -63,7 +68,7 @@ function SettingsList() {
   const groups = SETTINGS_GROUPS.filter((g) => visibleGroups[g.key]);
   return (
     <div className="animate-fadeIn min-h-screen">
-      <Header title="Settings" />
+      <Header title="Settings" subtitle={SETTINGS_SUBTITLE} />
       <div className="p-4">
         <nav aria-label="Settings" className="glass-card rounded-xl">
           <ul className="divide-y divide-white/[0.06]">

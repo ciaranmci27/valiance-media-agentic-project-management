@@ -6,6 +6,7 @@ import { CopyButton } from '@/components/agent/ConnectPanel';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { Skeleton, Bone, SkeletonRows } from '@/components/ui/Skeleton';
 import { Select } from '@/components/ui/inputs/Select';
 import { workspaceApi, WorkspaceApiError } from '@/lib/agent-workspace';
 import type { ServerHandoffView } from '@/lib/api/server-handoff';
@@ -33,11 +34,11 @@ function Checklist() {
 }
 
 function useHandoff(id?: string) {
-  const { teamMemberId, access } = useAuth();
+  const { teamMemberId, access, loading } = useAuth();
   const { isDemoMode } = useDemo();
-  const allowed = !isDemoMode && access?.status === 'active' && (id === undefined
+  const allowed = !!teamMemberId && !isDemoMode && access?.status === 'active' && (id === undefined
     ? access.role === 'owner' : !!id && ['owner', 'admin', 'member'].includes(access.role));
-  const query: Read<ServerHandoffView> | null = allowed && teamMemberId ? {
+  const query: Read<ServerHandoffView> | null = allowed ? {
     key: `server-handoff:${teamMemberId}:${id === undefined ? 'owner' : 'recipient:' + id}`,
     tables: ['ai_server_handoffs', 'team_member_notifications', 'team_members'],
     ttlMs: 15_000,
@@ -47,7 +48,7 @@ function useHandoff(id?: string) {
         return await workspaceApi<ServerHandoffView>(`${path}?id=${encodeURIComponent(id)}`);
       } catch (cause) {
         // A revoked or expired link must replace a previously cached checklist.
-        if (cause instanceof WorkspaceApiError && [403, 404].includes(cause.status)) return { state: 'none' };
+        if (cause instanceof WorkspaceApiError && [403, 404, 410].includes(cause.status)) return { state: 'none' };
         throw cause;
       }
     },
@@ -78,16 +79,17 @@ function useHandoff(id?: string) {
       setBusy(false);
     }
   };
-  return { allowed, data, failed, reload, busy, error, act };
+  return { allowed, loading, data, failed, reload, busy, error, act };
 }
 
 /** Owners only. The copy action is plain public instructions for an external technician. */
-export function ServerHandoff({ connected = false }: { connected?: boolean }) {
+export function ServerHandoff({ connected }: { connected: boolean | null }) {
   const { team } = useApp();
   const { teamMemberId } = useAuth();
   const [chosen, setChosen] = useState('');
   const { allowed, data, failed, reload, busy, error, act } = useHandoff();
-  if (!allowed || (connected && data?.state !== 'pending')) return null;
+  // An existing invitation can be managed even before the server check finishes.
+  if (!allowed || (connected !== false && data?.state !== 'pending')) return null;
   const options = team.filter((member) => member.id !== teamMemberId && member.status === 'active'
     && ['owner', 'admin', 'member'].includes(member.role)).map((member) => ({ value: member.id, label: member.name, detail: member.email }));
   const recipient = team.find((member) => member.id === data?.technician)?.name ?? 'Your teammate';
@@ -100,7 +102,7 @@ export function ServerHandoff({ connected = false }: { connected?: boolean }) {
       action={open && <Button size="sm" variant="secondary" disabled={busy} onClick={reload}>Check status</Button>}>
       {failed ? (
         <EmptyState variant="error" title="Couldn’t check the invitation" description="Refresh before making another invitation." onRetry={reload} />
-      ) : !data ? <p role="status" className="text-sm text-zinc-400">Checking invitations</p>
+      ) : !data ? <Skeleton label="Checking invitations"><Bone className="h-5 w-40 max-w-full" /></Skeleton>
         : open ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p role="status" className="text-sm text-zinc-300">{recipient} can report readiness until {formatDateTime(data.expires_at!)}.</p>
@@ -139,10 +141,22 @@ export function ServerHandoff({ connected = false }: { connected?: boolean }) {
 }
 
 export function ServerPreparation({ id }: { id: string }) {
-  const { allowed, data, failed, reload, busy, error, act } = useHandoff(id);
-  if (!allowed || failed || data?.state === 'none') return <EmptyState framed variant="error" title="Invitation unavailable"
-    description="Sign in as the invited teammate. If the invitation expired or closed, ask the owner for another." onRetry={allowed ? reload : undefined} />;
-  if (!data) return <p role="status" className="text-sm text-zinc-400">Checking your invitation</p>;
+  const { allowed, loading, data, failed, reload, busy, error, act } = useHandoff(id.trim());
+  if (!id.trim()) return <EmptyState framed title="Incomplete invitation link" icon={<Server />}
+    description="Open the full link from your invitation." />;
+  if (!loading && !allowed) return <EmptyState framed title="Invitation unavailable" icon={<Server />}
+    description="Sign in with the active workspace account that received this invitation." />;
+  if (failed) return <EmptyState framed variant="error" title="Could not check your invitation"
+    description="Check your connection and try again." onRetry={reload} />;
+  if (!data) return (
+    <Card title="Checking your invitation" icon={<Server />} bodyClassName="border-t border-white/[0.06]">
+      <SkeletonRows label="Checking your invitation" rows={1} action />
+    </Card>
+  );
+  if (data.state !== 'pending' && data.state !== 'ready') return (
+    <EmptyState framed title="Invitation unavailable" icon={<Server />}
+      description="This link is unavailable for this account. Check the invited account or ask the owner for another invitation." />
+  );
   if (data.state === 'ready') return <Card title="Owner notified" icon={<Server />}>
     <p role="status" className="text-sm text-zinc-300">You reported the computer is ready. The owner will connect and check it privately.</p>
   </Card>;

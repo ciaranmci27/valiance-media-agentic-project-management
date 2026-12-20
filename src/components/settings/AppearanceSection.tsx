@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -14,22 +14,21 @@ export function AppearanceSection() {
   const { teamMemberId } = useAuth();
   const currentMember = team.find((m) => m.id === teamMemberId);
 
-  const [themeChoice, setThemeChoice] = useState<'system' | 'light' | 'dark'>('system');
+  const themeChoice = currentMember?.theme_preference ?? 'system';
+  const [saving, setSaving] = useState(false);
 
-  // Hydrate once per member, as the other personal settings do.
-  useEffect(() => {
-    setThemeChoice(currentMember?.theme_preference ?? 'system');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentMember?.id]);
-
-  const handleThemeChange = (choice: 'system' | 'light' | 'dark') => {
-    setThemeChoice(choice);
-    if (choice === 'system') {
-      applySystemTheme();
-      if (teamMemberId) updateTeamMember(teamMemberId, { theme_preference: null });
-    } else {
-      applyTheme(choice);
-      if (teamMemberId) updateTeamMember(teamMemberId, { theme_preference: choice });
+  const handleThemeChange = async (choice: 'system' | 'light' | 'dark') => {
+    if (!teamMemberId || saving || choice === themeChoice) return;
+    setSaving(true);
+    if (choice === 'system') applySystemTheme();
+    else applyTheme(choice);
+    try {
+      if (!await updateTeamMember(teamMemberId, { theme_preference: choice === 'system' ? null : choice })) {
+        if (themeChoice === 'system') applySystemTheme();
+        else applyTheme(themeChoice);
+      }
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -41,16 +40,18 @@ export function AppearanceSection() {
           <p className="text-sm font-medium text-zinc-200">Theme</p>
           <p className="mt-0.5 text-xs text-zinc-400">System follows your device&apos;s light or dark setting.</p>
         </div>
-        <SubNav
-          label="Theme"
-          active={themeChoice}
-          onChange={handleThemeChange}
-          items={[
-            { key: 'system', label: 'System', icon: Monitor },
-            { key: 'light', label: 'Light', icon: Sun },
-            { key: 'dark', label: 'Dark', icon: Moon },
-          ]}
-        />
+        <fieldset disabled={saving || !currentMember} className="min-w-0">
+          <SubNav
+            label="Theme"
+            active={themeChoice}
+            onChange={handleThemeChange}
+            items={[
+              { key: 'system', label: 'System', icon: Monitor },
+              { key: 'light', label: 'Light', icon: Sun },
+              { key: 'dark', label: 'Dark', icon: Moon },
+            ]}
+          />
+        </fieldset>
       </div>
     </section>
   );

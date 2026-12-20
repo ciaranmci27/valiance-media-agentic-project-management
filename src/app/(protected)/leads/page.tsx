@@ -1,25 +1,27 @@
 'use client';
 
 import { useUndoTrash } from '@/components/projects/useUndoTrash';
-import { useState, useEffect } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useApp, defaultFilters } from '@/lib/store';
-import { Header } from '@/components/layout/Header';
+import { Header, HeaderCreate } from '@/components/layout/Header';
 import { LeadForm } from '@/components/leads/LeadForm';
 import { ConvertLeadModal } from '@/components/leads/ConvertLeadModal';
 import { Button } from '@/components/ui/Button';
+import { FilterButton, FilterOption, FilterSection } from '@/components/ui/FilterButton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Badge } from '@/components/ui/Badge';
 import { AvatarGroup } from '@/components/ui/Avatar';
 import { DataTable, type Column } from '@/components/ui/DataTable';
+import { SHOW_MORE_STEP } from '@/components/ui/ShowMore';
 import { SectionHeader } from '@/components/ui/SectionHeader';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { Plus, Target, Edit, Trash2, ArrowRightCircle } from 'lucide-react';
 import { Lead, LEAD_FIELD_DEFINITIONS } from '@/lib/types';
 import { useAuth } from '@/lib/auth-context';
 import { hasPermission } from '@/lib/access-control';
-import { appLocale } from '@/lib/region';
+import { formatAgo } from '@/lib/time-format';
 
 const PIPELINE_STAGES: { status: Lead['status']; label: string }[] = [
   { status: 'new', label: 'New' },
@@ -34,7 +36,7 @@ const SOURCE_CONFIG: Record<Lead['source'], { label: string; variant: BadgeVaria
   referral: { label: 'Referral', variant: 'default' },
   website: { label: 'Website', variant: 'default' },
   social: { label: 'Social', variant: 'default' },
-  cold_outreach: { label: 'Cold Outreach', variant: 'default' },
+  cold_outreach: { label: 'Cold outreach', variant: 'default' },
   event: { label: 'Event', variant: 'default' },
   network: { label: 'Network', variant: 'default' },
   other: { label: 'Other', variant: 'default' },
@@ -44,34 +46,29 @@ const SOURCE_CONFIG: Record<Lead['source'], { label: string; variant: BadgeVaria
 // sort the Budget column sensibly instead of alphabetically.
 const BUDGET_OPTIONS = LEAD_FIELD_DEFINITIONS.find(f => f.key === 'budget_range')?.options ?? [];
 
-const formatTimeAgo = (dateStr: string) => {
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d ago`;
-  return new Date(dateStr).toLocaleDateString(appLocale(), { month: 'short', day: 'numeric' });
-};
-
 export default function LeadsPage() {
   const router = useRouter();
   const { leads, leadFields, deleteLead, getTeamMember, filters, setFilters } = useApp();
   const { access } = useAuth();
   const canManageLeads = hasPermission(access, 'leads.manage');
 
-  // Budget range lives in the lead_fields table (a qualitative bucket), not on the
-  // lead itself — this replaces the removed numeric value/equity columns.
-  const budgetForLead = (leadId: string) =>
-    leadFields.find(f => f.lead_id === leadId && f.field_key === 'budget_range')?.value || null;
+  const [stages, setStages] = useState<Lead['status'][]>([]);
+  const [sources, setSources] = useState<string[]>([]);
+  const clearFacets = () => { setStages([]); setSources([]); };
+  const budgets = useMemo(() => {
+    const byLead = new Map<string, string>();
+    for (const field of leadFields) {
+      if (field.field_key === 'budget_range' && !byLead.has(field.lead_id)) byLead.set(field.lead_id, field.value);
+    }
+    return byLead;
+  }, [leadFields]);
+  const budgetForLead = (leadId: string) => budgets.get(leadId);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingLead, setEditingLead] = useState<Lead | null>(null);
   const [convertingLead, setConvertingLead] = useState<Lead | null>(null);
   const undoTrash = useUndoTrash();
 
-  useEffect(() => { setFilters(defaultFilters); }, []);
+  useEffect(() => { setFilters(defaultFilters); }, [setFilters]);
 
   const handleEdit = (lead: Lead) => {
     setEditingLead(lead);
@@ -89,16 +86,17 @@ export default function LeadsPage() {
   };
 
   const searchLower = filters.search.toLowerCase();
-  const filtered = filters.search
+  const searched = filters.search
     ? leads.filter(l =>
         l.name.toLowerCase().includes(searchLower) ||
         l.company.toLowerCase().includes(searchLower) ||
         l.email.toLowerCase().includes(searchLower))
     : leads;
 
+  const filtered = searched.filter(lead =>
+    (!stages.length || stages.includes(lead.status)) && (!sources.length || sources.includes(lead.source)));
   const wonLeads = filtered.filter(l => l.status === 'won');
   const lostLeads = filtered.filter(l => l.status === 'lost');
-  const activeLeads = filtered.filter(l => l.status !== 'won' && l.status !== 'lost');
 
   const buildActions = (l: Lead): RowAction[] => {
     const canConvert = l.status !== 'won' && l.status !== 'lost';
@@ -145,7 +143,7 @@ export default function LeadsPage() {
           {members.length > 0
             ? <AvatarGroup users={members} max={3} size="xs" />
             : <span className="text-xs text-zinc-600 italic">No team</span>}
-          <span className="text-xs text-zinc-500 whitespace-nowrap">Updated {formatTimeAgo(l.updated_at)}</span>
+          <span className="text-xs text-zinc-500 whitespace-nowrap">Updated {formatAgo(l.updated_at, { midSentence: true })}</span>
         </div>
       </div>
     );
@@ -228,7 +226,7 @@ export default function LeadsPage() {
       width: 'w-[10%]',
       className: 'hidden lg:table-cell',
       sortValue: (l) => new Date(l.updated_at).getTime(),
-      render: (l) => <span className="text-xs text-zinc-500 whitespace-nowrap">{formatTimeAgo(l.updated_at)}</span>,
+      render: (l) => <span className="text-xs text-zinc-500 whitespace-nowrap">{formatAgo(l.updated_at)}</span>,
     },
     ...(canManageLeads ? [{
       key: 'actions',
@@ -245,6 +243,8 @@ export default function LeadsPage() {
       <DataTable
         columns={columns}
         data={rows}
+        pageSize={SHOW_MORE_STEP}
+        noun="leads"
         keyExtractor={(l) => l.id}
         onRowClick={(l) => router.push(`/leads/${l.id}`)}
         stickyHeader={false}
@@ -258,13 +258,29 @@ export default function LeadsPage() {
     <div className="animate-fadeIn min-h-screen">
       <Header
         title="Leads"
-        subtitle={<span className="hidden sm:inline">{activeLeads.length} active {activeLeads.length === 1 ? 'lead' : 'leads'}</span>}
+        subtitle="Track each lead through the stages of your sales pipeline."
         searchPlaceholder="Search leads"
-        actions={canManageLeads ? (
-          <Button onClick={() => setIsFormOpen(true)} icon={<Plus size={16} />}>
-            Add lead
-          </Button>
-        ) : undefined}
+        actions={leads.length > 0 && (
+          <FilterButton activeCount={stages.length + sources.length} onClear={clearFacets} fillOnPhone focusPanel>
+            <FilterSection label="Stage">
+              {[...PIPELINE_STAGES, { status: 'won' as const, label: 'Won' }, { status: 'lost' as const, label: 'Lost' }].map(({ status, label }) => (
+                <FilterOption key={status} selected={stages.includes(status)}
+                  onToggle={() => setStages(current => current.includes(status) ? current.filter(s => s !== status) : [...current, status])}>
+                  {label}
+                </FilterOption>
+              ))}
+            </FilterSection>
+            <FilterSection label="Source">
+              {Object.entries(SOURCE_CONFIG).map(([source, { label }]) => (
+                <FilterOption key={source} selected={sources.includes(source)}
+                  onToggle={() => setSources(current => current.includes(source) ? current.filter(s => s !== source) : [...current, source])}>
+                  {label}
+                </FilterOption>
+              ))}
+            </FilterSection>
+          </FilterButton>
+        )}
+        primaryAction={canManageLeads && <HeaderCreate noun="lead" onClick={() => setIsFormOpen(true)} />}
       />
 
       <div className="p-4 lg:p-6 space-y-6">
@@ -277,7 +293,7 @@ export default function LeadsPage() {
             action={canManageLeads ? <Button size="sm" variant="secondary" icon={<Plus size={14} />} onClick={() => setIsFormOpen(true)}>Add lead</Button> : undefined}
           />
         ) : filtered.length === 0 ? (
-          <EmptyState framed variant="filtered" title="No leads match your search" description="Try another name, company or email." onClearFilters={() => setFilters(defaultFilters)} />
+          <EmptyState framed variant="filtered" title="No leads match" description="Try another search, stage or source." onClearFilters={() => { clearFacets(); setFilters(defaultFilters); }} />
         ) : (
           <>
             {PIPELINE_STAGES.map((stage) => {

@@ -10,7 +10,9 @@ import { Tooltip } from '@/components/ui/Tooltip';
 import { Avatar } from '@/components/ui/Avatar';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
-import { Bone, GroupLabel, RailCard, SubNav } from '@/components/projects/TabLayout';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { Bone, Skeleton } from '@/components/ui/Skeleton';
+import { GroupLabel, RailCard, SubNav } from '@/components/projects/TabLayout';
 import { AgentActivity, TeamActivity } from '@/lib/types';
 import { isTelemetryEvent } from '@/lib/agent-events';
 import { activityAfterName, teamActivityHref } from '@/lib/team-activity';
@@ -54,6 +56,7 @@ interface ActivityTimelineProps {
   loading?: boolean;
   /** The caller could not read the rows: says so instead of claiming there is nothing. */
   failed?: boolean;
+  onRetry?: () => void;
   /**
    * card: its own "Recent activity" card (the project Overview). none: just
    * the filter and the list, inside the caller's own section (a task).
@@ -75,7 +78,7 @@ function withinTask(text: string, title: string | undefined): string {
 }
 
 export function ActivityTimeline({
-  projectId, listMaxHeightClass, teamEntries, agentEntries, loading = false, failed = false,
+  projectId, listMaxHeightClass, teamEntries, agentEntries, loading = false, failed = false, onRetry,
   frame = 'card', visible = MAX_VISIBLE, taskTitle,
 }: ActivityTimelineProps = {}) {
   const { agentActivity: storeActivity, team, projects } = useApp();
@@ -194,17 +197,19 @@ export function ActivityTimeline({
   ) : undefined;
   const pad = frame === 'card' ? 'px-4 pb-4 lg:px-5 lg:pb-5' : '';
   const body = loading ? (
-    <div className={`${pad} space-y-3`} role="status" aria-label="Loading activity">
-      {[0, 1, 2, 3].map((n) => (
-        <div key={n} className="flex items-start gap-2.5">
-          <Bone className="w-6 h-6 rounded-full" />
+    <Skeleton className={`${pad} space-y-0.5`} label="Loading activity">
+      <div className="pb-2"><Bone className="h-4 w-20" /></div>
+      {Array.from({ length: Math.min(visible, frame === 'card' ? 4 : 10) }, (_, n) => (
+        <div key={n} className="flex items-start gap-2.5 py-1.5">
+          <Bone className="mt-0.5 h-5 w-5 shrink-0 rounded-full" />
           <div className="flex-1 space-y-1.5">
             <Bone className="h-3 w-3/4" />
             <Bone className="h-2.5 w-1/3" />
           </div>
+          <Bone className="mt-0.5 h-3 w-12" />
         </div>
       ))}
-    </div>
+    </Skeleton>
   ) : grouped.length > 0 ? (
     <div className={pad}>
       {grouped.map((group) => (
@@ -342,6 +347,8 @@ export function ActivityTimeline({
         </button>
       )}
     </div>
+  ) : failed && onRetry ? (
+    <EmptyState compact variant="error" title="Could not load activity" onRetry={onRetry} />
   ) : frame === 'card' ? (
     <div className="py-8 text-center">
       <Activity className="mx-auto mb-2 text-zinc-600" size={24} />

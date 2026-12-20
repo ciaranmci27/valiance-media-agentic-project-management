@@ -1,11 +1,10 @@
 'use client';
 
 import { taskIsOverdue } from '@/lib/project-metrics';
-import Link from 'next/link';
 import { useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { ChevronLeft, Edit } from 'lucide-react';
-import { Header } from '@/components/layout/Header';
+import { Edit } from 'lucide-react';
+import { Header, HeaderBack } from '@/components/layout/Header';
 import { Button } from '@/components/ui/Button';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { useMemberActions } from '@/components/team/member-actions';
@@ -25,6 +24,8 @@ import { agentDetailRead, teamProfileRead, type TeamProfileResult } from '@/lib/
 import { toLocalDateString } from '@/lib/date-utils';
 import type { ProfileMember, TeamProfile } from '@/lib/team/profile';
 import type { Project, Task, TeamMember } from '@/lib/types';
+
+const PROFILE_SUBTITLE = 'Review this team member’s profile and assigned work.';
 
 /** Fields the store's copy of a person keeps current after an edit here. */
 const LIVE_FIELDS = ['name', 'title', 'avatar', 'role', 'status', 'email', 'timezone'] as const;
@@ -95,36 +96,29 @@ export default function TeamMemberProfilePage() {
     if (goesToAgentPage) router.replace(agentPageHref(memberId));
   }, [goesToAgentPage, memberId, router]);
 
-  const back = (
-    <Link
-      href="/team"
-      className="inline-flex items-center gap-1 text-zinc-400 hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 rounded"
-    >
-      <ChevronLeft size={14} aria-hidden="true" />
-      Team
-    </Link>
-  );
+  const back = <HeaderBack href="/team">Team</HeaderBack>;
 
-  if (goesToAgentPage || holding) return null;
-  if (!result) {
+  if (goesToAgentPage || holding || !result) {
+    const failed = !goesToAgentPage && !holding && read.failed;
     return (
       <div className="animate-fadeIn min-h-screen">
         <Header
-          title={read.failed ? 'Team member' : (
+          title={failed ? 'Team member' : (
             <span className="inline-block h-7 w-48 max-w-full rounded bg-white/[0.06] motion-safe:animate-pulse align-middle">
               <span className="sr-only">Loading profile</span>
             </span>
           )}
-          subtitle={back}
+          subtitle={PROFILE_SUBTITLE}
+          back={back}
         />
-        {read.failed ? <ProfileError onRetry={read.reload} /> : <ProfileSkeleton />}
+        {failed ? <ProfileError onRetry={read.reload} /> : <ProfileSkeleton />}
       </div>
     );
   }
   if (!result.found) {
     return (
       <div className="animate-fadeIn min-h-screen">
-        <Header title="Team member" subtitle={back} />
+        <Header title="Team member" subtitle={PROFILE_SUBTITLE} back={back} />
         <ProfileNotFound />
       </div>
     );
@@ -151,23 +145,20 @@ export default function TeamMemberProfilePage() {
       <Header
         title={member.name}
         wrapTitle
-        subtitle={back}
-        actions={editable || moreActions.length > 0 ? (
-          <div className="flex items-center gap-2">
-            {editable && (
-              <Button variant="secondary" icon={<Edit size={16} />} onClick={() => edit(live)}>
-                <span className="hidden [@media(min-width:400px)]:inline">Edit</span>
-              </Button>
-            )}
-            {moreActions.length > 0 && !isDemoMode && (
-              <RowActionsMenu
-                label={`More actions for ${member.name}`}
-                triggerClassName="liquid-glass !p-0 w-9 h-9 flex items-center justify-center !text-zinc-300"
-                actions={moreActions}
-              />
-            )}
-          </div>
-        ) : undefined}
+        subtitle={PROFILE_SUBTITLE}
+        back={back}
+        actions={moreActions.length > 0 && !isDemoMode && (
+          <RowActionsMenu
+            label={`More actions for ${member.name}`}
+            triggerClassName="liquid-glass !p-0 w-9 h-9 flex items-center justify-center !text-zinc-300"
+            actions={moreActions}
+          />
+        )}
+        primaryAction={editable && (
+          <Button aria-label="Edit member" icon={<Edit size={16} />} onClick={() => edit(live)}>
+            Edit
+          </Button>
+        )}
       />
 
       <div className="p-4 lg:p-6 space-y-6">

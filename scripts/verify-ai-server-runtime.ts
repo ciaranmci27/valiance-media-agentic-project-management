@@ -477,6 +477,13 @@ async function main() {
     check('status: an Owner reads the heartbeat, the agents and what was collected', status.status === 200 && status.body.data.heartbeat?.version === '2.0.78'
       && status.body.data.keys.some((k: Loose) => k.id === aiId && k.heartbeat?.chat_workers === 3) && status.body.data.collected >= 2
       && status.body.data.agents.company >= 2 && typeof status.body.data.app_version === 'string', status.body);
+    const statusRoster = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents?limit=100', {}, ai);
+    const running = statusRoster.body.data.filter((row: Loose) => !row.retired);
+    const counts = status.body.data.agents;
+    check('status: the counts match the full roster, excluding retired agents', counts.total === running.length
+      && counts.assistants === running.filter((row: Loose) => row.kind === 'personal').length
+      && counts.company === running.filter((row: Loose) => row.kind === 'company').length
+      && counts.needs_key === running.filter((row: Loose) => row.needs_key).length, counts);
     const checks = liveChecks(status.body.data, 'codex');
     check('status: connection alone does not prove an assistant replied', !checks.some((c) => c.key === 'typing' && c.state === 'done'));
     check('status: the live check turns green from it', checks.filter((c) => !c.optional).every((c) => c.state === 'done' || c.key === 'keys'), checks);

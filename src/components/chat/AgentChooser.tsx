@@ -1,23 +1,25 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { CheckSquare, ChevronDown, ChevronRight, FolderKanban, Search, X } from 'lucide-react';
+import { CheckSquare, ChevronDown, ChevronRight, FolderKanban, Forward, Search, X } from 'lucide-react';
 import { contextLabel, plainPreview, type AppChatAgent, type AppChatContext, type AppChatSettingsView, type AppChatSummary } from '@/lib/chat/app-chat';
 import { loadRead, setReadData, useRead } from '@/lib/query-cache';
 import { appChatSettingsRead } from '@/lib/reads';
 import { workspaceApi } from '@/lib/agent-workspace';
 import { AI_SECTION_HREFS } from '@/lib/ai-home';
-import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { toast } from '@/components/ui/Toast';
 import { formatAgo } from '@/lib/time-format';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
+import { Bone, Skeleton } from '@/components/projects/TabLayout';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { TextInput } from '@/components/ui/inputs/TextInput';
 import { GroupLabel } from '@/components/ui/GroupLabel';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { ICONS } from '@/lib/icons';
-import { agentLine, agentRole, chatPresence } from './chat-ui';
+import { agentLine, agentRole, awayMenuItem, chatPresence } from './chat-ui';
 
 /**
  * Who to ask, as the Ask panel's first screen: your assistant first (or a
@@ -49,9 +51,9 @@ export function AgentChooser({ chats, selected, context, onClearContext, onPick 
   useEffect(() => {
     const root = list.current;
     if (!root) return;
-    const start = (selected && root.querySelector<HTMLElement>(`[data-agent="${selected}"]`)) || root.querySelector<HTMLElement>('[data-agent]');
+    const start = (selected && root.querySelector<HTMLElement>('[data-agent][aria-current="true"]')) || root.querySelector<HTMLElement>('[data-agent]');
     start?.focus({ preventScroll: false });
-  }, [selected, chats.length]);
+  }, [selected]);
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
@@ -66,7 +68,7 @@ export function AgentChooser({ chats, selected, context, onClearContext, onPick 
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {(context || chats.length > 8) && (
+      {(context || query || chats.length > 8) && (
         <div className="flex flex-shrink-0 flex-col gap-2 border-b border-white/[0.06] px-4 py-3 sm:px-5">
           {context && (
             <span className="inline-flex max-w-full items-center gap-1.5 self-start rounded-md bg-white/[0.04] py-0.5 pl-1.5 pr-0.5 text-xs font-medium text-zinc-300 ring-1 ring-inset ring-white/[0.07]">
@@ -79,12 +81,9 @@ export function AgentChooser({ chats, selected, context, onClearContext, onPick 
               )}
             </span>
           )}
-          {chats.length > 8 && (
-            <label className="flex items-center gap-2 rounded-input border border-input-border bg-input-bg px-2.5 py-[5px] text-xs text-input-text focus-within:border-input-border-focus">
-              <Search size={13} className="text-zinc-500" aria-hidden="true" />
-              <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find an agent" aria-label="Find an agent"
-                className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-input-text-placeholder" />
-            </label>
+          {(query || chats.length > 8) && (
+            <TextInput type="search" size="sm" value={query} onChange={setQuery} leftIcon={Search}
+              placeholder="Find an agent" aria-label="Find an agent" inputClassName="max-sm:[&_input]:text-base" />
           )}
         </div>
       )}
@@ -105,7 +104,9 @@ export function AgentChooser({ chats, selected, context, onClearContext, onPick 
         )}
         {company.length > 0 && <GroupLabel className="px-4 pb-1 pt-4 sm:px-5">Company AI</GroupLabel>}
         {company.map((chat) => <ChooserRow key={chat.agent.id} chat={chat} current={chat.agent.id === selected} onPick={onPick} />)}
-        {shown.length === 0 && query && <p className="px-5 py-3 text-xs text-zinc-400">No agent by that name</p>}
+        {shown.length === 0 && query && (
+          <EmptyState variant="filtered" compact title="No matching agents" description="Try another name or role." onClearFilters={() => setQuery('')} />
+        )}
       </div>
     </div>
   );
@@ -174,7 +175,7 @@ export function AgentSwitcher({ agent, headingId, onSwitch, othersUnread }: {
       {agent ? (
         <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" {...chatPresence(agent)} />
       ) : (
-        <span className="h-7 w-7 flex-shrink-0 animate-pulse rounded-full bg-white/[0.06]" aria-hidden="true" />
+        <Bone className="h-7 w-7 flex-shrink-0 rounded-full!" />
       )}
       <span className="flex min-w-0 flex-1 flex-col items-start">
         <button
@@ -195,33 +196,33 @@ export function AgentSwitcher({ agent, headingId, onSwitch, othersUnread }: {
   );
 }
 
-/**
- * The More menu's away setting: "Answers to Telegram when away", a check
- * item that saves at once (shown on, put back with a toast if saving fails).
- * With no chat app linked it reads "Get answers on Telegram" and goes to
- * Chat accounts. Null until the setting has loaded.
- */
+/** The same account-wide forwarding switch in Chats and Ask. */
 export function useAwayAction(): RowAction | null {
   const router = useRouter();
-  const { data: settings } = useRead(appChatSettingsRead);
+  const { data: settings, failed, refreshFailed, revalidating, reload } = useRead(appChatSettingsRead);
   const saving = useRef(false);
-  if (!settings) return null;
-  const channel = settings.away_channel;
-  if (!channel) {
+  if (failed || (refreshFailed && !settings?.away_forward)) return {
+    label: 'Retry forwarding settings',
+    description: 'Could not check your linked chat apps.',
+    icon: <Forward size={16} aria-hidden="true" />,
+    divider: true,
+    onClick: reload,
+  };
+  const icon = <Forward size={16} aria-hidden="true" />;
+  if (!settings || (revalidating && !settings.away_forward)) return {
+    label: 'Checking forwarding settings',
+    icon, divider: true, disabled: true, onClick: () => {},
+  };
+  const item = awayMenuItem(settings);
+  if (item.checked === undefined) {
     return {
-      label: 'Get answers on Telegram',
-      icon: <ProviderLogo provider="telegram" size="sm" decorative />,
-      divider: true,
+      ...item, icon, divider: true,
       onClick: () => router.push(AI_SECTION_HREFS['chat-accounts']),
     };
   }
-  const on = settings.away_forward;
+  const on = item.checked;
   return {
-    label: `Answers to ${channel.label} when away`,
-    description: 'After a minute away. Only the answer, never your message.',
-    icon: <ProviderLogo provider={channel.provider} size="sm" decorative />,
-    divider: true,
-    checked: on,
+    ...item, icon, divider: true,
     onClick: () => {
       if (saving.current) return;
       saving.current = true;
@@ -258,4 +259,48 @@ export function ChatHeaderMenu({ actions }: { actions: RowAction[] }) {
       />
     </Tooltip>
   );
+}
+
+export function ChatListSkeleton({ label }: { label: string }) {
+  return (
+    <Skeleton label={label} className="divide-y divide-white/[0.05]">
+      {[0, 1, 2].map(i => (
+        <div key={i} className="flex items-center gap-3 px-4 py-3">
+          <Bone className="h-10 w-10 rounded-full!" />
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <Bone className="h-3.5 w-28 max-w-full" />
+            <Bone className="h-3 w-40 max-w-full" />
+          </div>
+        </div>
+      ))}
+    </Skeleton>
+  );
+}
+
+/** RowActionsMenu returns focus to More before running the action. Save that trigger for dismissal. */
+export function useConversationSearch(agentId: string | null) {
+  const [searchFor, setSearchFor] = useState<string | null>(null);
+  const searching = !!agentId && searchFor === agentId;
+  const trigger = useRef<HTMLElement | null>(null);
+  const openSearch = useCallback(() => {
+    trigger.current = null;
+    setSearchFor(agentId);
+  }, [agentId]);
+  const closeSearch = () => {
+    setSearchFor(null);
+    const opener = trigger.current;
+    trigger.current = null;
+    if (!opener?.isConnected) return false;
+    opener.focus();
+    return true;
+  };
+  const action: RowAction = {
+    label: searching ? 'Close search' : 'Search',
+    icon: <Search size={14} aria-hidden="true" className="text-zinc-400" />,
+    onClick: () => {
+      trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setSearchFor(searching ? null : agentId);
+    },
+  };
+  return { action, searching, openSearch, closeSearch, resetSearch: () => setSearchFor(null) };
 }

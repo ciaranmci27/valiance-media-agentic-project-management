@@ -1,7 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import Link from 'next/link';
+import { TaskPanelShell } from '@/components/tasks/TaskPanelShell';
+import { PanelHeader } from '@/components/ui/PanelHeader';
+import { SaveBar } from '@/components/ui/SaveBar';
+import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/inputs/TextInput';
@@ -71,11 +75,11 @@ function draftFrom(endpoint: WebhookEndpoint | null): WebhookDraft {
 }
 
 /**
- * New endpoint and Edit endpoint, one dialog: where to send, which events,
+ * New endpoint and Edit endpoint share the same steps: where to send, which events,
  * which filters, then (new only) the signing secret with how to verify it.
- * Editing opens with every step reachable and Save on each.
+ * Editing opens in a panel with every step reachable and Save pinned after a change.
  */
-export function WebhookEndpointDialog({ isOpen, editing, billingOn, projectOptions, memberOptions, memberKind, onSave, onClose }: {
+interface EndpointProps {
   isOpen: boolean;
   editing: WebhookEndpoint | null;
   billingOn: boolean;
@@ -85,38 +89,18 @@ export function WebhookEndpointDialog({ isOpen, editing, billingOn, projectOptio
   memberKind?: WebhookFormContext['memberKind'];
   onSave: SaveEndpoint;
   onClose: () => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  return (
-    <Modal isOpen={isOpen} onClose={() => { if (!busy) onClose(); }} title={editing ? 'Edit endpoint' : 'New webhook endpoint'} size="xl">
-      {isOpen && (
-        <EndpointFlow
-          key={editing?.id ?? 'new'}
-          editing={editing}
-          billingOn={billingOn}
-          projectOptions={projectOptions}
-          memberOptions={memberOptions}
-          memberKind={memberKind}
-          onSave={onSave}
-          onClose={onClose}
-          onBusy={setBusy}
-        />
-      )}
-    </Modal>
-  );
 }
 
-function EndpointFlow({ editing, billingOn, projectOptions, memberOptions, memberKind, onSave, onClose, onBusy }: {
-  editing: WebhookEndpoint | null;
-  billingOn: boolean;
-  projectOptions: SelectOption[];
-  memberOptions: SelectOption[];
-  memberKind?: WebhookFormContext['memberKind'];
-  onSave: SaveEndpoint;
-  onClose: () => void;
-  onBusy: (busy: boolean) => void;
-}) {
-  const [draft, setDraft] = useState<WebhookDraft>(() => draftFrom(editing));
+export function WebhookEndpointDialog(props: EndpointProps) {
+  return props.isOpen ? <EndpointFlow key={props.editing?.id ?? 'new'} {...props} /> : null;
+}
+
+function EndpointFlow({ editing, billingOn, projectOptions, memberOptions, memberKind, onSave, onClose }: EndpointProps) {
+  const id = useId();
+  const [initial] = useState(() => draftFrom(editing));
+  const [draft, setDraft] = useState(initial);
+  const dirty = !!editing && JSON.stringify(draft) !== JSON.stringify(initial);
+  const { requestClose, dialog } = useDiscardGuard(dirty, onClose);
   // An endpoint scoped to an assistant setup sends for every assistant it
   // made, which takes the place of a member filter.
   const setupScoped = !!editing?.assistant_setup_id;
@@ -154,7 +138,6 @@ function EndpointFlow({ editing, billingOn, projectOptions, memberOptions, membe
       return;
     }
     setSaving(true);
-    onBusy(true);
     setError(null);
     try {
       const made = await onSave(draft);
@@ -169,7 +152,6 @@ function EndpointFlow({ editing, billingOn, projectOptions, memberOptions, membe
       setError(err instanceof Error ? err.message : editing ? 'Could not save the endpoint.' : 'Could not create the endpoint.');
     } finally {
       setSaving(false);
-      onBusy(false);
     }
   };
 
@@ -184,18 +166,15 @@ function EndpointFlow({ editing, billingOn, projectOptions, memberOptions, membe
   const footer = (
     <StepFooter
       onBack={step > 0 ? () => go(step - 1) : undefined}
-      onNext={step === last ? () => { void save(); } : next}
-      nextLabel={step === last ? (editing ? 'Save changes' : 'Create endpoint') : 'Next'}
+      onNext={step < last ? next : editing ? undefined : () => { void save(); }}
+      nextLabel={step === last ? 'Create endpoint' : 'Next'}
       busy={saving}
       busyLabel={editing ? 'Saving' : 'Creating'}
       error={error}
-      extra={editing && step < last ? (
-        <Button variant="secondary" onClick={() => { void save(); }} disabled={saving}>Save changes</Button>
-      ) : undefined}
     />
   );
 
-  return (
+  const content = (
     <div className="space-y-6">
       <Stepper
         steps={steps}
@@ -332,5 +311,17 @@ function EndpointFlow({ editing, billingOn, projectOptions, memberOptions, membe
         </StepPanel>
       )}
     </div>
+  );
+
+  const close = () => { if (!saving) requestClose(); };
+  if (!editing) {
+    return <Modal isOpen onClose={close} title="New webhook endpoint" size="xl">{content}</Modal>;
+  }
+  return (
+    <TaskPanelShell labelledBy={id} onClose={close} after={dialog}
+      header={<PanelHeader id={id} title="Edit endpoint" onClose={close} />}
+      footer={<SaveBar placement="panel" dirty={dirty} saving={saving} onSave={save} onDiscard={onClose} />}>
+      <div className="p-4" inert={saving} aria-busy={saving}>{content}</div>
+    </TaskPanelShell>
   );
 }

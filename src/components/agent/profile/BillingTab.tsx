@@ -13,7 +13,7 @@ import { MultiSelect } from '@/components/ui/inputs/MultiSelect';
 import { RadioGroup } from '@/components/ui/inputs/RadioGroup';
 import { Toggle } from '@/components/ui/inputs/Toggle';
 import { SaveBar } from '@/components/ui/SaveBar';
-import { Bone, Skeleton } from '@/components/projects/TabLayout';
+import { BillingSkeleton } from './ProfileLoading';
 import { toast } from '@/components/ui/Toast';
 import { DEMO_NOTICE } from '@/components/agent/profile/LimitsPanel';
 
@@ -73,13 +73,8 @@ export function BillingTab({ agentId, agentName, onDirtyChange }: {
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
-  if (read.loading && !read.data) {
-    return (
-      <Skeleton label="Loading" className="space-y-2">
-        {[0, 1, 2].map((i) => <Bone key={i} className="h-16 w-full rounded-2xl" />)}
-      </Skeleton>
-    );
-  }
+  const description = `How ${agentName}'s time is billed to clients. Each copy of it keeps its own timer, so time worked in parallel is billed as worked. Changes apply to new time; logged time keeps its rate.`;
+  if (read.loading && !read.data) return <BillingSkeleton description={description} />;
   if (!read.data || !form) {
     return <EmptyState variant="error" title="Could not load its billing" description="Try again in a moment." onRetry={read.reload} framed />;
   }
@@ -121,7 +116,7 @@ export function BillingTab({ agentId, agentName, onDirtyChange }: {
       <Card
         title="Billing"
         icon={<Receipt />}
-        description={`How ${agentName}'s time is billed to clients. Each copy of it keeps its own timer, so time worked in parallel is billed as worked. Changes apply to new time; logged time keeps its rate.`}
+        description={description}
       >
         <div className="space-y-4">
           <Toggle

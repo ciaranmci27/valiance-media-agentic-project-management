@@ -11,6 +11,9 @@ import type { Page, Route } from 'playwright-core';
 import { DEMO_ASSISTANT_SERVICE, DEMO_ASSISTANT_SETTINGS, DEMO_MY_ASSISTANT, demoAiServerView } from '../../src/lib/assistant-demo';
 import { MODULE_IDS } from '../../src/lib/modules/registry';
 import { photoQuestion } from './assistant-fixture/photo';
+import { exerciseProfileHistory, exerciseProfileLayout, exerciseProfileRecheck } from './assistant-fixture/profile-layout';
+import { exerciseProfileCheck } from './assistant-fixture/profile-check';
+import { exerciseDirectory } from './assistant-fixture/directory';
 import { findBrowser, launch } from './browser';
 
 const origin = 'http://assistant.test';
@@ -34,7 +37,8 @@ async function assets() {
 }
 
 async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, width: number, theme: string) {
-  await page.setViewportSize({ width, height: width === 390 ? 844 : 1080 });
+  const height = process.argv.includes('--profile-matrix') && width === 844 ? 390 : width < 640 ? 844 : 1080;
+  await page.setViewportSize({ width, height });
   const errors: string[] = [];
   const writes: unknown[] = [];
   const reads = new Set<string>();
@@ -137,12 +141,43 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
   const screenshot = async (name: string) => {
     await page.evaluate(async () => { await document.fonts.ready; });
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), name + ' overflows');
-    if (capture) {
+    if (capture && (!process.argv.includes('--directory') || name.startsWith('directory') || name === 'outage')) {
       await mkdir('.playwright', { recursive: true });
       await page.screenshot({ path: `.playwright/assistant-${name}-${width}-${theme}.png`, fullPage: true, animations: 'disabled' });
     }
   };
   try {
+    const matrix = process.argv.includes('--profile-matrix');
+    const recheck = process.argv.includes('--profile-recheck');
+    const history = process.argv.includes('--profile-history');
+    const layout = process.argv.includes('--profile-layout');
+    if (recheck || history || layout || matrix) {
+      if (recheck || matrix) await exerciseProfileRecheck(page);
+      if (history || matrix) await exerciseProfileHistory(page, screenshot);
+      if (layout || matrix) await exerciseProfileLayout(page, screenshot);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(writes, []);
+      console.log('Passed profile views', width, height, theme);
+      return;
+    }
+    const profileOnly = process.argv.includes('--profile-check');
+    if (!profileOnly) await exerciseDirectory(page, screenshot);
+    if (['--stability', '--hire', '--measure', '--entry', '--cache', '--recovery', '--paging', '--toolbars', '--responsive', '--analytics'].some(flag => process.argv.includes(flag))) {
+      assert.deepEqual(errors, []);
+      assert.deepEqual(writes, []);
+      return;
+    }
+    await exerciseProfileCheck(page);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(writes, []);
+    if (profileOnly) {
+      console.log('Passed profile access checks', width, theme);
+      return;
+    }
+    if (process.argv.includes('--directory')) {
+      console.log('Passed agent directory', width, theme);
+      return;
+    }
     await page.goto('/welcome?step=email');
     await page.getByRole('heading', { name: 'Email', exact: true }).waitFor();
     assert(!/separate inbox|receiving mail/i.test(await page.locator('main').innerText()), 'Disabled Inbox in welcome');
@@ -150,15 +185,22 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
     await page.getByRole('heading', { name: 'What would you like to set up?' }).waitFor();
     await screenshot('welcome');
     await button('Skip for now').click();
-    await button('Go to your Dashboard').click();
+    await button('Finish setup').click();
     await page.waitForURL('**/dashboard');
     assert.deepEqual(writes.splice(0), [{ modules, completeSetup: true }]);
+    reads.delete('assistants/service');
     await page.goto('/ai?tab=setup');
     await page.getByRole('group', { name: 'What would you like to set up?' }).waitFor();
     await page.getByText('No requests waiting for review.').waitFor();
     assert.equal(await page.getByText('Incoming email (optional)').count(), 0);
     await page.getByText(/waiting for your AI server to confirm/).waitFor();
     assert.equal(await button('Ask about my tasks').count(), 0);
+    assert(!reads.has('assistants/service'), 'A collapsed separate host needs no service read');
+    const advanced = page.getByText('Advanced connections and recovery', { exact: true });
+    await advanced.click();
+    await page.getByText('Running 3 assistants.', { exact: true }).waitFor();
+    assert(reads.has('assistants/service'), 'Opening the separate host checks the service');
+    await advanced.click();
     await button('I have a server').click();
     await button('Use this server').waitFor();
     await screenshot('installation');
@@ -303,7 +345,7 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
     assert.deepEqual(errors, []);
     console.log('Passed personal and owner controls', width, theme);
   } catch (error) {
-    console.error(errors.slice(0, 4), (await page.locator('main').innerText()).slice(0, 350));
+    console.error(errors.slice(0, 4), (await page.locator('main').innerText({ timeout: 1000 }).catch(() => '')).slice(0, 350));
     throw error;
   }
 }
@@ -314,7 +356,10 @@ async function main() {
   assert(path);
   const session = await launch(path, origin);
   try {
-    for (const width of [390, 1920]) for (const theme of ['light', 'dark']) {
+    const widths = process.argv.includes('--profile-matrix')
+      ? [320, 360, 390, 430, 639, 640, 767, 768, 844, 1023, 1024, 1280, 1440, 1920]
+      : process.argv.includes('--responsive') || process.argv.includes('--stability') ? [390] : [390, 1920];
+    for (const width of widths) for (const theme of ['light', 'dark']) {
       const page = await session.context.newPage();
       try { await exercise(page, files, width, theme); } finally { await page.close(); }
     }

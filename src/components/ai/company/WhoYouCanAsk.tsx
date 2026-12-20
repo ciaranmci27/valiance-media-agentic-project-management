@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { hasPermission } from '@/lib/access-control';
 import { memberPageHref } from '@/lib/ai-home';
 import { useAuth } from '@/lib/auth-context';
@@ -13,7 +13,9 @@ import { ICONS } from '@/lib/icons';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { agentLine, chatPresence } from '@/components/chat/chat-ui';
 import { Button } from '@/components/ui/Button';
-import { Card } from '@/components/ui/Card';
+import { CompanyAgentsCard } from './CompanyAgentsCard';
+import { SkeletonRows } from '@/components/ui/Skeleton';
+import { CountBadge } from '@/components/ui/CountBadge';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ShowMore, SHOW_MORE_STEP } from '@/components/ui/ShowMore';
 
@@ -25,7 +27,7 @@ import { ShowMore, SHOW_MORE_STEP } from '@/components/ui/ShowMore';
  * with it. The card says who runs company AI (`runBy`), so anyone knows
  * who to ask for more.
  */
-export function WhoYouCanAsk({ runBy }: { runBy: string }) {
+export function WhoYouCanAsk({ runBy, guide }: { runBy: string; guide: ReactNode }) {
   const { isDemoMode } = useDemo();
   const { access } = useAuth();
   const canOpenProfile = access?.role !== 'guest' && (hasPermission(access, 'team.read') || hasPermission(access, 'team.manage'));
@@ -39,17 +41,7 @@ export function WhoYouCanAsk({ runBy }: { runBy: string }) {
   if (chats.failed && !chats.data) {
     body = <EmptyState variant="error" compact title="Could not load your agents" description="Check your connection and try again." onRetry={chats.reload} />;
   } else if (!chats.data) {
-    body = (
-      <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]" aria-busy="true">
-        <span className="sr-only" role="status">Loading agents</span>
-        {[0, 1].map((i) => (
-          <li key={i} className="flex items-center gap-3 px-4 py-3 lg:px-5" aria-hidden="true">
-            <span className="h-8 w-8 animate-pulse rounded-full bg-white/[0.05] motion-reduce:animate-none" />
-            <span className="h-3 w-40 animate-pulse rounded bg-white/[0.05] motion-reduce:animate-none" />
-          </li>
-        ))}
-      </ul>
-    );
+    body = <SkeletonRows label="Loading agents" leading="avatar" action className="border-t border-white/[0.06]" />;
   } else if (agents.length === 0) {
     body = <EmptyState compact icon={<Bot />} title="No agent you can message yet" description="When a company agent is opened to you, it shows here with a Message button." />;
   } else {
@@ -81,10 +73,9 @@ export function WhoYouCanAsk({ runBy }: { runBy: string }) {
   }
 
   return (
-    <Card title="Company agents" icon={<Bot />} id="who-you-can-ask" description={runBy}
-      afterTitle={agents.length > 0 ? <span className="text-xs font-normal tabular-nums text-zinc-500">{agents.length}</span> : undefined}
-      bodyClassName="pb-1">
+    <CompanyAgentsCard icon={<Bot />} id="who-you-can-ask" description={runBy} action={guide}
+      afterTitle={chats.data && <CountBadge tone="neutral" showZero count={agents.length} label={`${agents.length} company agent${agents.length === 1 ? '' : 's'}`} />}>
       {body}
-    </Card>
+    </CompanyAgentsCard>
   );
 }

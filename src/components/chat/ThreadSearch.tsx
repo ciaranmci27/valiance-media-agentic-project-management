@@ -5,6 +5,8 @@ import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
 import { workspaceApi } from '@/lib/agent-workspace';
 import type { AppChatSearchResult } from '@/lib/chat/app-chat';
 import { findMatches, foldForSearch, mergeHits, searchLoaded, searchStatus, type SearchHit } from '@/lib/chat/chat-ui';
+import { watchChatSearch } from './chat-ui';
+import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import type { ThreadItem } from './MessageBubble';
@@ -25,8 +27,36 @@ import { TopicList } from './Topics';
  * While nothing is typed, Jump to topic lists the conversation's topics.
  */
 
-const SERVER_AFTER_MS = 200;
 const MIN_QUERY = 2;
+
+/** A local match supersedes a pending history request just like another remote match. */
+export function beginThreadReveal(active: { current: AbortController | null }, load: (signal: AbortSignal) => Promise<boolean>) {
+  active.current?.abort();
+  const controller = new AbortController();
+  active.current = controller;
+  const { signal } = controller;
+  return { signal, done: load(signal).then(ok => signal.aborted ? null : ok), cancel: () => controller.abort() };
+}
+
+/** Both searches keep input and local matches usable while the current request settles. */
+export function useChatSearch(query: string, agentId?: string) {
+  const term = query.trim();
+  const url = term.length < MIN_QUERY ? null
+    : `/api/workspace/app-chat/search?q=${encodeURIComponent(term)}${agentId ? `&agent_id=${agentId}` : ''}`;
+  const [attempt, setAttempt] = useState(0);
+  const [answer, setAnswer] = useState<{ url: string; attempt: number; data: AppChatSearchResult | null } | null>(null);
+  useEffect(() => {
+    if (!url) return;
+    const controller = new AbortController();
+    let stop: (() => void) | undefined;
+    const timer = window.setTimeout(() => {
+      stop = watchChatSearch(workspaceApi<AppChatSearchResult>(url, { signal: controller.signal }), data => setAnswer({ url, attempt, data }));
+    }, agentId ? 200 : 250);
+    return () => { window.clearTimeout(timer); stop?.(); controller.abort(); };
+  }, [url, attempt, agentId]);
+  const data = answer?.url === url && answer.attempt === attempt ? answer.data : undefined;
+  return { active: !!url, data, loading: !!url && data === undefined, failed: data === null, retry: () => setAttempt(value => value + 1) };
+}
 
 export const highlightsSupported = () => typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined';
 
@@ -54,13 +84,13 @@ export function ThreadSearch({ agentId, items, scroller, onReveal, onCurrent, on
   items: readonly ThreadItem[];
   scroller: RefObject<HTMLElement | null>;
   /** Brings a message into view (loading the history around it when it is not loaded). */
-  onReveal: (messageId: string) => void;
+  onReveal: (messageId: string) => () => void;
   /** The match on show, so its bubble unfolds; null when none. */
   onCurrent: (messageId: string | null) => void;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
-  const [server, setServer] = useState<{ q: string; hits: SearchHit[]; total: number } | null>(null);
+  const server = useChatSearch(query, agentId);
   /** The match picked with Older or Newer, for the words it was picked for. */
   const [picked, setPicked] = useState<{ term: string; id: string } | null>(null);
   const term = foldForSearch(query);
@@ -68,29 +98,19 @@ export function ThreadSearch({ agentId, items, scroller, onReveal, onCurrent, on
 
   const saved = useMemo(() => items.filter((item) => !item.delivery), [items]);
   const local = useMemo(() => (searching ? searchLoaded(saved, query) : []), [searching, saved, query]);
-  const serverHits = server?.q === term ? server.hits : null;
+  const serverHits = useMemo<SearchHit[] | null>(() => server.data
+    ? (server.data.hits ?? []).filter(hit => hit.agent_id === agentId).map(({ id, at }) => ({ id, at }))
+    : null, [server.data, agentId]);
   const hits = useMemo(() => (searching ? mergeHits(local, serverHits) : []), [searching, local, serverHits]);
   // The match on show: the one picked, while it still matches; else the newest.
   const pickedAt = picked && picked.term === term ? hits.findIndex((hit) => hit.id === picked.id) : -1;
   const current = pickedAt >= 0 ? picked!.id : hits[0]?.id ?? null;
   const index = pickedAt >= 0 ? pickedAt : hits.length ? 0 : -1;
 
-  useEffect(() => {
-    if (!searching) return;
-    // An answer for words no longer in the box (a slow earlier search) is dropped, never shown over the newer one.
-    let current = true;
-    const timer = window.setTimeout(() => {
-      workspaceApi<AppChatSearchResult>(`/api/workspace/app-chat/search?q=${encodeURIComponent(query.trim())}&agent_id=${agentId}`)
-        .then((data) => { if (current) setServer({ q: term, hits: (data.hits ?? []).filter((hit) => hit.agent_id === agentId).map(({ id, at }) => ({ id, at })), total: data.total ?? 0 }); })
-        .catch(() => { if (current) setServer({ q: term, hits: [], total: 0 }); });
-    }, SERVER_AFTER_MS);
-    return () => { current = false; window.clearTimeout(timer); };
-  }, [searching, term, query, agentId]);
-
   // Each match put on show is brought into view (a new term's newest at once: the loaded ones answer first).
   const reveal = useRef(onReveal);
   useEffect(() => { reveal.current = onReveal; }, [onReveal]);
-  useEffect(() => { if (current) reveal.current(current); }, [current]);
+  useEffect(() => { if (current) return reveal.current(current); }, [current]);
 
   const report = useRef(onCurrent);
   useEffect(() => { report.current = onCurrent; }, [onCurrent]);
@@ -127,10 +147,10 @@ export function ThreadSearch({ agentId, items, scroller, onReveal, onCurrent, on
     if (highlightsSupported()) { CSS.highlights.delete('chat-match'); CSS.highlights.delete('chat-current'); }
   }, []);
 
-  const status = searchStatus({ query, index: Math.max(index, 0), hits: hits.length, total: serverHits ? server!.total : null, pending: searching && !serverHits });
+  const status = server.failed && !hits.length ? '' : searchStatus({ query, index: Math.max(index, 0), hits: hits.length, total: server.data?.total ?? null, pending: server.loading });
   return (
     <>
-      <div data-thread-search="" className="flex flex-shrink-0 items-center gap-1.5 border-b border-white/[0.06] px-3 py-2 sm:px-4">
+      <div data-thread-search="" className="flex flex-shrink-0 flex-wrap items-center gap-1.5 border-b border-white/[0.06] px-3 py-2 sm:px-4">
         <TextInput
           aria-label="Search this conversation"
           placeholder="Search messages"
@@ -139,18 +159,25 @@ export function ThreadSearch({ agentId, items, scroller, onReveal, onCurrent, on
           leftIcon={Search}
           size="sm"
           autoFocus
-          className="min-w-0 flex-1"
-          inputClassName="max-sm:text-base"
+          className="min-w-0 basis-full @[24rem]/chat-thread:flex-1"
+          inputClassName="max-sm:[&_input]:text-base"
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
             if (event.key === 'Enter') { event.preventDefault(); go(event.shiftKey ? -1 : 1); }
             if (event.key === 'Escape') { event.preventDefault(); onClose(); }
           }}
         />
-        <span className="min-w-[4.5rem] text-right text-[11px] tabular-nums text-zinc-400" role="status" aria-live="polite">{status}</span>
+        <span className="mr-auto min-w-[4.5rem] @[24rem]/chat-thread:text-right text-[11px] tabular-nums text-zinc-400" role="status" aria-live="polite">{status}</span>
         <IconButton size="sm" icon={<ChevronUp />} label="Older match" disabled={hits.length < 2} onClick={() => go(1)} />
         <IconButton size="sm" icon={<ChevronDown />} label="Newer match" disabled={hits.length < 2} onClick={() => go(-1)} />
         <IconButton size="sm" icon={<X />} label="Close search" onClick={onClose} />
       </div>
+      {server.failed && (
+        <div role="status" className="flex items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2 text-xs text-zinc-400 sm:px-4">
+          <span>Only loaded messages were searched.</span>
+          <Button size="sm" variant="secondary" onClick={server.retry}>Try again</Button>
+        </div>
+      )}
       {/* Nothing typed yet: Jump to topic, each topic by when it started and what was said first. */}
       {!searching && <TopicList agentId={agentId} onPick={(id) => onReveal(id)} />}
     </>

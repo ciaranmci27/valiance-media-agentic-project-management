@@ -115,7 +115,7 @@ const actions = {
   'POST /agent-registries/import': 'import agent profiles and templates',
   'POST /agent-templates': 'create an agent template',
   'POST /agents': 'create an agent',
-  'POST /agents/hire': 'hire an agent',
+  'POST /agents/hire': 'create an agent',
   'POST /agents/import': 'import an agent',
   'POST /agents/:agent/template': 'apply a template to an agent',
   'POST /ai-server/agents/:agent/key': 'issue an agent key to the AI server',

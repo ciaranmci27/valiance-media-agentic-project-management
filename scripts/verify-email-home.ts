@@ -10,6 +10,7 @@
  *   npm run -s test:email-home
  */
 import { updateMyInboxSchema } from '@/lib/communications/schemas';
+import { inboxStatus } from '@/components/settings/email/inbox-status';
 import { receivingSetupRow } from '@/components/settings/email/MailSetupCard';
 import { EMAIL_PAGES } from '@/components/settings/settings-groups';
 import { ASSISTANT_SETUP_RETURN, receivingHref, receivingNext } from '@/components/settings/email/email-links';
@@ -47,6 +48,11 @@ function state(viewer: EmailHomeViewer, fields: Partial<EmailHomeInput> = {}) {
 // ── Mail state of one inbox ──────────────────────────────────────────────
 check('an inbox that is off reads Off', mailState(inbox('a', { enabled: false, last_received_at: '2026-12-01T10:00:00Z' })) === 'off');
 check('no mail yet is waiting, not a problem', mailState(inbox('a')) === 'waiting');
+const delivery = { id: 'a', enabled: true, verified_at: null, last_received_at: '2026-12-01T09:00:00Z', last_error: 'Rejected', last_error_at: '2026-12-01T10:00:00Z' };
+check('a newer error overrides a receipt in settings', inboxStatus(delivery).tone === 'problem');
+check('a newer receipt clears a problem in settings', inboxStatus({ ...delivery, last_received_at: '2026-12-01T11:00:00Z' }).tone === 'good');
+check('an off inbox stays off despite an error', inboxStatus({ ...delivery, enabled: false }).tone === 'neutral');
+check('a saved relay only confirms the domain', receivingSetupRow('mail.test.org').summary === 'Domain saved: mail.test.org');
 check('a verified forward counts as receiving before real mail', mailState(inbox('a', { verified_at: '2026-12-01T09:00:00Z' })) === 'receiving');
 check('an error with no mail since is a problem', mailState(inbox('a', { last_received_at: '2026-12-01T08:00:00Z', last_error: 'Bounced', last_error_at: '2026-12-01T09:00:00Z' })) === 'problem');
 check('mail after the error clears it', mailState(inbox('a', { last_received_at: '2026-12-01T10:00:00Z', last_error: 'Bounced', last_error_at: '2026-12-01T09:00:00Z' })) === 'receiving');

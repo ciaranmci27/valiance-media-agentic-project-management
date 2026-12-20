@@ -4,6 +4,8 @@ import { useState } from 'react';
 import { KeyRound, MessagesSquare, MoreHorizontal, RefreshCw, Settings2, Trash2 } from 'lucide-react';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { Badge } from '@/components/ui/Badge';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
@@ -107,9 +109,6 @@ const CONNECTIONS_STEP = 8;
 export function ChatConnectionsSection() {
   const { isDemoMode } = useDemo();
   const read = useRead(chatConnectionsReadFor(isDemoMode));
-  const connections = read.data ?? [];
-  const free = freeChatKinds(connections);
-  const anyFree = CHAT_PROVIDERS.some((provider) => chatAppConnectable(provider) && free[provider].length > 0);
   const [adding, setAdding] = useState<{ provider: ChatProvider | null } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [made, setMade] = useState<ChatConnectionView | null>(null);
@@ -183,8 +182,10 @@ export function ChatConnectionsSection() {
     }
   };
 
-  const loading = read.loading && !read.data;
-  const showAdd = !loading && connections.length > 0 && anyFree;
+  const connections = read.data;
+  const free = connections && freeChatKinds(connections);
+  const showAdd = connections && connections.length > 0 && free &&
+    CHAT_PROVIDERS.some((provider) => chatAppConnectable(provider) && free[provider].length > 0);
 
   return (
     <section className="glass-card rounded-xl p-4 lg:p-5" aria-labelledby="chat-connections-heading">
@@ -202,12 +203,15 @@ export function ChatConnectionsSection() {
           <CopyField label="Request URL" value={made.inbound_url} />
         </div>
       )}
-      {made?.kind === 'company' && !connections.find((c) => c.id === made.id)?.agents.some((agent) => agent.is_default) && (
+      {made?.kind === 'company' && connections && !connections.find((c) => c.id === made.id)?.agents.some((agent) => agent.is_default) && (
         <p className="mb-5 rounded-lg bg-white/[0.04] px-4 py-3 text-sm text-zinc-300">Next: pick the agent that answers, on its row below.</p>
       )}
 
-      {loading ? (
-        <p className="text-sm text-zinc-400" role="status">Loading chat apps</p>
+      {read.failed ? (
+        <EmptyState compact variant="error" title="Could not load chat apps"
+          description="Check your connection and try again." onRetry={read.reload} />
+      ) : !connections ? (
+        <SkeletonRows label="Loading chat apps" leading="icon" detail action rows={2} />
       ) : connections.length === 0 ? (
         <>
           <ul className="grid gap-3 sm:grid-cols-3" aria-label="Chat apps to connect">
@@ -352,7 +356,7 @@ export function ChatConnectionsSection() {
         </>
       )}
 
-      <AddChatConnectionDialog
+      {free && <AddChatConnectionDialog
         isOpen={!!adding}
         initialProvider={adding?.provider ?? null}
         free={free}
@@ -363,7 +367,7 @@ export function ChatConnectionsSection() {
           setAdding(null);
           toast('success', `${connection.provider_label} connected`);
         }}
-      />
+      />}
 
       <ReplaceTokenDialog
         connection={replacing}

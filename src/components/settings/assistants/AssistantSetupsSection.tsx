@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { AlertTriangle, Trash2, UsersRound } from 'lucide-react';
 import { ICONS } from '@/lib/icons';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
 import { ShowMore, SHOW_MORE_STEP } from '@/components/ui/ShowMore';
 import { recipients, sameAssignments } from '@/lib/setup/assistant-onboarding';
@@ -186,7 +187,7 @@ export function AssistantSetupsSection() {
           Could not load assignment rules. <Button size="sm" variant="secondary" onClick={read.reload}>Try again</Button>
         </div>
       )}
-      {read.loading && !read.data && <p className="mb-4 text-sm text-zinc-400" role="status">Loading</p>}
+      {read.loading && !read.data && <SkeletonRows label="Loading assignment rules" rows={2} action className="mb-4 rounded-lg border border-white/[0.08]" />}
       {read.data && setups.length === 0 && (
         <p className="mb-4 rounded-lg bg-white/[0.03] px-4 py-3 text-sm text-zinc-400">No automatic assignments yet. Choose a role or group to include people who join it later.</p>
       )}

@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Bot, KeyRound, Loader2, Unplug } from 'lucide-react';
+import { connectionBlock } from '@/components/ai/assistant/assistant-view';
 import { ICONS } from '@/lib/icons';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { NewApiKeyDialog } from '@/components/settings/NewApiKeyDialog';
@@ -92,11 +93,7 @@ export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false, showGuid
     }
   };
 
-  const blocked = !view ? null
-    : !view.ready ? 'not_ready'
-      : !view.enabled ? 'off'
-        : !view.api_enabled ? 'api_off'
-          : view.scopes.length === 0 ? 'no_access' : null;
+  const blocked = view ? connectionBlock(view) : null;
 
   if (onlyWhenUsable && (!view || blocked)) return null;
 

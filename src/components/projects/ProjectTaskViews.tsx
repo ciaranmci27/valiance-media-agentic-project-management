@@ -174,7 +174,9 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
     if (search && !t.title.toLowerCase().includes(search) && !t.description.toLowerCase().includes(search)) return false;
     return true;
   } : null;
-  const matches = projectRows(everyProjectTask, passes);
+  const matches = projectRows(everyProjectTask, passes, {
+    sectioned, initiativeIds, loading: sectionList.loading, failed: sectionList.failed,
+  });
   const projectTasks = matches.parents;
   const completedCount = sectioned ? projectTasks.filter(task => task.status === 'done').length : 0;
 
@@ -183,7 +185,7 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
     && filters.assigneeIds.length === 1 && filters.assigneeIds[0] === teamMemberId;
   const nothingMine = showingMine && !everyProjectTask.some((t) => t.assignee_ids.includes(teamMemberId!));
   const clearFilters = () => setFilters(defaultFilters);
-  const noMatches = allProjectTasks.length > 0 && filtering && projectTasks.length === 0;
+  const noMatches = matches.sectionState === 'ready' && allProjectTasks.length > 0 && filtering && projectTasks.length === 0;
 
   // Parents shown only through their subtasks: which ones matched and why,
   // for the card. "2 yours" while the only filter is the viewer's own work.
@@ -565,7 +567,9 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
             <Button size="sm" className="shrink-0" variant="ghost" onClick={() => onOpenView?.(null)}>Reset view</Button>
           </div>
         )}
-        {!noMatches && <TaskFilterSummary filters={{ ...filters, initiativeIds }} member={teamMemberId}
+        {matches.sectionState !== 'ready' && initiativeIds.length > 0 ? (
+          <Button size="sm" variant="ghost" onClick={clearFilters}>Clear filters</Button>
+        ) : !noMatches && <TaskFilterSummary filters={{ ...filters, initiativeIds }} member={teamMemberId}
           team={team} sections={projectSectionNames} onClear={clearFilters} />}
       </div>
       <UnreadNotice tasks={allProjectTasks} />
@@ -578,11 +582,10 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
           }} />
       )}
       {/* Task Views */}
-      {sectioned && sectionList.loading ? (
+      {matches.sectionState === 'loading' ? (
         <Skeleton label="Loading sections" className="space-y-3"><Bone className="h-9 w-full" /><Bone className="h-12 w-full" /></Skeleton>
-      ) : sectioned && sectionList.failed ? (
-        <EmptyCard icon={<LayoutGrid />} title="Couldn’t load sections" description="Retry or switch to Board to see tasks."
-          action={<Button size="sm" variant="secondary" onClick={sectionList.reload}>Retry</Button>} />
+      ) : matches.sectionState === 'failed' ? (
+        <EmptyState framed variant="error" title="Couldn’t load sections" onRetry={sectionList.reload} />
       ) : !sectioned && viewMode !== 'calendar' && allProjectTasks.length === 0 ? (
         <EmptyCard
           icon={<LayoutGrid />}

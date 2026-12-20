@@ -1,4 +1,6 @@
 'use client';
+
+import { useOverlayHost } from './OverlayScope';
 import { useUndoTrash } from '@/components/projects/useUndoTrash';
 import { FileInput } from '@/components/ui/inputs/FileInput';
 
@@ -28,12 +30,14 @@ import { createClient } from '@/lib/supabase/client';
 import { toast } from '@/components/ui/Toast';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { FilePreviewModal } from '@/components/ui/FilePreviewModal';
+import { downloadFile } from '@/lib/storage/download-file';
 import { storedFileHref } from '@/lib/storage/stored-file-url';
 import { useSignedFileUrls } from '@/lib/storage/use-signed-file-urls';
 import { NewNoteModal } from '@/components/ui/NewNoteModal';
 import type { EntityFileType, EntityFile } from '@/lib/types';
 import { hasPermission } from '@/lib/access-control';
-import { EmptyCard, NoMatches, SubNav, TabToolbar, ToolbarButton } from '@/components/projects/TabLayout';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { EmptyCard, SubNav, TabToolbar, ToolbarButton } from '@/components/projects/TabLayout';
 import { pmStorage } from '@/lib/supabase/storage';
 import { BUCKETS } from '@/lib/supabase/schema';
 
@@ -59,9 +63,16 @@ interface FileAttachmentsProps {
   layout?: 'list' | 'grid';
 }
 
-export function FileAttachments({ entityType, entityId, layout = 'list' }: FileAttachmentsProps) {
+export function FileAttachments(props: FileAttachmentsProps) {
+  const { teamMemberId } = useAuth();
+  return <AttachmentList key={`${teamMemberId}:${props.entityType}:${props.entityId}`} {...props} />;
+}
+
+function AttachmentList({ entityType, entityId, layout = 'list' }: FileAttachmentsProps) {
   const { locale } = useRegion();
   const {
+    loadErrors,
+    retryFailedLoads,
     getEntityFiles,
     addEntityFile,
     renameEntityFile,
@@ -90,6 +101,7 @@ export function FileAttachments({ entityType, entityId, layout = 'list' }: FileA
     { initialFileName: string; initialContent: string; fileId: string } | undefined
   >(undefined);
 
+  const overlayHost = useOverlayHost();
   const renameCancelledRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const triggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -195,7 +207,7 @@ export function FileAttachments({ entityType, entityId, layout = 'list' }: FileA
       });
 
       toast('success', 'File uploaded');
-    } catch (err) {
+    } catch {
       toast('error', 'Failed to upload file');
     } finally {
       setUploading(false);
@@ -221,18 +233,9 @@ export function FileAttachments({ entityType, entityId, layout = 'list' }: FileA
   const handleDownload = async (fileUrl: string, fileName: string) => {
     setOpenMenuId(null);
     try {
-      const res = await fetch(storedFileHref(fileUrl));
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      await downloadFile(storedFileHref(fileUrl), fileName);
     } catch {
-      toast('error', 'Failed to download file');
+      toast('error', `Could not download ${fileName}. Try again.`);
     }
   };
 
@@ -279,35 +282,30 @@ export function FileAttachments({ entityType, entityId, layout = 'list' }: FileA
     }
 
     toast('success', editingId ? 'Note updated' : 'Note created');
-    setNoteEditMode(undefined);
   };
 
-  const handleEditNote = async (file: { name: string; file_url: string; mime_type: string }) => {
-    setPreviewFile(null);
-    // Fetch content for editing
-    if (file.file_url !== '#') {
-      try {
-        const res = await fetch(storedFileHref(file.file_url));
-        const text = await res.text();
-        const entityFile = files.find((f) => f.file_url === file.file_url);
-        setNoteEditMode({
-          initialFileName: file.name,
-          initialContent: text,
-          fileId: entityFile?.id || '',
-        });
-        setShowNewNote(true);
-      } catch {
-        toast('error', 'Failed to load note for editing');
+  const noteRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => noteRequest.current?.abort(), []);
+
+  const handleEditNote = async () => {
+    if (!previewFile || noteRequest.current) return;
+    const controller = new AbortController();
+    noteRequest.current = controller;
+    try {
+      let text = '';
+      if (previewFile.file_url !== '#') {
+        const res = await fetch(storedFileHref(previewFile.file_url), { signal: controller.signal });
+        if (!res.ok) throw new Error('Note unavailable');
+        text = await res.text();
       }
-    } else {
-      // Demo mode file, open with empty content
-      const entityFile = files.find((f) => f.name === file.name);
-      setNoteEditMode({
-        initialFileName: file.name,
-        initialContent: '',
-        fileId: entityFile?.id || '',
-      });
+      if (controller.signal.aborted) return;
+      setNoteEditMode({ initialFileName: previewFile.name, initialContent: text, fileId: previewFile.id });
+      setPreviewFile(null);
       setShowNewNote(true);
+    } catch {
+      if (!controller.signal.aborted) toast('error', 'Could not load the note. Try editing it again.');
+    } finally {
+      if (noteRequest.current === controller) noteRequest.current = null;
     }
   };
 
@@ -389,12 +387,23 @@ export function FileAttachments({ entityType, entityId, layout = 'list' }: FileA
     portal: files.filter((f) => f.visibility === 'external').length,
   };
 
+  const [retrying, setRetrying] = useState(false);
+  const filesFailed = loadErrors.includes('files');
+  const failure = (
+    <EmptyState framed={layout === 'grid'} compact={layout === 'list'} variant="error" title="Could not load files"
+      retrying={retrying} onRetry={() => {
+        setRetrying(true);
+        void retryFailedLoads().finally(() => setRetrying(false));
+      }} />
+  );
+  const filtered = gridKind !== 'all' || !!query;
+  const showFilters = files.length > 0 || filtered;
   const gridBody = (
     <>
       <TabToolbar
-        search={files.length > 0 ? { value: gridQuery, onChange: setGridQuery, placeholder: 'Search files' } : undefined}
+        search={showFilters ? { value: gridQuery, onChange: setGridQuery, placeholder: 'Search files' } : undefined}
         filters={
-          files.length > 0 && (
+          showFilters && (
             <SubNav
               label="Show files"
               active={gridKind}
@@ -428,14 +437,15 @@ export function FileAttachments({ entityType, entityId, layout = 'list' }: FileA
         }
       />
 
-      {files.length === 0 ? (
+      {filesFailed ? failure : !showFilters ? (
         <EmptyCard
           icon={<Paperclip />}
           title="No files yet"
           description={canUpload ? 'Upload files or write a note to keep them with this project.' : 'No files are available for this project.'}
         />
       ) : gridFiles.length === 0 ? (
-        <div className="glass-card rounded-xl"><NoMatches>No files match.</NoMatches></div>
+        <EmptyState framed variant="filtered" title="No files match"
+          onClearFilters={() => { setGridQuery(''); setGridKind('all'); }} />
       ) : (
         <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-4">
           {gridFiles.map((file) => {
@@ -494,10 +504,10 @@ export function FileAttachments({ entityType, entityId, layout = 'list' }: FileA
 
   const listBody = (
       <div className="glass-card card-fill rounded-xl">
-        <div className="flex items-center justify-between px-5 py-3 border-b border-white/[0.08] flex-shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-b border-white/[0.08] flex-shrink-0">
           <div className="flex items-center gap-2">
             <Paperclip size={18} className="text-zinc-400" />
-            <h2 className="font-semibold text-white">Files ({files.length})</h2>
+            <h2 className="font-semibold text-white">Files{!filesFailed && ` (${files.length})`}</h2>
           </div>
           {canUpload && (
             <div className="flex items-center gap-2">
@@ -513,7 +523,7 @@ export function FileAttachments({ entityType, entityId, layout = 'list' }: FileA
                 <span className="liquid-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white rounded-lg transition-colors cursor-pointer">
                   <Upload size={14} />
                   <span className="hidden min-[400px]:inline">
-                    {uploading ? 'Uploading...' : 'Upload'}
+                    {uploading ? 'Uploading' : 'Upload'}
                   </span>
                 </span>
               </label>
@@ -521,7 +531,7 @@ export function FileAttachments({ entityType, entityId, layout = 'list' }: FileA
           )}
         </div>
 
-        {files.length > 0 ? (
+        {filesFailed ? failure : files.length > 0 ? (
           <div className="card-scroll p-3 space-y-1">
             {files.map((file) => {
               const FileIcon = getFileIcon(file.mime_type);
@@ -676,18 +686,20 @@ export function FileAttachments({ entityType, entityId, layout = 'list' }: FileA
               </>
             )}
           </div>,
-          document.body,
+          overlayHost ?? document.body,
         )}
 
       <FilePreviewModal
         isOpen={!!previewFile}
-        onClose={() => setPreviewFile(null)}
+        onClose={() => { noteRequest.current?.abort(); noteRequest.current = null; setPreviewFile(null); }}
         file={previewFile}
-        onEdit={handleEditNote}
+        onEdit={previewFile && canDeleteFile(previewFile) && (canUpload || canManageFiles) ? handleEditNote : undefined}
       />
 
       <NewNoteModal
-        isOpen={showNewNote}
+        isOpen={showNewNote && (noteEditMode
+          ? (canUpload || canManageFiles) && files.some((file) => file.id === noteEditMode.fileId && canDeleteFile(file))
+          : canUpload)}
         onClose={() => {
           setShowNewNote(false);
           setNoteEditMode(undefined);

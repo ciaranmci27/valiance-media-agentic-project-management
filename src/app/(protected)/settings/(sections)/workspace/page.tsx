@@ -1,5 +1,8 @@
 'use client';
 
+import { useState } from 'react';
+import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
+
 import { BrandSection } from '@/components/settings/workspace/BrandSection';
 import { FeaturesSection } from '@/components/settings/workspace/FeaturesSection';
 import { RegionSection } from '@/components/settings/workspace/RegionSection';
@@ -19,8 +22,13 @@ import { useSettingsAccess } from '@/components/settings/settings-groups';
  */
 export default function WorkspaceSettingsPage() {
   const { show } = useSettingsAccess();
+  const [dirtyBrand, setDirtyBrand] = useState(false);
+  const [dirtyRegion, setDirtyRegion] = useState(false);
+  const edits = [dirtyBrand && 'Brand', dirtyRegion && 'Region'].filter(Boolean);
+  const guard = useDiscardGuard(edits.length > 0, () => {}, `You have unsaved edits in ${edits.join(' and ')}. Leaving discards them.`, { links: true });
   return (
     <>
+      {guard.dialog}
       {show.features && (
         <div id="features" className="scroll-mt-6">
           <FeaturesSection />
@@ -43,12 +51,12 @@ export default function WorkspaceSettingsPage() {
       )}
       {show.brand && (
         <div id="brand" className="scroll-mt-6">
-          <BrandSection />
+          <BrandSection onDirty={setDirtyBrand} />
         </div>
       )}
       {show.region && (
         <div id="region" className="scroll-mt-6">
-          <RegionSection />
+          <RegionSection onDirty={setDirtyRegion} />
         </div>
       )}
       {show.companyKnowledge && (

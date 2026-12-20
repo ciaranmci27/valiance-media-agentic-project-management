@@ -2,9 +2,16 @@
  * A discount line on a split retainer comes out of the company's share in
  * Finances and the Dashboard, the same way the database pays splits on it.
  *
+ * Personal earnings must stay scoped when payroll includes team rows.
+ *
  * Run: npm run test:finance-discounts
  */
-import { computeFinanceAttribution, computeFinanceData, lineShareKey } from '@/lib/finance/summary';
+import { companyReportIssue } from '@/lib/finance/finance-views';
+import { clearReads, invalidateAccessReads, invalidateTables, loadRead, peekRead } from '@/lib/query-cache';
+import { earningsSource, memberEarnings, payrollRead } from '@/lib/finance/payroll-read';
+import type { AccessContext } from '@/lib/access-control';
+import type { EmployeeEarningsData } from '@/lib/types';
+import { computeMemberEarningsSummary, computeFinanceAttribution, computeFinanceData, lineShareKey } from '@/lib/finance/summary';
 import { spreadLineItem } from '@/lib/invoice-utils';
 
 let failures = 0;
@@ -67,5 +74,80 @@ check('business revenue is the discounted charge', business?.grossRevenue ?? NaN
 check('split members keep their full share', business?.recordedCost ?? NaN, 1000);
 check('business margin is zero', business?.contribution ?? NaN, 0);
 
-console.log(`${passes} passed, ${failures} failed`);
-if (failures > 0) process.exit(1);
+// A time approver's payroll response contains teammates' work. Pay managers
+// can also have the team's financial rows in the same cache.
+const reviewer: AccessContext = {
+  member_id: 'sam', role: 'member', status: 'active', project_ids: ['p1'], api_permissions: [],
+  app_permissions: ['earnings.own.read', 'time.approve'],
+};
+const mixed: AccessContext = { ...reviewer, app_permissions: [...reviewer.app_permissions, 'finance.company.read'] };
+const day = '2026-11-10';
+const created_at = day + 'T12:00:00Z';
+const record = { created_at, updated_at: created_at, created_by: null };
+const active = { ...record, voided_at: null, voided_by: null };
+const members = ['sam', 'drew'];
+const payroll: EmployeeEarningsData = {
+  entries: members.map(member_id => ({
+    ...record, id: member_id, member_id, project_id: 'p1', description: 'Review',
+    start_time: day + 'T10:00:00Z', end_time: created_at, segments: [], compensation_rate: 30, approval_status: 'approved',
+  })),
+  rates: members.map(member_id => ({ ...record, member_id, id: member_id, hourly_rate: 30, effective_at: day })),
+  adjustments: members.map(member_id => ({
+    ...active, member_id, id: member_id, project_id: null, description: 'Bonus', amount: 10, adjustment_type: 'bonus', effective_date: day,
+  })),
+  shareEarnings: members.map(member_id => ({
+    ...active, member_id, id: member_id, project_id: 'p1', retainer_id: null, invoice_id: 'inv1', line_item_id: 'r1',
+    invoice_number: 'INV-1', description: 'Share', percent: 10, basis_amount: 200, amount: 20, earned_date: day, reversed_at: null,
+  })),
+  payouts: members.map(member_id => ({
+    ...active, member_id, id: 'pay-' + member_id, amount: 25, payment_date: day, payment_method: 'ach', reference: '', notes: '',
+  })),
+  allocations: members.map(member_id => ({
+    created_at, id: member_id, payout_id: 'pay-' + member_id, time_entry_id: member_id, adjustment_id: null, allocated_amount: 25,
+  })),
+};
+const personal = memberEarnings(payroll, reviewer.member_id);
+const summary = computeMemberEarningsSummary(personal, base.range);
+check('personal earnings include only two own hours plus bonus and revenue share', summary.earned, 90);
+check('only own allocations reduce the balance', summary.owed, 65);
+check('own rate history', personal.rates.length, 1);
+check('own payment history', personal.payouts.length, 1);
+check('team review still has both entries', payroll.entries.length, 2);
+check('other members have no hours on a personal chart', personal.entries.filter(row => row.member_id !== 'sam').length, 0);
+check('reviewer dashboard loads own earnings', Number(earningsSource(reviewer) === 'dashboard'), 1);
+check('company reader loads own earnings on demand', Number(earningsSource(mixed) === 'tab'), 1);
+check('company pay manager has no personal read', Number(earningsSource({ ...mixed, app_permissions: ['*'] }) === null), 1);
+check('disabled team pay never reads earnings', Number(earningsSource({ ...mixed, modules: ['billing'] }) === null), 1);
+
+const withInvoices: AccessContext = { ...mixed, app_permissions: [...mixed.app_permissions, 'invoices.read', 'projects.read', 'time.manage_own'] };
+const complete: AccessContext = { ...withInvoices, app_permissions: [...withInvoices.app_permissions, 'time.read_all'] };
+check('company permission alone cannot turn missing invoices into zero', Number(companyReportIssue(mixed, []) === 'invoices'), 1);
+check('unavailable projects block per-project balances', Number(companyReportIssue({ ...mixed, app_permissions: ['finance.company.read', 'invoices.read'] }, []) === 'projects'), 1);
+check('personal hours cannot stand in for team time', Number(companyReportIssue(withInvoices, []) === 'time'), 1);
+check('a billing-only workspace needs no time access', Number(companyReportIssue({ ...withInvoices, modules: ['billing'] }, []) === null), 1);
+check('a failed company input blocks totals', Number(companyReportIssue(complete, ['timeEntries']) === 'failed'), 1);
+check('unrelated failures do not block reports', Number(companyReportIssue(complete, ['tasks']) === null), 1);
+
+async function checkPayrollRefresh() {
+  let calls = 0;
+  const read = { ...payrollRead, load: async () => {
+    calls++;
+    return calls === 1 ? { ...payroll, entries: [] } : payroll;
+  } };
+  await loadRead(read);
+  invalidateTables(['project_time_entries']);
+  const [updated] = await Promise.all([loadRead(read), loadRead(read)]);
+  check('an approval refreshes personal pay once across views', calls, 2);
+  check('newly approved hours count only for the viewer', computeMemberEarningsSummary(memberEarnings(updated, reviewer.member_id), base.range).earned, 90);
+  invalidateTables(['team_member_payouts']);
+  await loadRead(read);
+  check('a payout invalidates personal balances', calls, 3);
+  invalidateAccessReads();
+  check('changed access withdraws the cached team answer', Number(!peekRead(read)), 1);
+  clearReads();
+}
+
+checkPayrollRefresh().then(() => {
+  console.log(`${passes} passed, ${failures} failed`);
+  if (failures > 0) process.exit(1);
+});

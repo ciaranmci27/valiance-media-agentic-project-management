@@ -139,7 +139,7 @@ function SetPasswordForm() {
 
   return (
     <div className="w-full max-w-sm">
-      <div className="mb-6 text-center">
+      <div aria-live="polite" className="mb-6 text-center [overflow-wrap:anywhere]">
         <div className="mb-5 flex justify-center">
           <Logo className="h-12 w-auto dark:hidden" />
           <Logo variant="dark" className="hidden h-12 w-auto dark:block" />
@@ -182,7 +182,7 @@ function SetPasswordForm() {
                 autoFocus
                 showIcon={false}
                 error={errors.password}
-                disabled={saving}
+                disabled={saving || googleBusy}
               />
               <PasswordInput
                 label="Confirm password"
@@ -192,7 +192,7 @@ function SetPasswordForm() {
                 autoComplete="new-password"
                 showIcon={false}
                 error={errors.confirm}
-                disabled={saving}
+                disabled={saving || googleBusy}
               />
               <button type="submit" disabled={saving || googleBusy} className={BUTTON}>
                 {saving && <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}

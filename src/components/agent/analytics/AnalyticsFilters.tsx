@@ -59,7 +59,7 @@ function OptionSection({ label, noun, options, selected, onChange }: {
 }
 
 export function AnalyticsFilters({
-  preset, onPreset, customStart, customEnd, onCustomStart, onCustomEnd, earliestDateKey, todayKey,
+  preset, onPreset, customStart, customEnd, onCustomStart, onCustomEnd, todayKey,
   projects, selectedProjectIds, onProjects, agents, selectedAgentIds, onAgents,
 }: {
   preset: RangePreset;
@@ -68,7 +68,6 @@ export function AnalyticsFilters({
   customEnd: string;
   onCustomStart: (v: string) => void;
   onCustomEnd: (v: string) => void;
-  earliestDateKey: string | null;
   todayKey: string;
   projects: Option[];
   selectedProjectIds: Set<string>;
@@ -80,19 +79,21 @@ export function AnalyticsFilters({
   const active = selectedAgentIds.size + selectedProjectIds.size;
   return (
     <>
-      <FilterButton activeCount={active} onClear={() => { onAgents(new Set()); onProjects(new Set()); }} title="Show only">
-        <OptionSection label="Agents" noun="agents" options={agents} selected={selectedAgentIds} onChange={onAgents} />
-        <OptionSection label="Projects" noun="projects" options={projects} selected={selectedProjectIds} onChange={onProjects} />
-      </FilterButton>
-      <Select size="sm" ariaLabel="Date range" value={preset} onChange={(v) => onPreset(v as RangePreset)}
-        options={PRESET_OPTIONS.map((o) => ({ value: o.value, label: o.label }))} />
+      <div className="flex max-w-full flex-wrap items-center gap-2">
+        <FilterButton size="sm" focusPanel activeCount={active} onClear={() => { onAgents(new Set()); onProjects(new Set()); }} title="Show only">
+          <OptionSection label="Agents" noun="agents" options={agents} selected={selectedAgentIds} onChange={onAgents} />
+          <OptionSection label="Projects" noun="projects" options={projects} selected={selectedProjectIds} onChange={onProjects} />
+        </FilterButton>
+        <Select size="sm" ariaLabel="Date range" className="min-w-32" value={preset} onChange={(v) => onPreset(v as RangePreset)}
+          options={PRESET_OPTIONS.map((o) => ({ value: o.value, label: o.label }))} />
+      </div>
       {preset === 'custom' && (
-        <>
-          <DateInput ariaLabel="Start date" value={customStart} onChange={onCustomStart} size="sm" className="w-36"
-            minDate={earliestDateKey ?? undefined} maxDate={customEnd && customEnd < todayKey ? customEnd : todayKey} clearable />
-          <DateInput ariaLabel="End date" value={customEnd} onChange={onCustomEnd} size="sm" className="w-36"
-            minDate={customStart || earliestDateKey || undefined} maxDate={todayKey} clearable />
-        </>
+        <div className="grid w-full min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2 sm:w-74">
+          <DateInput ariaLabel="Start date" placeholder="Start date" value={customStart} onChange={onCustomStart} size="sm" className="min-w-0"
+            maxDate={customEnd && customEnd < todayKey ? customEnd : todayKey} clearable />
+          <DateInput ariaLabel="End date" placeholder="End date" value={customEnd} onChange={onCustomEnd} size="sm" className="min-w-0"
+            minDate={customStart || undefined} maxDate={todayKey} clearable />
+        </div>
       )}
     </>
   );

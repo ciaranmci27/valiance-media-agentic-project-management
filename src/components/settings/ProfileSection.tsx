@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/Input';
 import { AvatarUpload } from '@/components/ui/AvatarUpload';
 import Modal from '@/components/ui/Modal';
 import { PasswordInput } from '@/components/ui/inputs/PasswordInput';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { toast } from '@/components/ui/Toast';
 import { pmStorage } from '@/lib/supabase/storage';
 import { BUCKETS } from '@/lib/supabase/schema';
@@ -46,15 +47,12 @@ export function ProfileSection() {
   // Your own sign-in email needs your current password, or a recent sign-in without one (account-security.ts).
   const [currentPassword, setCurrentPassword] = useState('');
   const [proofError, setProofError] = useState<{ message: string; signInAgain: boolean } | null>(null);
-  const signIn = useRead(mySignInRead(isDemoMode)).data;
+  const signInRead = useRead(mySignInRead(isDemoMode));
+  const signIn = signInRead.data;
   const hasPassword = signIn?.has_password !== false;
   const [profileLoading, setProfileLoading] = useState(false);
   const [avatarUploading, setAvatarUploading] = useState(false);
-  const [avatarSrc, setAvatarSrc] = useState<string | undefined>(undefined);
-
-  // Derive current avatar src from member data or local override
   const currentAvatarSrc =
-    avatarSrc ??
     (currentMember?.avatar &&
     (currentMember.avatar.startsWith('http') || currentMember.avatar.startsWith('blob:'))
       ? currentMember.avatar
@@ -78,8 +76,10 @@ export function ProfileSection() {
     try {
       if (isDemoMode) {
         const blobUrl = URL.createObjectURL(blob);
-        setAvatarSrc(blobUrl);
-        updateTeamMember(teamMemberId, { avatar: blobUrl });
+        if (!await updateTeamMember(teamMemberId, { avatar: blobUrl })) {
+          URL.revokeObjectURL(blobUrl);
+          return;
+        }
         toast('success', 'Avatar updated');
       } else {
         // Fixed path per member ; upsert replaces previous file, no storage bloat
@@ -93,8 +93,7 @@ export function ProfileSection() {
           data: { publicUrl },
         } = pmStorage(supabase).from(BUCKETS.avatars).getPublicUrl(path);
         const url = `${publicUrl}?t=${Date.now()}`;
-        setAvatarSrc(url);
-        await updateTeamMember(teamMemberId, { avatar: url });
+        if (!await updateTeamMember(teamMemberId, { avatar: url })) return;
         toast('success', 'Avatar updated');
       }
     } catch {
@@ -104,11 +103,14 @@ export function ProfileSection() {
     }
   };
 
-  const handleRemoveAvatar = () => {
-    if (!teamMemberId) return;
-    setAvatarSrc(undefined);
-    updateTeamMember(teamMemberId, { avatar: '' });
-    toast('success', 'Avatar removed');
+  const handleRemoveAvatar = async () => {
+    if (!teamMemberId || avatarUploading) return;
+    setAvatarUploading(true);
+    try {
+      if (await updateTeamMember(teamMemberId, { avatar: '' })) toast('success', 'Avatar removed');
+    } finally {
+      setAvatarUploading(false);
+    }
   };
 
   const handleSaveProfile = async () => {
@@ -154,11 +156,10 @@ export function ProfileSection() {
     setProofError(null);
     setEmailError('');
   };
-  // Leaving with unsaved edits asks first (the browser's own prompt; Settings has no close button to guard).
-  const guard = useDiscardGuard(dirty, discard);
+  const guard = useDiscardGuard(dirty, discard, undefined, { links: true });
 
   const handleConfirmEmailChange = async () => {
-    if (!teamMemberId) return;
+    if (!teamMemberId || !signIn) return;
     const next = userEmail.trim().toLowerCase();
     if (!EMAIL.test(next)) {
       setEmailError('Enter a full email address, like name@company.com.');
@@ -249,11 +250,11 @@ export function ProfileSection() {
             required
             maxLength={100}
           />
-          <div className="flex items-end gap-2">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
             <div className="min-w-0 flex-1">
               <Input id="profile-email" label="Email" type="email" value={originalEmail} readOnly className="cursor-default text-input-text-label" />
             </div>
-            {!isDemoMode && <Button type="button" variant="secondary" onClick={openEmailChange}>Change email</Button>}
+            {!isDemoMode && <Button type="button" variant="secondary" disabled={!signIn} onClick={openEmailChange}>{signInRead.loading ? 'Checking sign-in' : 'Change email'}</Button>}
           </div>
         </div>
 
@@ -263,6 +264,9 @@ export function ProfileSection() {
           onDiscard={discard}
           onSave={() => { void handleSaveProfile(); }}
         />
+        {!isDemoMode && !signIn && signInRead.failed && (
+          <EmptyState compact variant="error" title="Could not check how you sign in" onRetry={signInRead.reload} />
+        )}
         {guard.dialog}
       </section>
 

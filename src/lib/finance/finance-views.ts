@@ -99,3 +99,13 @@ export function financeViews(access: AccessContext | null | undefined): FinanceV
     invoices: false,
   };
 }
+
+/** Both earned and outstanding include unbilled time on hourly projects. */
+export function companyReportIssue(access: AccessContext | null, errors: readonly string[]) {
+  if (!hasPermission(access, 'invoices.read') && !hasPermission(access, 'invoices.manage')) return 'invoices';
+  if (!hasPermission(access, 'projects.read') && !hasPermission(access, 'projects.read_all')) return 'projects';
+  const time = isModuleEnabled(access, 'time');
+  if (time && !hasPermission(access, 'time.read_all') && !hasPermission(access, 'time.manage_all')) return 'time';
+  if (errors.some(key => ['invoices', 'projects', 'team', 'retainerFinance'].includes(key) || (time && key === 'timeEntries'))) return 'failed';
+  return null;
+}

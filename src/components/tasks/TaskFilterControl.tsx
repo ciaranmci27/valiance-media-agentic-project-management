@@ -86,7 +86,7 @@ export function TaskFilterControl({ tasks, sections }: {
       {sections && sections.length > 0 && (
         <FilterSection label={PROJECT_SECTION_LABEL.singular}>
           {projectSectionOptions.map(section => (
-            <FilterOption key={section.id} selected={initiativeIds.includes(section.id)} onToggle={() => toggle('initiativeIds', section.id)} className="truncate">
+            <FilterOption key={section.id} selected={initiativeIds.includes(section.id)} onToggle={() => toggle('initiativeIds', section.id)}>
               {section.name}
             </FilterOption>
           ))}

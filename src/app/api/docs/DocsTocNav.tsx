@@ -22,6 +22,7 @@ export function DocsTocNav({
 }) {
   const [activeId, setActiveId] = useState(sections[0]?.id ?? '');
   const hasScrolled = useRef(false);
+  const desktopNavRef = useRef<HTMLElement>(null);
   const mobileNavRef = useRef<HTMLDivElement>(null);
 
   /* ── IntersectionObserver: track which section is in view ── */
@@ -76,6 +77,15 @@ export function DocsTocNav({
       return;
     }
 
+    const sidebar = desktopNavRef.current;
+    const link = sidebar?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (sidebar && link && sidebar.clientHeight && !sidebar.contains(document.activeElement)) {
+      const top = link.offsetTop;
+      const bottom = top + link.offsetHeight;
+      if (top < sidebar.scrollTop) sidebar.scrollTop = top;
+      else if (bottom > sidebar.scrollTop + sidebar.clientHeight) sidebar.scrollTop = bottom - sidebar.clientHeight;
+    }
+
     const nav = mobileNavRef.current;
     if (!nav) return;
 
@@ -88,7 +98,7 @@ export function DocsTocNav({
 
     // Center the active pill in the scrollable nav
     const target = elLeft - navWidth / 2 + elWidth / 2;
-    nav.scrollTo({ left: target, behavior: 'smooth' });
+    nav.scrollTo({ left: target, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
   }, [activeId]);
 
   /* ── Derived slices ── */
@@ -99,6 +109,7 @@ export function DocsTocNav({
     <>
       {/* ── Mobile TOC (horizontal scroll strip) ── */}
       <nav
+        aria-label="On this page"
         ref={mobileNavRef}
         className="lg:hidden sticky top-0 z-10 bg-white/95 backdrop-blur-sm border-b border-zinc-200 px-4 py-2.5 overflow-x-auto"
       >
@@ -125,11 +136,11 @@ export function DocsTocNav({
       </nav>
 
       {/* ── Grid layout (sidebar + content) ── */}
-      <div className="max-w-7xl mx-auto px-4 lg:px-6 py-6 [overflow-wrap:anywhere] [&_table]:[overflow-wrap:normal] lg:grid lg:grid-cols-[220px_1fr] lg:gap-8">
+      <div className="max-w-7xl mx-auto px-4 lg:px-6 py-6 [overflow-wrap:anywhere] [&_table]:[overflow-wrap:normal] lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-8">
         {/* Desktop sidebar TOC */}
         <aside className="hidden lg:block">
-          <nav className="sticky top-6">
-            <p className="text-xs font-medium text-zinc-400 mb-3">
+          <nav ref={desktopNavRef} aria-label="On this page" className="sticky top-6 max-h-[calc(100dvh-3rem)] overflow-y-auto p-1">
+            <p className="text-xs font-medium text-zinc-600 mb-3">
               On this page
             </p>
             <div className="space-y-0.5">
@@ -165,7 +176,7 @@ export function DocsTocNav({
                   {s.count !== undefined && (
                     <span
                       className={`text-[11px] tabular-nums ${
-                        activeId === s.id ? 'text-brand-400' : 'text-zinc-400'
+                        activeId === s.id ? 'text-brand-700' : 'text-zinc-600'
                       }`}
                     >
                       {s.count}

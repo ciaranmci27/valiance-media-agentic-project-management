@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Mail,
   Plus,
@@ -9,11 +9,9 @@ import {
   Pencil,
   Trash2,
   Send,
-  Loader2,
   RefreshCw,
   BookOpen,
 } from 'lucide-react';
-import Link from 'next/link';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { IconButton } from '@/components/ui/IconButton';
@@ -24,7 +22,11 @@ import { TextInput } from '@/components/ui/inputs/TextInput';
 import { NumberInput } from '@/components/ui/inputs/NumberInput';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { toast } from '@/components/ui/Toast';
-import { Tooltip } from '@/components/ui/Tooltip';
+import { SkeletonRows } from '@/components/ui/Skeleton';
+import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
+import { Toggle } from '@/components/ui/inputs/Toggle';
+import { Pill } from '@/components/ui/Pill';
+import { EmailEditPanel } from './email/EmailEditPanel';
 import type { SmtpAccountSafe } from '@/lib/email/types';
 
 const DESCRIPTION = 'The email accounts the app sends invoices, portal and notification email from.';
@@ -36,7 +38,10 @@ interface AccountStatus {
 
 export function SmtpSection() {
   const [loading, setLoading] = useState(true);
-  const [encryptionConfigured, setEncryptionConfigured] = useState(false);
+  const [encryptionConfigured, setEncryptionConfigured] = useState<boolean | null>(null);
+  const generation = useRef(0);
+  const invalidate = useCallback(() => { generation.current++; }, []);
+  const checks = useRef(new Map<string, number>());
   const [accounts, setAccounts] = useState<SmtpAccountSafe[]>([]);
   const [statuses, setStatuses] = useState<Record<string, AccountStatus>>({});
 
@@ -73,21 +78,11 @@ export function SmtpSection() {
 
   // ─── Fetch ──────────────────────────────────────────────────────────────────
 
-  const fetchAccounts = useCallback(async () => {
-    try {
-      const res = await fetch('/api/smtp');
-      if (!res.ok) return;
-      const data = await res.json();
-      setAccounts(data.accounts || []);
-      setEncryptionConfigured(data.encryptionConfigured);
-      return data.accounts as SmtpAccountSafe[];
-    } catch {
-      // silent
-    }
-  }, []);
-
   const verifyAccount = useCallback(async (id: string) => {
+    const request = (checks.current.get(id) ?? 0) + 1;
+    checks.current.set(id, request);
     setStatuses((s) => ({ ...s, [id]: { online: null } }));
+    let status: AccountStatus;
     try {
       const res = await fetch('/api/smtp/verify', {
         method: 'POST',
@@ -95,21 +90,37 @@ export function SmtpSection() {
         body: JSON.stringify({ id }),
       });
       const data = await res.json();
-      setStatuses((s) => ({ ...s, [id]: { online: data.online, reason: data.reason } }));
+      if (!res.ok || typeof data.online !== 'boolean') throw new Error();
+      status = { online: data.online, reason: data.reason };
     } catch {
-      setStatuses((s) => ({ ...s, [id]: { online: false, reason: 'Network error' } }));
+      status = { online: null, reason: 'Could not check the connection. Refresh to try again.' };
     }
+    if (checks.current.get(id) === request) setStatuses((s) => ({ ...s, [id]: status }));
   }, []);
 
+  const fetchAccounts = useCallback(async (initial = false) => {
+    const request = ++generation.current;
+    if (initial) setLoading(true);
+    try {
+      const res = await fetch('/api/smtp');
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      if (typeof data.encryptionConfigured !== 'boolean' || !Array.isArray(data.accounts)) throw new Error();
+      if (request !== generation.current) return;
+      setAccounts(data.accounts);
+      setEncryptionConfigured(data.encryptionConfigured);
+      if (data.encryptionConfigured) data.accounts.forEach((a: SmtpAccountSafe) => void verifyAccount(a.id));
+    } catch {
+      if (request === generation.current) setEncryptionConfigured(null);
+    } finally {
+      if (request === generation.current) setLoading(false);
+    }
+  }, [verifyAccount]);
+
   useEffect(() => {
-    (async () => {
-      const accts = await fetchAccounts();
-      setLoading(false);
-      if (accts?.length) {
-        accts.forEach((a: SmtpAccountSafe) => verifyAccount(a.id));
-      }
-    })();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    void fetchAccounts(true);
+    return invalidate;
+  }, [invalidate, fetchAccounts]);
 
   // ─── Encryption setup ───────────────────────────────────────────────────────
 
@@ -118,6 +129,7 @@ export function SmtpSection() {
     try {
       const res = await fetch('/api/smtp/generate-key', { method: 'POST' });
       const data = await res.json();
+      if (!res.ok || !data.key) throw new Error();
       setGeneratedKey(data.key);
     } catch {
       toast('error', 'Failed to generate key');
@@ -138,6 +150,7 @@ export function SmtpSection() {
     try {
       const res = await fetch('/api/smtp/status');
       const data = await res.json();
+      if (!res.ok || typeof data.configured !== 'boolean') throw new Error();
       if (data.configured) {
         setEncryptionConfigured(true);
         toast('success', 'SMTP encryption verified');
@@ -235,10 +248,7 @@ export function SmtpSection() {
 
       toast('success', editingId ? 'Account updated' : 'Account created');
       resetForm();
-      const accts = await fetchAccounts();
-      if (accts?.length) {
-        accts.forEach((a: SmtpAccountSafe) => verifyAccount(a.id));
-      }
+      await fetchAccounts();
     } catch {
       toast('error', 'Failed to save account');
     } finally {
@@ -249,6 +259,7 @@ export function SmtpSection() {
   // ─── Test ───────────────────────────────────────────────────────────────────
 
   const handleSendTest = async (id: string) => {
+    if (testSending) return;
     if (!testTo.trim()) {
       toast('error', 'Enter a recipient email');
       return;
@@ -298,13 +309,14 @@ export function SmtpSection() {
 
   // ─── Loading state ──────────────────────────────────────────────────────────
 
-  if (loading) {
+  if (loading || encryptionConfigured === null) {
     return (
       <section className="glass-card rounded-xl p-4 lg:p-5">
         <SettingsSectionHeader icon={Mail} title="Sending" description={DESCRIPTION} />
-        <div className="flex justify-center py-8">
-          <Loader2 className="animate-spin motion-reduce:animate-none text-zinc-400" size={24} role="status" aria-label="Loading sending" />
-        </div>
+        {loading ? <SkeletonRows label="Loading sending" action /> : (
+          <EmptyState compact variant="error" title="Couldn’t check sending setup"
+            description="Check your connection and try again." onRetry={() => void fetchAccounts(true)} />
+        )}
       </section>
     );
   }
@@ -360,17 +372,14 @@ export function SmtpSection() {
           description={DESCRIPTION}
           action={!showForm && (
             <div className="flex items-center gap-2">
-              <Link href="/smtp/docs">
-                <Button size="sm" variant="secondary" icon={<BookOpen size={14} />}>
-                  Docs
-                </Button>
-              </Link>
+              <Button href="/smtp/docs" size="sm" variant="secondary" icon={<BookOpen size={14} />}>Docs</Button>
               <Button
                 size="sm"
                 onClick={() => {
                   resetForm();
                   setShowForm(true);
                 }}
+                disabled={formSaving}
                 icon={<Plus size={14} />}
               >
                 <span className="sm:hidden">Add</span>
@@ -382,12 +391,9 @@ export function SmtpSection() {
 
         {/* Add / Edit form */}
         {showForm && (
-          <div className="mb-6 p-4 bg-white/[0.03] border border-white/[0.08] rounded-lg space-y-4">
-            <h4 className="text-sm font-medium text-white">
-              {editingId ? 'Edit account' : 'New sending account'}
-            </h4>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <EmailEditPanel form={form} saving={formSaving} title={editingId ? 'Edit account' : 'New sending account'}
+            saveLabel={editingId ? 'Save account' : 'Add account'} onCancel={resetForm} onSave={handleSave}>
+            <div className="grid grid-cols-1 gap-4">
               {/* Row 1: Label | Host */}
               <Input
                 label="Account name"
@@ -488,41 +494,11 @@ export function SmtpSection() {
                 placeholder="hello@yourdomain.com"
               />
 
-              {/* Row 5: Default toggle */}
-              <div className="flex items-center gap-2.5 self-end pb-0.5">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={accounts.length === 0 && !editingId ? true : form.is_default}
-                  onClick={() => setForm((f) => ({ ...f, is_default: !f.is_default }))}
-                  disabled={accounts.length === 0 && !editingId}
-                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                    (accounts.length === 0 && !editingId) || form.is_default
-                      ? 'bg-brand-500'
-                      : 'bg-white/[0.08]'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-surface-raised transition-transform ${
-                      (accounts.length === 0 && !editingId) || form.is_default
-                        ? 'translate-x-6'
-                        : 'translate-x-1'
-                    }`}
-                  />
-                </button>
-                <span className="text-sm text-zinc-300">Primary account</span>
-              </div>
+              <Toggle label="Primary account" checked={(accounts.length === 0 && !editingId) || form.is_default}
+                disabled={accounts.length === 0 && !editingId}
+                onChange={(checked) => setForm((f) => ({ ...f, is_default: checked }))} />
             </div>
-
-            <div className="flex gap-2 mt-5 pt-4 border-t border-white/[0.08]">
-              <Button onClick={handleSave} disabled={formSaving}>
-                {formSaving ? 'Saving' : editingId ? 'Save account' : 'Add account'}
-              </Button>
-              <Button variant="secondary" onClick={resetForm}>
-                Cancel
-              </Button>
-            </div>
-          </div>
+          </EmailEditPanel>
         )}
 
         {/* Account list */}
@@ -534,84 +510,29 @@ export function SmtpSection() {
                 <div key={account.id}>
                   <div className="px-4 py-3">
                     <div className="flex items-start gap-3">
-                      {/* Status dot */}
-                      <Tooltip
-                        content={
-                          status?.online === null
-                            ? 'Checking'
-                            : status?.online
-                              ? 'Connected'
-                              : status?.reason || 'Offline'
-                        }
-                      >
-                        <div className="flex-shrink-0 mt-1">
-                          {status?.online === null ? (
-                            <Loader2 className="animate-spin motion-reduce:animate-none text-zinc-400" size={14} aria-hidden="true" />
-                          ) : (
-                            <div
-                              className={`w-2.5 h-2.5 rounded-full ${
-                                status?.online ? 'bg-emerald-500' : 'bg-red-400'
-                              }`}
-                            />
-                          )}
-                        </div>
-                      </Tooltip>
-
-                      {/* Info */}
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <p className="text-sm font-medium text-white truncate">{account.label}</p>
-                          {account.is_default && (
-                            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium bg-brand-500/15 text-brand-300 flex-shrink-0">
-                              Default
-                            </span>
-                          )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="break-all text-sm font-medium text-white">{account.label}</p>
+                          {account.is_default && <Pill tone="info" dot>Primary</Pill>}
+                          <Pill dot tone={status?.online == null ? 'neutral' : status.online ? 'good' : 'problem'}>
+                            {status?.online == null ? status?.reason ? 'Unknown' : 'Checking' : status.online ? 'Connected' : 'Offline'}
+                          </Pill>
                         </div>
-                        <p className="text-xs text-zinc-400 truncate mt-0.5">
-                          {account.from_email}
-                        </p>
-                        <p className="text-xs text-zinc-500 font-mono truncate mt-0.5">
+                        <p className="text-xs text-zinc-400 break-all mt-0.5">{account.from_email}</p>
+                        <p className="text-xs text-zinc-400 font-mono break-all mt-0.5">
                           {account.host}:{account.port} ({account.secure ? 'SSL' : 'STARTTLS'})
                         </p>
+                        {status?.reason && !status.online && <p className="mt-1 text-xs text-red-300 break-words">{status.reason}</p>}
                       </div>
-
-                      {/* Actions */}
                       <div className="flex items-center gap-1 flex-shrink-0">
-                        <Tooltip content="Refresh status">
-                          <button
-                            onClick={() => verifyAccount(account.id)}
-                            className="p-1.5 text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.06] rounded-lg transition-colors"
-                          >
-                            <RefreshCw size={14} />
-                          </button>
-                        </Tooltip>
-                        <Tooltip content="Send test email">
-                          <button
-                            onClick={() => {
-                              setTestingId(testingId === account.id ? null : account.id);
-                              setTestTo('');
-                            }}
-                            className="p-1.5 text-zinc-500 hover:text-brand-300 hover:bg-brand-500/15 rounded-lg transition-colors"
-                          >
-                            <Send size={14} />
-                          </button>
-                        </Tooltip>
-                        <Tooltip content="Edit account">
-                          <button
-                            onClick={() => handleEdit(account)}
-                            className="p-1.5 text-zinc-500 hover:text-blue-400 hover:bg-blue-500/15 rounded-lg transition-colors"
-                          >
-                            <Pencil size={14} />
-                          </button>
-                        </Tooltip>
-                        <Tooltip content="Delete account">
-                          <button
-                            onClick={() => setDeleteTarget(account)}
-                            className="p-1.5 text-zinc-500 hover:text-red-400 hover:bg-red-500/15 rounded-lg transition-colors"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </Tooltip>
+                        <IconButton icon={<RefreshCw />} label={`Refresh status for ${account.label}`}
+                          disabled={status?.online === null && !status.reason} onClick={() => void verifyAccount(account.id)} />
+                        <RowActionsMenu label={`Actions for ${account.label}`} actions={[
+                          { label: testingId === account.id ? 'Close test' : 'Send test email', icon: <Send />, disabled: testSending,
+                            onClick: () => { setTestingId(testingId === account.id ? null : account.id); setTestTo(''); } },
+                          { label: 'Edit account', icon: <Pencil />, disabled: formSaving || testSending, onClick: () => handleEdit(account) },
+                          { label: 'Delete account', icon: <Trash2 />, variant: 'danger', disabled: formSaving || testSending, onClick: () => setDeleteTarget(account) },
+                        ]} />
                       </div>
                     </div>
                   </div>
@@ -621,6 +542,8 @@ export function SmtpSection() {
                     <div className="px-4 pb-3 flex items-center gap-2">
                       <TextInput
                         type="email"
+                        label="Recipient email"
+                        disabled={testSending}
                         value={testTo}
                         onChange={setTestTo}
                         placeholder="Recipient email"

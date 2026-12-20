@@ -30,17 +30,22 @@ export function DraftRequestDialog({ isOpen, onClose, onAsk, purpose = 'reply' }
 }) {
   const [instructions, setInstructions] = useState('');
   const [asking, setAsking] = useState(false);
+  const [error, setError] = useState('');
   const ask = async () => {
+    if (asking) return;
+    setError('');
     setAsking(true);
     try {
       await onAsk(instructions.trim());
       setInstructions('');
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : 'Could not ask for a draft');
     } finally {
       setAsking(false);
     }
   };
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={purpose === 'follow_up' ? 'Draft a follow-up' : 'Draft a reply'}
+    <Modal isOpen={isOpen} onClose={() => { setError(''); onClose(); }} preventDismiss={asking} title={purpose === 'follow_up' ? 'Draft a follow-up' : 'Draft a reply'}
       size="lg"
       primaryAction={{ label: 'Ask for a draft', onClick: () => void ask(), busy: asking }}
     >
@@ -48,7 +53,9 @@ export function DraftRequestDialog({ isOpen, onClose, onAsk, purpose = 'reply' }
         <Textarea
           label="What should it say? (optional)"
           value={instructions}
-          onChange={setInstructions}
+          onChange={(value) => { setInstructions(value); setError(''); }}
+          disabled={asking}
+          error={error}
           rows={3}
           placeholder="Thank her, confirm Friday, and ask for the logo files."
         />

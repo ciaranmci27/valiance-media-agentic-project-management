@@ -1,9 +1,11 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useId } from 'react';
+import { saveLeadEdit } from './lead-editor';
 import { Lead } from '@/lib/types';
 import { useApp } from '@/lib/store';
-import Modal, { ModalAdvanced } from '@/components/ui/Modal';
+import { PeopleEditor } from '@/components/contacts/PeopleEditor';
+import { ModalAdvanced } from '@/components/ui/Modal';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/inputs/Select';
 import { RichTextEditor } from '@/components/ui/RichTextEditor';
@@ -21,7 +23,7 @@ const sourceOptions = [
   { value: 'referral', label: 'Referral' },
   { value: 'website', label: 'Website' },
   { value: 'social', label: 'Social' },
-  { value: 'cold_outreach', label: 'Cold Outreach' },
+  { value: 'cold_outreach', label: 'Cold outreach' },
   { value: 'event', label: 'Event' },
   { value: 'network', label: 'Network' },
   { value: 'other', label: 'Other' },
@@ -36,41 +38,28 @@ const statusOptions = [
   { value: 'lost', label: 'Lost' },
 ];
 
-export function LeadForm({ isOpen, onClose, lead, onConvertRequested }: LeadFormProps) {
-  const { team, addLead, updateLead } = useApp();
+export function LeadForm(props: LeadFormProps) {
+  return props.isOpen ? <LeadEditor key={props.lead?.id ?? 'new'} {...props} /> : null;
+}
 
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [company, setCompany] = useState('');
-  const [source, setSource] = useState('');
-  const [status, setStatus] = useState('');
-  const [notes, setNotes] = useState('');
-  const [memberIds, setMemberIds] = useState<string[]>([]);
+function LeadEditor({ onClose, lead, onConvertRequested }: LeadFormProps) {
+  const { team, addLead, updateLead } = useApp();
+  const formId = useId();
+  const [initial] = useState(lead);
+  const [name, setName] = useState(initial?.name ?? '');
+  const [email, setEmail] = useState(initial?.email ?? '');
+  const [phone, setPhone] = useState(formatPhone(initial?.phone ?? ''));
+  const [company, setCompany] = useState(initial?.company ?? '');
+  const [source, setSource] = useState<string>(initial?.source ?? '');
+  const [status, setStatus] = useState<string>(initial?.status ?? '');
+  const [notes, setNotes] = useState(initial?.notes ?? '');
+  const [memberIds, setMemberIds] = useState<string[]>(initial?.member_ids ?? []);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (lead) {
-      setName(lead.name);
-      setEmail(lead.email);
-      setPhone(formatPhone(lead.phone));
-      setCompany(lead.company);
-      setSource(lead.source);
-      setStatus(lead.status);
-      setNotes(lead.notes);
-      setMemberIds(lead.member_ids || []);
-    } else {
-      setName('');
-      setEmail('');
-      setPhone('');
-      setCompany('');
-      setSource('');
-      setStatus('');
-      setNotes('');
-      setMemberIds([]);
-    }
-  }, [lead, isOpen]);
+  const dirty = name !== (initial?.name ?? '') || email !== (initial?.email ?? '') ||
+    phone !== formatPhone(initial?.phone ?? '') || company !== (initial?.company ?? '') ||
+    source !== (initial?.source ?? '') || status !== (initial?.status ?? '') ||
+    notes !== (initial?.notes ?? '') || JSON.stringify(memberIds) !== JSON.stringify(initial?.member_ids ?? []);
 
   const validate = () => {
     const errs: Record<string, string> = {};
@@ -89,29 +78,7 @@ export function LeadForm({ isOpen, onClose, lead, onConvertRequested }: LeadForm
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validate()) return;
-
-    // If editing an existing lead and status changed to "won", redirect to Convert flow
-    if (lead && status === 'won' && lead.status !== 'won' && onConvertRequested) {
-      // Save any other field changes first (without the won status)
-      const leadData = {
-        name: name.trim(),
-        email: email.trim(),
-        phone: phone.trim(),
-        company: company.trim(),
-        source: source as Lead['source'],
-        status: lead.status,
-        notes,
-        assigned_to: memberIds.length > 0 ? memberIds[0] : null,
-        member_ids: memberIds,
-        contact_id: lead.contact_id || null,
-      };
-      await updateLead(lead.id, leadData);
-      onClose();
-      onConvertRequested({ ...lead, ...leadData });
-      return;
-    }
-
+    if (saving || !dirty || !validate()) return;
     setSaving(true);
     const leadData = {
       name: name.trim(),
@@ -126,19 +93,24 @@ export function LeadForm({ isOpen, onClose, lead, onConvertRequested }: LeadForm
       contact_id: lead?.contact_id || null,
     };
 
-    if (lead) {
-      await updateLead(lead.id, leadData);
-    } else {
-      await addLead(leadData);
-    }
-
+    const saved = lead
+      ? await saveLeadEdit(lead, leadData, updateLead, onClose, onConvertRequested)
+      : await addLead(leadData);
     setSaving(false);
-    onClose();
+    if (!saved) {
+      setErrors({ form: lead
+        ? 'Could not save the lead. Check your connection and try again.'
+        : 'Could not confirm the new lead. Check Leads before trying again.' });
+      return;
+    }
+    if (!lead) onClose();
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={lead ? 'Edit lead' : 'New lead'} size="lg" primaryAction={{ label: lead ? 'Save lead' : 'Add lead', form: 'lead-form', busy: saving }}>
-      <form id="lead-form" onSubmit={handleSubmit} className="space-y-4">
+    <PeopleEditor title={lead ? 'Edit lead' : 'New lead'} form={formId} dirty={dirty} saving={saving}
+      onClose={onClose} saveLabel={lead ? 'Save lead' : 'Add lead'}>
+      <form id={formId} onSubmit={handleSubmit} className="space-y-4">
+        {errors.form && <p role="alert" className="text-sm text-input-error">{errors.form}</p>}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Input
             label="Name"
@@ -215,6 +187,6 @@ export function LeadForm({ isOpen, onClose, lead, onConvertRequested }: LeadForm
         </div>
         </ModalAdvanced>
       </form>
-    </Modal>
+    </PeopleEditor>
   );
 }

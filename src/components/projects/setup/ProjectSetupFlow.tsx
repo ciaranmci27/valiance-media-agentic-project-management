@@ -2,8 +2,8 @@
 
 import { UseTemplateButton } from '@/components/templates/UseTemplateButton';
 import { ProjectColorPicker } from '@/components/projects/ProjectColorPicker';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useMemo, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowRight, ChevronDown, FolderPlus, Lock, Plus, Trash2, X } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -25,6 +25,7 @@ import {
 import { PINNED_REACH, setupMembers } from '@/lib/project-agents-ui';
 import { demoAgentsListRead, demoProjectAgentsRead, demoProjectBriefRead, demoRecordSetup } from '@/lib/demo-project-agents';
 import type { BriefSectionKey } from '@/lib/project-brief';
+import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
 import { Button } from '@/components/ui/Button';
 import { StatStrip } from '@/components/ui/StatStrip';
 import { TextInput } from '@/components/ui/inputs/TextInput';
@@ -92,12 +93,13 @@ export function ProjectSetupFlow() {
   const isOwner = access?.role === 'owner';
   const canBrief = agentsOn && hasPermission(access, 'project_context.manage');
   const canGoals = agentsOn && hasPermission(access, 'goals.manage');
-  const canAgents = agentsOn && (isOwner || rights.manageMembers);
+  const canAgents = canCreate && agentsOn && (isOwner || rights.manageMembers);
 
   const agentsList = useRead(canAgents ? (isDemoMode ? demoAgentsListRead() : agentsListRead(false)) : null);
   const templates = useRead(canAgents ? agentTemplatesRead(isDemoMode) : null);
 
-  const [basics, setBasics] = useState<ProjectBasics>(() => ({ ...emptyProjectBasics(teamMemberId || null), clientId: searchParams.get('client') ?? '' }));
+  const [initial] = useState<ProjectBasics>(() => ({ ...emptyProjectBasics(teamMemberId || null), clientId: searchParams.get('client') ?? '' }));
+  const [basics, setBasics] = useState(initial);
   const [brief, setBrief] = useState<BriefDraft>({ overview: '', rules: '', links: '', goals: [] });
   const [agents, setAgents] = useState<AgentPick[]>([]);
   const [current, setCurrent] = useState<ProjectSetupStep>('basics');
@@ -106,11 +108,12 @@ export function ProjectSetupFlow() {
   const [busy, setBusy] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [created, setCreated] = useState<ProjectSetupResponse | null>(null);
+  const [clientUnconfirmed, setClientUnconfirmed] = useState(false);
+  const router = useRouter();
+  const dirty = !created && (JSON.stringify(initial) !== JSON.stringify(basics)
+    || !!(brief.overview || brief.rules || brief.links || brief.goals.length || agents.length));
+  const { requestClose, dialog } = useDiscardGuard(dirty, () => router.push('/projects'), undefined, { links: !busy });
   const [newContactOpen, setNewContactOpen] = useState(false);
-  const [contactsBefore, setContactsBefore] = useState(contacts.length);
-  // ContactForm closes from inside its own submit, so read the store's latest list, not this render's.
-  const contactsRef = useRef(contacts);
-  useEffect(() => { contactsRef.current = contacts; }, [contacts]);
 
   const colors = [...new Set([...OTHER_COLORS, brand.colors.brand[500]])];
   const people = useMemo(() => team.filter((m) => m.status !== 'suspended' && m.role !== 'agent').sort((a, b) => a.name.localeCompare(b.name)), [team]);
@@ -148,7 +151,7 @@ export function ProjectSetupFlow() {
     setServerError(null);
     setCurrent(steps[index].key);
     setReached((r) => Math.max(r, index));
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
   };
 
   const validateStep = (s: ProjectSetupStep): Record<string, string> => {
@@ -188,38 +191,40 @@ export function ProjectSetupFlow() {
     setServerError(error instanceof Error ? error.message : 'Could not create the project');
   };
 
-  const submit = async (only: 'basics' | 'all') => {
+  const submit = async () => {
+    if (busy || created || !canCreate) return;
     for (const [i, s] of steps.entries()) {
-      if (s.key === 'done' || (only === 'basics' && s.key !== 'basics')) continue;
+      if (s.key === 'done') continue;
       const found = validateStep(s.key);
       if (Object.keys(found).length) { go(i); setErrors(found); return; }
     }
     const project = projectPayload({ ...basics, memberIds: members.memberIds }, rights, null, teamMemberId || null);
     const body: ProjectSetupRequest = { project: project as unknown as Record<string, unknown> };
     const entries: { section: BriefSectionKey; content: string; pinned: boolean }[] = [];
-    if (only === 'all') {
-      if (brief.overview.trim()) entries.push({ section: 'overview', content: brief.overview.trim(), pinned: true });
-      if (lines(brief.rules).length) entries.push({ section: 'rules', content: rulesEntry(brief.rules), pinned: true });
-      entries.push(...lines(brief.links).map((content) => ({ section: 'links' as const, content, pinned: false })));
-      if (canBrief && entries.length) body.brief = entries;
-      const goals = brief.goals.filter((g) => g.title.trim()).map((g) => ({ title: g.title.trim(), target_date: g.target || null }));
-      if (canGoals && goals.length) body.goals = goals;
-      if (canAgents && agents.length) {
-        body.agents = agents.map((a) => ({
-          agent_id: a.agentId,
-          template_key: a.templateKey || null,
-          settings: cleanSettings(a.settings),
-          instructions: a.instructions.trim(),
-        }));
-      }
-      if (rights.manageMembers) body.members = members.memberIds;
+    if (brief.overview.trim()) entries.push({ section: 'overview', content: brief.overview.trim(), pinned: true });
+    if (lines(brief.rules).length) entries.push({ section: 'rules', content: rulesEntry(brief.rules), pinned: true });
+    entries.push(...lines(brief.links).map((content) => ({ section: 'links' as const, content, pinned: false })));
+    if (canBrief && entries.length) body.brief = entries;
+    const goals = brief.goals.filter((g) => g.title.trim()).map((g) => ({ title: g.title.trim(), target_date: g.target || null }));
+    if (canGoals && goals.length) body.goals = goals;
+    if (canAgents && agents.length) {
+      body.agents = agents.map((a) => ({
+        agent_id: a.agentId,
+        template_key: a.templateKey || null,
+        settings: cleanSettings(a.settings),
+        instructions: a.instructions.trim(),
+      }));
     }
+    if (rights.manageMembers) body.members = members.memberIds;
     setBusy(true);
     setServerError(null);
     try {
       const result = isDemoMode ? await demoSetup(body) : await workspaceApi<ProjectSetupResponse>('/api/workspace/projects/setup', { method: 'POST', body });
       // The primary client, the same way the Edit project form sets it.
-      if (rights.manageContacts && basics.clientId) addProjectContact(result.project.id, basics.clientId, 'Client', null, true);
+      if (rights.manageContacts && basics.clientId) {
+        const linked = await addProjectContact(result.project.id, basics.clientId, 'Client', null, true).catch(() => false);
+        setClientUnconfirmed(!linked);
+      }
       invalidateTables(['projects', 'project_agents', 'project_context', 'project_goals']);
       setCreated(result);
       go(steps.length - 1);
@@ -253,7 +258,7 @@ export function ProjectSetupFlow() {
     const found = validateStep(step);
     setErrors(found);
     if (Object.keys(found).length) return;
-    if (creating) return void submit('all');
+    if (creating) return void submit();
     go(stepIndex + 1);
   };
 
@@ -263,8 +268,9 @@ export function ProjectSetupFlow() {
   return (
     <FlowShell
       title="Set up a project"
-      subtitle="Start with a name. You can add the rest later."
+      subtitle="Name your project and choose how to organize the work."
       exitHref="/projects"
+      onExit={created ? undefined : () => { if (!busy) requestClose(); }}
       exitLabel={created ? 'Close' : 'Cancel'}
       stepper={<Stepper steps={steps} current={stepIndex} reached={created ? stepIndex : Math.min(reached, lastInput)} onJump={created || busy ? undefined : go} label="Setup steps" />}
       aside={!created && canBrief && steps.some(s => s.key === 'agents') ? (
@@ -276,6 +282,8 @@ export function ProjectSetupFlow() {
       {isDemoMode && !created && (
         <p className="mb-4 rounded-xl bg-white/[0.03] px-4 py-2.5 text-xs text-zinc-400">Demo: the project you set up here shows at once and lasts until you reload. Nothing is saved.</p>
       )}
+      {dialog}
+      <div inert={busy} aria-busy={busy}>
       {step === 'basics' && (
         <StepPanel key="basics" stepKey="basics" title="The basics" description="What it is called, who it is for and when it runs. Only the name is needed to start.">
           <div className="space-y-5">
@@ -301,7 +309,7 @@ export function ProjectSetupFlow() {
                   size="sm"
                   className="-ml-2.5 mt-1.5"
                   icon={<Plus size={13} aria-hidden="true" />}
-                  onClick={() => { setContactsBefore(contacts.length); setNewContactOpen(true); }}
+                  onClick={() => setNewContactOpen(true)}
                 >
                   New contact
                 </Button>
@@ -343,7 +351,7 @@ export function ProjectSetupFlow() {
             busyLabel="Creating"
             error={serverError}
             nextLabel={creating ? `Create ${projectName}` : undefined}
-            extra={!creating && <Button variant="ghost" onClick={() => void submit('basics')} disabled={busy}>Create now</Button>}
+            extra={!creating && <Button variant="ghost" onClick={() => void submit()} disabled={busy}>Create now</Button>}
           />
         </StepPanel>
       )}
@@ -427,8 +435,15 @@ export function ProjectSetupFlow() {
         </StepPanel>
       )}
 
+      </div>
       {step === 'done' && created && (
-        <StepPanel key="done" stepKey="done" title={`${created.project.name} is ready`}>
+        <StepPanel key="done" stepKey="done" title={clientUnconfirmed ? `${created.project.name} created` : `${created.project.name} is ready`}>
+          {clientUnconfirmed && rights.manageContacts && (
+            <p role="alert" className="mb-4 text-sm text-input-error">
+              Couldn’t confirm {contacts.find(c => c.id === basics.clientId)?.name || 'the selected contact'} as primary client.
+              Check the project’s contacts before linking the client again.
+            </p>
+          )}
           {(canBrief || canGoals || steps.some(s => s.key === 'agents')) && (
             <StatStrip
               label="What was set up"
@@ -450,12 +465,8 @@ export function ProjectSetupFlow() {
       {rights.manageContacts && (
         <ContactForm
           isOpen={newContactOpen}
-          onClose={() => {
-            setNewContactOpen(false);
-            // Pick the new contact if one was added: the store puts new contacts first.
-            const latest = contactsRef.current;
-            if (latest.length > contactsBefore && latest[0]) set({ clientId: latest[0].id });
-          }}
+          onCreated={clientId => set({ clientId })}
+          onClose={() => setNewContactOpen(false)}
         />
       )}
     </FlowShell>
@@ -489,7 +500,7 @@ function AgentsStep({ picks, setPicks, options, templates, errors, canHire }: {
   if (options.length === 0) {
     return (
       <p className="rounded-xl bg-white/[0.02] px-4 py-3 text-sm text-zinc-400">
-        {canHire ? 'No agents on the team yet. You can hire one after the project exists, from its Agents tab.' : 'No agents on the team yet. An Owner can hire one and put it on this project later.'}
+        {canHire ? 'No agents on the team yet. After you create the project, open its Agents tab to create one.' : 'No agents on the team yet. An Owner can create one and add it to this project later.'}
       </p>
     );
   }

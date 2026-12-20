@@ -1,8 +1,11 @@
 'use client';
 
 import { Pill } from '@/components/ui/Pill';
+import { UndoLine } from '@/components/ui/UndoLine';
+import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
+import { useTaskDrafts } from './useCommentDraft';
 import { useUndoTrash } from '@/components/projects/useUndoTrash';
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useRouter } from 'next/navigation';
 import { Task, TASK_TYPES, type AiReadiness, type TaskType } from '@/lib/types';
 import { toast } from '@/components/ui/Toast';
@@ -102,6 +105,8 @@ interface TaskDetailPanelProps {
   variant?: 'panel' | 'page';
   /** For the panel: 'overlay' (default) in the panel stack, or 'docked' in AI > Chats' peek slot. */
   mode?: 'overlay' | 'docked';
+  /** Let the page header use the same discard guard as the panel close button. */
+  closeRef?: Ref<(action?: () => void) => void>;
 }
 
 
@@ -121,14 +126,13 @@ function criteriaHasRole(task: Task): boolean {
  * Everything you can do to a task as a whole, in one "..." menu: the side
  * panel and the task page share it, so neither carries a row of icons.
  */
-export function TaskActionsMenu({ task, onDelete, showOpenAsPage = false }: {
+export function TaskActionsMenu({ task, onDelete, onOpenAsPage }: {
   task: Task;
   /** Unused: every field edits in place. */
   onEdit?: (task: Task) => void;
   onDelete: (id: string) => void;
-  showOpenAsPage?: boolean;
+  onOpenAsPage?: () => void;
 }) {
-  const router = useRouter();
   // allTasks: a task opened from a hidden project (Home project only mode) still finds its parent and subtasks.
   const { team, allTasks, getProject } = useApp();
   const { teamMemberId, access } = useAuth();
@@ -145,8 +149,8 @@ export function TaskActionsMenu({ task, onDelete, showOpenAsPage = false }: {
     ...(canEdit && task.acceptance_criteria.length === 0 && !criteriaHasRole(task)
       ? [{ label: 'Add acceptance criteria', icon: <ListChecks size={14} />, onClick: () => window.dispatchEvent(new CustomEvent(ADD_CRITERIA_EVENT, { detail: task.id })) }]
       : []),
-    ...(showOpenAsPage
-      ? [{ label: 'Open as a page', icon: <Maximize2 size={14} />, onClick: () => router.push(taskPath(task.id)) }]
+    ...(onOpenAsPage
+      ? [{ label: 'Open as a page', icon: <Maximize2 size={14} />, onClick: onOpenAsPage }]
       : []),
     ...askAi,
     ...subtaskMenu.actions,
@@ -155,7 +159,7 @@ export function TaskActionsMenu({ task, onDelete, showOpenAsPage = false }: {
       label: 'Copy details',
       icon: <ClipboardCopy size={14} />,
       onClick: () => copyText(taskAsText(task, { projectName: getProject(task.project_id)?.name, team, tasks: allTasks }), 'Task details'),
-      divider: canEdit || showOpenAsPage || askAi.length > 0 || subtaskMenu.actions.length > 0 || moveMenu.actions.length > 0,
+      divider: canEdit || !!onOpenAsPage || askAi.length > 0 || subtaskMenu.actions.length > 0 || moveMenu.actions.length > 0,
     },
     { label: 'Copy link', icon: <Link2 size={14} />, onClick: () => copyText(taskUrl(task.id), 'Task link') },
     { label: 'Copy ID', icon: <Hash size={14} />, onClick: () => copyText(task.id, 'Task ID') },
@@ -323,7 +327,15 @@ function InlineAdd({ label, placeholder, onAdd }: { label: string; placeholder: 
 
 /** A label and its value in the details list. */
 
-export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mode = 'overlay' }: TaskDetailPanelProps) {
+export function TaskDetailPanel(props: TaskDetailPanelProps) {
+  const { teamMemberId } = useAuth();
+  const drafts = useTaskDrafts(props.task?.id, teamMemberId);
+  return <TaskDetailContent {...props} drafts={drafts} />;
+}
+
+export function TaskDetailContent({
+  task, onClose, closeRef, onDelete, variant = 'panel', mode = 'overlay', drafts,
+}: TaskDetailPanelProps & { drafts: ReturnType<typeof useTaskDrafts> }) {
   const { locale } = useRegion();
   const {
     team,
@@ -345,6 +357,7 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
     addComment,
     updateComment,
     deleteComment,
+    restoreRecord,
     markTaskSeen,
     markTasksSeen,
     getTaskUpdate,
@@ -355,13 +368,37 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
   const openQuestions = useOpenQuestions();
   const undoTrash = useUndoTrash();
   const [planningId, setPlanningId] = useState<string | null>(null);
-  const [newComment, setNewComment] = useState('');
+  const { reply, edit, discardAll } = drafts;
+  const editingComment = task?.comments.find((comment) => comment.id === edit.id && comment.user_id === teamMemberId);
+  const editingCommentId = editingComment?.id;
+  // Always replace the destination, including after a cancelled navigation.
+  const destination = useRef(onClose);
+  const { dialog: discardDialog, requestClose: confirmLeave } = useDiscardGuard(
+    reply.dirty || edit.dirty, () => destination.current(),
+    'Leaving will discard your unsaved comments and edits across tasks.', { links: true, onDiscard: discardAll },
+  );
+  const requestLeave = (action = onClose) => {
+    if (!reply.dirty && !edit.dirty) discardAll();
+    destination.current = action;
+    confirmLeave();
+  };
+  const requestClose = () => requestLeave();
+  useImperativeHandle(closeRef, () => requestLeave);
+  const [removed, setRemoved] = useState<{ taskId: string; id: string; index: number; busy: boolean } | null>(null);
+  const undoRef = useRef<HTMLLIElement>(null);
+  const restored = useRef<string | null>(null);
+  const currentTask = useRef(task?.id);
+  useEffect(() => {
+    currentTask.current = task?.id;
+    return () => { currentTask.current = undefined; };
+  }, [task?.id]);
+  useEffect(() => {
+    if (removed && !removed.busy && removed.taskId === task?.id) undoRef.current?.querySelector('button')?.focus();
+  }, [removed, task?.id]);
   const [showStatusMenu, setShowStatusMenu] = useState(false);
   const [showPriorityMenu, setShowPriorityMenu] = useState(false);
   const statusMenuRef = useRef<HTMLDivElement>(null);
   const priorityMenuRef = useRef<HTMLDivElement>(null);
-  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
-  const [editingCommentText, setEditingCommentText] = useState('');
   const [draggedSubtaskId, setDraggedSubtaskId] = useState<string | null>(null);
   // Local subtask order while dragging; persisted once on drag end
   const [dragSubtaskOrder, setDragSubtaskOrder] = useState<string[] | null>(null);
@@ -427,20 +464,13 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
   const linkCounts = sourceEmails ? linkCountsOf(sourceEmails) : knownLinks ?? { emails: 0, meetings: 0 };
   const linkCount = linkCounts.emails + linkCounts.meetings;
 
-  // A half-written comment belongs to its task: switching tasks clears it.
-  const [commentTaskId, setCommentTaskId] = useState(task?.id);
-  if (commentTaskId !== task?.id) {
-    setCommentTaskId(task?.id);
-    setNewComment('');
-  }
-
   const parentTask = task?.parent_task_id ? allTasks.find((t) => t.id === task.parent_task_id) : undefined;
   const canEdit = !!task && canEditTask(access, task, teamMemberId, parentTask);
   const subtasks = task ? getSubtasks(task.id) : [];
   const openSubtasks = subtasks.filter((s) => s.status !== 'done');
   // A subtask opens where its parent is: in the panel, or as a page.
   const openTask = (target: Task) => {
-    if (variant === 'page') router.push(taskPath(target.id));
+    if (variant === 'page') requestLeave(() => router.push(taskPath(target.id)));
     else openTaskInPanel(target.id);
   };
   const readiness = useReadinessWarning(task?.id ?? '', allTasks, () => task && canEdit ? [task] : [], ({ status }) => {
@@ -496,11 +526,11 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
     </div>
   );
 
-  const submitComment = () => {
-    if (!newComment.trim()) return;
-    addComment(task.id, newComment.trim(), teamMemberId || '');
-    setNewComment('');
-  };
+  const submitComment = () => void reply.save((text) => addComment(task.id, text, teamMemberId || ''));
+  const comments: (Task['comments'][number] | null)[] = [...task.comments];
+  if (removed?.taskId === task.id && !comments.some((comment) => comment?.id === removed.id)) {
+    comments.splice(removed.index, 0, null);
+  }
 
   // ── Details: one list, every row always there ──
   const details = (
@@ -990,6 +1020,7 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
       )}
 
       <TaskFiles
+        key={`${task.id}:${teamMemberId}`}
         task={task}
         isNew={(file) => isNewSince(file.created_at, file.added_by)}
         section={({ count, action, children }) => (
@@ -997,22 +1028,39 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
         )}
       />
 
-      <Section variant={variant} title="Comments" icon={MessageSquare} count={task.comments.length > 0 ? task.comments.length : undefined}>
-        {task.comments.length === 0 ? (
+      <Section variant={variant} title="Comments" icon={MessageSquare} count={task.comments.length}>
+        {comments.length === 0 ? (
           <p className="text-sm text-zinc-500 mb-3">No comments yet.</p>
         ) : (
           <ul className="space-y-4 mb-4">
-            {task.comments.map((comment, index) => {
+            {comments.map((comment) => {
+              if (!comment) return removed && (
+                <li key={removed.id} ref={undoRef}>
+                  <UndoLine busy={removed.busy} onUndo={async () => {
+                    if (removed.busy) return;
+                    setRemoved({ ...removed, busy: true });
+                    restored.current = removed.id;
+                    const ok = await restoreRecord('task_comments', removed.id);
+                    if (!ok) restored.current = null;
+                    setRemoved(ok ? null : removed);
+                  }}>Comment moved to Trash</UndoLine>
+                </li>
+              );
               const author = getTeamMember(comment.user_id);
               const isOwn = comment.user_id === teamMemberId;
               return (
                 <Fragment key={comment.id}>
-                {index === firstNewComment && <NewSinceDivider />}
-                <li className="flex gap-3 group">
+                {task.comments[firstNewComment]?.id === comment.id && <NewSinceDivider />}
+                <li className="flex gap-3 group" tabIndex={-1} ref={(node) => {
+                  if (node && restored.current === comment.id) {
+                    restored.current = null;
+                    node.focus();
+                  }
+                }}>
                   <Avatar name={author?.name || '?'} src={author?.avatar || undefined} size="sm" />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="flex items-baseline gap-2 min-w-0">
+                      <p className="flex flex-wrap items-baseline gap-x-2 min-w-0">
                         <span className="text-sm font-medium text-white truncate">{author?.name || 'Unknown'}</span>
                         <span className="text-xs text-zinc-500 whitespace-nowrap">
                           {new Date(comment.created_at).toLocaleDateString(locale, {
@@ -1029,10 +1077,8 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
                             <Tooltip content="Edit">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setEditingCommentId(comment.id);
-                                  setEditingCommentText(comment.text);
-                                }}
+                                disabled={!!editingCommentId}
+                                onClick={() => edit.change(comment.text, comment.id)}
                                 aria-label="Edit comment"
                                 className={`${ROW_ICON_BUTTON} hover:text-brand-300`}
                               >
@@ -1043,6 +1089,7 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
                           <Tooltip content="Delete">
                             <button
                               type="button"
+                              disabled={removed?.busy}
                               onClick={() => void trashComment(comment.id)}
                               aria-label="Delete comment"
                               className={`${ROW_ICON_BUTTON} hover:text-red-400`}
@@ -1057,24 +1104,25 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
                       <form
                         onSubmit={(e) => {
                           e.preventDefault();
-                          if (editingCommentText.trim()) {
-                            updateComment(task.id, comment.id, editingCommentText.trim());
-                          }
-                          setEditingCommentId(null);
+                          void edit.save((text) => updateComment(task.id, comment.id, text));
                         }}
                         className="mt-1.5 space-y-2"
                       >
                         <Textarea
-                          value={editingCommentText}
-                          onChange={setEditingCommentText}
+                          value={edit.text}
+                          onChange={edit.change}
+                          readOnly={edit.saving}
+                          error={edit.failed ? 'Comment not saved. Try again.' : undefined}
                           aria-label="Edit comment"
                           autoFocus
                           rows={2}
                           size="sm"
                         />
                         <div className="flex gap-2">
-                          <Button type="submit" size="sm">Save</Button>
-                          <Button type="button" variant="ghost" size="sm" onClick={() => setEditingCommentId(null)}>Cancel</Button>
+                          <Button type="submit" size="sm" disabled={edit.saving || !edit.text.trim()}>
+                            {edit.saving ? 'Saving' : edit.failed ? 'Retry' : 'Save'}
+                          </Button>
+                          <Button type="button" variant="ghost" size="sm" disabled={edit.saving} onClick={edit.discard}>Cancel</Button>
                         </div>
                       </form>
                     ) : (
@@ -1096,25 +1144,27 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
           className="flex items-end gap-2"
         >
           <Textarea
-            value={newComment}
-            onChange={setNewComment}
+            value={reply.text}
+            onChange={reply.change}
+            readOnly={reply.saving}
+            error={reply.failed ? 'Comment not sent. Try again.' : undefined}
             placeholder="Write a comment"
             aria-label="Write a comment"
             size="sm"
             rows={1}
             autoResize
             maxHeight={160}
-            className="flex-1"
+            className="min-w-0 flex-1"
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              if (!e.nativeEvent.isComposing && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
                 submitComment();
               }
             }}
           />
           <Tooltip content="Ctrl or Cmd + Enter">
-            <Button type="submit" size="sm" disabled={!newComment.trim()}>
-              Comment
+            <Button type="submit" size="sm" disabled={!reply.text.trim() || reply.saving}>
+              {reply.saving ? 'Sending' : reply.failed ? 'Retry' : 'Comment'}
             </Button>
           </Tooltip>
         </form>
@@ -1127,11 +1177,15 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
   );
 
   const trashComment = async (id: string) => {
-    if (await deleteComment(task.id, id)) undoTrash('task_comments', id, { message: 'Comment moved to Trash' });
+    const index = task.comments.findIndex((comment) => comment.id === id);
+    if (!(await deleteComment(task.id, id))) return;
+    if (currentTask.current !== task.id) undoTrash('task_comments', id, { message: 'Comment moved to Trash' });
+    else setRemoved({ taskId: task.id, id, index, busy: false });
   };
 
   const dialogs = (
     <>
+      {discardDialog}
       {readiness.dialog}
       <ConfirmDialog
         isOpen={finishSubtasksOf === task.id && openSubtasks.length > 0}
@@ -1186,7 +1240,7 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
     <TaskPanelShell
       labelledBy={`task-title-${task.id}`}
       mode={mode}
-      onClose={onClose}
+      onClose={requestClose}
       after={dialogs}
       header={
         <PanelHeader
@@ -1201,8 +1255,14 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
               className="min-w-0 pt-0.5 text-base font-semibold text-white leading-snug break-words"
             />
           )}
-          actions={<TaskActionsMenu task={task} onDelete={onDelete} showOpenAsPage />}
-          onClose={onClose}
+          actions={(
+            <TaskActionsMenu
+              task={task}
+              onDelete={(id) => requestLeave(() => onDelete(id))}
+              onOpenAsPage={() => requestLeave(() => router.push(taskPath(task.id)))}
+            />
+          )}
+          onClose={requestClose}
           closeLabel="Close task"
         />
       }

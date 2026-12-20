@@ -1,17 +1,21 @@
 'use client';
 
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, Suspense, useContext, useEffect, useState } from 'react';
 import { notePath } from '@/lib/tab-history';
 import { usePathname, useRouter } from 'next/navigation';
 import { AuthProvider, useAuth } from '@/lib/auth-context';
+import { AiEntryReads } from '@/lib/ai-entry';
 import { AppProvider, useApp } from '@/lib/store';
-import { DemoProvider } from '@/lib/demo-context';
+import { useNotificationsScope } from '@/lib/use-updates';
+import { dailyReads } from '@/lib/daily-entry';
+import { warmReads } from '@/lib/query-cache';
+import { DemoProvider, useDemo } from '@/lib/demo-context';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { ThemeSync } from '@/components/layout/ThemeSync';
 import { TimeZoneSync } from '@/components/layout/TimeZoneSync';
 import { DemoBanner } from '@/components/layout/DemoBanner';
 import { LoadErrorBanner } from '@/components/layout/LoadErrorBanner';
-import { UpdateNotice } from '@/components/settings/updates/UpdateNotice';
+import { WorkspaceNotices } from '@/components/layout/WorkspaceNotices';
 import { KeyboardShortcuts } from '@/components/layout/KeyboardShortcuts';
 import { AskHost } from '@/components/chat/AskPanel';
 import { RecordPeekHost } from '@/components/tasks/RecordPeekHost';
@@ -19,6 +23,8 @@ import { AskButton } from '@/components/chat/AskButton';
 import { ToastContainer } from '@/components/ui/Toast';
 import { PanelRoot } from '@/components/ui/panel-stack';
 import { setPanelNavigator } from '@/lib/panels';
+import { requiresInvoiceData } from '@/lib/route-loading';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { BrandLoader } from '@/components/ui/BrandLoader';
 import { Button } from '@/components/ui/Button';
 import { useSetupGate } from '@/components/welcome/use-setup-gate';
@@ -32,6 +38,16 @@ import { isWelcomePath } from '@/lib/setup/gate';
  * screen leaves the instant the shell is ready.
  */
 const BOOT_STEPS = ['Verifying your access', 'Syncing workspace data'];
+
+function DailyEntryReads({ path }: { path: string }) {
+  const { access, teamMemberId } = useAuth();
+  const { isDemoMode } = useDemo();
+  const scope = useNotificationsScope();
+  useEffect(() => {
+    warmReads(dailyReads(path, window.location.search, access, teamMemberId, isDemoMode, scope));
+  }, [path, access, teamMemberId, isDemoMode, scope]);
+  return null;
+}
 
 type StoreState = 'pending' | 'loading' | 'ready';
 
@@ -131,15 +147,17 @@ function StoreGate({ children }: { children: React.ReactNode }) {
   }, [router]);
   const { invoicesLoading } = useApp();
   // Extensions and invoice detail pages keep the full-data contract.
-  const waitForInvoices = invoicesLoading && !(
-    ['/dashboard', '/my-tasks', '/projects', '/inbox', '/ai'].includes(pathname) || pathname.startsWith('/ai/')
-  );
+  const waitForInvoices = invoicesLoading && requiresInvoiceData(pathname);
   const ready = storeState === 'ready' && !gate.pending && !gate.redirect;
 
   return (
     <>
       {/* Mounted through the load so the saved theme applies the moment the
           team arrives, and any toast raised during boot has a home. */}
+      {/* A first-time Owner may still be headed to Welcome. */}
+      {storeState !== 'ready' && !gate.pending && !gate.redirect && (
+        pathname === '/ai' ? <AiEntryReads /> : <DailyEntryReads path={pathname} />
+      )}
       <ThemeSync />
       <TimeZoneSync />
       <ToastContainer />
@@ -149,12 +167,16 @@ function StoreGate({ children }: { children: React.ReactNode }) {
       {ready && !isWelcomePath(pathname) && (
         <>
           <Sidebar />
-          <main className="app-main lg:ml-60 min-h-dvh">
+          {/* On AI Agents the roster measures the remaining height. Let this
+              column resize when a notice appears or is dismissed above it. */}
+          <main className={`app-main lg:ml-60 ${pathname === '/ai' ? '' : 'min-h-dvh'}`}>
             <DemoBanner />
             <LoadErrorBanner />
-            <UpdateNotice />
+            <Suspense fallback={null}><WorkspaceNotices /></Suspense>
             {waitForInvoices ? (
-              <div role="status" className="p-6 text-sm text-zinc-400">Loading invoices</div>
+              <div className="p-4 lg:p-6">
+                <SkeletonRows label="Loading workspace records" leading="icon" action className="glass-card rounded-xl" />
+              </div>
             ) : children}
           </main>
           <KeyboardShortcuts />

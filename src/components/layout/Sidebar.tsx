@@ -25,9 +25,8 @@ import {
 import { useApp } from '@/lib/store';
 import { ICONS } from '@/lib/icons';
 import { AI_HOME, aiNavEntry } from '@/lib/ai-home';
-import { useAiHub } from '@/lib/use-ai-hub';
+import { useAiHub, warmAgentDirectory } from '@/lib/use-ai-hub';
 import { bellCountLabel } from '@/lib/notifications';
-import { BellPopover, useBell } from '@/components/notifications/BellPopover';
 import { useNotificationsScope } from '@/lib/use-updates';
 import { useNeedsYou } from '@/lib/use-needs-you';
 import { useAuth } from '@/lib/auth-context';
@@ -36,8 +35,9 @@ import { Avatar } from '@/components/ui/Avatar';
 import { Logo } from '@/components/ui/Logo';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { LivePulse } from '@/components/ui/LivePulse';
-import { inboxAttentionRead, inboxLandingRead, unreadNotificationsRead, useIntent, useWarmActiveProjects, useWarmProject } from '@/lib/reads';
-import { useRead, warmRead } from '@/lib/query-cache';
+import { inboxAttentionRead, unreadNotificationsRead, useIntent } from '@/lib/reads';
+import { dailyReads } from '@/lib/daily-entry';
+import { useRead, warmReads } from '@/lib/query-cache';
 import { CountBadge, type CountBadgeTone } from '@/components/ui/CountBadge';
 import { isRunning } from '@/lib/time-entry-utils';
 import { useBrand } from '@/lib/brand/context';
@@ -46,7 +46,7 @@ import { financeViews, type FinanceEntryKind } from '@/lib/finance/finance-views
 import { placeNavItems } from '@/lib/extensions/registry';
 import { navActive } from '@/lib/nav';
 import { activeHomeNavTab, homeNavTabs, type ProjectView } from '@/lib/project-tabs';
-import { useProjectExperience } from '@/components/projects/useProjectExperience';
+import { useProjectExperience, useProjectIntent } from '@/components/projects/useProjectExperience';
 import { projectDestination, resolveExperience } from '@/lib/project-experience';
 import { useProjectViews } from '@/components/projects/use-project-views';
 import { AiNudgeCard } from './AiNudge';
@@ -67,9 +67,7 @@ export function Sidebar() {
   const customNavItems = useCustomNavItems();
   const brand = useBrand();
 
-  // Active projects open instantly: their Overview reads are warmed after
-  // boot, and again on pointing at a project here.
-  const warmProject = useWarmProject();
+  const projectIntent = useProjectIntent();
   // Active projects in the sidebar read A to Z, wherever they are listed.
   const activeProjects = useMemo(
     () => projects
@@ -77,8 +75,6 @@ export function Sidebar() {
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true })),
     [projects],
   );
-  const activeProjectIds = useMemo(() => activeProjects.map(p => p.id), [activeProjects]);
-  useWarmActiveProjects(activeProjectIds, !loading);
 
   // Project IDs where the current user has an actively-running timer. Used
   // to surface a green pulse next to the project's row in the sidebar so the
@@ -139,10 +135,15 @@ export function Sidebar() {
   const canReadInbox = canOpenInbox(access);
   const inboxAttention = useRead(canReadInbox ? inboxAttentionRead(isDemoMode) : null).data ?? NO_ATTENTION;
   // Pointing at a tab warms its landing screen.
-  const intent = useIntent();
-  const warmTab = (href: string) => (href === '/inbox' && canReadInbox
-    ? intent(() => void warmRead(inboxLandingRead(null, isDemoMode)))
-    : {});
+  const intent = useIntent(access);
+  const warmTab = (href: string) => {
+    if (href === pathname) return {};
+    if (href === '/inbox' || href === '/notifications' || href === '/my-tasks') {
+      return intent(() => warmReads(dailyReads(href, '', access, teamMemberId, isDemoMode, notificationsScope)));
+    }
+    if (href === AI_HOME) return intent(() => warmAgentDirectory(aiHub.access, isDemoMode));
+    return {};
+  };
 
   // Owners only (no request for anyone else): an update's progress, or a new version, beside Settings.
   const updateSignal = useOwnerUpdateSignal();
@@ -164,8 +165,6 @@ export function Sidebar() {
   const needsYou = useNeedsYou();
   const myTasksCount = needsYou.count;
   const bellCount = unreadNotifications;
-  const bellRef = useRef<HTMLButtonElement>(null);
-  const bell = useBell();
   const financeEntry = financeViews(access).entry;
 
   // <name> only (Settings > Workspace > Projects): no Projects entry; the
@@ -294,8 +293,7 @@ export function Sidebar() {
                     key={project.id}
                     href={href}
                     onClick={closeSidebar}
-                    onMouseEnter={() => warmProject(project.id)}
-                    onFocus={() => warmProject(project.id)}
+                    {...projectIntent(project)}
                     aria-current={current ? 'page' : undefined}
                     className={`relative flex items-center pl-[21.5px] pr-3 py-1.5 rounded-md text-sm font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 gap-2 ${current ? 'text-brand-300' : 'text-zinc-500 hover:text-zinc-200'}`}
                   >
@@ -324,34 +322,6 @@ export function Sidebar() {
             </div>
           )}
         </div>
-      );
-    }
-    // The bell opens its popover (a sheet on phones); See all inside it opens the page.
-    if (item.href === '/notifications') {
-      return (
-        <button
-          key={item.href}
-          ref={bellRef}
-          type="button"
-          onClick={() => {
-            // On phones the sheet replaces the open drawer.
-            if (window.matchMedia('(max-width: 639px)').matches) closeSidebar();
-            bell.toggle();
-          }}
-          aria-haspopup="dialog"
-          aria-expanded={bell.open}
-          className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
-            isActive || bell.open
-              ? 'bg-brand-500/15 text-brand-300 glow-brand-soft'
-              : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
-          }`}
-        >
-          <span className="relative flex-shrink-0 leading-none">
-            <item.icon size={18} aria-hidden="true" />
-            {item.count && <CountBadge {...badgeProps(item.count)} placement="icon" />}
-          </span>
-          <span className="text-sm font-medium flex-1 text-left">{item.label}</span>
-        </button>
       );
     }
     return (
@@ -456,8 +426,7 @@ export function Sidebar() {
                         key={project.id}
                         href={`/projects/${project.id}`}
                         onClick={closeSidebar}
-                        onMouseEnter={() => warmProject(project.id)}
-                        onFocus={() => warmProject(project.id)}
+                        {...projectIntent(project)}
                         className={`flex items-center gap-2.5 px-3 py-2 rounded-lg transition-all duration-150 ${
                           pathname === `/projects/${project.id}`
                             ? 'bg-white/10 text-white'
@@ -550,7 +519,6 @@ export function Sidebar() {
           )}
         </div>
       </aside>
-      <BellPopover anchorRef={bellRef} open={bell.open} onClose={bell.close} onNavigate={closeSidebar} />
     </>
   );
 }

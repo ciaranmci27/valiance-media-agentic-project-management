@@ -31,8 +31,8 @@ export function HourApprovalsSection() {
     if (saving) return;
     setSaving(true);
     try {
-      await updateBusinessSettings({ auto_approve_human_hours: next });
-      toast('success', next ? 'Hours now approve as logged' : 'Hours now wait for review');
+      const saved = await updateBusinessSettings({ auto_approve_human_hours: next });
+      if (saved) toast('success', next ? 'Hours now approve as logged' : 'Hours now wait for review');
     } finally {
       setSaving(false);
     }

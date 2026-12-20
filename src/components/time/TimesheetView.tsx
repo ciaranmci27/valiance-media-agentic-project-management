@@ -1,5 +1,6 @@
 'use client';
 
+import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -47,7 +48,8 @@ import {
  * at once and needs no fetch of its own.
  */
 export function TimesheetView() {
-  const { timeEntries, team, projects, businessSettings, loading } = useApp();
+  const { timeEntries, team, projects, businessSettings, loading, loadErrors, retryFailedLoads } = useApp();
+  const [retrying, setRetrying] = useState(false);
   const { access, teamMemberId } = useAuth();
   const canReadAll = hasPermission(access, 'time.read_all');
   const canApprove = hasPermission(access, 'time.approve');
@@ -95,32 +97,47 @@ export function TimesheetView() {
     <div className="space-y-6 lg:space-y-8">
       {showReview && <PayrollPanel team={team} projects={projects} reviewOnly />}
 
-      <OwnHours
-        entries={ownEntries}
-        hoursByEntry={hoursByEntry}
-        projects={projects}
-        days={days}
-        weekStart={weekStart}
-        isThisWeek={isThisWeek}
-        onWeekChange={setWeekStart}
-        thisWeek={thisWeek}
-        showStatus={approvalsExist}
-        loading={loading}
-      />
-
-      {canReadAll && (
-        <TeamHours
-          entries={timeEntries}
-          now={now}
-          team={team}
-          projects={projects}
-          days={days}
-          weekStart={weekStart}
-          isThisWeek={isThisWeek}
-          today={new Date(now)}
-          showPending={approvalsExist}
-          loading={loading}
+      {loadErrors.includes('timeEntries') ? (
+        <EmptyState
+          framed
+          variant="error"
+          title="Could not load weekly hours"
+          retrying={retrying}
+          onRetry={() => {
+            setRetrying(true);
+            void retryFailedLoads().finally(() => setRetrying(false));
+          }}
         />
+      ) : (
+        <>
+          <OwnHours
+            entries={ownEntries}
+            hoursByEntry={hoursByEntry}
+            projects={projects}
+            days={days}
+            weekStart={weekStart}
+            isThisWeek={isThisWeek}
+            onWeekChange={setWeekStart}
+            thisWeek={thisWeek}
+            showStatus={approvalsExist}
+            loading={loading}
+          />
+
+          {canReadAll && (
+            <TeamHours
+              entries={timeEntries}
+              now={now}
+              team={team}
+              projects={projects}
+              days={days}
+              weekStart={weekStart}
+              isThisWeek={isThisWeek}
+              today={new Date(now)}
+              showPending={approvalsExist}
+              loading={loading}
+            />
+          )}
+        </>
       )}
     </div>
   );
@@ -348,13 +365,17 @@ function ReviewStatus({ row }: { row: ProjectRow }) {
 }
 
 function OwnEmpty({ isThisWeek }: { isThisWeek: boolean }) {
+  const { access } = useAuth();
+  const canLog = hasPermission(access, 'time.manage_own') || hasPermission(access, 'time.manage_all');
   return (
     <div className="mx-auto max-w-sm">
       <p className="text-sm font-medium text-zinc-300">{isThisWeek ? 'No hours yet this week' : 'No hours this week'}</p>
-      <p className="mt-1 text-xs text-zinc-400">
-        Open a project&apos;s Time tab to start a timer or add hours. Where tracking is off, the tab says who can turn it on.{' '}
-        <Link href="/projects" className="text-brand-300 hover:text-brand-200 hover:underline">Open Projects</Link>
-      </p>
+      {canLog && (
+        <p className="mt-1 text-xs text-zinc-400">
+          Open a project&apos;s Time tab to start a timer or add hours. Where tracking is off, the tab says who can turn it on.{' '}
+          <Link href="/projects" className="text-brand-300 hover:text-brand-200 hover:underline">Open Projects</Link>
+        </p>
+      )}
     </div>
   );
 }
@@ -623,12 +644,12 @@ function WeekPicker({ weekStart, isThisWeek, onChange, thisWeek }: {
   thisWeek: Date;
 }) {
   return (
-    <div className="flex items-center gap-1.5" role="group" aria-label="Week">
+    <div className="flex max-w-full items-center gap-1.5" role="group" aria-label="Week">
       {!isThisWeek && (
         <Button size="sm" variant="ghost" onClick={() => onChange(thisWeek)}>This week</Button>
       )}
       <IconButton size="sm" icon={<ChevronLeft />} label="Previous week" onClick={() => onChange(addDays(weekStart, -7))} />
-      <span className="min-w-[7rem] text-center text-xs font-medium tabular-nums text-zinc-200" aria-live="polite">
+      <span className="min-w-0 text-center text-xs font-medium tabular-nums text-zinc-200 sm:min-w-[7rem]" aria-live="polite">
         {fmtWeekRange(weekStart)}
       </span>
       <IconButton size="sm" icon={<ChevronRight />} label="Next week" disabled={isThisWeek} onClick={() => onChange(addDays(weekStart, 7))} />

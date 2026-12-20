@@ -1,12 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { GripVertical, LayoutTemplate } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, GripVertical, LayoutTemplate } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { isModuleEnabled } from '@/lib/access-control';
 import { portalSchedule } from '@/lib/portal-schedule';
 import { portalActions } from './portal-actions';
+import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { Toggle } from '@/components/ui/inputs/Toggle';
 import { GroupLabel, RailCard } from '@/components/projects/TabLayout';
 import { isClientBillable } from '@/lib/time-entry-utils';
@@ -15,6 +16,16 @@ import { DEFAULT_SECTION_ORDER, PORTAL_SECTION_LABELS, type PortalSectionKey } f
 // The portal is two columns on desktop: these fill the main column, the rest
 // sit in its sidebar. Order applies within each column, top to bottom on phones.
 const MAIN_COLUMN = new Set<PortalSectionKey>(['show_progress', 'show_invoices', 'show_hours', 'show_updates']);
+
+// Swap adjacent visible rows without moving hidden sections or sidebar slots.
+export function movePortalSection(order: PortalSectionKey[], key: PortalSectionKey, target: PortalSectionKey) {
+  const from = order.indexOf(key);
+  const to = order.indexOf(target);
+  if (from < 0 || to < 0 || MAIN_COLUMN.has(key) !== MAIN_COLUMN.has(target)) return order;
+  const next = [...order];
+  [next[from], next[to]] = [next[to], next[from]];
+  return next;
+}
 
 /**
  * The client's portal page in outline: its main column and sidebar, each
@@ -89,6 +100,13 @@ export function PortalSectionsCard({ projectId }: { projectId: string }) {
     [projectId, upsertPortalSettings],
   );
 
+  const [announcement, setAnnouncement] = useState('');
+  const focusRow = useRef<HTMLLIElement | null>(null);
+  useLayoutEffect(() => {
+    focusRow.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.focus();
+    focusRow.current = null;
+  }, [order]);
+
   if (!settings || !project) return null;
 
   const sentInvoices = getInvoicesByProject(projectId).filter((inv) => inv.status !== 'draft').length;
@@ -136,7 +154,16 @@ export function PortalSectionsCard({ projectId }: { projectId: string }) {
   });
   const column = (main: boolean) => visible.filter((key) => MAIN_COLUMN.has(key) === main);
 
-  const renderRow = (key: PortalSectionKey) => {
+  const renderRow = (key: PortalSectionKey, index: number, rows: PortalSectionKey[]) => {
+    const move = (offset: number) => {
+      const target = rows[index + offset];
+      if (!publish || !target) return;
+      const next = movePortalSection(order, key, target);
+      focusRow.current = document.activeElement?.closest<HTMLLIElement>('li[data-section-key]') ?? null;
+      setOrder(next);
+      setAnnouncement(`${PORTAL_SECTION_LABELS[key]} moved to position ${index + offset + 1} of ${rows.length}.`);
+      upsertPortalSettings(projectId, { section_order: next });
+    };
     const on = !!settings[key];
     const { text, showing } = status(key);
     return (
@@ -156,7 +183,7 @@ export function PortalSectionsCard({ projectId }: { projectId: string }) {
         </span>}
         <div className="min-w-0 flex-1">
           <p className={`text-sm font-medium ${on ? 'text-zinc-100' : 'text-zinc-500'}`}>{PORTAL_SECTION_LABELS[key]}</p>
-          <p className={`text-xs truncate ${!on ? 'text-zinc-600' : showing ? 'text-zinc-500' : 'text-amber-300/80'}`} title={on ? text : 'Off'}>
+          <p className={`text-xs break-words ${!on ? 'text-zinc-600' : showing ? 'text-zinc-500' : 'text-amber-300/80'}`} title={on ? text : 'Off'}>
             {on ? text : 'Off'}
           </p>
         </div>
@@ -167,6 +194,15 @@ export function PortalSectionsCard({ projectId }: { projectId: string }) {
           aria-label={`Show ${PORTAL_SECTION_LABELS[key]} on the portal`}
           className="flex-shrink-0"
         />}
+        {publish && rows.length > 1 && (
+          <RowActionsMenu
+            label={`Move ${PORTAL_SECTION_LABELS[key]}`}
+            actions={[
+              { label: 'Move up', icon: <ArrowUp size={14} />, disabled: index === 0, onClick: () => move(-1) },
+              { label: 'Move down', icon: <ArrowDown size={14} />, disabled: index === rows.length - 1, onClick: () => move(1) },
+            ]}
+          />
+        )}
       </li>
     );
   };
@@ -175,8 +211,9 @@ export function PortalSectionsCard({ projectId }: { projectId: string }) {
     <RailCard
       title="Portal page"
       icon={<LayoutTemplate size={16} className="text-zinc-400" aria-hidden="true" />}
-      description={publish ? "What your client sees and in what order. Drag to reorder within a column." : "What your client sees and in what order."}
+      description={publish ? "What your client sees and in what order. Drag or use the row menu to reorder each column." : "What your client sees and in what order."}
     >
+      <span className="sr-only" role="status">{announcement}</span>
       <div className="grid grid-cols-1 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-5">
         <div>
           <GroupLabel as="h3" className="mb-2">Main column</GroupLabel>

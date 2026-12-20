@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, Maximize2, Search } from 'lucide-react';
+import { ArrowLeft, Maximize2 } from 'lucide-react';
 import type { RowAction } from '@/components/ui/RowActionsMenu';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -26,7 +26,7 @@ import { IconButton } from '@/components/ui/IconButton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { PHONE_QUERY, useMedia } from '@/lib/use-media';
 import { ICONS } from '@/lib/icons';
-import { AgentChooser, AgentSwitcher, ChatHeaderMenu, useAwayAction } from './AgentChooser';
+import { AgentChooser, AgentSwitcher, ChatHeaderMenu, ChatListSkeleton, useAwayAction, useConversationSearch } from './AgentChooser';
 import { ChatThread } from './ChatThread';
 import { useNewTopicAction } from './Topics';
 import type { ChatPrefill } from './Composer';
@@ -85,31 +85,38 @@ export const ASK_STATE_EVENT = 'pm:ask-state';
 export function AskHost() {
   const { access, teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
+  const enabled = !!access && access.role !== 'agent' && isModuleEnabled(access, 'agents') && !isDemoMode;
+  return enabled && teamMemberId ? <MemberAskHost key={teamMemberId} teamMemberId={teamMemberId} /> : null;
+}
+
+function MemberAskHost({ teamMemberId }: { teamMemberId: string }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { allTasks, getProject } = useApp();
-  const enabled = !!access && access.role !== 'agent' && isModuleEnabled(access, 'agents') && !isDemoMode;
-  const [open, setOpen] = useState(false);
-  const [agentId, setAgentId] = useState<string | null>(null);
-  const [choosing, setChoosing] = useState(false);
+  const wide = useMedia(DOCK_QUERY);
+  const onChatsPage = pathname.startsWith('/ai/chat');
+  // Restore the dock in the first frame, without changing its width or moving focus after paint.
+  const [saved] = useState(readDock);
+  const [open, setOpen] = useState(saved.open && wide && !onChatsPage);
+  const [agentId, setAgentId] = useState(() => open ? readSession() : null);
+  const [choosing, setChoosing] = useState(!agentId);
   const [context, setContext] = useState<AppChatContext | null>(null);
-  const [pageContext, setPageContext] = useState<AppChatContext | null>(null);
+  const [skipContextFor, setSkipContextFor] = useState<string | null>(null);
   // Words to put in the box (openAsk's text): used once, by the conversation that opens next.
   const [prefill, setPrefill] = useState<ChatPrefill | null>(null);
   // Put away after a task opened from it on a small screen: still mounted, so it reopens exactly where it was.
   const [parked, setParked] = useState(false);
   // Reopened by a reload (docked): no slide in and no focus taken from the page.
-  const [restored, setRestored] = useState(false);
-  const wide = useMedia(DOCK_QUERY);
-  const [dockWidth, setDockWidth] = useState(ASK_DOCK_DEFAULT);
+  const [restored, setRestored] = useState(open);
+  const [dockWidth, setDockWidth] = useState(saved.width);
   const router = useRouter();
-  const onChatsPage = pathname.startsWith('/ai/chat');
   // The page the panel last took its context from: moving to another page updates it.
   const routeKey = `${pathname}?${searchParams.toString()}`;
-  const contextFrom = useRef<string | null>(null);
+  if (skipContextFor !== null && skipContextFor !== routeKey) setSkipContextFor(null);
 
   /** What the page on screen is about: the open task, else the project. */
-  const routeContext = useCallback((): AppChatContext | null => {
+  const pageContext = useMemo((): AppChatContext | null => {
+    if (!open || skipContextFor === routeKey) return null;
     // The task peek on any page (?task=), else a task's own page (/tasks/<id>).
     const taskId = searchParams.get('task') ?? taskIdFromHref(pathname);
     if (taskId) {
@@ -119,26 +126,23 @@ export function AskHost() {
     const projectId = pathname.match(/^\/projects\/([0-9a-f-]{36})/i)?.[1] ?? null;
     const project = projectId ? getProject(projectId) : null;
     return project ? { kind: 'project', id: project.id, name: project.name, path: `/projects/${project.id}` } : null;
-  }, [pathname, searchParams, allTasks, getProject]);
+  }, [open, skipContextFor, routeKey, pathname, searchParams, allTasks, getProject]);
 
-  const show = useCallback((detail: OpenAskDetail = {}, fromReload = false) => {
-    if (!enabled) return;
-    contextFrom.current = routeKey;
-    setRestored(fromReload);
+  const show = useCallback((detail: OpenAskDetail = {}) => {
+    setRestored(false);
     setParked(false);
     writeDock({ open: true });
     // Opened from a task or project (Ask AI): it is already added. Otherwise the page on screen is offered.
     const given = detail.context;
     const task = given?.kind === 'task' ? allTasks.find((t) => t.id === given.id) : null;
     setContext(given ? { ...given, path: given.kind === 'task' ? (task ? taskPath(task.id) : '') : `/projects/${given.id}` } : null);
-    setPageContext(given === null ? null : routeContext());
+    setSkipContextFor(given === null ? routeKey : null);
     setPrefill(detail.text?.trim() ? { text: detail.text.trim(), n: Date.now() } : null);
     if (detail.choose) {
-      if (detail.agentId) setAgentId(detail.agentId);
+      setAgentId(detail.agentId ?? null);
       setChoosing(true);
     } else if (detail.agentId) {
       setAgentId(detail.agentId);
-      writeLast(detail.agentId);
       setChoosing(false);
     } else {
       const session = readSession();
@@ -146,7 +150,7 @@ export function AskHost() {
       setChoosing(!session);
     }
     setOpen(true);
-  }, [enabled, routeContext, allTasks, routeKey]);
+  }, [allTasks, routeKey]);
 
   const close = useCallback(() => {
     setOpen(false);
@@ -154,23 +158,6 @@ export function AskHost() {
     setPrefill(null);
     writeDock({ open: false });
   }, []);
-
-  // Once per load: the remembered width, and the panel reopened docked if it was open (wide screens only).
-  const restoreDone = useRef(false);
-  useEffect(() => {
-    if (!enabled || restoreDone.current) return;
-    restoreDone.current = true;
-    const saved = readDock();
-    setDockWidth(saved.width);
-    if (saved.open && window.matchMedia(DOCK_QUERY).matches && !window.location.pathname.startsWith('/ai/chat')) show({}, true);
-  }, [enabled, show]);
-
-  // Another page: the chat's page context follows it ("about this page").
-  useEffect(() => {
-    if (!open || contextFrom.current === routeKey) return;
-    contextFrom.current = routeKey;
-    setPageContext(routeContext());
-  }, [open, routeKey, routeContext]);
 
   // While it shows, a task opens as its page beside the chat; on a small screen the chat steps aside, state kept.
   const showing = open && !onChatsPage;
@@ -194,7 +181,7 @@ export function AskHost() {
     const onOpen = (event: Event) => show((event as CustomEvent<OpenAskDetail>).detail ?? {});
     const onKey = (event: KeyboardEvent) => {
       if (!isAskShortcut(event, isMacPlatform())) return;
-      if (!enabled || pathname.startsWith('/ai/chat')) return;
+      if (pathname.startsWith('/ai/chat')) return;
       event.preventDefault();
       if (!open) { show(); return; }
       // Open: focus the message box, unless focus is already in the chat.
@@ -206,16 +193,15 @@ export function AskHost() {
     window.addEventListener(OPEN_ASK_EVENT, onOpen);
     window.addEventListener('keydown', onKey);
     return () => { window.removeEventListener(OPEN_ASK_EVENT, onOpen); window.removeEventListener('keydown', onKey); };
-  }, [show, close, enabled, open, pathname]);
+  }, [show, close, open, pathname]);
 
   useEffect(() => { window.dispatchEvent(new CustomEvent(ASK_STATE_EVENT, { detail: { open } })); }, [open]);
 
-  if (!enabled) return null;
   // On AI > Chats the page is the chat: the panel stays put away there.
   const mode: AskMode = !open || onChatsPage ? 'parked' : wide ? 'docked' : 'overlay';
   return (
     <>
-      {teamMemberId && <ChatQueueHost member={teamMemberId} />}
+      <ChatQueueHost member={teamMemberId} />
       {(open || parked) && <AskPanel
         mode={mode}
         dockWidth={dockWidth}
@@ -225,12 +211,11 @@ export function AskHost() {
         choosing={choosing}
         onChoose={() => setChoosing(true)}
         onAgent={(id) => {
-          if (agentId && id !== agentId && prefill) {
+          if (agentId && id !== agentId) {
             setPrefill(null);
             setContext(null);
           }
           setAgentId(id);
-          writeLast(id);
           setChoosing(false);
         }}
         context={context}
@@ -263,19 +248,18 @@ function AskPanel({ mode, dockWidth, onResize, restored, agentId, choosing, onCh
   const router = useRouter();
   const { data: chats, loading, failed, reload } = useRead(appChatsRead(false));
   const list = useMemo(() => chats ?? [], [chats]);
-  // The conversation open: the one asked for while it is still yours to write to (before the list arrives, at once).
-  const chosen = useMemo(() => {
-    if (!agentId) return null;
-    if (!chats) return agentId;
-    return list.some((chat) => chat.agent.id === agentId) ? agentId : null;
-  }, [agentId, list, chats]);
-  const hint = list.find((chat) => chat.agent.id === chosen)?.agent ?? null;
+  // A shortcut or a remembered conversation must still belong to this person.
+  const hint = list.find((chat) => chat.agent.id === agentId)?.agent ?? null;
+  const chosen = hint?.id ?? null;
+  const missing = !!agentId && !!chats && !chosen && !choosing;
+  useEffect(() => {
+    if (chosen && !choosing) writeLast(chosen);
+  }, [chosen, choosing]);
   const othersUnread = list.some((chat) => chat.agent.id !== chosen && chat.unread > 0);
   const headingId = 'ask-panel-title';
   const showChooser = choosing || !chosen;
   // Search belongs to one conversation: switching closes it.
-  const [searchFor, setSearchFor] = useState<string | null>(null);
-  const searching = !showChooser && !!chosen && searchFor === chosen;
+  const search = useConversationSearch(showChooser ? null : chosen);
   // On phones the sheet fills the screen, so link to the conversation list.
   const phone = useMedia(PHONE_QUERY);
   const away = useAwayAction();
@@ -283,7 +267,7 @@ function AskPanel({ mode, dockWidth, onResize, restored, agentId, choosing, onCh
   const newTopic = useNewTopicAction(showChooser ? null : chosen, !!hint?.unavailable);
   const moreActions: RowAction[] = chosen ? [
     ...(newTopic ? [newTopic] : []),
-    { label: searching ? 'Close search' : 'Search', icon: <Search size={14} aria-hidden="true" className="text-zinc-400" />, onClick: () => setSearchFor(searching ? null : chosen) },
+    search.action,
     phone ? {
       label: 'All chats',
       icon: <ICONS.chats size={14} aria-hidden="true" className="text-zinc-400" />,
@@ -333,7 +317,7 @@ function AskPanel({ mode, dockWidth, onResize, restored, agentId, choosing, onCh
   const placeBody = useCallback((slot: HTMLDivElement | null) => {
     if (!slot) return;
     slot.appendChild(bodyEl);
-    for (const [el, top] of scrolls.current) if (el.isConnected) el.scrollTop = top;
+    for (const [el, top] of scrolls.current) if (el.isConnected) el.scrollTo({ top, behavior: 'instant' });
   }, [bodyEl]);
   // Coming back from put away: the message box takes focus.
   const wasParked = useRef(mode === 'parked');
@@ -357,35 +341,28 @@ function AskPanel({ mode, dockWidth, onResize, restored, agentId, choosing, onCh
         onClearContext={onClearContext}
         prefill={prefill}
         onPrefillUsed={onPrefillUsed}
-        searchOpen={searching}
-        onSearchOpen={() => setSearchFor(chosen)}
-        onSearchClose={() => setSearchFor(null)}
+        searchOpen={search.searching}
+        onSearchOpen={search.openSearch}
+        onSearchClose={search.closeSearch}
         autoFocus={!restored}
         onScreen={mode !== 'parked'}
       />
     ) : loading && !chats ? (
-      <div className="space-y-1 p-3" aria-hidden="true">
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="flex items-center gap-3 px-2 py-2.5">
-            <div className="h-10 w-10 animate-pulse rounded-full bg-white/[0.06]" />
-            <div className="flex-1 space-y-1.5">
-              <div className="h-3.5 w-28 animate-pulse rounded bg-white/[0.06]" />
-              <div className="h-3 w-40 animate-pulse rounded bg-white/[0.05]" />
-            </div>
-          </div>
-        ))}
-      </div>
+      <ChatListSkeleton label="Loading chats" />
     ) : failed && !chats ? (
       <EmptyState variant="error" title="Your chats did not load" description="Check your connection and try again." onRetry={reload} className="m-5" />
     ) : list.length === 0 ? (
       <EmptyState
         icon={<ICONS.agent />}
-        title="No AI to ask yet"
+        title={missing ? 'This chat is unavailable' : 'No AI to ask yet'}
         description="Once you have an assistant, or a company agent is shared with you, you can ask it here."
         className="m-5"
       />
     ) : (
-      <AgentChooser chats={list} selected={agentId} context={context} onClearContext={onClearContext} onPick={onAgent} />
+      <>
+        {missing && <p role="status" className="border-b border-white/[0.06] px-4 py-3 text-sm text-zinc-300 sm:px-5">This chat is unavailable. Choose another agent.</p>}
+        <AgentChooser chats={list} selected={chosen} context={agentId ? null : context} onClearContext={onClearContext} onPick={onAgent} />
+      </>
     )}
     </>
   );

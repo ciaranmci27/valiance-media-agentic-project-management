@@ -1,25 +1,27 @@
 'use client';
 
 import { Pill } from '@/components/ui/Pill';
-import { useMemo, useState, type ReactNode } from 'react';
-import { AlertTriangle, ChevronDown } from 'lucide-react';
+import { useMemo, type ReactNode } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import { scopeGroups, AGENT_SCOPE_BEYOND_ROLE, AGENT_SCOPE_OWNER_ONLY, type ScopeGroup } from '@/lib/agents-ui';
 import {
   AGENT_RULE_LABELS, CLOSE_POLICY_OPTIONS, CREATE_POLICY_OPTIONS, ESCALATE_DEFAULT_LABEL, type AgentRulesDraft,
 } from '@/lib/agent-rules';
 import { groupTargetLabel } from '@/lib/groups';
 import { AUTONOMY_FIELD_LABEL, AUTONOMY_WORDS, autonomyChoices, type AutonomyLevel } from '@/lib/autonomy-levels';
+import { PermissionGrid } from '@/components/access/PermissionGrid';
+import { scopesToGrid } from '@/lib/permission-grid';
 import { Checkbox } from '@/components/ui/inputs/Checkbox';
 import { Select } from '@/components/ui/inputs/Select';
 import { Toggle } from '@/components/ui/inputs/Toggle';
 
-/**
- * What an agent's key may do, in plain words, grouped as the Access page
- * groups them. The template's choices are ticked; a group with none ticked
- * starts folded so the page stays short. Sensitive powers say so. With
- * `agentHeld`, a power the agent role lacks says that taking it gives it to
- * this agent, or, for someone who may not add it, stays greyed with who can.
- */
+// A grouped Manage checkbox would grant several separate key permissions.
+// "View" also understates logging time and contributing to initiatives.
+// Keep those individual powers, plus warnings and suggestions, visible below.
+const singleScopes = new Set<string>(scopesToGrid([]).areas.flatMap(area =>
+  Object.values(area.cells).flatMap(cell => cell.keys.length === 1 ? cell.keys : []),
+).filter(key => key !== 'time.manage_own' && key !== 'initiatives.read'));
+
 export function ScopePicker({
   grantable, groups: given, value, onChange, preset, error, disabled, agentHeld, mayGiveBeyondRole = true, beyondRoleNote = AGENT_SCOPE_BEYOND_ROLE,
 }: {
@@ -42,65 +44,52 @@ export function ScopePicker({
   const groups = useMemo(() => given ?? scopeGroups(grantable, agentHeld), [given, grantable, agentHeld]);
   const selected = new Set(value);
   const suggested = new Set(preset ?? []);
-  // Folded by default; the groups the template touches open (or, with no template, the ones already on).
-  const touched = suggested.size ? suggested : selected;
-  const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set(groups.filter((g) => g.scopes.some((s) => touched.has(s.key))).map((g) => g.id)));
+  const independent = new Map<string, string>();
+  const special = groups.flatMap(group => group.scopes).filter(scope => {
+    if (!singleScopes.has(scope.key) || scope.beyondRole || scope.sensitive || suggested.has(scope.key)) return true;
+    independent.set(scope.key, scope.description);
+    return false;
+  });
   const toggle = (key: string, on: boolean) => onChange(on ? [...value, key] : value.filter((v) => v !== key));
 
   return (
     <div className="space-y-2">
       {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
-      {groups.map((group) => {
-        const count = group.scopes.filter((s) => selected.has(s.key)).length;
-        const offered = group.scopes.filter((s) => mayGiveBeyondRole || !s.beyondRole).length;
-        const isOpen = openGroups.has(group.id);
-        return (
-          <div key={group.id} className="overflow-hidden rounded-xl bg-white/[0.025] ring-1 ring-inset ring-white/[0.06]">
-            <button
-              type="button"
-              aria-expanded={isOpen}
-              onClick={() => { const next = new Set(openGroups); if (isOpen) next.delete(group.id); else next.add(group.id); setOpenGroups(next); }}
-              className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500"
-            >
-              <span className="text-sm font-medium text-white">{group.label}</span>
-              <span className="flex items-center gap-2 text-xs text-zinc-500">
-                {offered === 0 ? 'Owner only' : `${count} of ${offered} on`}
-                <ChevronDown size={14} className={`transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
-              </span>
-            </button>
-            {isOpen && (
-              <ul className="border-t border-white/[0.05] px-4 py-2">
-                {group.scopes.map((scope) => {
-                  const locked = !!scope.beyondRole && !mayGiveBeyondRole;
-                  return (
-                    <li key={scope.key} className="py-2">
-                      <Checkbox
-                        checked={selected.has(scope.key)}
-                        onChange={(on) => toggle(scope.key, on)}
-                        // A locked power can still be taken off if it was on; never put on.
-                        disabled={disabled || (locked && !selected.has(scope.key))}
-                        label={
-                          <span className="flex flex-wrap items-center gap-2">
-                            <span className={`text-sm ${locked ? 'text-zinc-400' : 'text-zinc-100'}`}>{scope.label}</span>
-                            {suggested.has(scope.key) && <Pill tone="info">Suggested</Pill>}
-                            {scope.beyondRole && <span className="rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[11px] font-medium text-zinc-300">Not by default</span>}
-                            {scope.sensitive && (
-                              <Pill tone="waiting">
-                                <AlertTriangle size={10} aria-hidden="true" />Sensitive
-                              </Pill>
-                            )}
-                          </span>
-                        }
-                        description={scope.beyondRole ? <>{scope.description} <span className="text-zinc-400">{locked ? AGENT_SCOPE_OWNER_ONLY : beyondRoleNote}</span></> : scope.description}
-                      />
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        );
-      })}
+      <PermissionGrid value={value} onChange={onChange} readOnly={disabled}
+        label="Key permissions" independentScopes={independent} />
+      {special.length > 0 && (
+        <section className="pt-3">
+          <h3 className="text-sm font-semibold text-white">Special powers</h3>
+          <ul className="mt-3 divide-y divide-white/[0.05] rounded-xl px-4 ring-1 ring-inset ring-white/[0.06]">
+            {special.map((scope) => {
+              const locked = !!scope.beyondRole && !mayGiveBeyondRole;
+              return (
+                <li key={scope.key} className="py-2">
+                  <Checkbox
+                    checked={selected.has(scope.key)}
+                    onChange={(on) => toggle(scope.key, on)}
+                    // A locked power can still be taken off if it was on; never put on.
+                    disabled={disabled || (locked && !selected.has(scope.key))}
+                    label={
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className={`text-sm ${locked ? 'text-zinc-400' : 'text-zinc-100'}`}>{scope.label}</span>
+                        {suggested.has(scope.key) && <Pill tone="info">Suggested</Pill>}
+                        {scope.beyondRole && <Pill tone="neutral">Not by default</Pill>}
+                        {scope.sensitive && (
+                          <Pill tone="waiting">
+                            <AlertTriangle size={10} aria-hidden="true" />Sensitive
+                          </Pill>
+                        )}
+                      </span>
+                    }
+                    description={scope.beyondRole ? <>{scope.description} <span className="text-zinc-400">{locked ? AGENT_SCOPE_OWNER_ONLY : beyondRoleNote}</span></> : scope.description}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }
@@ -116,7 +105,7 @@ const GROUP_PREFIX = 'group:';
  * With `streamReplies`, a switch for showing its chat replies as they are
  * written (the agent's profile; hiring leaves it on).
  */
-export function RulesFields({ value, onChange, people, groups = [], disabled, escalateDefaultLabel, escalation: fixedEscalation, taskRules = true, autonomy, streamReplies }: {
+export function RulesFields({ value, onChange, people, groups = [], disabled, escalateDefaultLabel, escalation: fixedEscalation, taskRules = true, autonomy, autonomyPlaceholder, streamReplies }: {
   value: AgentRulesDraft;
   onChange: (rules: AgentRulesDraft) => void;
   /** Who it may escalate to: people on the team. */
@@ -132,6 +121,7 @@ export function RulesFields({ value, onChange, people, groups = [], disabled, es
   taskRules?: boolean;
   /** How much it asks: the chosen level, the levels this viewer may set, and whether they may change it. */
   autonomy?: { value: AutonomyLevel; /** The level saved now: offered even when this viewer could not choose it. */ saved: AutonomyLevel; maySet: readonly AutonomyLevel[]; onChange: (level: AutonomyLevel) => void; disabled?: boolean; /** On the row's right: Request full autonomy, or that it was asked. */ request?: ReactNode };
+  autonomyPlaceholder?: ReactNode;
   /** Stream replies (agent_stream_replies, on by default): its replies in Telegram, Slack and Discord show as they are written. */
   streamReplies?: { value: boolean; onChange: (on: boolean) => void; disabled?: boolean };
 }) {
@@ -146,6 +136,7 @@ export function RulesFields({ value, onChange, people, groups = [], disabled, es
   ];
   return (
     <div className="divide-y divide-white/[0.06] rounded-xl bg-white/[0.025] ring-1 ring-inset ring-white/[0.06]">
+      {!autonomy && autonomyPlaceholder && <div className="px-4 py-3.5">{autonomyPlaceholder}</div>}
       {autonomy && (
         <div className="flex flex-wrap items-start gap-3 px-4 py-3.5">
           <div className="min-w-0 flex-1 basis-56">

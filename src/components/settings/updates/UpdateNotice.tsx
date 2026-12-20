@@ -1,9 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { CircleArrowUp, X } from 'lucide-react';
+import { AnnouncementBar } from '@/components/layout/AnnouncementBar';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
@@ -34,7 +33,7 @@ function writeDismissed(version: string) {
  * Settings > Updates uses, so a visit there refreshes it), never polls, and
  * stays dismissed until the next version.
  */
-export function UpdateNotice() {
+export function useUpdateNotice() {
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
   const pathname = usePathname();
@@ -55,23 +54,9 @@ export function UpdateNotice() {
   };
 
   return (
-    <div role="status" className="flex items-center gap-3 border-b border-white/[0.06] bg-brand-500/[0.08] px-4 py-2 text-sm">
-      <CircleArrowUp size={15} className="flex-shrink-0 text-brand-300" aria-hidden="true" />
-      <p className="min-w-0 flex-1 text-zinc-200">
-        Version <span className="font-mono text-zinc-100">{newest.version}</span> is available.{' '}
-        <Link href="/settings/updates"
-          className="rounded font-medium text-brand-300 underline underline-offset-2 hover:decoration-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
-          See what&apos;s new
-        </Link>
-      </p>
-      <button
-        type="button"
-        onClick={dismiss}
-        aria-label={`Dismiss until the version after ${newest.version}`}
-        className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-      >
-        <X size={14} aria-hidden="true" />
-      </button>
-    </div>
+    <AnnouncementBar tone="update" href="/settings/updates" action="See what's new"
+      dismissLabel={`Dismiss until the version after ${newest.version}`} onDismiss={dismiss}>
+      Version <span className="font-mono text-zinc-100">{newest.version}</span> is available.
+    </AnnouncementBar>
   );
 }

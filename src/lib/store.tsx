@@ -114,11 +114,13 @@ import { toast } from '@/components/ui/Toast';
 import { subtasksByParent } from '@/lib/subtasks';
 import { taskUnreadFor } from '@/lib/task-unread';
 import { isTelemetryEvent } from '@/lib/agent-events';
+import { agentReadScopes, reduceAgentRows, type AgentReadScope } from '@/lib/agent-read-scope';
 import { AGENT_TURNS_CACHE_TABLE } from '@/lib/agent-runs';
 import { clearReads, invalidateAllReads, invalidateTables, loadRead, useRead } from '@/lib/query-cache';
 import { projectsModeRead } from '@/lib/reads';
 import { homeOnlyProject, homeOnlyScope, type ProjectsModeView } from '@/lib/home-project';
-import { payrollRead } from '@/lib/finance/payroll-read';
+import { companyReportIssue } from '@/lib/finance/finance-views';
+import { earningsSource, memberEarnings, payrollRead } from '@/lib/finance/payroll-read';
 import { DEFAULT_ITEM_COLOR } from '@/lib/brand';
 import { findStalePausedEntries, isStalePause } from '@/lib/time-entry-utils';
 import { PortalAttachmentError } from './portal-update-error';
@@ -345,6 +347,7 @@ interface AppContextType {
   projectInvoices: ProjectInvoice[];
   businessSettings: BusinessSettings | null;
   employeeEarnings: EmployeeEarningsData | null;
+  earningsUpdating: boolean;
   loading: boolean;
   invoicesLoading: boolean;
   /** Datasets that failed to load. Their lists and totals are incomplete until a retry succeeds. */
@@ -411,7 +414,7 @@ interface AppContextType {
   // Comments
   /** Adds a comment at once (optimistic); answers whether the server kept it. */
   addComment: (taskId: string, text: string, userId: string) => Promise<boolean>;
-  updateComment: (taskId: string, commentId: string, text: string) => void;
+  updateComment: (taskId: string, commentId: string, text: string) => Promise<boolean>;
   deleteComment: (taskId: string, commentId: string) => Promise<boolean>;
 
   // Team CRUD
@@ -423,7 +426,7 @@ interface AppContextType {
 
   // Contact CRUD
   addContact: (contact: Omit<Contact, 'id' | 'created_at' | 'updated_at'>) => Promise<Contact | undefined>;
-  updateContact: (id: string, updates: Partial<Contact>) => void;
+  updateContact: (id: string, updates: Partial<Contact>) => Promise<boolean>;
   deleteContact: (id: string) => Promise<boolean>;
   /** A contact's addresses, primary first. */
   getContactEmails: (contactId: string) => ContactEmail[];
@@ -435,12 +438,12 @@ interface AppContextType {
   saveContactEmails: (contactId: string, drafts: ContactEmailDraft[]) => Promise<boolean>;
 
   // Project Contact CRUD
-  addProjectContact: (projectId: string, contactId: string, role: string, customRole: string | null, isPrimaryClient: boolean) => void;
+  addProjectContact: (projectId: string, contactId: string, role: string, customRole: string | null, isPrimaryClient: boolean) => Promise<boolean>;
   updateProjectContact: (pcId: string, projectId: string, updates: Partial<Pick<ProjectContact, 'role' | 'custom_role' | 'is_primary_client'>>) => void;
   removeProjectContact: (pcId: string, projectId: string) => void;
 
   // Lead CRUD
-  addLead: (lead: Omit<Lead, 'id' | 'created_at' | 'updated_at'>) => void;
+  addLead: (lead: Omit<Lead, 'id' | 'created_at' | 'updated_at'>) => Promise<boolean>;
   updateLead: (id: string, updates: Partial<Lead>) => Promise<boolean>;
   deleteLead: (id: string) => Promise<boolean>;
   /**
@@ -450,13 +453,13 @@ interface AppContextType {
   convertLead: (leadId: string, projectName: string, projectColor: string, projectDescription: string) => Promise<string | null>;
 
   // Lead Interaction CRUD
-  addLeadInteraction: (interaction: Omit<LeadInteraction, 'id' | 'created_at' | 'updated_at'>) => void;
+  addLeadInteraction: (interaction: Omit<LeadInteraction, 'id' | 'created_at' | 'updated_at'>) => Promise<boolean>;
   updateLeadInteraction: (id: string, updates: Partial<LeadInteraction>) => Promise<boolean>;
   deleteLeadInteraction: (id: string) => Promise<boolean>;
 
   // Lead Proposal CRUD
-  addLeadProposal: (proposal: Omit<LeadProposal, 'id' | 'created_at' | 'updated_at'>) => void;
-  updateLeadProposal: (id: string, updates: Partial<LeadProposal>) => void;
+  addLeadProposal: (proposal: Omit<LeadProposal, 'id' | 'created_at' | 'updated_at'>) => Promise<boolean>;
+  updateLeadProposal: (id: string, updates: Partial<LeadProposal>) => Promise<boolean>;
   deleteLeadProposal: (id: string) => Promise<boolean>;
 
   // Lead Field CRUD
@@ -465,7 +468,7 @@ interface AppContextType {
   deleteLeadField: (id: string, leadId: string) => Promise<boolean>;
 
   // Lead Contact CRUD
-  addLeadContact: (leadId: string, contactId: string, role: string, customRole: string | null, isPrimaryClient: boolean) => void;
+  addLeadContact: (leadId: string, contactId: string, role: string, customRole: string | null, isPrimaryClient: boolean) => Promise<void>;
   updateLeadContact: (lcId: string, leadId: string, updates: Partial<Pick<LeadContact, 'role' | 'custom_role' | 'is_primary_client'>>) => void;
   removeLeadContact: (lcId: string, leadId: string) => void;
 
@@ -504,7 +507,7 @@ interface AppContextType {
   addApiKey: (name: string, scopes: string[], expiresInDays?: number | null) => Promise<string | undefined>;
   /** As addApiKey, resolving to the new key's row with its secret (shown once), for a screen that acts on the key next. */
   createApiKey: (name: string, scopes: string[], expiresInDays?: number | null) => Promise<{ key: ApiKey; secret: string } | undefined>;
-  revokeApiKey: (id: string) => void;
+  revokeApiKey: (id: string) => Promise<boolean>;
   /** Renames a key and/or replaces its scopes on the server; the secret stays the same. Throws the server's message on failure. */
   updateApiKey: (id: string, changes: { name?: string; scopes?: string[] }) => Promise<ApiKey | undefined>;
   /** Replaces a key: the successor's secret comes back once, and the old key ends after overlapHours. Throws the server's words. */
@@ -639,7 +642,17 @@ export const defaultFilters: FilterState = {
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
+function useAgentRows<T extends { project_id: string | null }>(scope: AgentReadScope) {
+  const [state, setState] = useState({ scope, generation: 0, rows: [] as T[] });
+  if (state.scope !== scope) setState(reduceAgentRows(state, { scope }));
+  const setRows = (value: SetStateAction<T[]>) => setState(current => reduceAgentRows(current, { generation: state.generation, value }));
+  return [state.rows, setRows] as const;
+}
+
 export function AppProvider({ children }: { children: ReactNode }) {
+  const { user, teamMemberId, access } = useAuth();
+  const { isDemoMode } = useDemo();
+  const agentScopes = useMemo(() => agentReadScopes(access, isDemoMode), [access, isDemoMode]);
   const [projects, setProjectsState] = useState<Project[]>([]);
   // Settings > Workspace > Projects as the boot load read it (see homeOnly below).
   const [bootProjectsMode, setBootProjectsMode] = useState<ProjectsModeView | null>(null);
@@ -663,16 +676,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [projectCredentials, setProjectCredentialsState] = useState<ProjectCredentialListItem[]>([]);
   const [projectInvoices, setProjectInvoicesState] = useState<ProjectInvoice[]>([]);
   const [businessSettings, setBusinessSettings] = useState<BusinessSettings | null>(null);
-  const [employeeEarnings, setEmployeeEarnings] = useState<EmployeeEarningsData | null>(null);
-  const [loadErrors, setLoadErrors] = useState<LoadKey[]>([]);
-  const [projectGoals, setProjectGoalsState] = useState<ProjectGoal[]>([]);
+  // Subscribe to the same answer as Team pay. A live approval or payout
+  // replaces both personal views without waiting for another workspace boot.
+  const dashboardPayroll = !isDemoMode && !!user && !!teamMemberId && teamMemberId === access?.member_id
+    && earningsSource(access) === 'dashboard';
+  const payroll = useRead(dashboardPayroll ? payrollRead : null);
+  const earningsFailed = payroll.failed || payroll.refreshFailed;
+  const employeeEarnings = useMemo(() => {
+    if (!teamMemberId || earningsFailed) return null;
+    const data = isDemoMode ? { entries: demoTimeEntries, rates: [], adjustments: [], payouts: [], allocations: [] } : payroll.data;
+    return data ? memberEarnings(data, teamMemberId) : null;
+  }, [isDemoMode, payroll.data, teamMemberId, earningsFailed]);
+  const [errors, setLoadErrors] = useState<LoadKey[]>([]);
+  const loadErrors = useMemo(() => {
+    const visible: LoadKey[] = errors.filter(key => {
+      if (key === 'employeeEarnings') return false;
+      return key === 'goals' || key === 'suggestions' || key === 'agentActivity' ? !!agentScopes[key] : true;
+    });
+    if (earningsFailed) visible.push('employeeEarnings');
+    return visible;
+  }, [errors, agentScopes, earningsFailed]);
+  const [projectGoals, setProjectGoalsState] = useAgentRows<ProjectGoal>(agentScopes.goals);
   const [reminders, setRemindersState] = useState<Reminder[]>([]);
   // Task ids this member has opened; null until loaded (or when unreadable), when nothing is new.
   const [seenTaskIds, setSeenTaskIds] = useState<Set<string> | null>(null);
   // What changed since they last opened each task; empty when unreadable.
   const [taskUpdates, setTaskUpdates] = useState<Map<string, TaskUpdate>>(new Map());
-  const [taskSuggestions, setTaskSuggestionsState] = useState<TaskSuggestion[]>([]);
-  const [agentActivityList, setAgentActivityListState] = useState<AgentActivity[]>([]);
+  const [taskSuggestions, setTaskSuggestionsState] = useAgentRows<TaskSuggestion>(agentScopes.suggestions);
+  const [agentActivityList, setAgentActivityListState] = useAgentRows<AgentActivity>(agentScopes.agentActivity);
 
   /**
    * When each slice last accepted a LOCAL write.
@@ -732,8 +763,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [commsRefreshSignal, setCommsRefreshSignal] = useState(0);
   const [emailsRefreshSignal, setEmailsRefreshSignal] = useState(0);
 
-  const { user, teamMemberId, access } = useAuth();
-  const { isDemoMode } = useDemo();
   const supabase = createClient();
   const skipSupabase = isDemoMode;
   // The outbox is this member's: what this browser still holds for them is sent now.
@@ -860,7 +889,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setProjectInvoices([...demoProjectInvoices]);
       setReminders(demoReminders());
       setProjectCredentials([]);
-      setEmployeeEarnings({ entries: [...demoTimeEntries], rates: [], adjustments: [], payouts: [], allocations: [] });
       setBusinessSettings({
         id: 'demo-business-settings',
         // Blank, as a fresh install starts: invoices then show the workspace's brand name.
@@ -876,11 +904,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       });
-      if (isModuleEnabled(access, 'agents')) {
-        setProjectGoals([...demoProjectGoals]);
-        setTaskSuggestions([...demoTaskSuggestions]);
-        setAgentActivityList([...demoAgentActivity]);
-      }
+      if (agentScopes.goals) setProjectGoals([...demoProjectGoals]);
+      if (agentScopes.suggestions) setTaskSuggestions([...demoTaskSuggestions]);
+      if (agentScopes.agentActivity) setAgentActivityList([...demoAgentActivity]);
       setLoading(false);
       return;
     }
@@ -930,20 +956,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
             })
           : Promise.resolve([]);
         const canReadSettings = hasPermission(access, 'settings.manage') || hasPermission(access, 'billing.manage');
-        const shouldLoadEmployeeEarnings = hasPermission(access, 'earnings.own.read') && !hasPermission(access, 'finance.company.read');
-        const employeeEarningsRequest = shouldLoadEmployeeEarnings
-          ? safeLoad<EmployeeEarningsData>('employeeEarnings', 'employee earnings', loadRead(payrollRead, { force: true }), { entries: [], rates: [], adjustments: [], payouts: [], allocations: [] })
-          : Promise.resolve(null);
-        // Agent data depends on nothing below, so it loads alongside the rest
-        // instead of after it. Its failure stays its own, as before.
-        // A failed goal read must not hide suggestions or blockers, or present a false all-clear.
-        const agentRequest = isModuleEnabled(access, 'agents')
-          ? Promise.all([
-              safeLoad('goals', 'goals', fetchGoals(supabase), []),
-              safeLoad('suggestions', 'suggestions', fetchTaskSuggestions(supabase), []),
-              safeLoad('agentActivity', 'agent activity', fetchAgentActivity(supabase), []),
-            ])
-          : null;
+        // Start permitted reads together. Each can fail and retry independently.
+        const agentRequest = Promise.all([
+          agentScopes.goals ? safeLoad('goals', 'goals', fetchGoals(supabase), null) : null,
+          agentScopes.suggestions ? safeLoad('suggestions', 'suggestions', fetchTaskSuggestions(supabase), null) : null,
+          agentScopes.agentActivity ? safeLoad('agentActivity', 'agent activity', fetchAgentActivity(supabase), null) : null,
+        ]);
         const contactEmailsRequest = canReadContacts
           ? safeLoad<ContactEmail[]>('contactEmails', 'contact emails', fetchContactEmails(supabase), [])
           : Promise.resolve([] as ContactEmail[]);
@@ -984,7 +1002,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           // Primes the retainer finance cache inside the boot load, so the money
           // figures paint net of revenue splits the first time instead of
           // painting gross and dropping a moment later.
-          hasPermission(access, 'finance.company.read')
+          hasPermission(access, 'finance.company.read') && !companyReportIssue(access, [])
             ? safeLoad('retainerFinance', 'retainer finance', loadRetainerFinanceInputs(), null)
             : Promise.resolve(null),
         ]);
@@ -1047,16 +1065,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         setProjectCredentials(projectCredentialsData);
         setBusinessSettings(businessSettingsData);
-        setEmployeeEarnings(await employeeEarningsRequest);
+        const [goals, suggestions, activity] = await agentRequest;
         if (disposed) return;
-        const agent = await agentRequest;
-        if (disposed) return;
-        if (agent) {
-          const [goals, suggestions, activity] = agent;
-          setProjectGoals(goals);
-          setTaskSuggestions(suggestions);
-          setAgentActivityList(activity);
-        }
+        if (goals) setProjectGoals(goals);
+        if (suggestions) setTaskSuggestions(suggestions);
+        if (activity) setAgentActivityList(activity);
         // Record errors after all the initial slices settle. Invoice data loads separately.
         setLoadErrors(prev => prev.includes('invoices') ? [...failed, 'invoices'] : [...failed]);
         setLoading(false);
@@ -1082,7 +1095,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     loadData();
     return () => { disposed = true; };
-  }, [user, access, isDemoMode]);
+  }, [user, access, isDemoMode, agentScopes]);
 
   // Refetch one slice using the same fetchers and permission gates as the
   // initial load. Kept in a ref so the realtime effect always calls the
@@ -1096,7 +1109,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     /** True when a local write landed while this refetch was in flight. */
     const superseded = () => (sliceMutatedAt.current[slice] ?? 0) >= issuedAt;
     const workspaceData = fetchWorkspaceData;
-    const agentsEnabled = isModuleEnabled(access, 'agents');
     try {
       switch (slice) {
         case 'tasks':
@@ -1169,7 +1181,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           break;
         }
         case 'agentActivity':
-          if (agentsEnabled) {
+          if (!isDemoMode && agentScopes.agentActivity) {
             const agentRows = await fetchAgentActivity(supabase);
             if (!superseded()) setAgentActivityList(agentRows);
           }
@@ -1227,13 +1239,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
           break;
         case 'suggestions':
-          if (agentsEnabled) {
+          if (!isDemoMode && agentScopes.suggestions) {
             const suggestionRows = await fetchTaskSuggestions(supabase);
             if (!superseded()) setTaskSuggestions(suggestionRows);
           }
           break;
         case 'goals':
-          if (agentsEnabled) {
+          if (!isDemoMode && agentScopes.goals) {
             const goalRows = await fetchGoals(supabase);
             if (!superseded()) setProjectGoals(goalRows);
           }
@@ -1287,10 +1299,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
           setBusinessSettings(await fetchBusinessSettings(supabase));
           return true;
         case 'employeeEarnings':
-          setEmployeeEarnings(await loadRead(payrollRead, { force: true }));
+          if (dashboardPayroll) await loadRead(payrollRead, { force: true });
           return true;
         case 'retainerFinance':
-          await loadRetainerFinanceInputs();
+          if (hasPermission(access, 'finance.company.read') && !companyReportIssue(access, [])) await loadRetainerFinanceInputs();
           return true;
         default:
           return await refreshSlice(key);
@@ -1632,6 +1644,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             // Budget history / notification is best-effort; don't fail the
             // project update the user just made.
           }
+          invalidateTables(['project_budget_history']);
           setCommsRefreshSignal(s => s + 1);
         }
       }
@@ -2291,7 +2304,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         ? { ...task, comments: task.comments.map(c => c.id === commentId ? { ...c, text } : c), updated_at: new Date().toISOString() }
         : task
     ));
-    if (skipSupabase) return;
+    if (skipSupabase) return true;
 
     try {
       await patchComment(supabase, commentId, text);
@@ -2300,9 +2313,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const preview = text.length > 60 ? text.slice(0, 60) + '...' : text;
         notify(allMemberIds(), `Comment edited on "${task.title}"`, `${actorName()}: "${preview}"`, `/projects/${task.project_id}`, 'task', taskId, 'task_comments');
       }
+      return true;
     } catch (err) {
       setTasks(rollbackScope(prev, task => task.id === taskId));
       toast('error', 'Failed to update comment');
+      return false;
     }
   };
 
@@ -2462,7 +2477,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setContacts(c => c.map(contact =>
       contact.id === id ? { ...contact, ...updates, updated_at: new Date().toISOString() } : contact
     ));
-    if (skipSupabase) return;
+    if (skipSupabase) return true;
 
     try {
       await patchContact(supabase, id, updates);
@@ -2470,9 +2485,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (existingContact) {
         notify(allMemberIds(), `Contact "${existingContact.name}" was updated`, `${actorName()} updated the contact.`, null, 'contact', id, 'contact_updates');
       }
+      return true;
     } catch (err) {
       setContacts(rollbackScope(prev, contact => contact.id === id));
       toast('error', 'Failed to update contact');
+      return false;
     }
   };
 
@@ -2585,7 +2602,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       return [...updated, optimistic];
     });
-    if (skipSupabase) return;
+    if (skipSupabase) return true;
 
     try {
       const newPc = await addProjectContactQuery(supabase, projectId, contactId, role, customRole, isPrimaryClient);
@@ -2595,9 +2612,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (project) {
         notify(allMemberIds(), `"${project.name}" contacts updated`, `${actorName()} linked a contact.`, `/projects/${projectId}`, 'project', projectId, 'project_contacts');
       }
-    } catch (err) {
+      return true;
+    } catch {
       setProjectContacts(prev => prev.filter(pc => pc.id !== optimisticId));
-      toast('error', 'Failed to add contact to project');
+      // Clearing the previous primary and inserting the link are separate
+      // writes. A failed insert cannot tell us which primary remains.
+      toast('error', 'Could not confirm the project contact');
+      return false;
     }
   };
 
@@ -2670,7 +2691,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
 
     setLeads(prev => [optimistic, ...prev]);
-    if (skipSupabase) return;
+    if (skipSupabase) return true;
 
     try {
       // insertLead auto-creates a contact + lead_contacts junction when no contact_id is provided
@@ -2679,16 +2700,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       // Refresh contacts so the auto-created contact appears in the UI
       if (!lead.contact_id && newLead.contact_id) {
-        const freshContacts = await fetchContacts(supabase);
-        setContacts(freshContacts);
-        const freshLeadContacts = await fetchAllLeadContacts(supabase);
-        setLeadContacts(freshLeadContacts);
+        try {
+          const [freshContacts, freshLeadContacts] = await Promise.all([fetchContacts(supabase), fetchAllLeadContacts(supabase)]);
+          setContacts(freshContacts);
+          setLeadContacts(freshLeadContacts);
+        } catch {
+          // The lead is already saved. Do not invite a duplicate submission.
+          toast('error', 'Lead created. Refresh the page to see the new contact.');
+        }
       }
 
       notify(allMemberIds(), `New lead "${lead.name}" created`, `${actorName()} created a new lead.`, `/leads/${newLead.id}`, 'lead', newLead.id, 'lead_created');
+      return true;
     } catch (err) {
       setLeads(prev => prev.filter(l => l.id !== optimisticId));
-      toast('error', 'Failed to create lead');
+      toast('error', 'Could not confirm the new lead. Check Leads before trying again.');
+      return false;
     }
   };
 
@@ -2911,7 +2938,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
 
     setLeadInteractions(prev => [optimistic, ...prev]);
-    if (skipSupabase) return;
+    if (skipSupabase) return true;
 
     try {
       const newInteraction = await insertLeadInteraction(supabase, { ...interaction, created_by: teamMemberId });
@@ -2922,9 +2949,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const typeLabel = interaction.type.replace('_', ' ');
         notify(allMemberIds(), `New ${typeLabel} on lead "${lead.name}"`, `${actorName()} logged a ${typeLabel}.`, `/leads/${interaction.lead_id}`, 'lead', interaction.lead_id, 'lead_interactions');
       }
+      return true;
     } catch (err) {
       setLeadInteractions(prev => prev.filter(i => i.id !== optimisticId));
       toast('error', 'Failed to add interaction');
+      return false;
     }
   };
 
@@ -2992,7 +3021,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
 
     setLeadProposals(prev => [optimistic, ...prev]);
-    if (skipSupabase) return;
+    if (skipSupabase) return true;
 
     try {
       const newProposal = await insertLeadProposal(supabase, { ...proposal, created_by: teamMemberId });
@@ -3002,9 +3031,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (lead) {
         notify(allMemberIds(), `New proposal for "${lead.name}"`, `${actorName()} added a proposal.`, `/leads/${proposal.lead_id}`, 'lead', proposal.lead_id, 'lead_proposals');
       }
+      return true;
     } catch (err) {
       setLeadProposals(prev => prev.filter(p => p.id !== optimisticId));
       toast('error', 'Failed to add proposal');
+      return false;
     }
   };
 
@@ -3013,7 +3044,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setLeadProposals(p => p.map(prop =>
       prop.id === id ? { ...prop, ...updates, updated_at: new Date().toISOString() } : prop
     ));
-    if (skipSupabase) return;
+    if (skipSupabase) return true;
 
     try {
       await patchLeadProposal(supabase, id, updates);
@@ -3025,9 +3056,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
           notify(allMemberIds(), `Lead "${lead.name}" proposal updated`, `${actorName()} updated a proposal.`, `/leads/${lead.id}`, 'lead', lead.id, 'lead_proposals');
         }
       }
+      return true;
     } catch (err) {
       setLeadProposals(rollbackScope(prev, prop => prop.id === id));
       toast('error', 'Failed to update proposal');
+      return false;
     }
   };
 
@@ -4004,12 +4037,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const revocations = useRef(new Set<string>());
   const revokeApiKeyAction = async (id: string) => {
-    const prev = apiKeys;
+    if (revocations.current.has(id)) return false;
     const existing = apiKeys.find(k => k.id === id);
-    setApiKeys(keys => keys.map(k => k.id === id ? { ...k, revoked_at: new Date().toISOString() } : k));
-    if (skipSupabase) return;
+    if (skipSupabase) {
+      setApiKeys(keys => keys.map(k => k.id === id ? { ...k, revoked_at: new Date().toISOString() } : k));
+      return true;
+    }
 
+    revocations.current.add(id);
     try {
       const response = await fetch(`/api/workspace/api-keys/${encodeURIComponent(id)}/revoke`, { method: 'POST' });
       const payload = await response.json();
@@ -4022,9 +4059,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (existing) {
         notify(adminMemberIds(), `API key revoked: "${existing.name}"`, `${actorName()} revoked an API key.`, '/settings/developers#api-keys', 'member', null, 'api_keys');
       }
-    } catch (err) {
-      setApiKeys(rollbackScope(prev, k => k.id === id));
-      toast('error', 'Failed to revoke API key');
+      return true;
+    } catch {
+      toast('error', 'Could not confirm revocation. Refresh before trying again.');
+      return false;
+    } finally {
+      revocations.current.delete(id);
     }
   };
 
@@ -5116,6 +5156,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       getInvoicesByContact,
       businessSettings,
       employeeEarnings,
+      earningsUpdating: payroll.revalidating,
       updateBusinessSettings,
       getPortalSettings,
     }}>

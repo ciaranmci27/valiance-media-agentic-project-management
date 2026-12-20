@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Inbox, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
+import { Pill } from '@/components/ui/Pill';
+import { SkeletonRows } from '@/components/ui/Skeleton';
+import { EmailEditPanel } from './EmailEditPanel';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { MultiSelect } from '@/components/ui/inputs/MultiSelect';
@@ -13,7 +15,7 @@ import { Tooltip } from '@/components/ui/Tooltip';
 import { toast } from '@/components/ui/Toast';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { CopyValueButton, EmailConnectChecklist, relativeTime } from '@/components/settings/EmailConnectChecklist';
-import { currentError, inboxStatus, isWaiting, STATUS_DOT } from '@/components/settings/email/inbox-status';
+import { currentError, inboxStatus, isWaiting } from '@/components/settings/email/inbox-status';
 import { WorkspaceRelayRepair } from './WorkspaceRelayRepair';
 import { useTurnOnLine } from '@/components/settings/email/ForwardingGuide';
 import { useSettingsAccess } from '@/components/settings/settings-groups';
@@ -262,9 +264,7 @@ export function PersonalInboxSection() {
     return (
       <section className="glass-card rounded-xl p-4 lg:p-5" aria-busy="true">
         {heading}
-        <div className="flex justify-center py-8">
-          <Loader2 className="animate-spin motion-reduce:animate-none text-zinc-400" size={24} aria-label="Loading your inbox" role="status" />
-        </div>
+        <SkeletonRows label="Loading your inbox" action />
       </section>
     );
   }
@@ -415,18 +415,10 @@ function MyInboxForm({
   );
 
   return (
-    <form
-      className="mb-6 p-4 bg-white/[0.03] border border-white/[0.08] rounded-lg space-y-5 animate-slideDown"
-      aria-label={editing ? `Edit ${editing.address}` : 'Connect your email'}
-      noValidate
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!blocked) onSave();
-      }}
-    >
-      <h3 className="text-sm font-medium text-white">{editing ? `Edit ${editing.address}` : 'Connect your email'}</h3>
+    <EmailEditPanel title={editing ? `Edit ${editing.address}` : 'Connect your email'} form={form} saving={saving} blocked={blocked}
+      saveLabel={editing ? 'Save changes' : 'Connect'} onSave={onSave} onCancel={onCancel}>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4">
         <TextInput
           label="Your email address"
           type="email"
@@ -470,15 +462,7 @@ function MyInboxForm({
         </div>
       )}
 
-      <div className="flex gap-2 pt-4 border-t border-white/[0.08]">
-        <Button type="submit" disabled={saving || blocked}>
-          {saving ? 'Saving...' : editing ? 'Save changes' : 'Connect'}
-        </Button>
-        <Button type="button" variant="secondary" onClick={onCancel}>
-          Cancel
-        </Button>
-      </div>
-    </form>
+    </EmailEditPanel>
   );
 }
 
@@ -512,8 +496,9 @@ function MyInboxCard({
     .filter((id) => id !== inbox.handler_member_id && (!secondary || id !== own?.agent_id))
     .map((id) => team.find((m) => m.id === id)?.name ?? 'Unknown member')
     .sort((a, b) => a.localeCompare(b));
-  const status = inboxStatus(inbox);
-  const error = currentError(inbox);
+  const { isDemoMode } = useDemo();
+  const status = inboxStatus(inbox, isDemoMode);
+  const error = status.tone === 'problem' && currentError(inbox);
   const switchLocked = toggling || editing;
 
   return (
@@ -522,12 +507,11 @@ function MyInboxCard({
         <div className="flex-1 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="min-w-0 truncate text-sm font-medium text-white" title={inbox.address}>{inbox.address}</h3>
-            <Badge variant={inbox.enabled ? 'success' : 'default'}>{inbox.enabled ? 'On' : 'Off'}</Badge>
           </div>
           {forwardingAddress(inbox.routing_address) ? (
             <div className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-zinc-400">
               <span className="flex-shrink-0">Forward to</span>
-              <span title={inbox.routing_address} className="min-w-0 truncate font-mono">{inbox.routing_address}</span>
+              <span title={inbox.routing_address} className="min-w-0 break-all font-mono">{inbox.routing_address}</span>
               <CopyValueButton value={inbox.routing_address} label={`Copy ${inbox.routing_address}`} />
             </div>
           ) : null}
@@ -596,10 +580,10 @@ function MyInboxCard({
       </dl>
 
       {/* While waiting, the checklist below says so; the line would repeat it. */}
-      {!isWaiting(inbox) && (!inbox.enabled || forwardingAddress(inbox.routing_address)) && (
-        <p className="flex items-center gap-2 text-xs">
-          <span aria-hidden="true" className={`h-2 w-2 flex-shrink-0 rounded-full ${STATUS_DOT[status.tone]}`} />
-          <span className={status.tone === 'on' ? 'text-emerald-300' : 'text-zinc-400'}>{status.text}</span>
+      {(!!error || !isWaiting(inbox)) && (!inbox.enabled || forwardingAddress(inbox.routing_address)) && (
+        <p className="flex flex-wrap items-center gap-2 text-xs">
+          <Pill tone={status.tone} dot>{status.label}</Pill>
+          {status.detail && <span className="text-zinc-400">{status.detail}</span>}
         </p>
       )}
 
@@ -622,6 +606,7 @@ function MyInboxCard({
         personal
         routingAddress={inbox.routing_address}
         publicAddress={inbox.address}
+        deliveryError={currentError(inbox)}
         lastReceivedAt={inbox.last_received_at}
         verification={{ code: inbox.verification_code, verifiedAt: inbox.verified_at }}
         offNote={inbox.enabled ? null : 'Off. Mail forwarded here is dropped, not queued. Turn it on to receive again.'}

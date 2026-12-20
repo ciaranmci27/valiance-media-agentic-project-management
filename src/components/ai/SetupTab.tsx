@@ -10,7 +10,9 @@ import { ASSISTANTS_DEMO_NOTE } from '@/components/settings/assistants/demo';
 import { SectionsAsCards } from '@/components/settings/SettingsSectionHeader';
 import { EMAIL_PAGES } from '@/components/settings/settings-groups';
 import { Button } from '@/components/ui/Button';
-import { Card } from '@/components/ui/Card';
+import { Card, CardActions } from '@/components/ui/Card';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { Bone, Skeleton, SkeletonRows } from '@/components/ui/Skeleton';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
@@ -18,6 +20,7 @@ import { useRead } from '@/lib/query-cache';
 import { aiServerReadFor, assistantSettingsReadFor, assistantSetupsReadFor, assistantStatusReadFor } from '@/lib/reads';
 import { aiHomeHref, HIRE_HREF } from '@/lib/ai-home';
 import { guideFor, readGoals, saveGoals, type AiGoal } from '@/lib/setup/assistant-onboarding';
+import { companyHireAllowed } from '@/components/agent/hire/hire-access';
 import { AiServerCard } from './AiServerCard';
 import { aiServerHealth } from './AiServerSetup';
 import { AssistantGoals } from './AssistantGoals';
@@ -35,15 +38,15 @@ const NEXT = {
 };
 
 /** Keep drafts, the one-time key and the pilot result scoped to one owner. */
-export function SetupTab() {
+export function SetupTab({ active = true }: { active?: boolean }) {
   const { access, teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
   if (access?.role !== 'owner' || access.status !== 'active') return null;
   if (!isModuleEnabled(access, 'agents')) return <AssistantsSwitchSection agentsOn={false} />;
-  return <OwnerSetup key={isDemoMode ? 'demo' : teamMemberId} />;
+  return <OwnerSetup key={isDemoMode ? 'demo' : teamMemberId} active={active} />;
 }
 
-function OwnerSetup() {
+function OwnerSetup({ active }: { active: boolean }) {
   const { access, teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
   const settings = useRead(assistantSettingsReadFor(isDemoMode));
@@ -63,10 +66,19 @@ function OwnerSetup() {
   }, [isDemoMode, teamMemberId]);
 
   const existingTeam = !!setups.data?.length || !!status.data?.some((row) => row.person.id !== teamMemberId);
+  // Either read can confirm a team, but both must answer before assuming there isn't one.
+  const teamUnknown = assistantsOn && !existingTeam && (!setups.data || !status.data);
+  const teamFailed = teamUnknown && (setups.failed || status.failed);
   const goals: AiGoal[] = selected ?? (existingTeam ? ['team'] : ['mine']);
-  const serverReady = !server.failed && aiServerHealth(server.data ?? null).status === 'connected';
-  const guide = guideFor({ goals, assistantsOn, existingTeam, serverReady, pilotReady, skipPilot });
+  const serverReady = server.data ? aiServerHealth(server.data).status === 'connected' : null;
+  const guide = guideFor({ goals, assistantsOn, existingTeam, serverReady: serverReady === true, pilotReady, skipPilot });
   const [nextLabel, nextHref] = NEXT[guide.next];
+  const needsTeam = teamUnknown && serverReady !== false && (selected === null || (guide.wantsTeam && !guide.showTeam));
+  const nextAction = !isDemoMode && goals.length > 0 && !settings.failed && !server.failed && !(needsTeam && teamFailed) && (
+    settings.loading || server.loading || needsTeam
+      ? <Skeleton label="Checking the next step"><Bone className="h-7 w-32 rounded-lg" /></Skeleton>
+      : <Button href={nextHref} size="sm">{nextLabel}</Button>
+  );
   const changeGoals = (next: AiGoal[]) => {
     setSelected(next);
     if (!next.includes('team')) setSkipPilot(false);
@@ -80,11 +92,11 @@ function OwnerSetup() {
         {isDemoMode && <p role="note" className="rounded-lg bg-white/[0.04] px-3.5 py-3 text-sm text-zinc-300">{ASSISTANTS_DEMO_NOTE}</p>}
         <Card title="What would you like to set up?" icon={<ListChecks />}
           description="Choose one or more. Changing your choices only changes this guide. You can return here any time."
-          action={!!goals.length && !isDemoMode && !!settings.data && !!server.data && <Button href={nextHref} size="sm">{nextLabel}</Button>}>
-          <AssistantGoals value={goals} onChange={changeGoals} />
+          action={nextAction}>
+          <AssistantGoals value={selected === null && (!settings.data || teamUnknown) ? [] : goals} onChange={changeGoals} />
         </Card>
         <div id="ai-server" className="scroll-mt-6">
-          <AiServerCard />
+          <AiServerCard active={active} />
         </div>
         {!isDemoMode && <ServerHandoff connected={serverReady} />}
         <div id="assistants" className="scroll-mt-6">
@@ -104,7 +116,16 @@ function OwnerSetup() {
         {assistantsOn && (
           <>
             <div id="assistant-setups" className="scroll-mt-6">
-              {guide.showTeam ? <AssistantSetupsSection /> : (
+              {guide.showTeam ? <AssistantSetupsSection /> : teamUnknown ? (
+                <Card title="Assistants for your team" icon={<UsersRound />}>
+                  {teamFailed ? (
+                    <EmptyState compact variant="error" title="Could not check existing assignments" onRetry={() => {
+                      if (setups.failed) setups.reload();
+                      if (status.failed) status.reload();
+                    }} />
+                  ) : <SkeletonRows label="Checking existing assignments" rows={2} action className="-mx-4 lg:-mx-5" />}
+                </Card>
+              ) : (
                 <Card title="Assistants for your team" icon={<UsersRound />}
                   description={guide.wantsTeam
                     ? 'Try your own assistant first. Skipping this test leaves replies and access unverified.'
@@ -114,18 +135,19 @@ function OwnerSetup() {
                     : <Button size="sm" variant="secondary" onClick={() => changeGoals([...goals, 'team'])}>Set up for my team</Button>)}>{null}</Card>
               )}
             </div>
-            {(!!status.data?.length || status.failed || guide.showTeam) && (
+            {(!!status.data?.length || guide.showTeam) && (
               <div id="assistant-status" className="scroll-mt-6"><AssistantStatusSection /></div>
             )}
           </>
         )}
         {guide.showCompany && (
-          <Card id="setup-company-agents" title="Company agents" icon={<Bot />}
+          <Card mobileActionRow id="setup-company-agents" title="Company agents" icon={<Bot />}
             description="Give a company agent a job, its own access and a person responsible for it. Personal assistants can stay off."
-            action={!isDemoMode && hasPermission(access, 'agents.hire') && hasPermission(access, 'team.manage') &&
-              <Button href={HIRE_HREF} size="sm">Hire an agent</Button>}>
-            <Button variant="secondary" size="sm" href={aiHomeHref('agents')}>View agents</Button>
-          </Card>
+            action={<CardActions>
+              <Button variant="secondary" size="sm" href={aiHomeHref('agents')}>View agents</Button>
+              {companyHireAllowed(access, isDemoMode) &&
+                <Button href={HIRE_HREF} size="sm">New agent</Button>}
+            </CardActions>}>{null}</Card>
         )}
         <div id="chat-connections" className="scroll-mt-6">
           <ChatConnectionsSection />

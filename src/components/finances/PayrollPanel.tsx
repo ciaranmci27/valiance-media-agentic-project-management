@@ -1,5 +1,6 @@
 'use client';
 
+import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
@@ -61,14 +62,6 @@ const EMPTY: PayrollData = {
   allocations: [],
   shareEarnings: [],
 };
-const ROLE_BADGE_CLASSES: Record<TeamMember['role'], string> = {
-  owner: 'bg-amber-500/15 text-amber-300',
-  admin: 'bg-brand-500/15 text-brand-300',
-  member: 'bg-white/[0.06] text-zinc-300',
-  guest: 'bg-amber-500/15 text-amber-300',
-  agent: 'bg-purple-500/15 text-purple-300',
-};
-
 type EarningsFilter = 'all' | 'pending' | 'approved' | 'unpaid';
 type EarningsRow = {
   id: string;
@@ -113,6 +106,7 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
     return cached ? { ...EMPTY, ...cached } : EMPTY;
   });
   const [loading, setLoading] = useState(() => !peekRead(payrollRead));
+  const [loadFailed, setLoadFailed] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showReject, setShowReject] = useState(false);
   const [rejectionReason, setRejectionReason] = useState('');
@@ -175,6 +169,7 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
   const load = useCallback(async (fresh = false) => {
     if (!hasPanelIdentity) return;
     if (isDemoMode) {
+      setLoadFailed(false);
       setData({ ...EMPTY, ...demoPayrollData });
       setLoading(false);
       return;
@@ -182,8 +177,9 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
     if (!peekRead(payrollRead)) setLoading(true);
     try {
       setData({ ...EMPTY, ...(await loadRead(payrollRead, { force: fresh })) });
-    } catch (error) {
-      toast('error', error instanceof Error ? error.message : 'Failed to load payroll');
+      setLoadFailed(false);
+    } catch {
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -635,11 +631,14 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
     });
 
   const openPayout = (memberId: string) => {
+    setPaymentMethod('');
+    setPaymentReference('');
     setPayMemberId(memberId);
     setPayAmount(Math.max(0, balances.get(memberId)?.owed || 0).toFixed(2));
   };
 
   const openRate = (memberId: string) => {
+    setRateDate(new Date().toISOString().slice(0, 10));
     setRateMemberId(memberId);
     setRateAmount('');
     setShowRate(true);
@@ -836,6 +835,7 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
         )
       : payableMembers.filter((member) => member.id === teamMemberId);
   const ownBalance = teamMemberId ? balances.get(teamMemberId) : undefined;
+  const payMember = team.find((member) => member.id === payMemberId);
   const rateMember = team.find((member) => member.id === rateMemberId);
   const adjustmentMember = team.find((member) => member.id === adjustmentMemberId);
   const ledgerMember = team.find((member) => member.id === ledgerMemberId);
@@ -874,16 +874,14 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
       ) : (
         <span className={`tabular-nums ${className}`}>{money(value)}</span>
       );
-    const owedClass = (owed: number) => (owed > 0.005 ? 'font-medium text-amber-300' : 'text-zinc-400');
+    const owedClass = (owed: number) => (owed > 0.005 ? 'font-medium text-white' : 'text-zinc-400');
     const person = ({ member, missingApprovedRates }: (typeof rows)[number]) => (
       <div className="flex min-w-0 items-center gap-2.5">
         <Avatar name={member.name} src={member.avatar} size="sm" />
         <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-1.5">
             <p className="truncate text-sm font-medium text-white">{member.name}</p>
-            <span className={`flex-shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-medium capitalize ${ROLE_BADGE_CLASSES[member.role]}`}>
-              {member.role}
-            </span>
+            <Pill className="capitalize">{member.role}</Pill>
           </div>
           {missingApprovedRates > 0 && (() => {
             const text = `${missingApprovedRates} approved ${missingApprovedRates === 1 ? 'entry needs' : 'entries need'} a pay rate`;
@@ -953,14 +951,80 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
     );
   };
 
+  const isUnpaid = (row: EarningsRow) => row.status === 'approved' && Math.abs(row.remaining) > 0.005;
+  const ledgerColumns: Column<EarningsRow>[] = [
+    {
+      key: 'earning',
+      header: 'Earning',
+      render: (row) => (
+        <div className="[overflow-wrap:anywhere]">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm font-medium text-white">{row.description}</p>
+            {row.kind === 'adjustment' && <Pill>Adjustment</Pill>}
+            {row.kind === 'share' && <Pill tone="info">Revenue share</Pill>}
+          </div>
+          <p className="mt-0.5 text-xs text-zinc-400">
+            {row.projectName} · {new Date(row.date).toLocaleDateString(payLocale)}
+          </p>
+        </div>
+      ),
+    },
+    {
+      key: 'time',
+      header: 'Time',
+      align: 'right',
+      className: 'whitespace-nowrap',
+      render: (row) => (
+        <div className="text-xs tabular-nums text-zinc-400">
+          {row.hours === undefined ? 'One-time' : (
+            <>
+              <span className="font-medium text-zinc-300">{hoursLabel(row.hours)}h</span>
+              <span className="block">{money(row.rate || 0)}/hr</span>
+            </>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      align: 'right',
+      render: (row) => {
+        const pending = row.status === 'pending';
+        const label = pending ? 'Pending' : row.amount < 0 ? 'Adjustment' : isUnpaid(row) ? 'Unpaid' : row.amount > 0 ? 'Paid' : 'Approved';
+        return <Pill tone={pending || isUnpaid(row) ? 'waiting' : 'good'}>{label}</Pill>;
+      },
+    },
+    {
+      key: 'amount',
+      header: 'Amount',
+      align: 'right',
+      className: 'whitespace-nowrap',
+      render: (row) => (
+        <div className="tabular-nums">
+          <p className="text-sm font-semibold text-white">{money(row.amount)}</p>
+          {isUnpaid(row) && <p className="text-xs text-zinc-400">{money(row.remaining)} remaining</p>}
+        </div>
+      ),
+    },
+  ];
+
   if (!hasPanelIdentity) return null;
-  // Whether this panel has anything to show depends on fetched data, so while
-  // that is in flight it renders only when the store ALREADY proves there is
-  // content: someone payable on the team. With an all-agent roster there is
-  // nobody to pay, and the panel used to paint its header and a loading line
-  // before discovering that and removing itself, which read as the page
-  // breaking. Now it either appears once, complete, or never appears.
-  if (loading && (reviewOnly || !hasPayableIdentity)) return null;
+  if (loadFailed) {
+    return (
+      <EmptyState
+        framed
+        variant="error"
+        title={reviewOnly ? 'Could not load hours for review' : canManage ? 'Could not load team pay' : 'Could not load earnings'}
+        retrying={loading}
+        onRetry={() => {
+          setLoading(true);
+          void load(true);
+        }}
+      />
+    );
+  }
+  if (loading && !reviewOnly && !hasPayableIdentity) return null;
   if (!reviewOnly && !loading && visibleMembers.length === 0 && pending.length === 0) return null;
 
   return (
@@ -981,7 +1045,7 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
               : 'Approved work, adjustments, and recorded payments in one ledger.'}
           </p>
         </div>
-        {canApprove && reviewQueueCount > 0 && (
+        {!loading && canApprove && reviewQueueCount > 0 && (
           <button
             type="button"
             onClick={() => setShowReviewQueue(true)}
@@ -998,7 +1062,9 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
         )}
       </div>
 
-      {loading ? (
+      {loading && reviewOnly ? (
+        <p role="status" className="px-4 py-4 text-sm text-zinc-400 lg:px-5">Loading hours for review</p>
+      ) : loading ? (
         // The ledger's figures come from the server, so they cannot exist on
         // first paint. Everything else can: the roster is already in the store,
         // so the panel opens in its final shape with real names, and only the
@@ -1236,14 +1302,13 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
           <StatStrip
             label="Earnings summary"
             stats={[
-              { label: 'Approved', value: money(earningsSummary.approved), tone: 'success' },
-              { label: 'Pending', value: money(earningsSummary.pending), tone: 'warning' },
+              { label: 'Approved', value: money(earningsSummary.approved) },
+              { label: 'Pending', value: money(earningsSummary.pending) },
               {
                 label: 'Paid',
                 value: money(ledgerMemberId ? balances.get(ledgerMemberId)?.paid || 0 : 0),
-                tone: 'success',
               },
-              { label: 'Unpaid', value: money(earningsSummary.unpaid), tone: 'warning' },
+              { label: 'Unpaid', value: money(earningsSummary.unpaid) },
             ]}
           />
 
@@ -1272,98 +1337,34 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
               No {earningsFilter === 'all' ? '' : `${earningsFilter} `}earnings found.
             </div>
           ) : (
-            <div className="overflow-hidden rounded-lg border border-white/[0.08]">
-              <div className="hidden grid-cols-[minmax(0,1fr)_110px_90px_110px] gap-4 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2 text-[11px] font-medium text-zinc-500 md:grid">
-                <span>Earning</span>
-                <span className="text-right">Time</span>
-                <span className="text-right">Status</span>
-                <span className="text-right">Amount</span>
-              </div>
-              <div className="max-h-[48vh] divide-y divide-white/[0.06] overflow-y-auto">
-                {filteredEarningsRows.map((row) => {
-                  const unpaid = row.status === 'approved' && Math.abs(row.remaining) > 0.005;
-                  const statusLabel =
-                    row.status === 'pending'
-                      ? 'Pending'
-                      : row.amount < 0
-                        ? 'Adjustment'
-                        : unpaid
-                          ? 'Unpaid'
-                          : row.amount > 0
-                            ? 'Paid'
-                            : 'Approved';
-                  const statusClass =
-                    row.status === 'pending'
-                      ? 'bg-amber-500/15 text-amber-300'
-                      : unpaid
-                        ? 'bg-orange-500/15 text-orange-300'
-                        : 'bg-emerald-500/15 text-emerald-300';
-                  return (
-                    <div
-                      key={`${row.kind}-${row.id}`}
-                      className="grid gap-3 px-4 py-3 md:grid-cols-[minmax(0,1fr)_110px_90px_110px] md:items-center md:gap-4"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <p className="truncate text-sm font-medium text-white">
-                            {row.description}
-                          </p>
-                          {row.kind === 'adjustment' && (
-                            <span className="rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[11px] font-medium text-zinc-400">
-                              Adjustment
-                            </span>
-                          )}
-                          {row.kind === 'share' && (
-                            <Pill tone="info">
-                              Revenue share
-                            </Pill>
-                          )}
-                        </div>
-                        <p className="mt-0.5 truncate text-xs text-zinc-400">
-                          {row.projectName} · {new Date(row.date).toLocaleDateString(payLocale)}
-                        </p>
+            <DataTable
+              key={earningsFilter}
+              columns={ledgerColumns}
+              data={filteredEarningsRows}
+              keyExtractor={(row) => `${row.kind}-${row.id}`}
+              pageSize={24}
+              noun="earnings"
+              mobileCard={(row) => (
+                <div className="space-y-3 p-4">
+                  {ledgerColumns[0].render(row)}
+                  <dl className="flex flex-wrap gap-3 [overflow-wrap:anywhere]">
+                    {ledgerColumns.slice(1).map((column) => (
+                      <div key={column.key} className="min-w-0 flex-auto">
+                        <dt className="text-xs text-zinc-500">{column.header}</dt>
+                        <dd className="mt-1">{column.render(row)}</dd>
                       </div>
-                      <div className="text-left text-xs tabular-nums text-zinc-400 md:text-right">
-                        {row.hours !== undefined ? (
-                          <>
-                            <span className="font-medium text-zinc-300">
-                              {hoursLabel(row.hours)}h
-                            </span>
-                            <span className="block">{money(row.rate || 0)}/hr</span>
-                          </>
-                        ) : (
-                          'One-time'
-                        )}
-                      </div>
-                      <div className="md:text-right">
-                        <span
-                          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${statusClass}`}
-                        >
-                          {statusLabel}
-                        </span>
-                      </div>
-                      <div className="text-left md:text-right">
-                        <p
-                          className={`text-sm font-semibold tabular-nums ${row.amount < 0 ? 'text-red-400' : 'text-white'}`}
-                        >
-                          {money(row.amount)}
-                        </p>
-                        {unpaid && (
-                          <p className="text-[11px] font-medium text-orange-400">
-                            {money(row.remaining)} remaining
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+                    ))}
+                  </dl>
+                </div>
+              )}
+            />
           )}
         </div>
       </Modal>
 
       <Modal
+        key={payMemberId}
+        preventDismiss={submitting}
         isOpen={Boolean(payMemberId)}
         onClose={() => setPayMemberId(null)}
         title="Record team payment"
@@ -1371,6 +1372,12 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
         primaryAction={{ label: 'Record payment', onClick: () => void recordPayout(), busy: submitting }}
       >
         <div className="space-y-4">
+          {payMember && (
+            <p className="text-sm text-zinc-300 [overflow-wrap:anywhere]">
+              <strong className="text-white">{payMember.name}</strong>
+              <span className="block tabular-nums">Owed {money(balances.get(payMember.id)?.owed || 0)}</span>
+            </p>
+          )}
           <NumberInput
             label="Amount"
             min={0.01}
@@ -1417,6 +1424,8 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
       </Modal>
 
       <Modal
+        key={`rate-${rateMemberId}`}
+        preventDismiss={submitting}
         isOpen={showRate}
         onClose={() => setShowRate(false)}
         title="Set pay rate"

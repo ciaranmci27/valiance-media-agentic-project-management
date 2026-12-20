@@ -1,22 +1,25 @@
 'use client';
 
-import { useMemo, useState, type CSSProperties } from 'react';
+import { CardActions } from '@/components/ui/Card';
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ChevronRight, List, Network, Search, Users, Workflow } from 'lucide-react';
-import { useMedia } from '@/lib/use-media';
+import { PHONE_QUERY, useMedia } from '@/lib/use-media';
 import { useRemembered } from '@/lib/use-remembered';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
-import { agentTreeRead, runningAgentRunsRead, useAgentWarmer } from '@/lib/reads';
-import { NO_AI_SERVER_LABEL, agentPageHref, orgChartRows, orgChartSplit, orgPresence, runsOnItsOwn } from '@/lib/ai-home';
+import { agentsListRead, agentTreeRead, runningAgentRunsRead, useAgentWarmer } from '@/lib/reads';
+import { NO_AI_SERVER_LABEL, agentPageHref, orgChartRows, orgChartSplit, orgChartView, orgPresence, runsOnItsOwn, type RosterView } from '@/lib/ai-home';
 import { useApp } from '@/lib/store';
 import type { Presence } from '@/lib/agents-ui';
 import { splitRetired } from '@/lib/agent-retire-ui';
 import type { AgentTreeNode } from '@/lib/api/agent-hierarchy';
-import { useAgentRoster } from '@/components/agent/AgentRoster';
+import { useAgentPresence } from '@/lib/use-agent-presence';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { Button } from '@/components/ui/Button';
-import { Card } from '@/components/ui/Card';
+import { CompanyAgentsCard } from './company/CompanyAgentsCard';
+import { Bone, Skeleton, SkeletonRows } from '@/components/ui/Skeleton';
+import { CountBadge } from '@/components/ui/CountBadge';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { FilterButton, FilterOption, FilterSection } from '@/components/ui/FilterButton';
 import { GroupLabel } from '@/components/ui/GroupLabel';
@@ -31,7 +34,6 @@ const TOPS = 12;
 const SEARCH_FROM = 12;
 /** Each level steps in this far (px), so a team reads under its orchestrator. */
 const INDENT = 28;
-type RosterView = 'list' | 'canvas';
 
 /**
  * The company org chart: every company agent, orchestrators first with the
@@ -49,8 +51,9 @@ type RosterView = 'list' | 'canvas';
  * running: no AI server" instead of Idle (aiHomeState), with "Set up AI
  * server" beside it for who can fix that (`serverFixHref`, Owners).
  */
-export function AgentOrgChart({ memberId, onHire, agentsPaused = false, agentServerConnected = null, serverFixHref, emptyNote }: {
+export function AgentOrgChart({ memberId, guide, onHire, agentsPaused = false, agentServerConnected = null, serverFixHref, emptyNote }: {
   memberId: string;
+  guide: ReactNode;
   onHire?: () => void;
   /** Where to set up the AI server, for someone who can (an Owner): the fix beside "Not running: no AI server". */
   serverFixHref?: string;
@@ -61,13 +64,16 @@ export function AgentOrgChart({ memberId, onHire, agentsPaused = false, agentSer
   agentServerConnected?: boolean | null;
 }) {
   const { isDemoMode } = useDemo();
-  const wide = useMedia('(min-width: 640px)');
+  const phone = useMedia(PHONE_QUERY);
   const [preferred, setPreferred] = useRemembered<RosterView | null>(`pm:agents-view:${memberId}`, null,
     (v): v is RosterView => v === 'canvas' || v === 'list');
-  const canvas = preferred ? preferred === 'canvas' : wide;
   const tree = useRead(agentTreeRead(isDemoMode));
   const running = useRead(runningAgentRunsRead(isDemoMode));
-  const { entries } = useAgentRoster();
+  const { signals } = useAgentPresence();
+  // Only an absent server needs the external-template exception. The normal
+  // directory doesn't need assignments, project membership or owners.
+  const list = useRead(agentServerConnected === false ? agentsListRead(isDemoMode) : null);
+  const external = useMemo(() => new Set(list.data?.filter((a) => a.template_key === 'external-agent').map((a) => a.id)), [list.data]);
   const warmAgent = useAgentWarmer();
   const { apiKeys } = useApp();
   // Agents whose own key has been used: they run somewhere of their own.
@@ -80,7 +86,7 @@ export function AgentOrgChart({ memberId, onHire, agentsPaused = false, agentSer
   const everyNode = useMemo(() => tree.data?.agents ?? [], [tree.data]);
   // Retired agents leave the chart (a retired one directs nobody); "Show retired" lists them at the end.
   const { current: nodes, retired } = useMemo(() => splitRetired(everyNode), [everyNode]);
-  const roster = useMemo(() => new Map(entries.map((e) => [e.id, e])), [entries]);
+  const roster = useMemo(() => new Map(signals.map((e) => [e.agent.id, e])), [signals]);
   const runsBy = useMemo(() => {
     const counts = new Map<string, number>();
     for (const run of running.data?.runs ?? []) if (run.status === 'running') counts.set(run.agent_id, (counts.get(run.agent_id) ?? 0) + 1);
@@ -91,6 +97,7 @@ export function AgentOrgChart({ memberId, onHire, agentsPaused = false, agentSer
   const needle = q.trim().toLowerCase();
   // Suspended agents wait in one collapsed row at the end; a search still finds them.
   const { chart, suspended } = useMemo(() => orgChartSplit(nodes), [nodes]);
+  const canvas = orgChartView(chart.length, preferred, phone) === 'canvas';
   const { rows, tops: topCount, shownRetired } = useMemo(() => {
     const match = (n: AgentTreeNode) => `${n.name} ${n.title ?? ''}`.toLowerCase().includes(needle);
     return {
@@ -105,28 +112,37 @@ export function AgentOrgChart({ memberId, onHire, agentsPaused = false, agentSer
   const layoutKey = useMemo(() => JSON.stringify([!!needle, ...rows.map((node) => [node.id, node.orchestrator_id])]), [rows, needle]);
 
   const searchBox = (!!q || nodes.length + (showRetired ? retired.length : 0) >= SEARCH_FROM) && (
-    <div className="w-56 min-w-0">
-      <TextInput type="search" aria-label="Search agents" placeholder="Search agents" value={q} onChange={setQ} leftIcon={Search} clearable size="sm" />
+    <div className="w-full min-w-0 max-w-full sm:w-56">
+      <TextInput type="search" aria-label="Search agents" placeholder="Search agents" value={q} onChange={setQ} leftIcon={Search} clearable />
     </div>
   );
   const retiredFilter = retired.length > 0 && (
-    <FilterButton size="sm" activeCount={showRetired ? 1 : 0} onClear={() => setShowRetired(false)} width={260}>
+    <FilterButton size="sm" fillOnPhone focusPanel activeCount={showRetired ? 1 : 0} onClear={() => setShowRetired(false)} width={260}>
       <FilterSection label="Retired agents">
         <FilterOption selected={showRetired} onToggle={() => setShowRetired(!showRetired)}>Show retired ({retired.length})</FilterOption>
       </FilterSection>
     </FilterButton>
   );
-  const controls = (chart.length > 0 || searchBox || retiredFilter) && (
-    <div className="flex min-w-0 items-center gap-2">
-      {chart.length > 0 && (
-        <Button size="sm" variant="secondary" className="min-w-30 shrink-0" icon={canvas ? <List size={15} aria-hidden="true" /> : <Workflow size={15} aria-hidden="true" />}
-          onClick={() => setPreferred(canvas ? 'list' : 'canvas')}>
-          {canvas ? 'List view' : 'Canvas view'}
-        </Button>
-      )}
+  const waiting = !tree.data && !tree.failed;
+  const controls = (waiting || guide || chart.length > 0 || searchBox || retiredFilter) && (
+    <>
+      <CardActions>
+        {guide}
+        {waiting && <>
+          {!guide && <Bone className="h-9 rounded-lg sm:w-20" />}
+          <Bone className="h-9 rounded-lg sm:w-22" />
+          <Bone className="h-9 rounded-lg sm:w-18" />
+        </>}
+        {chart.length > 0 && (
+          <Button size="sm" variant="secondary" className="sm:min-w-22 sm:shrink-0" icon={canvas ? <List size={15} aria-hidden="true" /> : <Workflow size={15} aria-hidden="true" />}
+            onClick={() => setPreferred(canvas ? 'list' : 'canvas')}>
+            <span><span className="sr-only">Switch to </span>{canvas ? 'Table' : 'Canvas'}</span>
+          </Button>
+        )}
+        {retiredFilter}
+      </CardActions>
       {searchBox}
-      {retiredFilter}
-    </div>
+    </>
   );
   const retiredRows = shownRetired.length > 0 && (
     <div className="border-t border-white/[0.06]">
@@ -141,17 +157,17 @@ export function AgentOrgChart({ memberId, onHire, agentsPaused = false, agentSer
   if (tree.failed && !tree.data) {
     body = <EmptyState variant="error" compact title="Could not load your agents" description="Check your connection and try again." onRetry={tree.reload} />;
   } else if (!tree.data) {
-    body = (
-      <ul className="divide-y divide-white/[0.06]" aria-busy="true">
-        <span className="sr-only" role="status">Loading agents</span>
-        {[0, 1, 2].map((i) => (
-          <li key={i} className="flex items-center gap-3 px-4 py-3 lg:px-5" aria-hidden="true">
-            <span className="h-8 w-8 animate-pulse rounded-full bg-white/[0.05] motion-reduce:animate-none" />
-            <span className="h-3 w-40 animate-pulse rounded bg-white/[0.05] motion-reduce:animate-none" />
-          </li>
-        ))}
-      </ul>
-    );
+    body = canvas ? (
+      <Skeleton label="Loading agent org chart" className="flex min-h-56 flex-1 flex-col items-center justify-center border-t border-white/[0.06] bg-surface/50">
+        <Bone className="h-14 w-32 rounded-xl" />
+        <div className="h-4 border-l border-white/[0.08]" />
+        <div className="h-4 w-32 border-x border-t border-white/[0.08]" />
+        <div className="flex gap-4">
+          <Bone className="h-14 w-28 rounded-xl" />
+          <Bone className="h-14 w-28 rounded-xl" />
+        </div>
+      </Skeleton>
+    ) : <SkeletonRows label="Loading agents" leading="avatar" action className="border-t border-white/[0.06]" />;
   } else if (needle && rows.length === 0 && !retiredRows) {
     body = <EmptyState variant="filtered" compact title="No agent matches" description={`Nothing named "${q.trim()}".`} onClearFilters={() => setQ('')} />;
   } else if (nodes.length === 0 && retiredRows) {
@@ -161,9 +177,12 @@ export function AgentOrgChart({ memberId, onHire, agentsPaused = false, agentSer
       <EmptyState compact icon={<Network />} title="No company agents yet"
         description={agentsPaused
           ? 'Every agent is paused, so a new one starts paused too. Resume from the banner when you are ready.'
+          : serverFixHref && agentServerConnected === false ? 'Set up AI before creating your first company agent.'
           : !onHire && emptyNote ? emptyNote
-          : 'Hire one to take on work for the team. Start with an orchestrator: it hands work to the agents you add under it.'}
-        action={onHire ? <Button size="sm" onClick={onHire}>Hire an agent</Button> : undefined} />
+          : 'Give an agent a job and choose who can work with it.'}
+        action={!agentsPaused && serverFixHref && agentServerConnected === false
+          ? <Button size="sm" href={serverFixHref}>Open Setup</Button>
+          : onHire ? <Button size="sm" onClick={onHire}>New agent</Button> : undefined} />
     );
   } else {
     body = (
@@ -202,7 +221,7 @@ export function AgentOrgChart({ memberId, onHire, agentsPaused = false, agentSer
     // An agent the roster has not loaded reads from the chart's own status.
     const known = node.retired_at ? 'suspended' : entry?.presence ?? (node.status === 'suspended' ? 'suspended' : 'idle');
     // An agent that has shown it runs on its own (telemetry, health, its own key used, external) never waits on the AI server; unknown until the roster loads.
-    const ownRuntime = entry ? runsOnItsOwn({ lastSeenAt: entry.lastSeenAt, hasHealth: entry.hasHealth, ownKeyUsed: usedKeyOwners.has(node.id), external: entry.templateKey === 'external-agent' }) : undefined;
+    const ownRuntime = entry ? runsOnItsOwn({ lastSeenAt: entry.trace.seenAt, hasHealth: !!entry.agentHealth, ownKeyUsed: usedKeyOwners.has(node.id), external: external.has(node.id) }) : undefined;
     const presence = node.retired_at ? { label: 'Retired', tone: 'neutral' as const } : orgPresence(known, runs, { agentsPaused, agentServerConnected, runsOnItsOwn: ownRuntime });
     // The face's dot agrees with the words: running work reads as working.
     const dot: Presence = known === 'suspended' ? known : known === 'paused' || (agentsPaused && !node.retired_at) ? 'paused' : runs > 0 ? 'working' : known;
@@ -257,6 +276,7 @@ export function AgentOrgChart({ memberId, onHire, agentsPaused = false, agentSer
       <li key={node.id} className="flex items-center">
         <Link
           href={agentPageHref(node.id)}
+          prefetch={false}
           {...warmAgent(node.id)}
           className={`@container/row min-w-0 flex-1 py-3 pl-4 transition-colors hover:bg-white/[0.03] focus:outline-none focus-visible:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 lg:pl-5 ${fix ? 'pr-3' : 'pr-4 lg:pr-5'}`}
         >
@@ -294,16 +314,15 @@ export function AgentOrgChart({ memberId, onHire, agentsPaused = false, agentSer
   }
 
   return (
-    <Card
-      title="Company agents"
+    <CompanyAgentsCard
       icon={<Network />}
       id="company-agents"
+      mobileActionRow
       // The agents in the tree; the folded suspended ones count on their own row.
-      afterTitle={chart.length > 0 ? <span className="text-xs font-normal tabular-nums text-zinc-500">{chart.length}</span> : undefined}
+      afterTitle={tree.data && <CountBadge tone="neutral" showZero count={chart.length} label={`${chart.length} company agent${chart.length === 1 ? '' : 's'}`} />}
       action={controls}
-      bodyClassName="pb-1"
     >
       {body}
-    </Card>
+    </CompanyAgentsCard>
   );
 }

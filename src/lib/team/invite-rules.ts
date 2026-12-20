@@ -43,7 +43,7 @@ export const NOT_OUR_LOGIN = 'This person signs in with an account from another 
  */
 export function agentRoleChangeProblem(fromRole: string, toRole: string): string | null {
   if (fromRole === toRole) return null;
-  if (toRole === 'agent') return 'A person can never become an agent. Hire an agent in AI Agents instead.';
+  if (toRole === 'agent') return 'A person can never become an agent. Choose New in AI Agents to create one.';
   if (fromRole === 'agent') return 'An agent stays an agent and cannot become a person. Invite the person to Team instead.';
   return null;
 }

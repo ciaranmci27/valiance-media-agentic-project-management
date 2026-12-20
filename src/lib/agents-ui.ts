@@ -635,7 +635,7 @@ export function scopeGroups(grantable: readonly string[], agentHeld?: readonly s
 }
 
 /** A power the agent role lacks, which hiring gives this one agent. */
-export const AGENT_SCOPE_BEYOND_ROLE = "Agents don't have this by default; hiring gives it to this one.";
+export const AGENT_SCOPE_BEYOND_ROLE = "Agents don't have this permission by default. Selecting it grants it to this agent only.";
 /** The same power for someone who may not add it. */
 export const AGENT_SCOPE_OWNER_ONLY = 'Only an Owner can give agents this.';
 

@@ -77,8 +77,8 @@ export default function LinkAccountPage() {
   useEffect(() => { void load(); }, [load]);
 
   const confirm = async () => {
-    if (state.kind !== 'ready') return;
-    if (state.link.needs_code && code.trim().length < 4) {
+    if (busy || state.kind !== 'ready') return;
+    if (state.link.needs_code && code.trim().length !== 4) {
       setCodeError('Type the 4-character code from the chat');
       return;
     }
@@ -147,7 +147,7 @@ export default function LinkAccountPage() {
               body="It was made for another person. Sign out and sign in as them, or message the bot yourself for a link of your own." />;
           }
           return (
-            <div>
+            <form onSubmit={(event) => { event.preventDefault(); void confirm(); }}>
               <ProviderLogo provider={link.provider} label={link.provider_label} size="xl" badge="waiting" />
               <h1 className="mt-4 text-lg font-semibold text-white">{link.from_chat ? `You messaged the ${link.provider_label} bot` : `Link your ${link.provider_label} account?`}</h1>
               <p className="mt-1.5 text-sm text-zinc-400">
@@ -167,8 +167,10 @@ export default function LinkAccountPage() {
                     label="Code from the chat"
                     description="Sent with the link"
                     value={code}
-                    onChange={(value) => { setCode(value.toUpperCase().slice(0, 8)); setCodeError(null); }}
+                    onChange={(value) => { setCode(value.toUpperCase()); setCodeError(null); }}
                     placeholder="4 characters"
+                    maxLength={4}
+                    disabled={busy}
                     autoComplete="one-time-code"
                     autoFocus
                     error={codeError ?? undefined}
@@ -185,9 +187,9 @@ export default function LinkAccountPage() {
               {error && <p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
               <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                 <Button variant="ghost" href="/dashboard">Not mine</Button>
-                <Button onClick={confirm} disabled={busy}>{busy ? 'Linking' : 'Link my account'}</Button>
+                <Button type="submit" disabled={busy}>{busy ? 'Linking' : 'Link my account'}</Button>
               </div>
-            </div>
+            </form>
           );
         })()}
       </main>

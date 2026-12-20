@@ -1,5 +1,6 @@
 'use client';
 
+import { projectAccessTables } from '@/lib/agent-read-scope';
 import { createClient } from '@/lib/supabase/client';
 import { useRead, warmRead, type Read } from '@/lib/query-cache';
 import { effectiveRunStatus } from '@/lib/agent-runs';
@@ -106,6 +107,7 @@ const RUN_COLUMNS = 'id, source, agent_id, project_id, status, outcome, title, m
 export function analyticsRunsRead(range: DateRange): Read<RangeRows<RunRow>> {
   return {
     key: `agent-analytics-runs:${range.startKey}:${range.endKey}`,
+    discardOn: projectAccessTables,
     ttlMs: REPORT_TTL_MS,
     load: async () => {
       const supabase = createClient();
@@ -123,6 +125,7 @@ export function analyticsRunsRead(range: DateRange): Read<RangeRows<RunRow>> {
 export function analyticsQuestionsRead(range: DateRange): Read<RangeRows<QuestionRow>> {
   return {
     key: `agent-analytics-questions:${range.startKey}:${range.endKey}`,
+    discardOn: projectAccessTables,
     ttlMs: REPORT_TTL_MS,
     tables: ['questions'],
     load: async () => {
@@ -165,6 +168,7 @@ export function analyticsRunStatsRead(range: DateRange, timezone: string, projec
   const projects = [...projectIds].sort();
   return {
     key: `agent-analytics-run-stats:${range.startKey}:${range.endKey}:${timezone}:${projects.join(',')}`,
+    discardOn: projectAccessTables,
     ttlMs: REPORT_TTL_MS,
     load: async () => {
       const { data, error } = await createClient().rpc('agent_run_stats', {
@@ -186,6 +190,7 @@ export function analyticsRunStatsRead(range: DateRange, timezone: string, projec
 export function analyticsQuestionStatsRead(range: DateRange, timezone: string): Read<StatsAnswer<QuestionStats>> {
   return {
     key: `agent-analytics-question-stats:${range.startKey}:${range.endKey}:${timezone}`,
+    discardOn: projectAccessTables,
     ttlMs: REPORT_TTL_MS,
     tables: ['questions'],
     load: async () => {
@@ -233,23 +238,26 @@ export interface ProviderPlanRow extends ProviderPlan {
 }
 
 /** Warm the range's reads, beside prefetchAgentAnalytics, so the tab opens measured. */
-export function prefetchAnalyticsReads(range: DateRange, timezone?: string): void {
+export function prefetchAnalyticsReads(range: DateRange, timezone?: string, projectIds: readonly string[] = []): void {
   const zone = analyticsZone(timezone);
-  void warmRead(analyticsRunStatsRead(range, zone));
+  void warmRead(analyticsRunStatsRead(range, zone, projectIds));
   void warmRead(analyticsQuestionStatsRead(range, zone));
 }
+
+const NO_PLANS: ProviderPlanRow[] = [];
 
 /**
  * Runs and questions for the Analytics tab: the server's sums, else (before
  * their migration) the rows. `truncated` only ever comes from the rows.
  */
-export function useAnalyticsReads(range: DateRange, options: { enabled: boolean; timezone?: string; projectIds?: readonly string[] }) {
+export function useAnalyticsReads(range: DateRange, options: { enabled: boolean; timezone?: string; projectIds?: readonly string[]; statsOnly?: boolean }) {
   const zone = analyticsZone(options.timezone);
   const runStats = useRead(options.enabled ? analyticsRunStatsRead(range, zone, options.projectIds) : null);
   const questionStats = useRead(options.enabled ? analyticsQuestionStatsRead(range, zone) : null);
-  const plans = useRead(options.enabled ? providerPlansRead : null);
-  const runRows = options.enabled && runStats.data?.status === 'missing';
-  const questionRows = options.enabled && questionStats.data?.status === 'missing';
+  const full = options.enabled && !options.statsOnly;
+  const plans = useRead(full ? providerPlansRead : null);
+  const runRows = full && runStats.data?.status === 'missing';
+  const questionRows = full && questionStats.data?.status === 'missing';
   const runs = useRead(runRows ? analyticsRunsRead(range) : null);
   const questions = useRead(questionRows ? analyticsQuestionsRead(range) : null);
   return {
@@ -257,15 +265,15 @@ export function useAnalyticsReads(range: DateRange, options: { enabled: boolean;
     questionStats: questionStats.data?.status === 'ready' ? questionStats.data.stats : null,
     runs: runRows ? runs.data ?? null : null,
     questions: questionRows ? questions.data ?? null : null,
-    providerPlans: plans.data ?? [],
+    providerPlans: plans.data ?? NO_PLANS,
     loading: options.enabled && (runStats.loading || questionStats.loading || (runRows && runs.loading) || (questionRows && questions.loading)),
     runsFailed: options.enabled && (runStats.failed || (runRows && runs.failed)),
     questionsFailed: options.enabled && (questionStats.failed || (questionRows && questions.failed)),
     reload: () => {
-      runStats.reload();
-      questionStats.reload();
-      if (runRows) runs.reload();
-      if (questionRows) questions.reload();
+      if (runStats.failed) runStats.reload();
+      if (questionStats.failed) questionStats.reload();
+      if (runRows && runs.failed) runs.reload();
+      if (questionRows && questions.failed) questions.reload();
     },
   };
 }

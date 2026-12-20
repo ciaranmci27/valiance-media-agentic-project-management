@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Check, MessagesSquare } from 'lucide-react';
+import { MessagesSquare } from 'lucide-react';
 import { ExamplePrompts } from '@/components/ai/HowToUseMe';
 import { AssistantChatCard } from '@/components/assistant/AssistantChatCard';
 import { saveMyAssistant } from '@/components/assistant/assistant-api';
@@ -18,11 +18,12 @@ import { useRead } from '@/lib/query-cache';
 import { canChoosePersonalGoals, personalGoals } from '@/lib/setup/personal-goals';
 import { openAsk } from '@/lib/chat/app-chat-client';
 import { ICONS } from '@/lib/icons';
-import type { MyAssistantView } from '@/lib/assistant';
+import { PERSON_STATE_WORDS, type MyAssistantView } from '@/lib/assistant';
 import {
   ASSISTANT_VS_COMPANY, SETUP_STEPS, assistantExamples, type SetupChange, type SetupProgress, type SetupStep,
 } from '@/lib/assistant-setup';
 import { assistantAccessRead } from './AssistantAccessCard';
+import { finalSetupStep } from './assistant-view';
 import { AssistantInboxes } from './AssistantInboxes';
 import { AssistantRoutines } from './AssistantRoutines';
 
@@ -77,6 +78,8 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
   label: string;
   isDemo: boolean;
 }) {
+  const { access } = useAuth();
+  const guest = access?.role === 'guest';
   const steps = progress.steps;
   // Keep the same step when another one appears or disappears during setup.
   const [selected, setSelected] = useState<SetupStep>(progress.next ?? 'meet');
@@ -153,7 +156,7 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
               ? 'Pick what it does for you. Each switch saves at once. You can change it later in Settings.'
               : 'Review saved access for features you can no longer use.'}>
             <AssistantControls setup assistant={assistant} capabilities={view.capabilities} isDemo={isDemo} busy={busy} onSaving={setBusy} />
-            {assistant.preferences.switches.sort_inbox && view.capabilities?.configurable.includes('sort_inbox') &&
+            {!guest && assistant.preferences.switches.sort_inbox && view.capabilities?.configurable.includes('sort_inbox') &&
               <AssistantRoutines assistant={assistant} triageOnly />}
             <StepFooter onBack={back} onNext={() => void finishStep('may_do', 'done')} busy={busy} error={error} />
           </StepPanel>
@@ -175,18 +178,21 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
         )}
 
         {current.key === 'chat' && (
-          <StepPanel stepKey="chat" title={`Where you talk to ${assistant.name}`}
-            description="Talk in the app or link a chat account.">
+          <StepPanel stepKey="chat" title="Where to chat"
+            description="Linking a chat account is optional.">
             <div className="max-w-2xl space-y-4">
-              <div className="flex items-center gap-3 rounded-lg bg-white/[0.04] px-3 py-3">
+              <div className="flex flex-wrap items-center gap-3 rounded-lg bg-white/[0.04] px-3 py-3">
                 <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-zinc-300" aria-hidden="true">
                   <MessagesSquare size={15} />
                 </span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-zinc-100">In the app</p>
-                  <p className="text-xs text-zinc-500">Open it from the robot button, bottom right</p>
+                <div className="min-w-0 flex-1 basis-32">
+                  <p className="text-sm font-medium text-zinc-100">Private chat in PM</p>
+                  <p className="wrap-anywhere text-xs text-zinc-400">
+                    {isDemo ? 'Chat is off in the demo.' : working ? `Talk with ${assistant.name} here.`
+                      : `${PERSON_STATE_WORDS[assistant.state]}. You can finish setup before chat is ready.`}
+                  </p>
                 </div>
-                {working && <Pill tone="good" icon={<Check size={11} aria-hidden="true" />}>On</Pill>}
+                {chat}
               </div>
               <AssistantChatCard setup connections={personal} assistantName={assistant.name} isDemo={isDemo} />
             </div>
@@ -197,7 +203,7 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
         )}
 
         {current.key === 'try' && (
-          <StepPanel stepKey="try" title="Ask in PM" description="Your choices are saved. Change them in Settings or choose a name and tone in Profile.">
+          <StepPanel stepKey="try" {...finalSetupStep(assistant.state, guest)}>
             {prompts}
             <StepFooter onBack={back} onNext={() => void finishStep('try', 'done')} nextLabel="Finish setup" busy={busy} error={error} extra={chat} />
           </StepPanel>

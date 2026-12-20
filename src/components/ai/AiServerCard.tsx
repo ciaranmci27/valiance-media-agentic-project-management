@@ -1,5 +1,7 @@
 'use client';
 
+import { Bone, Skeleton } from '@/components/ui/Skeleton';
+
 import { useMemo, useState } from 'react';
 import { AlertTriangle, Ban, KeyRound, PauseCircle, Pencil, PlayCircle, Server } from 'lucide-react';
 import { demoBlocked } from '@/components/settings/assistants/demo';
@@ -31,12 +33,14 @@ import { type AiServerView, AI_SERVER_DOCS_URL, aiServerDownSince, backupAlert, 
 import { HostAgentsModal } from './HostAgentsModal';
 
 /** One standard connection covers both kinds of agent. Keep separate hosts available for older installs. */
-export function AiServerCard() {
+export function AiServerCard({ active }: { active: boolean }) {
   const { apiKeys, team, setApiKeyPaused, revokeApiKey } = useApp();
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
   const assistantSettings = useRead(assistantSettingsReadFor(isDemoMode)).data;
   const assistantsOn = isModuleEnabled(access, 'agents') && assistantSettings?.enabled === true;
+  // Delay the per-host reads until expansion, then preserve any one-time key on collapse.
+  const [openedAdvanced, setOpenedAdvanced] = useState(false);
   const [shown, setShown] = useState(SHOW_MORE_STEP);
   // The AI server key and the runtime's heartbeat (the setup wizard and the health line).
   const server = useRead(aiServerReadFor(isDemoMode));
@@ -146,7 +150,7 @@ export function AiServerCard() {
     ? 'Only for company agents you connect to a separate host by hand.'
     : `${keys.length} server ${keys.length === 1 ? 'key' : 'keys'}. Each runs the agents ticked on it.`;
 
-  const companyAgents = (
+  const companyAgents = openedAdvanced && (
     <>
       <div className="px-4 py-3 lg:px-5">
         <AiServerLine headingId="ai-server-agents" title="Custom company hosts" status={agentsStatus} line={agentsLine}
@@ -180,7 +184,7 @@ export function AiServerCard() {
         <div id={ASSISTANT_SERVICE_ANCHOR} className="scroll-mt-6 divide-y divide-white/[0.06] border-t border-white/[0.06]">
           <div className="px-4 py-4 lg:px-5">
             {showWizard ? (
-              <AiServerSetup key={wizard?.secret ? 'replacement' : 'setup'} view={server.data ?? null} reload={server.reload} startAt={wizard?.startAt ?? 0} initialSecret={wizard?.secret} onHostKey={setUp}
+              <AiServerSetup active={active} key={wizard?.secret ? 'replacement' : 'setup'} view={server.data ?? null} reload={server.reload} startAt={wizard?.startAt ?? 0} initialSecret={wizard?.secret} onHostKey={setUp}
                 onDone={() => { setWizard(null); server.reload(); }} />
             ) : server.data && !serverKey ? (
               <AiServerLine headingId="ai-server-runtime" title="Standard server" status="none"
@@ -197,10 +201,12 @@ export function AiServerCard() {
                   ]} />
                 </>} />
             ) : server.failed ? (
-              <AiServerLine headingId="ai-server-runtime" title="Runtime" status={null} line={<span role="alert">Could not check the AI server.</span>}
+              <AiServerLine headingId="ai-server-runtime" title="Standard server" status={null} line={<span role="alert">Could not check the AI server.</span>}
                 action={<Button variant="secondary" size="sm" onClick={server.reload}>Try again</Button>} />
             ) : (
-              <span className="block h-3 w-48 animate-pulse rounded bg-white/[0.05] motion-reduce:animate-none" aria-hidden="true" />
+              <AiServerLine headingId="ai-server-runtime" title="Standard server" status={null}
+                line={<span role="status" aria-label="Checking the AI server" aria-busy="true"><Bone className="h-3 w-48 max-w-full" /></span>}
+                action={<Bone className="h-7 w-28" />} />
             )}
             {!showWizard && backupLate && (
               <div role="alert" className="mt-3 flex items-start gap-3 rounded-lg bg-amber-500/[0.10] px-4 py-3 text-sm text-zinc-100">
@@ -219,7 +225,9 @@ export function AiServerCard() {
               </div>
             )}
           </div>
-          <details className="text-sm text-zinc-300">
+          <details className="text-sm text-zinc-300" onToggle={event => {
+            if (event.currentTarget.open) setOpenedAdvanced(true);
+          }}>
             <summary className="cursor-pointer px-4 py-3 font-medium lg:px-5">Advanced connections and recovery</summary>
             <div className="space-y-3 px-4 pb-4 text-xs text-zinc-400 lg:px-5">
               <p>The standard server already collects assistant credentials. Use separate keys only for older software or a custom host.</p>
@@ -230,7 +238,7 @@ export function AiServerCard() {
               </div>
             </div>
             {companyAgents}
-            {server.data && !serverKey && (
+            {openedAdvanced && server.data && !serverKey && (
               <div className="px-4 py-3 lg:px-5">
                 <AssistantsConnection assistantsOn={assistantsOn} />
               </div>
@@ -259,9 +267,9 @@ export function AiServerCard() {
         onClose={() => setRevoking(null)}
         onConfirm={() => {
           if (!revoking) return;
-          revokeApiKey(revoking.id);
-          toast('success', `${revoking.name} revoked`);
-          setRevoking(null);
+          void revokeApiKey(revoking.id).then(confirmed => {
+            if (confirmed) toast('success', `${revoking.name} revoked`);
+          });
         }}
         title="Revoke this key?"
         message={revoking ? `"${revoking.name}" stops working at once, and your AI server stops running those agents until it gets a new key.` : ''}
@@ -293,7 +301,7 @@ function HostKeyRow({ apiKey, actions, notice, onTickAgents }: { apiKey: ApiKey;
             <button type="button" onClick={read.reload} className="rounded font-medium text-zinc-200 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Try again</button>
           </p>
         ) : !read.data ? (
-          <span className="mt-1.5 block h-3 w-40 animate-pulse rounded bg-white/[0.05] motion-reduce:animate-none" aria-hidden="true" />
+          <Skeleton label="Loading server agents" className="mt-1.5"><Bone className="h-3 w-40 max-w-full" /></Skeleton>
         ) : (
           <p className="mt-0.5 text-xs text-zinc-300">{hostRunsLine(read.data)}</p>
         )}

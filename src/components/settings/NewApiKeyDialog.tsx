@@ -188,6 +188,7 @@ function NewKeyFlow({ onClose, onHoldOpen, preset, agent }: { onClose: () => voi
             <ScopePicker
               grantable={available}
               groups={groups}
+              preset={preset?.scopes}
               value={scopes}
               onChange={(value) => { setScopes(value); if (error) setError(null); }}
               disabled={creating}

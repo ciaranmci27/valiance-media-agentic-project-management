@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, AtSign, Loader2, Plus, Search } from 'lucide-react';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { Button } from '@/components/ui/Button';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -55,6 +56,8 @@ export function YourAddressesSection() {
   const { team, projects, visibleProjects, emailsRefreshSignal } = useApp();
   const { teamMemberId } = useAuth();
   const client = useMemo(() => inboxSettingsClient(isDemoMode), [isDemoMode]);
+  const addressRef = useRef<HTMLInputElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const headingId = useId();
   const addButtonId = useId();
   /** Each row's element, so focus can land on a row (or its neighbour) after a change. */
@@ -389,8 +392,10 @@ export function YourAddressesSection() {
       ...(form.inboxId ? { inbox_id: form.inboxId } : {}),
     });
     setAdding(false);
-    if ('error' in result) setFormError(result.error);
-    else closeForm(result.row.id);
+    if ('error' in result) {
+      setFormError(result.error);
+      requestAnimationFrame(() => addressRef.current?.focus());
+    } else closeForm(result.row.id);
   };
 
   // ─── Review and domains ─────────────────────────────────────────────────────
@@ -636,6 +641,8 @@ export function YourAddressesSection() {
 
       {form && (
         <form
+          inert={adding}
+          aria-busy={adding}
           onSubmit={submit}
           noValidate
           aria-label="New address"
@@ -643,6 +650,7 @@ export function YourAddressesSection() {
         >
           <h3 className="text-sm font-medium text-white">New address</h3>
           <TextInput
+            ref={addressRef}
             label="Address"
             type="email"
             value={form.address}
@@ -689,9 +697,9 @@ export function YourAddressesSection() {
             )}
           </div>
           {formError && <p role="alert" className="text-sm text-red-300">{formError}</p>}
-          <div className="flex gap-2 pt-4 border-t border-white/[0.08]">
-            <Button type="submit" disabled={adding}>{adding ? 'Adding...' : 'Add address'}</Button>
-            <Button type="button" variant="secondary" onClick={() => closeForm()}>Cancel</Button>
+          <div className="flex justify-end gap-2 pt-4 border-t border-white/[0.08]">
+            <Button type="button" variant="secondary" disabled={adding} onClick={() => closeForm()}>Cancel</Button>
+            <Button type="submit" disabled={adding}>{adding ? 'Adding' : 'Add address'}</Button>
           </div>
         </form>
       )}
@@ -700,6 +708,7 @@ export function YourAddressesSection() {
       {data && (addresses.length > FILTER_AFTER || query !== '') && (
         <div className="mb-3 max-w-sm">
           <TextInput
+            ref={searchRef}
             label="Find an address"
             type="search"
             value={query}
@@ -714,14 +723,17 @@ export function YourAddressesSection() {
         </div>
       )}
 
-      {data && addresses.length > 0 && (
+      {data && visible.length > 0 && (
         <p className="mb-3 text-xs text-zinc-400">
           <span className="font-medium text-zinc-200">Whose</span> is who the mail is meant for: you, a teammate, or the company.{' '}
           <span className="font-medium text-zinc-200">Forward it to</span> is the relay address your mail host forwards this address to.
         </p>
       )}
 
-      {data && (addresses.length > 0 ? (
+      {data && (addresses.length > 0 && !visible.length ? (
+        <EmptyState compact variant="filtered" title="No addresses found" description={<span className="break-all">No address matches “{query.trim()}”.</span>}
+          onClearFilters={() => { setQuery(''); searchRef.current?.focus(); }} />
+      ) : addresses.length > 0 ? (
         // The list is its own container: columns only once it is wide enough for them.
         <div className="@container border border-white/[0.08] rounded-lg">
           <div
@@ -734,7 +746,6 @@ export function YourAddressesSection() {
             {showInbox && <span>Delivers to</span>}
             <span />
           </div>
-          {visible.length > 0 ? (
             <ul className="divide-y divide-white/[0.06]" aria-label="Addresses and projects">
               {visible.map((row) => (
                 <AddressRow
@@ -760,16 +771,9 @@ export function YourAddressesSection() {
                 />
               ))}
             </ul>
-          ) : (
-            <p className="px-4 py-6 text-center text-sm text-zinc-400" role="status">No address matches “{query.trim()}”.</p>
-          )}
         </div>
       ) : !form ? (
-        <div className="text-center py-6 text-zinc-400">
-          <AtSign className="mx-auto mb-2" size={24} aria-hidden="true" />
-          <p className="text-sm">No addresses yet</p>
-          <p className="text-xs mt-1">Add the addresses people write to, such as hello@ or your own</p>
-        </div>
+        <EmptyState compact icon={<AtSign />} title="No addresses yet" description="Add the addresses people write to, such as your own or a team address." />
       ) : null)}
 
       {data && (

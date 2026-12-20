@@ -1,9 +1,9 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { BookOpen, Bot, ChevronLeft, Inbox, MessageCircleQuestion, Pencil, RefreshCw, Search, Star, Target, Trash2, UserMinus, UserPlus, Users, UsersRound, type LucideIcon } from 'lucide-react';
+import { BookOpen, Bot, Inbox, MessageCircleQuestion, Pencil, Search, Star, Target, Trash2, UserMinus, UserPlus, Users, UsersRound, type LucideIcon } from 'lucide-react';
 import { ICONS } from '@/lib/icons';
 import { PROJECT_SECTION_LABEL } from '@/lib/project-sections';
 import { useApp } from '@/lib/store';
@@ -23,12 +23,14 @@ import {
 import { Avatar } from '@/components/ui/Avatar';
 import { Button } from '@/components/ui/Button';
 import Modal, { ModalAdvanced } from '@/components/ui/Modal';
+import { PeopleEditor } from '@/components/contacts/PeopleEditor';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
 import { ShowMore } from '@/components/ui/ShowMore';
-import { Header } from '@/components/layout/Header';
+import { Header, HeaderBack } from '@/components/layout/Header';
 import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { memberPageHref } from '@/lib/ai-home';
 import { useUndoTrash } from '@/components/projects/useUndoTrash';
@@ -41,6 +43,8 @@ import { Toggle } from '@/components/ui/inputs/Toggle';
 import { toast } from '@/components/ui/Toast';
 import { useDebounced, usePagedRead } from '@/components/team/groups/paged';
 import { ContextBrief } from '@/components/projects/BriefTab';
+
+const GROUP_SUBTITLE = 'See who belongs to this group and who leads it.';
 
 /**
  * One group: what it is for, what it controls (agents it owns, inboxes,
@@ -85,6 +89,16 @@ export default function GroupPage() {
   const [trashing, setTrashing] = useState(false);
   const undoTrash = useUndoTrash();
   const [removing, setRemoving] = useState<GroupMemberView | null>(null);
+  // A cached answer can expire while the directory is open.
+  const checkUsage = (adding || !!removing) && !!usage.data && !usage.settled && !usage.refreshFailed && !usage.revalidating;
+  const reloadUsage = usage.reload;
+  useEffect(() => {
+    if (checkUsage) reloadUsage();
+  }, [checkUsage, reloadUsage]);
+  const usageReady = !!usage.data && usage.settled && !usage.refreshFailed;
+  const usageNotice = usageReady ? null : usage.failed || usage.refreshFailed
+    ? <EmptyState compact variant="error" title="Could not check group access" onRetry={usage.reload} />
+    : <SkeletonRows rows={2} label="Checking group access" />;
   const phrases = groupUsagePhrases(usage.data);
 
   const refresh = () => {
@@ -104,7 +118,7 @@ export default function GroupPage() {
   };
 
   const remove = async () => {
-    if (!removing) return;
+    if (!removing || !usageReady) return;
     try {
       if (isDemoMode) demoRemoveGroupMember(groupId, removing.member_id);
       else await workspaceApi(`/api/workspace/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(removing.member_id)}`, { method: 'DELETE' });
@@ -139,12 +153,7 @@ export default function GroupPage() {
     }
   };
 
-  const back = (
-    <Link href="/team/groups" className="inline-flex max-w-full items-center gap-1 rounded text-zinc-400 transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
-      <ChevronLeft size={14} className="flex-shrink-0" aria-hidden="true" />
-      <span className="truncate">Team, Groups</span>
-    </Link>
-  );
+  const back = <HeaderBack href="/team/groups">Team, Groups</HeaderBack>;
 
   if (!group.data) {
     return (
@@ -155,7 +164,8 @@ export default function GroupPage() {
               <span className="sr-only">Loading the group</span>
             </span>
           ) : 'Group'}
-          subtitle={back}
+          subtitle={GROUP_SUBTITLE}
+          back={back}
         />
         <div className="space-y-6 p-4 lg:p-6">
           {group.loading ? (
@@ -210,14 +220,13 @@ export default function GroupPage() {
 
   return (
     <div className="animate-fadeIn min-h-screen">
-      {/* The back link is the header's subtitle, never a row of its own above the title (Rule 17). */}
       <Header
         title={g.name}
-        subtitle={back}
+        subtitle={GROUP_SUBTITLE}
+        back={back}
         wrapTitle
-        actions={canManage ? (
+        titleAction={canManage ? (
           <div className="flex items-center gap-2">
-            <Button variant="secondary" size="sm" icon={<Pencil size={14} aria-hidden="true" />} onClick={() => setEditing(true)} className="max-sm:hidden">Edit</Button>
             <RowActionsMenu
               label={`Actions for ${g.name}`}
               triggerClassName="liquid-glass !p-0 w-9 h-9 flex items-center justify-center !text-zinc-300"
@@ -226,6 +235,7 @@ export default function GroupPage() {
                 { label: 'Move to Trash', icon: <Trash2 size={14} />, variant: 'danger', divider: true, onClick: () => void trash() },
               ]}
             />
+            <Button variant="secondary" icon={<Pencil size={16} aria-hidden="true" />} onClick={() => setEditing(true)} className="max-sm:hidden">Edit</Button>
           </div>
         ) : undefined}
       />
@@ -247,7 +257,7 @@ export default function GroupPage() {
           id="group-members"
           title="Members"
           icon={<Users size={16} aria-hidden="true" />}
-          afterTitle={g.member_count > 0 ? <span className="text-xs font-normal tabular-nums text-zinc-400">{g.member_count}</span> : null}
+          afterTitle={<span className="text-xs font-normal tabular-nums text-zinc-400">{g.member_count}</span>}
           action={<>
             <TextInput value={query} onChange={setQuery} placeholder="Search members" aria-label="Search members" leftIcon={Search} type="search" size="sm" clearable className="w-full sm:w-56" />
             {canManage && <Button size="sm" icon={<UserPlus size={14} aria-hidden="true" />} onClick={() => setAdding(true)}>Add members</Button>}
@@ -280,7 +290,7 @@ export default function GroupPage() {
           ) : (
             <>
               <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">{members.rows.map(memberRow)}</ul>
-              <ShowMore shown={members.rows.length} total={members.rows.length + members.hidden} step={GROUPS_PAGE_SIZE} onMore={members.loadMore} noun="members" className="border-t border-white/[0.06]" />
+              <ShowMore shown={members.rows.length} total={members.rows.length + members.hidden} step={GROUPS_PAGE_SIZE} busy={members.loadingMore} onMore={members.loadMore} noun="members" className="border-t border-white/[0.06]" />
               {members.moreFailed && <p role="alert" className="px-4 pb-3 text-center text-xs text-red-300">Could not load more. Try again.</p>}
             </>
           )}
@@ -298,25 +308,31 @@ export default function GroupPage() {
         )}
       </div>
 
-      {editing && <EditGroupModal group={g} onClose={() => setEditing(false)} />}
-      <AddMembersModal
+      {canManage && editing && <EditGroupModal key={g.id} group={g} onClose={() => setEditing(false)} />}
+      {canManage && <AddMembersModal
+        key={g.id}
         isOpen={adding}
         groupId={groupId}
         groupName={g.name}
         known={members.rows}
+        usageNotice={usageNotice}
         usagePhrases={phrases}
-        ownsAgents={(usage.data?.owns_agents.total ?? 0) > 0}
+        ownsAgents={!!usage.data?.owns_agents.total}
         onClose={() => setAdding(false)}
         onAdded={refresh}
-      />
-      <ConfirmDialog
-        isOpen={!!removing}
+      />}
+      {usageNotice ? (
+        <Modal isOpen={canManage && !!removing} title="Remove group member" onClose={() => setRemoving(null)}>
+          {usageNotice}
+        </Modal>
+      ) : <ConfirmDialog
+        isOpen={canManage && !!removing}
         onClose={() => setRemoving(null)}
         onConfirm={remove}
         title={`Remove ${removing?.name ?? 'them'} from ${g.name}?`}
         message={`They stop getting questions asked to the group.${phrases.length ? ` They also stop being able to ${joinPhrases(phrases)} through it.` : ''} Questions already asked stay as they are.`}
         confirmLabel="Remove"
-      />
+      />}
     </div>
   );
 }
@@ -338,7 +354,7 @@ function UsedFor({ usage, loading, failed, onRetry, groupName }: { usage: GroupU
   return (
     <Card title="Used for" icon={<Target size={16} aria-hidden="true" />} bodyClassName={rows.length ? 'pb-1' : undefined}>
       {loading && !usage ? (
-        <p role="status" className="text-sm text-zinc-400">Loading what it controls</p>
+        <SkeletonRows rows={2} label="Loading what it controls" />
       ) : failed && !usage ? (
         <EmptyState variant="error" compact title="Could not load what it controls" onRetry={onRetry} />
       ) : rows.length === 0 ? (
@@ -400,13 +416,9 @@ function EditGroupModal({ group, onClose }: { group: GroupView; onClose: () => v
   };
 
   return (
-    <Modal
-      isOpen
-      onClose={onClose}
-      title="Edit group"
-      size="md"
-      primaryAction={{ label: busy ? 'Saving' : 'Save group', form: 'edit-group-form', busy }}
-    >
+    <PeopleEditor title="Edit group" form="edit-group-form" saveLabel="Save group"
+      dirty={name !== group.name || slug !== group.slug || description !== group.description}
+      saving={busy} onClose={onClose}>
       <form id="edit-group-form" onSubmit={save} className="space-y-4">
         <TextInput label="Name *" value={name} onChange={setName} maxLength={GROUP_NAME_MAX} autoFocus />
         <Textarea label="About" value={description} onChange={setDescription} rows={3} maxLength={GROUP_DESCRIPTION_MAX} />
@@ -421,17 +433,18 @@ function EditGroupModal({ group, onClose }: { group: GroupView; onClose: () => v
         </ModalAdvanced>
         {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
       </form>
-    </Modal>
+    </PeopleEditor>
   );
 }
 
-function AddMembersModal({ isOpen, groupId, groupName, known, usagePhrases, ownsAgents, onClose, onAdded }: {
+function AddMembersModal({ isOpen, groupId, groupName, known, usageNotice, usagePhrases, ownsAgents, onClose, onAdded }: {
   isOpen: boolean;
   groupId: string;
   groupName: string;
   /** Members already shown on the page: marked in the picker. */
   known: GroupMemberView[];
   /** What its members do through it, in words. */
+  usageNotice: React.ReactNode;
   usagePhrases: string[];
   /** It owns agents: a guest added would manage them. */
   ownsAgents: boolean;
@@ -460,6 +473,7 @@ function AddMembersModal({ isOpen, groupId, groupName, known, usagePhrases, owns
   const close = () => { setPicked([]); setRole('member'); setChangeRoles(false); setError(null); onClose(); };
 
   const add = async () => {
+    if (busy || usageNotice) return;
     if (!picked.length) { setError('Pick at least one person or agent.'); return; }
     setBusy(true);
     setError(null);
@@ -489,11 +503,12 @@ function AddMembersModal({ isOpen, groupId, groupName, known, usagePhrases, owns
     <Modal
       isOpen={isOpen}
       onClose={close}
+      preventDismiss={busy}
       title="Add members"
       size="md"
-      primaryAction={{ label: busy ? 'Adding' : picked.length ? `Add ${picked.length}` : 'Add', onClick: () => void add(), busy }}
+      primaryAction={{ label: busy ? 'Adding' : picked.length ? `Add ${picked.length}` : 'Add', onClick: () => void add(), busy, disabled: !!usageNotice }}
     >
-      <div className="space-y-4">
+      <div className="space-y-4" inert={busy}>
         <MultiSelect
           label="People and agents"
           value={picked}
@@ -521,13 +536,17 @@ function AddMembersModal({ isOpen, groupId, groupName, known, usagePhrases, owns
             description={pickedInIt.length ? `${pickedInIt.length} of the people picked ${pickedInIt.length === 1 ? 'is' : 'are'} already in. Off, they keep their role.` : 'Off, anyone already in keeps their role.'}
           />
         </ModalAdvanced>
-        <p className="text-xs text-zinc-500">
-          They get questions asked to {groupName}.{usagePhrases.length ? ` They also ${joinPhrases(usagePhrases)}.` : ''}
-        </p>
-        {ownsAgents && guestsPicked.length > 0 && (
-          <p role="status" className="rounded-xl bg-amber-500/[0.14] px-3 py-2 text-xs text-amber-300">
-            {guestsPicked.map((m) => m.name).join(', ')} {guestsPicked.length === 1 ? 'is a guest' : 'are guests'}: in this group they would manage the agents it owns.
-          </p>
+        {usageNotice ?? (
+          <>
+            <p className="text-xs text-zinc-500">
+              They get questions asked to {groupName}.{usagePhrases.length ? ` They also ${joinPhrases(usagePhrases)}.` : ''}
+            </p>
+            {ownsAgents && guestsPicked.length > 0 && (
+              <p role="status" className="rounded-xl bg-amber-500/[0.14] px-3 py-2 text-xs text-amber-300">
+                {guestsPicked.map((m) => m.name).join(', ')} {guestsPicked.length === 1 ? 'is a guest' : 'are guests'}: in this group they would manage the agents it owns.
+              </p>
+            )}
+          </>
         )}
         {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
       </div>

@@ -1,5 +1,7 @@
 'use client';
 
+import { CardHeader } from '@/components/ui/Card';
+import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { Pill } from '@/components/ui/Pill';
 import { useState, useMemo } from 'react';
 import Link from 'next/link';
@@ -23,7 +25,7 @@ interface LeadContactsSectionProps {
 export function LeadContactsSection({ leadId, readOnly = false }: LeadContactsSectionProps) {
   const {
     contacts,
-    getContactsByLead,
+    leadContacts,
     getPrimaryLeadContact,
     addLeadContact,
     updateLeadContact,
@@ -48,8 +50,7 @@ export function LeadContactsSection({ leadId, readOnly = false }: LeadContactsSe
   const [addSearch, setAddSearch] = useState('');
   const [showNewContactForm, setShowNewContactForm] = useState(false);
 
-  const leadContactsList = getContactsByLead(leadId);
-  const existingContactIds = leadContactsList.map((lc) => lc.contact_id);
+  const leadContactsList = useMemo(() => leadContacts.filter(lc => lc.lead_id === leadId), [leadContacts, leadId]);
   // A link row can be readable while its contact is not (contact access is
   // scoped separately from lead access). Those are counted apart and named,
   // rather than inflating the header over a list that never shows them.
@@ -58,8 +59,10 @@ export function LeadContactsSection({ leadId, readOnly = false }: LeadContactsSe
   const hasPrimaryClient = !!getPrimaryLeadContact(leadId);
 
   const availableContacts = useMemo(() => {
+    if (!showAddForm || readOnly) return [];
+    const existing = new Set(leadContactsList.map(lc => lc.contact_id));
     return contacts.filter((c) => {
-      if (existingContactIds.includes(c.id)) return false;
+      if (existing.has(c.id)) return false;
       if (!addSearch) return true;
       const s = addSearch.toLowerCase();
       return (
@@ -68,7 +71,7 @@ export function LeadContactsSection({ leadId, readOnly = false }: LeadContactsSe
         c.company.toLowerCase().includes(s)
       );
     });
-  }, [contacts, existingContactIds, addSearch]);
+  }, [contacts, leadContactsList, addSearch, showAddForm, readOnly]);
 
   const roleOptions = CONTACT_ROLES.map((r) => ({ value: r, label: r }));
 
@@ -134,17 +137,15 @@ export function LeadContactsSection({ leadId, readOnly = false }: LeadContactsSe
   return (
     <>
       <div className="glass-card card-fill rounded-xl overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-3 border-b border-white/[0.08] flex-shrink-0">
-          <div className="flex items-center gap-2">
-            <Users size={18} className="text-zinc-400" />
-            <h2 className="font-semibold text-white">Contacts ({visibleContacts.length})</h2>
-          </div>
-          {!readOnly && !showAddForm && (
-            <Button size="sm" onClick={() => setShowAddForm(true)} icon={<Plus size={14} />}>
-              Add
-            </Button>
+        <CardHeader
+          title="Contacts"
+          icon={<Users size={16} aria-hidden="true" className="text-zinc-400" />}
+          afterTitle={<span className="text-xs font-normal tabular-nums text-zinc-500">{visibleContacts.length}</span>}
+          action={!readOnly && !showAddForm && (
+            <Button variant="secondary" size="sm" onClick={() => setShowAddForm(true)} icon={<Plus size={14} />}>Add</Button>
           )}
-        </div>
+          className="shrink-0 border-b border-white/[0.08]"
+        />
 
         <div className="card-scroll flex flex-col">
           {/* Existing contacts list */}
@@ -154,7 +155,7 @@ export function LeadContactsSection({ leadId, readOnly = false }: LeadContactsSe
                 const contact = lc.contact;
                 if (!contact) return null;
 
-                const isEditing = editingLcId === lc.id;
+                const isEditing = !readOnly && editingLcId === lc.id;
                 const displayRole =
                   lc.role === 'Other' && lc.custom_role ? lc.custom_role : lc.role;
 
@@ -193,20 +194,13 @@ export function LeadContactsSection({ leadId, readOnly = false }: LeadContactsSe
                         <div className="flex items-center gap-2 flex-shrink-0">
                           <Badge variant="default">{displayRole}</Badge>
                           {!readOnly && (
-                            <button
-                              onClick={() => handleStartEdit(lc)}
-                              className="p-1.5 text-zinc-600 hover:text-brand-500 transition-all sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
-                            >
-                              <Edit size={14} />
-                            </button>
-                          )}
-                          {!readOnly && (
-                            <button
-                              onClick={() => handleRemove(lc.id)}
-                              className="p-1.5 text-zinc-600 hover:text-red-500 transition-all sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
-                            >
-                              <Trash2 size={14} />
-                            </button>
+                            <RowActionsMenu
+                              label={`Actions for ${contact.name}`}
+                              actions={[
+                                { label: 'Edit role', icon: <Edit size={14} />, onClick: () => handleStartEdit(lc) },
+                                { label: 'Remove from lead', icon: <Trash2 size={14} />, variant: 'danger', onClick: () => handleRemove(lc.id) },
+                              ]}
+                            />
                           )}
                         </div>
                       )}
@@ -234,6 +228,7 @@ export function LeadContactsSection({ leadId, readOnly = false }: LeadContactsSe
                             <button
                               type="button"
                               role="switch"
+                              aria-label="Primary client"
                               aria-checked={editIsPrimary}
                               onClick={() => setEditIsPrimary(!editIsPrimary)}
                               className={`relative inline-flex w-8 h-[18px] rounded-full transition-colors flex-shrink-0 ${editIsPrimary ? 'bg-amber-500' : 'bg-zinc-300'}`}
@@ -283,11 +278,12 @@ export function LeadContactsSection({ leadId, readOnly = false }: LeadContactsSe
           )}
 
           {/* Inline add contact form */}
-          {showAddForm && (
+          {showAddForm && !readOnly && (
             <div className="p-4 space-y-3 border-t border-white/[0.06]">
               <div className="flex items-center justify-between">
                 <h4 className="text-sm font-medium text-white">Add contact</h4>
                 <button
+                  aria-label="Cancel adding contact"
                   onClick={resetAddForm}
                   className="p-1 rounded text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.08] transition-all"
                 >
@@ -299,6 +295,7 @@ export function LeadContactsSection({ leadId, readOnly = false }: LeadContactsSe
               <TextInput
                 value={addSearch}
                 onChange={setAddSearch}
+                aria-label="Search contacts"
                 placeholder="Search contacts"
                 size="sm"
                 leftIcon={Search}
@@ -317,6 +314,7 @@ export function LeadContactsSection({ leadId, readOnly = false }: LeadContactsSe
                     <button
                       key={c.id}
                       type="button"
+                      aria-pressed={addContactId === c.id}
                       onClick={() => setAddContactId(c.id)}
                       className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm text-left transition-colors ${
                         addContactId === c.id
@@ -373,6 +371,7 @@ export function LeadContactsSection({ leadId, readOnly = false }: LeadContactsSe
                     <button
                       type="button"
                       role="switch"
+                      aria-label="Primary client"
                       aria-checked={addIsPrimary}
                       onClick={() => setAddIsPrimary(!addIsPrimary)}
                       className={`relative inline-flex w-9 h-5 rounded-full transition-colors flex-shrink-0 ${addIsPrimary ? 'bg-amber-500' : 'bg-zinc-300'}`}

@@ -1,22 +1,23 @@
 'use client';
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useSearchParams } from 'next/navigation';
 import { SearchX } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
 import { createClient } from '@/lib/supabase/client';
-import { invalidateTables } from '@/lib/query-cache';
+import { checkTaskLink } from './task-link';
 import { closeTask, openTask, taskIdFromHref, useOpenRecord } from '@/lib/panels';
 import { useTaskUrlSync } from '@/lib/use-task-url';
-import type { Task } from '@/lib/types';
 import { useDockSlot } from '@/components/ui/panel-stack';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { PanelHeader } from '@/components/ui/PanelHeader';
 import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { TaskPanelShell } from './TaskPanelShell';
-import { TaskDetailPanel } from './TaskDetailPanel';
+import { TaskDetailContent } from './TaskDetailPanel';
+import { useTaskDrafts } from './useCommentDraft';
+import { useAuth } from '@/lib/auth-context';
 import { useTrashTask } from './useTrashTask';
 
 /**
@@ -36,23 +37,26 @@ import { useTrashTask } from './useTrashTask';
  *   unreadable shows "not available", the same for both, with no title.
  */
 export function RecordPeekHost() {
+  const { user, teamMemberId } = useAuth();
+  const { isDemoMode } = useDemo();
   // useSearchParams needs a Suspense boundary of its own in the shell.
   return (
     <Suspense fallback={null}>
-      <Host />
+      <Host key={JSON.stringify([user?.id, teamMemberId, isDemoMode])} memberId={teamMemberId} />
     </Suspense>
   );
 }
 
-function Host() {
+function Host({ memberId }: { memberId: string | null }) {
   const record = useOpenRecord();
   const searchParams = useSearchParams();
   useTaskUrlSync(record, searchParams.get('task'));
   useTaskLinkClicks();
   const dock = useDockSlot();
   const taskId = record?.kind === 'task' ? record.id : null;
+  const drafts = useTaskDrafts(taskId ?? undefined, memberId);
   if (!taskId) return null;
-  return <TaskPeek key={dock ? 'docked' : 'overlay'} taskId={taskId} dock={dock} />;
+  return <TaskPeek key={dock ? 'docked' : 'overlay'} taskId={taskId} dock={dock} drafts={drafts} />;
 }
 
 /** A plain left click on a same-origin task link opens the peek instead of navigating. */
@@ -73,23 +77,27 @@ function useTaskLinkClicks() {
   }, []);
 }
 
-function TaskPeek({ taskId, dock }: { taskId: string; dock: HTMLElement | null }) {
-  const { task, missing } = useTaskById(taskId);
+function TaskPeek({ taskId, dock, drafts }: {
+  taskId: string;
+  dock: HTMLElement | null;
+  drafts: ReturnType<typeof useTaskDrafts>;
+}) {
+  const { task, missing, failed, retry } = useTaskById(taskId);
   const trashTask = useTrashTask();
   const mode = dock ? 'docked' : 'overlay';
   const onDelete = (id: string) => { closeTask(); void trashTask(id); };
 
   const body = task
-    ? <TaskDetailPanel task={task} mode={mode} onClose={closeTask} onDelete={onDelete} />
+    ? <TaskDetailContent drafts={drafts} task={task} mode={mode} onClose={closeTask} onDelete={onDelete} />
     : (
       <TaskPanelShell
         labelledBy="task-peek-placeholder"
         mode={mode}
         onClose={closeTask}
-        header={<PanelHeader id="task-peek-placeholder" title={missing ? 'Task not available' : 'Opening task'} onClose={closeTask} closeLabel="Close task" />}
+        header={<PanelHeader id="task-peek-placeholder" title={missing ? 'Task not available' : failed ? 'Task' : 'Opening task'} onClose={closeTask} closeLabel="Close task" />}
       >
         <div className="px-5 pb-5">
-          {missing ? <TaskUnavailable /> : (
+          {failed ? <EmptyState compact variant="error" title="Could not load the task" onRetry={retry} /> : missing ? <TaskUnavailable /> : (
             <Skeleton label="Loading the task" className="space-y-3 pt-1">
               <Bone className="h-5 w-3/4" />
               <Bone className="h-4 w-1/2" />
@@ -121,25 +129,31 @@ export function TaskUnavailable({ action, framed = false }: { action?: React.Rea
  * means the store is behind, so it refreshes and the task appears; not found
  * (Trash, no access, no such task) is `missing`.
  */
-export function useTaskById(id: string | null): { task: Task | null; missing: boolean } {
-  const { allTasks, loading } = useApp();
+export function useTaskById(id: string | null) {
+  const { allTasks, loading, refreshData } = useApp();
   const { isDemoMode } = useDemo();
   const task = id ? allTasks.find((t) => t.id === id) ?? null : null;
-  const [checked, setChecked] = useState<{ id: string; found: boolean } | null>(null);
+  const [checked, setChecked] = useState<{ id: string; missing: boolean } | null>(null);
+  if (checked && (id !== checked.id || task || loading || isDemoMode)) setChecked(null);
+  const refresh = useRef(refreshData);
+  useEffect(() => { refresh.current = refreshData; }, [refreshData]);
 
   useEffect(() => {
-    if (!id || task || loading || isDemoMode || checked?.id === id) return;
+    if (!id || task || loading || isDemoMode || checked) return;
     let live = true;
-    void createClient().from('tasks').select('id').eq('id', id).is('deleted_at', null).maybeSingle()
-      .then(({ data }) => {
-        if (!live) return;
-        setChecked({ id, found: !!data });
-        if (data) invalidateTables(['tasks']);
-      });
+    void checkTaskLink(
+      () => createClient().from('tasks').select('id').eq('id', id).is('deleted_at', null).maybeSingle(),
+      async () => { if (live) await refresh.current(['tasks']); },
+    ).then((result) => {
+      if (live) setChecked({ id, missing: result === 'missing' });
+    });
     return () => { live = false; };
   }, [id, task, loading, isDemoMode, checked]);
 
-  // The demo has no database: what is not in its store is not there.
-  const notFound = isDemoMode || (checked?.id === id && !checked.found);
-  return { task, missing: !!id && !task && !loading && notFound };
+  // refreshData resolves even if its underlying read failed. A readable
+  // task still absent after that refresh gets a retry, never an access hint.
+  const absent = !!id && !task && !loading;
+  const missing = absent && (isDemoMode || (checked?.id === id && checked.missing));
+  const failed = absent && !missing && checked?.id === id;
+  return { task, missing, failed, retry: () => setChecked(null) };
 }

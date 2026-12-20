@@ -3300,11 +3300,12 @@ export async function fetchInvoiceLineShares(supabase: SupabaseClient, invoiceId
 export async function setInvoiceLineShares(
   supabase: SupabaseClient,
   invoiceId: string,
-  shares: Array<Pick<InvoiceLineShare, 'line_item_id' | 'member_id' | 'percent'>>,
+  shares: InvoiceLineShare[],
+  expected: Pick<ProjectInvoice, 'project_id' | 'line_items'> & { shares: InvoiceLineShare[] },
 ) {
   const { error } = await supabase.rpc('set_invoice_line_shares', {
     p_invoice_id: invoiceId,
-    p_shares: shares,
+    p_shares: { expected, shares },
   });
   if (error) throw error;
 }

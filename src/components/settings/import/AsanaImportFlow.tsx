@@ -56,6 +56,7 @@ export function AsanaImportFlow() {
   const search = useSearchParams();
   const status = useRead(importStatusRead);
   const [step, setStep] = useState(0);
+  const [locked, setLocked] = useState(false);
   const [reached, setReached] = useState(0);
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -80,7 +81,8 @@ export function AsanaImportFlow() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openJob?.id, jobId]);
 
-  const job = useRead(jobId ? jobRead(jobId) : null).data ?? null;
+  const jobResult = useRead(jobId ? jobRead(jobId) : null);
+  const job = jobResult.data ?? null;
   useEffect(() => {
     if (job && jobDone(job.status) && step === 3) go(4);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -92,27 +94,37 @@ export function AsanaImportFlow() {
     router.replace('/settings/import');
     // The preview's Imported marks changed with the run.
     void loadRead(previewRead(workspaceId), { force: true }).catch(() => undefined);
+    setReached(1);
     go(1);
   };
 
   return (
     <FlowShell
       title="Import from Asana"
-      subtitle="Bring your projects, tasks, comments and files over. Run it again any time: it adds what is missing and updates tasks and comments from Asana, except anything changed here."
+      subtitle="Bring projects, tasks, comments and files over from Asana."
       exitHref="/settings/data"
       exitLabel={step >= 3 ? 'Close' : 'Cancel'}
-      stepper={<Stepper steps={STEPS} current={step} reached={jobId ? 0 : reached} onJump={jobId ? undefined : (i) => { if (i < 3) setStep(i); }} label="Import steps" />}
+      stepper={<Stepper steps={STEPS} current={step} reached={jobId || !status.data?.token.saved ? 0 : selected.size ? reached : Math.min(reached, 1)} onJump={jobId || locked ? undefined : (i) => { if (i < 3) setStep(i); }} label="Import steps" />}
     >
       {status.loading ? (
         <StepSkeleton />
       ) : status.failed || !status.data ? (
         <EmptyState variant="error" title="Could not load the import" description="Check your connection, then try again." onRetry={status.reload} />
+      ) : jobId && jobResult.failed && !job ? (
+        <>
+          <EmptyState variant="error" title="Could not load this import" onRetry={jobResult.reload} />
+          <Button variant="secondary" href="/settings/data">Current import status</Button>
+        </>
       ) : step === 0 ? (
-        <ConnectStep status={status.data} onNext={() => go(1)} />
+        <ConnectStep status={status.data} busy={locked} setBusy={setLocked} onChanged={() => {
+          setWorkspaceId(null);
+          setSelected(new Set());
+          setReached(0);
+        }} onNext={() => go(1)} />
       ) : step === 1 ? (
-        <ChooseStep workspaceId={workspaceId} onWorkspace={(id) => { setWorkspaceId(id); setSelected(new Set()); }} selected={selected} onSelected={setSelected} onBack={() => setStep(0)} onNext={() => go(2)} />
+        <ChooseStep workspaceId={workspaceId} onWorkspace={(id) => { setReached(1); setWorkspaceId(id); setSelected(new Set()); }} selected={selected} onSelected={setSelected} onBack={() => setStep(0)} onNext={() => go(2)} />
       ) : step === 2 ? (
-        <PeopleStep workspaceId={workspaceId} selected={selected} onBack={() => setStep(1)} onStarted={(started) => { setJobId(started.id); router.replace(`/settings/import?job=${started.id}`); go(3); }} />
+        <PeopleStep locked={locked} setLocked={setLocked} workspaceId={workspaceId} selected={selected} onBack={() => setStep(1)} onStarted={(started) => { setJobId(started.id); router.replace(`/settings/import?job=${started.id}`); go(3); }} />
       ) : step === 3 ? (
         job ? <ProgressStep job={job} /> : <StepSkeleton />
       ) : job ? (
@@ -134,11 +146,12 @@ function StepSkeleton() {
 
 // ── Connect ──────────────────────────────────────────────────────────────
 
-function ConnectStep({ status, onNext }: { status: ImportStatus; onNext: () => void }) {
+function ConnectStep({ status, onNext, busy, setBusy, onChanged }: {
+  status: ImportStatus; onNext: () => void; busy: boolean; setBusy: (value: boolean) => void; onChanged: () => void;
+}) {
   const [replacing, setReplacing] = useState(false);
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const saved = status.token.saved;
   const editing = !saved || replacing;
@@ -153,6 +166,7 @@ function ConnectStep({ status, onNext }: { status: ImportStatus; onNext: () => v
     setError(null);
     try {
       await saveAsanaToken(value.trim());
+      onChanged();
       setValue('');
       setReplacing(false);
     } catch (failure) {
@@ -167,6 +181,7 @@ function ConnectStep({ status, onNext }: { status: ImportStatus; onNext: () => v
     setBusy(true);
     try {
       await removeAsanaToken();
+      onChanged();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Not removed. Try again.');
     } finally {
@@ -222,7 +237,7 @@ function ConnectStep({ status, onNext }: { status: ImportStatus; onNext: () => v
           </form>
         )}
       </div>
-      <StepFooter onNext={onNext} nextLabel="Choose projects" nextDisabled={!saved} error={saved || !editing ? error : null} />
+      <StepFooter onNext={onNext} nextLabel="Choose projects" nextDisabled={!saved || busy || editing} error={saved || !editing ? error : null} />
       <ConfirmDialog
         isOpen={confirmRemove}
         onClose={() => setConfirmRemove(false)}
@@ -264,7 +279,7 @@ function ChooseStep({ workspaceId, onWorkspace, selected, onSelected, onBack, on
   const tasks = projects.filter((p) => selected.has(p.id)).reduce((sum, p) => sum + (p.task_count ?? 0), 0);
 
   return (
-    <StepPanel stepKey="choose" title="Choose what to bring over" description="Pick the Asana projects to import. Importing again adds missing work and updates fields you have left unchanged.">
+    <StepPanel stepKey="choose" title="Choose what to bring over" description="Pick the Asana projects to import. Importing again adds missing work and updates tasks and comments unless you changed them here.">
       {preview.loading ? <StepSkeleton /> : preview.failed || !data ? (
         <EmptyState variant="error" title="Could not read Asana" description="Asana did not answer. Try again in a moment." onRetry={preview.reload} />
       ) : (
@@ -329,7 +344,9 @@ function ChooseStep({ workspaceId, onWorkspace, selected, onSelected, onBack, on
 const NOBODY = 'nobody';
 const PEOPLE_HELP = 'Matched by email automatically. Pick a teammate for anyone else, or leave them as Nobody: their tasks come in unassigned and their comments say who wrote them.';
 
-function PeopleStep({ workspaceId, selected, onBack, onStarted }: {
+function PeopleStep({ workspaceId, selected, onBack, onStarted, locked, setLocked }: {
+  locked: boolean;
+  setLocked: (locked: boolean) => void;
   workspaceId: string | null;
   selected: Set<string>;
   onBack: () => void;
@@ -349,12 +366,13 @@ function PeopleStep({ workspaceId, selected, onBack, onStarted }: {
   const projects = new Map(preview.data?.projects.map(p => [p.id, p.name]));
   const keyOf = (s: ImportPeople['sections'][number]) => JSON.stringify([s.project_id, s.section_id, s.name]);
   const choices = headings.filter(s => s.suggestion && mapped.has(keyOf(s)));
-  const ready = !!workspace && !!people.data && !people.loading && !people.failed && !preview.loading && !preview.failed;
+  const ready = !locked && selected.size > 0 && !!workspace && !!people.data && !people.loading && !people.failed && !preview.loading && !preview.failed;
 
   const start = async () => {
     const data = preview.data as AsanaPreview | undefined;
     if (!data?.workspace || !ready || busy) return;
     setBusy(true);
+    setLocked(true);
     setError(null);
     try {
       const mappings = choices.map(({ project_id, section_id, name }) => ({ project_id, section_id, name }));
@@ -362,6 +380,8 @@ function PeopleStep({ workspaceId, selected, onBack, onStarted }: {
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'It did not start. Try again.');
       setBusy(false);
+    } finally {
+      setLocked(false);
     }
   };
 
@@ -371,7 +391,7 @@ function PeopleStep({ workspaceId, selected, onBack, onStarted }: {
         <EmptyState variant="error" title="Could not read Asana" description="Asana did not answer. Try again in a moment." onRetry={workspace ? people.reload : preview.reload} />
       ) : (
         <>
-          <PeoplePicker read={read} data={people.data} />
+          <PeoplePicker read={read} data={people.data} locked={locked} setLocked={setLocked} onError={setError} />
           <div className="glass-card mt-6 overflow-hidden rounded-xl">
             <div className="space-y-2 p-4">
               <h3 className="text-sm font-semibold text-white">Sections and task details</h3>
@@ -425,7 +445,7 @@ function PeopleStep({ workspaceId, selected, onBack, onStarted }: {
           description={<span className="text-xs text-zinc-400">Off: anything imported before and then deleted in this app stays deleted. On: it is imported again, in the projects you chose only. What you deleted stays in Trash.</span>}
         />
       </div>
-      <StepFooter onBack={onBack} onNext={() => void start()} nextLabel={`Import ${selected.size} ${selected.size === 1 ? 'project' : 'projects'}`} busy={busy} busyLabel="Starting" nextDisabled={!ready} error={error} />
+      <StepFooter onBack={onBack} onNext={() => void start()} nextLabel={`Import ${selected.size} ${selected.size === 1 ? 'project' : 'projects'}`} busy={locked} busyLabel={busy ? "Starting" : "Saving assignment"} nextDisabled={!ready} error={error} />
     </StepPanel>
   );
 }
@@ -435,7 +455,15 @@ function PeopleStep({ workspaceId, selected, onBack, onStarted }: {
  * teammate or Nobody. A pick saves at once, with Undo, and every later
  * import uses it.
  */
-function PeoplePicker({ read, data }: { read: Read<ImportPeople>; data: ImportPeople }) {
+function PeoplePicker({ read, data, locked, setLocked, onError }: {
+  read: Read<ImportPeople>; data: ImportPeople; locked: boolean;
+  setLocked: (locked: boolean) => void; onError: (message: string | null) => void;
+}) {
+  const available = useRef(false);
+  useEffect(() => {
+    available.current = !locked;
+    return () => { available.current = false; };
+  }, [locked]);
   const [shown, setShown] = useState(PROJECTS_SHOWN);
   const latest = useRef(data);
   useEffect(() => { latest.current = data; }, [data]);
@@ -446,7 +474,10 @@ function PeoplePicker({ read, data }: { read: Read<ImportPeople>; data: ImportPe
   const valueOf = (person: ImportPerson) => (person.pick ? person.pick.member?.id ?? NOBODY : person.email_match?.id ?? NOBODY);
 
   const choose = async (person: ImportPerson, value: string) => {
-    if (value === valueOf(person)) return;
+    if (!available.current || value === valueOf(person)) return;
+    available.current = false;
+    setLocked(true);
+    onError(null);
     const memberId = value === NOBODY ? null : value;
     const before = person.pick;
     const name = memberId ? data.members.find((m) => m.id === memberId)?.name ?? 'them' : null;
@@ -456,13 +487,23 @@ function PeoplePicker({ read, data }: { read: Read<ImportPeople>; data: ImportPe
         action: {
           label: 'Undo',
           onClick: () => {
+            if (!available.current) {
+              toast('error', 'Return to review and wait for any changes to finish before undoing.');
+              return;
+            }
+            available.current = false;
+            setLocked(true);
+            onError(null);
             void pickImportPerson(read, latest.current, person.id, before ? before.member?.id ?? null : undefined)
-              .catch((failure) => toast('error', failure instanceof Error ? failure.message : 'Not undone. Try again.'));
+              .catch(() => onError(`Could not undo the assignment for ${person.name}. Check the selection before importing.`))
+              .finally(() => setLocked(false));
           },
         },
       });
     } catch (failure) {
-      toast('error', failure instanceof Error ? failure.message : 'Not saved. Try again.');
+      onError(`${person.name}: ${failure instanceof Error ? failure.message : 'Assignment not saved. Try again.'}`);
+    } finally {
+      setLocked(false);
     }
   };
 
@@ -496,6 +537,7 @@ function PeoplePicker({ read, data }: { read: Read<ImportPeople>; data: ImportPe
               </div>
               <div className="w-full sm:w-60">
                 <Select
+                  disabled={locked}
                   ariaLabel={`Who ${person.name} is here`}
                   size="sm"
                   searchable={options.length > 8}

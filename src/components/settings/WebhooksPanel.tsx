@@ -26,6 +26,7 @@ import { Select } from '@/components/ui/inputs/Select';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { Tooltip } from '@/components/ui/Tooltip';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { toast } from '@/components/ui/Toast';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { WebhookEndpointDialog, type SaveEndpoint } from '@/components/settings/WebhookEndpointDialog';
@@ -127,9 +128,14 @@ export function WebhooksPanel() {
   const deliveryDetail = (d: WebhookDelivery) => deliveryDetailLine(d, retriesOn, formatWhen);
 
   const [endpoints, setEndpoints] = useState<WebhookEndpoint[]>([]);
-  const [deliveries, setDeliveries] = useState<WebhookDelivery[]>([]);
+  const [deliveryPage, setDeliveryPage] = useState<{ scope: string; rows: WebhookDelivery[] | null } | null>(null);
+  const [deliveryLimit, setDeliveryLimit] = useState(25);
+  const [deliveryVersion, setDeliveryVersion] = useState(0);
+  const [deliveryBusy, setDeliveryBusy] = useState(false);
+  const [endpointFailed, setEndpointFailed] = useState(false);
+  const request = useRef(0);
   // Each endpoint's own latest deliveries, for its health (never just the newest across all of them).
-  const [healthDeliveries, setHealthDeliveries] = useState<Record<string, WebhookDelivery[]>>({});
+  const [healthDeliveries, setHealthDeliveries] = useState<Record<string, WebhookDelivery[] | null>>({});
   const [loading, setLoading] = useState(true);
   const [dialog, setDialog] = useState<{ editing: WebhookEndpoint | null } | null>(null);
   const [deliveriesFor, setDeliveriesFor] = useState(ALL_ENDPOINTS);
@@ -187,30 +193,44 @@ export function WebhooksPanel() {
   const [running, setRunning] = useState(false);
 
   const load = useCallback(async () => {
+    const id = ++request.current;
+    setEndpointFailed(false);
+    setDeliveryVersion((v) => v + 1);
     try {
-      const [eps, dels] = await Promise.all([
-        fetchWebhookEndpoints(supabase),
-        fetchWebhookDeliveries(supabase, 25),
-      ]);
-      // Health reads each endpoint's own newest deliveries, one small read each.
-      const own = await Promise.all(eps.map(async (endpoint) => [endpoint.id, await fetchWebhookDeliveries(supabase, ENDPOINT_HEALTH_DELIVERIES, endpoint.id)] as const));
+      const eps = await fetchWebhookEndpoints(supabase);
+      if (request.current !== id) return;
       setEndpoints(eps);
-      setDeliveries(dels);
-      setHealthDeliveries(Object.fromEntries(own));
-    } catch (e) {
-      console.error('Failed to load webhooks', e);
-      toast('error', 'Failed to load webhooks');
-    } finally {
       setLoading(false);
+      // Endpoint controls stay usable even when one health check fails.
+      await Promise.all(eps.map(async (endpoint) => {
+        const rows = await fetchWebhookDeliveries(supabase, ENDPOINT_HEALTH_DELIVERIES, endpoint.id).catch(() => null);
+        if (request.current === id) setHealthDeliveries((current) => ({ ...current, [endpoint.id]: rows }));
+      }));
+    } catch {
+      if (request.current === id) {
+        setEndpointFailed(true);
+        setLoading(false);
+      }
     }
   }, [supabase]);
 
   useEffect(() => {
-    (async () => {
-      await load();
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (!deliveryVersion) return;
+    let active = true;
+    setDeliveryBusy(true);
+    void fetchWebhookDeliveries(supabase, deliveryLimit + 1, deliveriesFor || undefined)
+      .catch(() => null)
+      .then((rows) => {
+        if (!active) return;
+        setDeliveryPage({ scope: deliveriesFor, rows });
+        setDeliveryBusy(false);
+      });
+    return () => { active = false; };
+  }, [supabase, deliveriesFor, deliveryLimit, deliveryVersion]);
 
   const saveEndpoint: SaveEndpoint = async (draft) => {
     const editing = dialog?.editing ?? null;
@@ -230,6 +250,7 @@ export function WebhooksPanel() {
       if (!res.ok) throw Object.assign(new Error(answer?.error?.message ?? ''), { code: answer?.error?.details?.reason ?? answer?.error?.code });
       const created = answer.data.endpoint as WebhookEndpoint;
       setEndpoints((prev) => [created, ...prev]);
+      setHealthDeliveries((current) => ({ ...current, [created.id]: [] }));
       return answer.data.secret as string;
     } catch (e) {
       console.error('Failed to save webhook', e);
@@ -333,11 +354,13 @@ export function WebhooksPanel() {
   }
 
   const showDeliveries = (endpoint: WebhookEndpoint) => {
+    setDeliveryLimit(25);
     setDeliveriesFor(endpoint.id);
     requestAnimationFrame(() => deliveriesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   };
 
-  const shownDeliveries = deliveriesFor ? deliveries.filter((d) => d.endpoint_id === deliveriesFor) : deliveries;
+  const deliveries = deliveryPage?.scope === deliveriesFor ? deliveryPage.rows : undefined;
+  const shownDeliveries = deliveries?.slice(0, deliveryLimit) ?? [];
   const deliveryFilterOptions = [
     { value: ALL_ENDPOINTS, label: 'All endpoints' },
     ...endpoints.map((e) => ({ value: e.id, label: e.name })),
@@ -358,7 +381,9 @@ export function WebhooksPanel() {
       />
 
       {/* Endpoints list */}
-      {loading ? (
+      {endpointFailed ? (
+        <EmptyState compact variant="error" title="Could not load webhook endpoints" onRetry={() => { setLoading(true); void load(); }} />
+      ) : loading ? (
         <p role="status" className="text-sm text-zinc-400">Loading endpoints</p>
       ) : endpoints.length === 0 ? (
         <div className="rounded-lg bg-white/[0.03] px-4 py-6 text-center">
@@ -369,7 +394,8 @@ export function WebhooksPanel() {
       ) : (
         <ul className="space-y-3">
           {endpoints.map((endpoint) => {
-            const health = endpointHealth(endpoint, healthDeliveries[endpoint.id] ?? deliveries);
+            const recent = healthDeliveries[endpoint.id];
+            const health = endpointHealth(endpoint, recent ?? []);
             const look = HEALTH[health.state];
             return (
               <li key={endpoint.id} className="rounded-lg border border-white/[0.08] bg-white/[0.02] p-4">
@@ -377,7 +403,7 @@ export function WebhooksPanel() {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="min-w-0 truncate font-medium text-white">{endpoint.name}</span>
-                      <span className={`flex-shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${look.className}`}>{look.label(health)}</span>
+                      <span className={`flex-shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${recent ? look.className : 'text-zinc-400'}`}>{recent === null ? 'Health unavailable' : recent === undefined ? 'Checking health' : look.label(health)}</span>
                     </div>
                     <p className="mt-0.5 break-all font-mono text-xs text-zinc-400">{endpoint.url}</p>
                     {endpoint.description && <p className="mt-1 text-xs text-zinc-400">{endpoint.description}</p>}
@@ -475,16 +501,17 @@ export function WebhooksPanel() {
       )}
 
       {/* Recent deliveries */}
-      {!loading && endpoints.length > 0 && (
+      {!endpointFailed && !loading && endpoints.length > 0 && (
         <div ref={deliveriesRef} id="webhook-deliveries" className="mt-6 scroll-mt-6">
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <h3 className="mr-auto text-sm font-medium text-white">Recent deliveries</h3>
+            <span className="text-xs text-zinc-400">Latest {deliveryLimit}</span>
             {endpoints.length > 1 && (
               <Select
                 size="sm"
                 ariaLabel="Show deliveries for"
                 value={deliveriesFor}
-                onChange={setDeliveriesFor}
+                onChange={(scope) => { setDeliveryLimit(25); setDeliveriesFor(scope); }}
                 options={deliveryFilterOptions}
                 className="w-44"
               />
@@ -499,7 +526,11 @@ export function WebhooksPanel() {
             </Tooltip>
           </div>
 
-          {shownDeliveries.length === 0 ? (
+          {deliveries === undefined ? (
+            <p role="status" className="text-sm text-zinc-400">Loading deliveries</p>
+          ) : deliveries === null ? (
+            <EmptyState compact variant="error" title="Could not load deliveries" onRetry={() => setDeliveryVersion((v) => v + 1)} retrying={deliveryBusy} />
+          ) : shownDeliveries.length === 0 ? (
             <p className="rounded-lg bg-white/[0.03] px-3.5 py-3 text-sm text-zinc-400">
               {deliveriesFor ? `Nothing sent to ${endpointName(deliveriesFor)} recently.` : 'Nothing sent yet. Deliveries show here as events happen.'}
             </p>
@@ -583,6 +614,11 @@ export function WebhooksPanel() {
                   </tbody>
                 </table>
               </div>
+              {deliveries.length > deliveryLimit && (
+                <Button variant="ghost" size="sm" disabled={deliveryBusy} onClick={() => setDeliveryLimit((n) => n + 25)}>
+                  {deliveryBusy ? 'Loading older deliveries' : 'Show older deliveries'}
+                </Button>
+              )}
             </>
           )}
         </div>

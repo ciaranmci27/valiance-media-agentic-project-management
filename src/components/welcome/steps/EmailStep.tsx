@@ -84,6 +84,7 @@ export function EmailStep({ onNext, onBack }: WizardStepProps) {
   // A preview shows the step as a new Owner meets it: nothing connected yet.
   const inPreview = useWizardPreview();
   // Kept after the checks reload, so the receipt and the test email stay in view.
+  const [connecting, setConnecting] = useState(false);
   const [connected, setConnected] = useState<ConnectedAccount | null>(null);
 
   const onConnected = (account: ConnectedAccount) => {
@@ -97,6 +98,8 @@ export function EmailStep({ onNext, onBack }: WizardStepProps) {
       description={inboxOn && enabled.includes('agents')
         ? 'Optional. Sending email delivers invites and notifications. Receiving mail for an assistant needs a separate inbox connection.'
         : 'Optional. Sending email delivers invites and notifications.'}
+      busy={connecting}
+      busyLabel="Connecting"
       onSubmit={onNext}
       onBack={onBack}
     >
@@ -123,7 +126,7 @@ export function EmailStep({ onNext, onBack }: WizardStepProps) {
           ) : (
             <CheckRow icon={Mail} title="Sending email is not set up" tone="neutral">
               That is fine for now: when you invite people next, you get a link to send them yourself. To email them instead, connect the account email should come from. You can also do it later, in Settings &gt; Email.
-              <EmailConnect onConnected={onConnected} />
+              <EmailConnect onConnecting={setConnecting} onConnected={onConnected} />
             </CheckRow>
           )}
           {inboxOn && <InboxCheck state={checks.data.communications} onReload={checks.reload} revalidating={checks.revalidating} />}

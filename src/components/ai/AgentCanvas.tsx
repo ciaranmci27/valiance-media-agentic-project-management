@@ -48,12 +48,13 @@ export function AgentCanvas({ nodes, member, tree, filtered, renderAgent }: {
   const drag = useRef<Drag | null>(null);
   const dragged = useRef(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const measured = useRef(size);
   const [camera, setCamera] = useState<AgentView | null>(null);
   const [moving, setMoving] = useState<MoveAgent | null>(null);
   const [saved, save] = useRemembered<Arrangement | null>(`pm:agent-layout:${member}`, null, isArrangement);
   const automatic = useMemo(() => layoutAgents(nodes), [nodes]);
   const points = useMemo(() => positionAgents(automatic, tree, filtered ? null : saved), [automatic, tree, saved, filtered]);
-  const bounds = agentBounds(points);
+  const bounds = useMemo(() => agentBounds(points), [points]);
   const fit = fitAgents(bounds, size);
   const first = points.get(nodes[0].id)!;
   // Start at reading size for a large team. Fit always shows the whole team.
@@ -63,17 +64,49 @@ export function AgentCanvas({ nodes, member, tree, filtered, renderAgent }: {
     : { scale: 0.85, x: size.width / 2 - (first.x + AGENT_WIDTH / 2) * 0.85, y: 24 - first.y * 0.85 });
   const smallest = Math.min(fit.scale, 0.25);
   const zoom = (scale: number) => setCamera(zoomAgents(view, size, Math.max(smallest, Math.min(2, scale))));
-  const pointFor = (id: string) => moving?.id === id ? moving.point : points.get(id);
-  const placeable = !moving || canPlaceAgent(points, moving.id, moving.point);
   // Moving the drawing should not rerender every avatar or recompute its access rules.
   const faces = useMemo(() => nodes.map(renderAgent), [nodes, renderAgent]);
+
+  // Pan, zoom and resize only change the outer transform. Rebuild paths and
+  // node positions when the arrangement changes or a card itself moves.
+  const drawing = useMemo(() => {
+    const pointFor = (id: string) => moving?.id === id ? moving.point : points.get(id);
+    const placeable = !moving || canPlaceAgent(points, moving.id, moving.point);
+    return (
+      <>
+        <svg className="pointer-events-none absolute inset-0 size-full overflow-visible text-brand-500/80" aria-hidden="true">
+          <defs>
+            <marker id="agent-report" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" refX="8" refY="4" orient="auto">
+              <path d="M0 0 L8 4 L0 8 Z" fill="currentColor" />
+            </marker>
+          </defs>
+          {nodes.map((node) => {
+            const parent = node.orchestrator_id && pointFor(node.orchestrator_id);
+            return parent && <g key={node.id}>{connector(parent, pointFor(node.id)!)}</g>;
+          })}
+        </svg>
+        {nodes.map((node, index) => {
+          const point = pointFor(node.id)!;
+          const active = moving?.id === node.id;
+          return (
+            <div key={node.id} data-chart-agent={node.id}
+              className={`absolute rounded-xl border bg-surface-raised shadow-md transition-colors focus-within:ring-2 focus-within:ring-brand-500 ${active ? 'z-10 shadow-xl' : ''} ${active && !placeable ? 'border-red-400' : 'border-white/[0.12] hover:border-brand-500'}`}
+              style={{ width: AGENT_WIDTH, height: AGENT_HEIGHT, left: point.x, top: point.y }}>
+              {faces[index]}
+            </div>
+          );
+        })}
+      </>
+    );
+  }, [faces, moving, nodes, points]);
 
   useLayoutEffect(() => {
     const element = viewport.current!;
     const measure = () => {
       const { clientWidth: width, clientHeight: height } = element;
-      if (!width || !height) return;
-      setSize({ width, height });
+      if (!width || !height || (width === measured.current.width && height === measured.current.height)) return;
+      measured.current = { width, height };
+      setSize(measured.current);
       setCamera(null);
     };
     measure();
@@ -154,15 +187,14 @@ export function AgentCanvas({ nodes, member, tree, filtered, renderAgent }: {
   };
 
   return (
-    <div className="relative border-t border-white/[0.06] bg-surface/50">
+    <div className="relative flex flex-1 flex-col border-t border-white/[0.06] bg-surface/50">
       <p id="agent-canvas-help" className="sr-only">
         Use arrow keys on the canvas to pan. Press Tab to reach an agent and Enter to open it.
         {!filtered && ' Drag an agent or use arrow keys on its link to move it in your view only.'}
       </p>
       <div ref={viewport} role="region" aria-label="Agent org chart" aria-describedby="agent-canvas-help" tabIndex={0}
-        className="relative touch-none cursor-grab select-none overflow-clip focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 active:cursor-grabbing"
+        className="relative min-h-56 flex-1 touch-none cursor-grab select-none overflow-clip focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 active:cursor-grabbing"
         style={{
-          height: `clamp(224px, ${agentBounds(automatic).bottom + 64}px, 54svh)`,
           backgroundImage: 'radial-gradient(rgba(var(--ink), 0.12) 1px, transparent 1px)',
           backgroundSize: '20px 20px', backgroundPosition: `${view.x}px ${view.y}px`,
         }}
@@ -181,31 +213,10 @@ export function AgentCanvas({ nodes, member, tree, filtered, renderAgent }: {
           visibility: size.width ? 'visible' : 'hidden',
           transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
         }}>
-          <svg className="pointer-events-none absolute inset-0 size-full overflow-visible text-brand-500/80" aria-hidden="true">
-            <defs>
-              <marker id="agent-report" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" refX="8" refY="4" orient="auto">
-                <path d="M0 0 L8 4 L0 8 Z" fill="currentColor" />
-              </marker>
-            </defs>
-            {nodes.map((node) => {
-              const parent = node.orchestrator_id && pointFor(node.orchestrator_id);
-              return parent && <g key={node.id}>{connector(parent, pointFor(node.id)!)}</g>;
-            })}
-          </svg>
-          {nodes.map((node, index) => {
-            const point = pointFor(node.id)!;
-            const active = moving?.id === node.id;
-            return (
-              <div key={node.id} data-chart-agent={node.id}
-                className={`absolute rounded-xl border bg-surface-raised shadow-md transition-colors focus-within:ring-2 focus-within:ring-brand-500 ${active ? 'z-10 shadow-xl' : ''} ${active && !placeable ? 'border-red-400' : 'border-white/[0.12] hover:border-brand-500'}`}
-                style={{ width: AGENT_WIDTH, height: AGENT_HEIGHT, left: point.x, top: point.y }}>
-                {faces[index]}
-              </div>
-            );
-          })}
+          {drawing}
         </div>
       </div>
-      <div className="flex flex-wrap items-center justify-end gap-2 px-4 pb-3 pt-1 lg:px-5">
+      <div className="flex flex-wrap items-center justify-end gap-2 pb-3 pl-4 pr-[var(--fab-clear,1rem)] pt-1 lg:pl-5 lg:pr-[var(--fab-clear,1.25rem)]">
         <span className="mr-auto hidden items-center gap-2 text-xs text-zinc-400 sm:flex">
           <Move size={14} aria-hidden="true" />{filtered ? 'Clear search to arrange agents.' : 'Drag agents to arrange your view.'}
         </span>

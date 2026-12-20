@@ -3,14 +3,16 @@
 import { useEffect, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { ChevronLeft } from 'lucide-react';
-import { Header } from '@/components/layout/Header';
+import { emailSubpageTitle } from './email/EmailSubpage';
+import { Header, HeaderBack } from '@/components/layout/Header';
 import {
   DEFAULT_SETTINGS_HREF,
+  EMAIL_PAGES,
   SETTINGS_GROUPS,
   SETTINGS_HOME_HREF,
   movedSectionHref,
   settingsGroupForPath,
+  settingsSubtitle,
   useSettingsAccess,
 } from '@/components/settings/settings-groups';
 import { Tooltip } from '@/components/ui/Tooltip';
@@ -27,9 +29,10 @@ import { UpdateIndicator } from '@/components/settings/updates/UpdateIndicator';
 export function SettingsFrame({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { visibleGroups, movedSections } = useSettingsAccess();
+  const { visibleGroups, movedSections, show } = useSettingsAccess();
   const groups = SETTINGS_GROUPS.filter((g) => visibleGroups[g.key]);
   const current = settingsGroupForPath(pathname);
+  const emailTitle = emailSubpageTitle(pathname, show);
   const hidden = !!current && !visibleGroups[current.key];
   // Owners: the same update mark as the sidebar's, beside Updates.
   const updateSignal = useOwnerUpdateSignal();
@@ -70,21 +73,17 @@ export function SettingsFrame({ children }: { children: ReactNode }) {
   return (
     <>
     {/* Email's guides are linked from the cards they explain (Your inbox, Team inboxes), not here. */}
-    <Header title={current?.label ?? 'Settings'} subtitle={current && pathname === current.href ? current.subtitle : undefined} />
+    <Header wrapTitle title={emailTitle ?? current?.label ?? 'Settings'}
+      back={emailTitle ? (
+        <HeaderBack href={EMAIL_PAGES.overview}>Email</HeaderBack>
+      ) : (!current || pathname === current.href) && (
+        <nav aria-label="Settings" className="max-w-full lg:hidden">
+          <HeaderBack href={SETTINGS_HOME_HREF}>Settings</HeaderBack>
+        </nav>
+      )}
+      subtitle={settingsSubtitle(hidden ? null : current, pathname, show)} />
     {/* One width with the Header above it (Rule 9): full width, the menu beside the page from lg. */}
     <div className="p-4 lg:p-6 lg:grid lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-8 lg:items-start">
-      {/* Phones: the page is the whole screen, with a way back to the list of Settings pages (/settings).
-          A sub-page (Email's) has its own way back to its group instead. */}
-      <nav aria-label="Settings" className={`lg:hidden mb-4 ${current && pathname !== current.href ? 'hidden' : ''}`}>
-        <Link
-          href={SETTINGS_HOME_HREF}
-          className="inline-flex items-center gap-1 rounded-md py-0.5 pr-1 text-sm text-zinc-400 transition-colors hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-        >
-          <ChevronLeft size={16} aria-hidden="true" />
-          Settings
-        </Link>
-      </nav>
-
       {/* Desktop: the sidebar's own nav rows, kept in view while the page scrolls. */}
       <nav aria-label="Settings" className="hidden lg:block lg:sticky lg:top-6">
         <ul className="space-y-0.5">

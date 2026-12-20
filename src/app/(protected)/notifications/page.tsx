@@ -4,12 +4,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Bell, CheckCheck, CheckCircle2 } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
+import { Tooltip } from '@/components/ui/Tooltip';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { ShowMore } from '@/components/ui/ShowMore';
+import { ShowMore, SHOW_MORE_STEP as STEP } from '@/components/ui/ShowMore';
 import { SubNav } from '@/components/ui/Tabs';
 import { toast } from '@/components/ui/Toast';
-import { Skeleton } from '@/components/projects/TabLayout';
+import { SkeletonRows } from '@/components/ui/Skeleton';
+import { applyInBatches } from '@/components/notifications/group-selection';
 import { UpdateRow } from '@/components/notifications/UpdateRow';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -20,28 +22,16 @@ import { useNeedsYouActions } from '@/lib/needs-you-actions';
 import { FilterButton, FilterOption, FilterSection } from '@/components/ui/FilterButton';
 import { UpdateGroupRow } from '@/components/notifications/UpdateGroupRow';
 import {
-  NO_UPDATE_FILTERS, notificationsNeedsHref, notificationsSummary, notificationsView, safeNotificationLink, updateFilterCount,
+  NO_UPDATE_FILTERS, notificationsNeedsHref, notificationsView, safeNotificationLink, updateFilterCount,
   type NotificationGroup, type NotificationView, type NotificationsView, type UpdateFilters,
 } from '@/lib/notifications';
 import { openLink } from '@/lib/panels';
 
-/** How many Updates show at first, and how many each Show more adds. */
-const STEP = 24;
+const captions = {
+  updates: 'Review new updates and mark them done as you go.',
+  done: 'Revisit updates you marked as done or reopen them.',
+};
 
-/**
- * Notifications: what happened to this person's work and team.
- *
- * Everything about agents lives in the AI Agents home, for everyone who has
- * it: what agents wait on the person for (Needs you; an old
- * ?view=needs link forwards there) and agents' own notices (scope team
- * leaves them out here). Someone without that home keeps every notice here.
- *
- * - Updates: notices about what happened, grouped by what they are about
- *   ("Website wireframes: 3 updates", each notice a tap away), newest first,
- *   filtered to agents or some projects. Opening a group reads it; Done
- *   clears it (with Undo); the Done view brings any one back.
- *   A notice that announces something in Needs you is never listed here.
- */
 export default function NotificationsPage() {
   const router = useRouter();
   const pathname = usePathname();
@@ -50,19 +40,21 @@ export default function NotificationsPage() {
   const { teamMemberId, access } = useAuth();
   const scope = useNotificationsScope();
   const view = notificationsView(searchParams.get('view'));
-  // Done lists each notice; Updates lists them grouped by what they are about.
-  const updates = useUpdates('done', scope);
-  const [filters, setFilters] = useState<UpdateFilters>(NO_UPDATE_FILTERS);
-  const grouped = useGroupedUpdates(filters, scope);
-  const actions = useNeedsYouActions();
-  const [shown, setShown] = useState(STEP);
-  const filterCount = updateFilterCount(filters);
-  const projectChoices = useMemo(() => [...visibleProjects].sort((x, y) => x.name.localeCompare(y.name)), [visibleProjects]);
-
   // Needs you moved to My Tasks: an old link (an email, a bookmark) lands there, the open task kept.
   const needsHref = notificationsNeedsHref(searchParams, aiHomeAccess({
     role: access?.role, agentsOn: isModuleEnabled(access, 'agents'), assistantsOn: false, manageAgents: hasPermission(access, 'agents.manage'),
   }));
+  // Done lists each notice; Updates lists them grouped by what they are about.
+  const updates = useUpdates('done', scope, !needsHref && view === 'done');
+  const [filters, setFilters] = useState<UpdateFilters>(NO_UPDATE_FILTERS);
+  const grouped = useGroupedUpdates(filters, scope, !needsHref && view === 'updates');
+  const actions = useNeedsYouActions();
+  const [shown, setShown] = useState(STEP);
+  const [markingAll, setMarkingAll] = useState(false);
+  const filterCount = updateFilterCount(filters);
+  const listKey = JSON.stringify([teamMemberId, scope, filters]);
+  const projectChoices = useMemo(() => [...visibleProjects].sort((x, y) => x.name.localeCompare(y.name)), [visibleProjects]);
+
   useEffect(() => {
     if (needsHref) router.replace(needsHref);
   }, [needsHref, router]);
@@ -72,7 +64,7 @@ export default function NotificationsPage() {
     params.set('view', next);
     params.delete('task');
     setShown(STEP);
-    router.replace(`${pathname}?${params}`, { scroll: false });
+    window.history.replaceState(null, '', `${pathname}?${params}`);
   };
 
   // Only a path in this app is followed, whatever the row holds.
@@ -81,34 +73,42 @@ export default function NotificationsPage() {
     if (link) openLink(link);
   };
 
-  const openOne = (n: NotificationView) => {
-    if (!n.is_read) void actions.markRead([n.id]);
-    follow(n);
+  const open = async (target: NotificationView, rows: NotificationView[]) => {
+    const unread = rows.filter(row => !row.is_read).map(row => row.id);
+    const write = applyInBatches(unread, async batch => (await actions.markRead(batch, scope)).status === 'done');
+    follow(target);
+    if ((await write).length !== unread.length) toast('error', 'Could not mark every update as read');
   };
 
-  const openGroup = (group: NotificationGroup) => {
-    void grouped.markGroupRead(group);
-    follow(group.latest);
+  const markAll = async () => {
+    setMarkingAll(true);
+    if (!(await updates.markAllRead())) toast('error', 'Could not mark all updates as read');
+    setMarkingAll(false);
   };
 
-  /** Done, with Undo: the notices come back as they were. */
-  const doneWithUndo = (ids: string[], words: string) => {
-    toast('success', words, { action: { label: 'Undo', onClick: () => void actions.markDone(ids, false) } });
+  const setDone = (ids: string[], done: boolean) => applyInBatches(ids, async batch => {
+    const result = await actions.markDone(batch, done, scope);
+    return result.status === 'done' && result.data.updated === batch.length;
+  });
+
+  const undoDone = async (ids: string[]) => {
+    if ((await setDone(ids, false)).length !== ids.length) toast('error', 'Check Done for updates that could not be reopened');
   };
 
-  const doneGroup = async (group: NotificationGroup) => {
-    const ids = await grouped.doneGroup(group);
-    if (!ids) {
-      toast('error', 'Could not mark it done');
+  const done = async (ids: string[]) => {
+    const saved = await setDone(ids, true);
+    if (!saved.length) {
+      toast('error', 'Could not confirm Done. Check your updates and try again.');
       return;
     }
-    doneWithUndo(ids, ids.length > 1 ? `${ids.length} updates marked done` : 'Marked done');
+    const partial = saved.length !== ids.length;
+    const words = partial ? `Confirmed ${saved.length} of ${ids.length} updates as done`
+      : saved.length === 1 ? 'Marked done' : `${saved.length} updates marked done`;
+    toast(partial ? 'warning' : 'success', words, { action: { label: 'Undo', onClick: () => void undoDone(saved) } });
   };
 
-  const doneOne = async (n: NotificationView) => {
-    const outcome = await actions.markDone([n.id], true);
-    if (outcome.status !== 'done') toast('error', 'Could not mark it done');
-    else doneWithUndo([n.id], 'Marked done');
+  const restoreDone = async (id: string) => {
+    if (!(await updates.setDone(id, true))) toast('error', 'Could not mark it done');
   };
 
   const notDone = async (n: NotificationView) => {
@@ -116,7 +116,7 @@ export default function NotificationsPage() {
       toast('error', 'Could not bring it back');
       return;
     }
-    toast('success', 'Back in Updates', { action: { label: 'Undo', onClick: () => void updates.setDone(n.id, true) } });
+    toast('success', 'Back in Updates', { action: { label: 'Undo', onClick: () => void restoreDone(n.id) } });
   };
 
   /** What a group is about, by name: its task's title or its project's name, when this person can see it. */
@@ -131,14 +131,12 @@ export default function NotificationsPage() {
   const doneList = updates.items.slice(0, shown);
   const groupList = grouped.groups.slice(0, shown);
   const listed = view === 'done' ? updates.items.length : grouped.groups.length;
-  // The total says how many more the view holds than the pages read so far.
-  const total = Math.max((view === 'done' ? updates.total : grouped.total) ?? listed, listed);
+  const list = view === 'done' ? updates : grouped;
+  const total = list.hasMore ? Math.max(list.total ?? listed, listed) : listed;
   const showMore = async () => {
+    if (list.loadingMore) return;
     const next = shown + STEP;
-    if (next > listed) {
-      if (view === 'done' && updates.hasMore) await updates.loadMore();
-      if (view === 'updates' && grouped.hasMore) await grouped.loadMore();
-    }
+    if (next > listed && list.hasMore && !(await list.loadMore())) return;
     setShown(next);
   };
 
@@ -147,15 +145,12 @@ export default function NotificationsPage() {
     { key: 'done' as const, label: 'Done' },
   ], [updates.unread]);
 
-  const loading = view === 'done' ? updates.loading && updates.items.length === 0 : grouped.loading && grouped.groups.length === 0;
-  const failed = view === 'done' ? updates.failed : grouped.failed;
-  const reload = view === 'done' ? updates.reload : grouped.reload;
+  const { loading, failed, reload } = list;
 
   const filterButton = (
-    <FilterButton activeCount={filterCount} onClear={() => { setFilters(NO_UPDATE_FILTERS); setShown(STEP); }} title="Filter updates">
+    <FilterButton focusPanel activeCount={filterCount} onClear={() => { setFilters(NO_UPDATE_FILTERS); setShown(STEP); }} title="Filter updates">
       <FilterSection label="From">
-        <FilterOption selected={!filters.fromAgents} onToggle={() => { setFilters({ ...filters, fromAgents: false }); setShown(STEP); }}>Anyone</FilterOption>
-        <FilterOption selected={filters.fromAgents} onToggle={() => { setFilters({ ...filters, fromAgents: true }); setShown(STEP); }}>Agents</FilterOption>
+        <FilterOption selected={filters.fromAgents} onToggle={() => { setFilters({ ...filters, fromAgents: !filters.fromAgents }); setShown(STEP); }}>Agents only</FilterOption>
       </FilterSection>
       {projectChoices.length > 0 && (
         <FilterSection label="Projects">
@@ -163,6 +158,10 @@ export default function NotificationsPage() {
             const on = filters.projectIds.includes(project.id);
             return (
               <FilterOption key={project.id} selected={on} onToggle={() => {
+                if (!on && filters.projectIds.length >= 50) {
+                  toast('info', 'Choose up to 50 projects');
+                  return;
+                }
                 setFilters({ ...filters, projectIds: on ? filters.projectIds.filter((id) => id !== project.id) : [...filters.projectIds, project.id] });
                 setShown(STEP);
               }}>
@@ -176,77 +175,79 @@ export default function NotificationsPage() {
   );
 
   return (
-    <div className="animate-fadeIn min-h-screen">
+    <div className="animate-fadeIn min-h-screen page-read mx-auto">
       <Header
         title="Notifications"
-        subtitle={<span className="hidden sm:inline">{notificationsSummary(updates.unread)}</span>}
-        actions={view === 'updates' && updates.unread > 0 ? (
-          <Button variant="secondary" size="sm" onClick={() => void updates.markAllRead()}>
-            <CheckCheck size={16} aria-hidden="true" />
-            <span className="hidden sm:inline">Mark all as read</span>
-            <span className="sm:hidden">All read</span>
-          </Button>
-        ) : undefined}
+        wrapTitle
+        subtitle={captions[view]}
+        subtitleOptions={Object.values(captions)}
       />
 
-      <div className="p-4 lg:p-6">
-        <div className="page-read space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <SubNav label="Show" active={view} onChange={setView} items={subNav} />
-            {view === 'updates' && filterButton}
-          </div>
-
-          {needsHref ? null : loading ? (
-            <Skeleton label="Loading notifications" className="glass-card divide-y divide-white/[0.06] overflow-hidden rounded-xl">
-              {[0, 1, 2, 3].map((i) => (
-                <div key={i} className="flex items-start gap-3 px-4 py-3 lg:px-5" aria-hidden="true">
-                  <div className="h-8 w-8 animate-pulse rounded-lg bg-white/[0.06] motion-reduce:animate-none" />
-                  <div className="flex-1 space-y-2 pt-1">
-                    <div className="h-3.5 w-2/3 animate-pulse rounded bg-white/[0.06] motion-reduce:animate-none" />
-                    <div className="h-3 w-1/3 animate-pulse rounded bg-white/[0.04] motion-reduce:animate-none" />
-                  </div>
-                </div>
-              ))}
-            </Skeleton>
-          ) : failed ? (
-            <EmptyState framed variant="error" title="Could not load notifications" description="Check your connection, then try again." onRetry={reload} />
-          ) : listed === 0 ? (
-            view === 'done' ? (
-              <EmptyState framed icon={<CheckCircle2 />} title="Nothing marked done" description="Updates you mark done move here, so you can bring one back." />
-            ) : filterCount > 0 ? (
-              <EmptyState framed variant="filtered" title="No updates match" description="Nothing from these filters is waiting to be read." onClearFilters={() => setFilters(NO_UPDATE_FILTERS)} />
-            ) : (
-              <EmptyState framed icon={<Bell />} title="You are all caught up" description="Comments, assignments and changes on your work show here as they happen." />
-            )
-          ) : (
-            <div className="glass-card overflow-hidden rounded-xl">
-              <ul className="divide-y divide-white/[0.06]">
-                {view === 'done' ? doneList.map((n) => (
-                  <li key={n.id}>
-                    <UpdateRow notification={n} team={team} viewerId={teamMemberId ?? null} onOpen={openOne} onDone={(row) => void notDone(row)} doneView />
-                  </li>
-                )) : groupList.map((group) => (
-                  <li key={group.group_key}>
-                    <UpdateGroupRow
-                      group={group}
-                      place={placeOf(group)}
-                      team={team}
-                      viewerId={teamMemberId ?? null}
-                      onOpenGroup={openGroup}
-                      onOpenOne={openOne}
-                      onDoneGroup={(g) => void doneGroup(g)}
-                      onDoneOne={(n) => void doneOne(n)}
-                      scope={scope}
-                    />
-                  </li>
-                ))}
-              </ul>
-              <ShowMore shown={Math.min(shown, listed)} total={total} step={STEP} onMore={() => void showMore()} noun={view === 'done' ? 'notifications' : 'groups of updates'} className="border-t border-white/[0.06]" />
+      <div className="space-y-6 p-4 lg:p-6">
+        <div className="card-toolbar flex flex-wrap items-center justify-between gap-2">
+          <SubNav label="Show" active={view} onChange={setView} items={subNav} />
+          {view === 'updates' && !needsHref && (
+            <div className="flex max-w-full flex-wrap items-center gap-2">
+              {filterButton}
+              {filterCount === 0 && updates.unread > 0 && (
+                <Tooltip content="Mark all read">
+                  <Button variant="secondary" size="sm" className="max-sm:w-10" aria-label="Mark all read" disabled={markingAll} aria-busy={markingAll || undefined}
+                    onClick={() => void markAll()} icon={<CheckCheck size={16} aria-hidden="true" />}>
+                    <span className="hidden sm:inline">Mark all read</span>
+                  </Button>
+                </Tooltip>
+              )}
             </div>
           )}
         </div>
-      </div>
 
+        {needsHref ? null : loading ? (
+          <SkeletonRows label="Loading notifications" rows={4} leading="icon" action className="glass-card overflow-hidden rounded-xl" />
+        ) : failed && !listed ? (
+          <EmptyState framed variant="error" title="Could not load notifications" description="Check your connection, then try again." onRetry={reload} />
+        ) : listed === 0 ? (
+          view === 'done' ? (
+            <EmptyState framed icon={<CheckCircle2 />} title="Nothing marked done" description="Updates you mark done move here, so you can bring one back." />
+          ) : filterCount > 0 ? (
+            <EmptyState framed variant="filtered" title="No updates match" description="Choose different projects or clear the filters." onClearFilters={() => setFilters(NO_UPDATE_FILTERS)} />
+          ) : (
+            <EmptyState framed icon={<Bell />} title="You are all caught up" description="Comments, assignments and changes on your work show here as they happen." />
+          )
+        ) : (
+          <div className="glass-card overflow-hidden rounded-xl">
+            {failed && <EmptyState compact variant="error" title="Could not refresh notifications" description="Showing the last updates we received." onRetry={reload} />}
+            <ul className="divide-y divide-white/[0.06]">
+              {view === 'done' ? doneList.map((n) => (
+                <li key={n.id}>
+                  <UpdateRow notification={n} team={team} viewerId={teamMemberId ?? null} onOpen={follow} onDone={(row) => void notDone(row)} doneView />
+                </li>
+              )) : groupList.map((group) => (
+                <li key={listKey + group.group_key}>
+                  <UpdateGroupRow
+                    group={group}
+                    place={placeOf(group)}
+                    team={team}
+                    viewerId={teamMemberId ?? null}
+                    filters={filters}
+                    onOpen={open}
+                    onDone={done}
+                    scope={scope}
+                  />
+                </li>
+              ))}
+            </ul>
+            {list.moreFailed ? (
+              <EmptyState compact variant="error" title="Could not load more notifications" onRetry={() => void showMore()} retrying={list.loadingMore} />
+            ) : list.hasMore && list.total == null && shown >= listed ? (
+              <div className="flex justify-center border-t border-white/[0.06] py-3">
+                <Button variant="ghost" size="sm" disabled={list.loadingMore} aria-busy={list.loadingMore} onClick={() => void showMore()}>Show more</Button>
+              </div>
+            ) : (
+              <ShowMore shown={Math.min(shown, listed)} total={total} busy={list.loadingMore} onMore={() => void showMore()} noun={view === 'done' ? 'notifications' : 'groups of updates'} className="border-t border-white/[0.06]" />
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -1,5 +1,7 @@
 'use client';
 
+import { Bone, Skeleton } from '@/components/ui/Skeleton';
+
 import { useRead } from '@/lib/query-cache';
 import { hostKeyAgentsRead } from '@/lib/reads';
 import { hostServesSummary } from '@/lib/host-keys-ui';
@@ -19,7 +21,7 @@ export function HostKeyServes({ keyId }: { keyId: string }) {
       </p>
     );
   }
-  if (!read.data) return <span className="mt-1.5 block h-3 w-40 animate-pulse rounded bg-white/[0.05] motion-reduce:animate-none" aria-hidden="true" />;
+  if (!read.data) return <Skeleton label="Loading server agents" className="mt-1.5"><Bone className="h-3 w-40 max-w-full" /></Skeleton>;
   const agents = read.data.agents;
   return <p className="mt-1 text-xs text-zinc-300">{agents.length ? hostServesSummary(agents, 'Serves') : 'Serves no agents yet. Use Edit agents in its menu.'}</p>;
 }

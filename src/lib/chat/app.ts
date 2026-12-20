@@ -1054,12 +1054,14 @@ export async function getAppThread(service: SupabaseClient, person: AppChatPerso
   const rows = await timelineRows(service, person.id, [agentId], connections, { limit, cursor: before });
   const page = rows.slice(0, limit);
   const asked = askedIn(rows);
+  // On every thread path, read leases after messages. A reply can finish the lease while the page loads.
   const leaseSince = new Map<string, string>();
   const working = await workingUntil(service, person.id, [agentId], appIds, timelines, leaseSince);
   const messages = page.reverse().map((row) => presentMessage(row, connections, asked));
-  const [[agent], refs] = await Promise.all([
+  const [[agent], refs, examples] = await Promise.all([
     presentAgents(service, [target], working, person),
     refItemsFor(service, person, page),
+    examplesFor(service, person, target.row, target.kind),
     signAppChatFiles(service, person, page, messages),
   ]);
   return {
@@ -1069,7 +1071,7 @@ export async function getAppThread(service: SupabaseClient, person: AppChatPerso
     read_at: timelines.get(agentId)?.read_at ?? null,
     working_until: working.get(agentId) ?? null,
     working_since: working.get(agentId) ? leaseSince.get(agentId) ?? null : null,
-    examples: await examplesFor(service, person, target.row, target.kind),
+    examples,
     ref_items: refs,
   };
 }
@@ -1158,9 +1160,10 @@ async function aroundPage(service: SupabaseClient, person: AppChatPerson, agentI
   const leaseSince = new Map<string, string>();
   const working = await workingUntil(service, person.id, [agentId], at.appIds, at.timelines, leaseSince);
   const messages = rows.map((row) => presentMessage(row, at.connections, asked));
-  const [[agent], refs] = await Promise.all([
+  const [[agent], refs, examples] = await Promise.all([
     presentAgents(service, [at.target], working, person),
     refItemsFor(service, person, rows),
+    examplesFor(service, person, at.target.row, at.target.kind),
     signAppChatFiles(service, person, rows, messages),
   ]);
   return {
@@ -1171,7 +1174,7 @@ async function aroundPage(service: SupabaseClient, person: AppChatPerson, agentI
     read_at: at.timelines.get(agentId)?.read_at ?? null,
     working_until: working.get(agentId) ?? null,
     working_since: working.get(agentId) ? leaseSince.get(agentId) ?? null : null,
-    examples: await examplesFor(service, person, at.target.row, at.target.kind),
+    examples,
     ref_items: refs,
   };
 }

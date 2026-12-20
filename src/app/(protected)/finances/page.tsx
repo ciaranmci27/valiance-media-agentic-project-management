@@ -9,6 +9,7 @@ import { getWorkedHoursByHour, isRunning } from '@/lib/time-entry-utils';
 import { DateInput } from '@/components/ui/inputs/DateInput';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { StatStrip } from '@/components/ui/StatStrip';
+import { Bone, Skeleton, SkeletonRows } from '@/components/ui/Skeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { BarChart, type BarSeries } from '@/components/ui/BarChart';
@@ -42,11 +43,16 @@ import { PayrollPanel } from '@/components/finances/PayrollPanel';
 import { TimesheetView } from '@/components/time/TimesheetView';
 import { ProjectTabs, projectPanelId, projectTabId } from '@/components/projects/ProjectTabs';
 import { Button } from '@/components/ui/Button';
-import { FINANCE_TAB_LABELS, financeViews, type FinanceTab } from '@/lib/finance/finance-views';
+import { CardHeader } from '@/components/ui/Card';
+import { CountBadge } from '@/components/ui/CountBadge';
+import { useDemo } from '@/lib/demo-context';
+import { earningsSource, memberEarnings, payrollRead } from '@/lib/finance/payroll-read';
+import { useRead, warmRead } from '@/lib/query-cache';
+import { billingCalendarRead, useBillingToday, useIntent } from '@/lib/reads';
+import { FINANCE_TAB_LABELS, companyReportIssue, financeViews, type FinanceTab } from '@/lib/finance/finance-views';
 import { EmployeeEarningsDashboard } from '@/components/finances/EmployeeEarningsDashboard';
 import { useAuth } from '@/lib/auth-context';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
-import type { EmployeeEarningsData } from '@/lib/types';
 import { toLocalDateKey } from '@/lib/date-utils';
 import { excludedNote, formatHours } from '@/lib/format';
 import { appLocale, startOfWeek, weekStartDay, type Region, type WeekStart } from '@/lib/region';
@@ -56,14 +62,6 @@ import { profileTimeZone } from '@/lib/time-zone';
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-const EMPTY_EMPLOYEE_EARNINGS: EmployeeEarningsData = {
-  entries: [],
-  rates: [],
-  adjustments: [],
-  payouts: [],
-  allocations: [],
-};
 
 /** "Apr 7", "Apr 7, 2025", "Mon, Apr 7" in en-US; the workspace locale's own order elsewhere. */
 function fmtDate(dateStr: string, withWeekday = false, locale = appLocale()): string {
@@ -628,6 +626,30 @@ function buildRangeBars(
  * The company view (Client invoicing): revenue, the earnings chart, invoices
  * and the per-project breakdown, for people who read company finance.
  */
+function UpcomingInvoicesLink() {
+  const { isDemoMode } = useDemo();
+  const { access } = useAuth();
+  const today = useBillingToday();
+  const intent = useIntent(access);
+  if (!financeViews(access).invoices) return null;
+  return (
+    <Button variant="secondary" size="sm" href="/finances/billing" aria-label="Upcoming invoices"
+      icon={<CalendarClock size={15} aria-hidden="true" />}
+      {...intent(() => { if (!isDemoMode) void warmRead(billingCalendarRead(today, 6)); })}>
+      Upcoming
+    </Button>
+  );
+}
+
+function TotalsTitle() {
+  return (
+    <>
+      <DollarSign size={16} aria-hidden="true" className="text-zinc-400" />
+      <h2 className="text-sm font-semibold text-white">Totals</h2>
+    </>
+  );
+}
+
 function CompanyOverview() {
   const { projects, projectInvoices, timeEntries, team, agentActivity } = useApp();
   const { access, teamMemberId } = useAuth();
@@ -1211,8 +1233,7 @@ function CompanyOverview() {
         <div className="glass-card rounded-xl">
           <div className="px-4 py-3.5 lg:px-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-white/[0.06]">
             <div className="flex items-center gap-2">
-              <DollarSign size={16} aria-hidden="true" className="text-zinc-400" />
-              <h2 className="text-sm font-semibold text-white">Totals</h2>
+              <TotalsTitle />
               {sourceLabel && (
                 <Pill tone="info">
                   {sourceLabel}
@@ -1227,19 +1248,19 @@ function CompanyOverview() {
 
             {/* Three dropdowns no longer fit one mobile row; the source
                 filter wraps to its own full-width line below sm. */}
-            <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+            <div className="card-toolbar grid min-w-0 grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap sm:justify-end">
             <span className="hidden sm:inline text-xs text-zinc-500 font-medium">
               {fmtRangeDisplay(range.startKey, range.endKey)}
             </span>
 
             {/* Compact date range dropdown */}
-            <div ref={rangeDropdownRef} className="relative flex-1 sm:flex-none">
+            <div ref={rangeDropdownRef} className="relative col-span-2 sm:flex-none">
               <button
                 type="button"
                 onClick={() => setRangeOpen(o => !o)}
                 aria-expanded={rangeOpen}
                 aria-haspopup="menu"
-                className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.08] transition-colors"
+                className="liquid-glass flex w-full items-center justify-center gap-1.5 px-2.5 transition-colors sm:w-auto"
               >
                 <CalendarRange size={13} className="text-zinc-400 flex-shrink-0" />
                 <span className="text-xs font-medium text-zinc-300 whitespace-nowrap">
@@ -1333,13 +1354,13 @@ function CompanyOverview() {
                   : `${selectedCount} projects`;
 
               return (
-                <div ref={projectFilterDropdownRef} className="relative flex-1 sm:flex-none">
+                <div ref={projectFilterDropdownRef} className="relative min-w-0 sm:flex-none">
                   <button
                     type="button"
                     onClick={() => setProjectFilterOpen(o => !o)}
                     aria-expanded={projectFilterOpen}
                     aria-haspopup="menu"
-                    className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.08] transition-colors"
+                    className="liquid-glass flex w-full items-center justify-center gap-1.5 px-2.5 transition-colors sm:w-auto"
                   >
                     <FolderKanban size={13} className="text-zinc-400 flex-shrink-0" />
                     <span className="text-xs font-medium text-zinc-300 truncate max-w-[140px]">{buttonLabel}</span>
@@ -1426,13 +1447,13 @@ function CompanyOverview() {
                 ? (team.find(m => m.id === sourceMemberId)?.name ?? 'Contributor')
                 : (SOURCE_OPTIONS.find(o => o.value === sourceFilter)?.label ?? 'Company');
               return (
-                <div ref={sourceFilterDropdownRef} className="relative flex-1 sm:flex-none">
+                <div ref={sourceFilterDropdownRef} className="relative min-w-0 sm:flex-none">
                   <button
                     type="button"
                     onClick={() => setSourceFilterOpen(o => !o)}
                     aria-expanded={sourceFilterOpen}
                     aria-haspopup="menu"
-                    className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.08] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 transition-colors"
+                    className="liquid-glass flex w-full items-center justify-center gap-1.5 px-2.5 transition-colors sm:w-auto"
                   >
                     <Users size={13} className="text-zinc-400 flex-shrink-0" aria-hidden="true" />
                     <span className="text-xs font-medium text-zinc-300 truncate max-w-[140px]">{buttonLabel}</span>
@@ -1574,52 +1595,39 @@ function CompanyOverview() {
           {/* ── Daily earnings chart (2/3) ──────────────────── */}
           {/* An empty chart stays short on phones instead of a tall blank card. */}
           <div className={`lg:col-span-2 glass-card rounded-xl overflow-hidden flex flex-col ${chartIsEmpty ? 'min-h-[200px] lg:min-h-[300px]' : 'min-h-[500px]'}`}>
-            <div className="px-4 py-3.5 lg:px-5 flex items-center justify-between gap-3 border-b border-white/[0.06] flex-shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <TrendingUp size={16} aria-hidden="true" className="text-zinc-400 flex-shrink-0" />
-                <h2 className="text-sm font-semibold text-white truncate">
-                  {isHourView
-                    ? `Hourly earnings · ${fmtDate(drilldownDay!, true)}`
-                    : isBucketView
-                      ? `Daily earnings · ${fmtRangeDisplay(drilldownBucket!.startKey, drilldownBucket!.endKey)}`
-                      : `${chartData.granularity === 'month' ? 'Monthly' : chartData.granularity === 'week' ? 'Weekly' : 'Daily'} earnings${sourceLabel ? ` · ${sourceLabel}` : ''}`}
-                </h2>
-                <LiveTickIndicator
-                  timerCount={runningCount}
-                  fixedIncomeLive={liveServiceRevenue.fixed}
-                  recurringIncomeLive={liveServiceRevenue.recurring}
-                />
-                {isDrilledDown && (
-                  <button
-                    type="button"
+            <CardHeader toolbar className="shrink-0 border-b border-white/[0.06]"
+              title={isHourView
+                ? `Hourly earnings · ${fmtDate(drilldownDay!, true)}`
+                : isBucketView
+                  ? `Daily earnings · ${fmtRangeDisplay(drilldownBucket!.startKey, drilldownBucket!.endKey)}`
+                  : `${chartData.granularity === 'month' ? 'Monthly' : chartData.granularity === 'week' ? 'Weekly' : 'Daily'} earnings${sourceLabel ? ` · ${sourceLabel}` : ''}`}
+              icon={<TrendingUp />}
+              afterTitle={<LiveTickIndicator timerCount={runningCount} fixedIncomeLive={liveServiceRevenue.fixed} recurringIncomeLive={liveServiceRevenue.recurring} />}
+              action={isDrilledDown ? (
+                <>
+                  <span className="hidden text-xs text-zinc-400 sm:inline">{isHourView ? 'Select an hour to pin it' : 'Select a day to view hours'}</span>
+                  <Button variant="secondary" size="sm" aria-label="Back one level" icon={<ChevronDown size={14} className="rotate-90" />}
                     onClick={() => {
-                      // Pop one level: hour → bucket (or main), bucket → main.
                       if (isHourView) setDrilldownDay(null);
                       else setDrilldownBucket(null);
-                    }}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-zinc-400 hover:text-zinc-300 transition-colors px-1.5 py-0.5 rounded hover:bg-white/[0.03] flex-shrink-0"
-                    aria-label="Back one level"
-                  >
-                    <ChevronDown size={14} className="rotate-90" />
-                    Back
-                  </button>
-                )}
-              </div>
-              <span className="text-xs text-zinc-500 font-medium hidden sm:inline">
-                {isHourView
-                  ? 'Click bar to pin hour'
-                  : isBucketView
-                    ? 'Click a day to drill in'
-                    : (PRESET_OPTIONS.find(o => o.value === preset)?.label ?? 'Custom range')}
-              </span>
-            </div>
+                    }}>Back</Button>
+                </>
+              ) : (
+                <span className="hidden text-xs text-zinc-400 sm:inline">{PRESET_OPTIONS.find(o => o.value === preset)?.label ?? 'Custom range'}</span>
+              )}
+            />
 
             <div className="px-5 pt-5 pb-4 flex-1 flex flex-col">
               <BarChart
+                key={filterKey}
                 className="flex-1"
                 plotClassName="flex-1 min-h-[160px]"
                 sheen
                 label="Earnings over time"
+                formatValue={value => money.exact(value)}
+                barDescription={day => day.tooltipDate}
+                drillLevel={isHourView ? 2 : isBucketView ? 1 : 0}
+                drillLabel={isBucketView || chartData.granularity === 'day' ? 'View hours' : 'View days'}
                 icon={<TrendingUp />}
                 empty={{ title: 'No earnings in this range', description: 'Try a different date range or log some billable time.' }}
                 noneSelected={{ title: 'No data series selected', description: 'Toggle a legend below to view earnings data.' }}
@@ -1653,18 +1661,11 @@ function CompanyOverview() {
 
           {/* ── Invoices (1/3) ──────────────────────── */}
           <div className="glass-card card-fill rounded-xl overflow-hidden">
-            <div className="px-4 py-3.5 lg:px-5 flex items-center justify-between gap-3 border-b border-white/[0.06] flex-shrink-0">
-              <div className="flex items-center gap-2">
-                <Receipt size={16} aria-hidden="true" className="text-zinc-400" />
-                <h2 className="text-sm font-semibold text-white">
-                  Invoices
-                  {data.allInvoices.length > 0 && (
-                    <span className="ml-1.5 text-xs font-medium text-zinc-500">({data.allInvoices.length})</span>
-                  )}
-                </h2>
-              </div>
-              <span className="text-xs text-zinc-500 font-medium">{PRESET_OPTIONS.find(o => o.value === preset)?.label ?? 'Custom range'}</span>
-            </div>
+            <CardHeader title="Invoices" icon={<Receipt />} toolbar
+              className="shrink-0 border-b border-white/[0.06]"
+              afterTitle={<CountBadge tone="neutral" showZero count={data.allInvoices.length} label={`${data.allInvoices.length} invoices in this period`} />}
+              action={<UpcomingInvoicesLink />}
+            />
 
             {data.allInvoices.length > 0 ? (
               <div className="card-scroll divide-y divide-white/[0.06]">
@@ -1890,13 +1891,57 @@ export default function FinancesPage() {
   );
 }
 
+function OverviewLoading() {
+  return (
+    <Skeleton label="Loading company totals" className="space-y-4 lg:space-y-6">
+      <div className="glass-card rounded-xl">
+        <div className="flex flex-col gap-3 border-b border-white/[0.06] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between lg:px-5">
+          <div className="flex items-center gap-2"><TotalsTitle /></div>
+          <div className="card-toolbar grid min-w-0 grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap sm:justify-end">
+            <Bone className="hidden h-4 w-28 sm:block" />
+            <Bone className="col-span-2 h-9 rounded-lg sm:w-36" />
+            <Bone className="h-9 rounded-lg sm:w-32" />
+            <Bone className="h-9 rounded-lg sm:w-28" />
+          </div>
+        </div>
+        <StatStrip bare loading className="px-4 py-4 lg:px-5" label="Totals"
+          stats={['Earned', 'Outstanding', 'Invoiced', 'Received', 'Total hours', 'Invoices'].map(label => ({ label, value: null }))} />
+      </div>
+      <div className="card-row lg:grid-cols-3">
+        <div className="glass-card flex min-h-[500px] flex-col overflow-hidden rounded-xl lg:col-span-2">
+          <CardHeader toolbar title="Daily earnings" icon={<TrendingUp />}
+            className="shrink-0 border-b border-white/[0.06]" action={<Bone className="hidden h-4 w-24 sm:block" />} />
+          <div className="flex flex-1 flex-col gap-4 p-4 lg:p-5">
+            <div className="flex flex-1 flex-col justify-between" aria-hidden="true">
+              {[0, 1, 2, 3, 4].map(i => (
+                <div key={i} className="flex items-center gap-3">
+                  <Bone className="h-3 w-8" />
+                  <Bone className="h-px flex-1" />
+                </div>
+              ))}
+            </div>
+            <Bone className="ml-11 h-4" />
+            <Bone className="h-7 w-48" />
+          </div>
+        </div>
+        <div className="glass-card card-fill overflow-hidden rounded-xl">
+          <CardHeader toolbar title="Invoices" icon={<Receipt />}
+            className="shrink-0 border-b border-white/[0.06]" action={<UpcomingInvoicesLink />} />
+          <SkeletonRows rows={4} action label="Loading invoices" />
+        </div>
+      </div>
+    </Skeleton>
+  );
+}
+
 function FinancesTabs() {
-  const { projects, team, employeeEarnings, loadErrors } = useApp();
+  const { team, projects, invoicesLoading, loadErrors, retryFailedLoads } = useApp();
   const { access } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const views = financeViews(access);
+  const issue = companyReportIssue(access, loadErrors);
   const goesToTime = views.entry?.href === '/time';
 
   useEffect(() => {
@@ -1919,10 +1964,10 @@ function FinancesTabs() {
 
   const canReadAllTime = hasPermission(access, 'time.read_all');
   const subtitles: Record<FinanceTab, string> = {
-    overview: 'Revenue and invoices across every project.',
-    time: canReadAllTime ? "Your hours and your team's, week by week." : 'Your hours, week by week.',
-    payroll: 'Rates, approved hours and payouts for your team.',
-    earnings: 'Your approved hours, rates and payouts.',
+    overview: views.invoices ? 'Compare revenue and invoices across your projects.' : 'Compare project revenue over the period you choose.',
+    time: canReadAllTime ? 'Review the hours you and your team log each week.' : 'Review the hours you log each week by project.',
+    payroll: 'Review pay rates, approved hours and team payouts.',
+    earnings: 'Check your approved hours, pay rates and payouts.',
   };
   const hasPayableTeam = team.some(member => member.role !== 'owner' && member.role !== 'agent');
 
@@ -1930,17 +1975,8 @@ function FinancesTabs() {
     <div className="animate-fadeIn min-h-screen">
       <Header
         title={views.entry.label}
-        subtitle={active ? <span className="hidden sm:inline">{subtitles[active]}</span> : undefined}
-        // Upcoming invoices belongs with the company money: Overview only.
-        actions={views.invoices && active === 'overview' ? (
-          <Link
-            href="/finances/billing"
-            className="inline-flex items-center gap-1.5 whitespace-nowrap px-3 py-1.5 text-sm font-medium text-zinc-300 border border-white/[0.08] bg-surface-raised hover:bg-white/[0.03] hover:text-white rounded-lg transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400"
-          >
-            <CalendarClock size={14} aria-hidden="true" />
-            Upcoming invoices
-          </Link>
-        ) : undefined}
+        subtitle={active ? subtitles[active] : 'See which projects have invoices coming up soon.'}
+        subtitleOptions={views.tabs.map(tab => subtitles[tab])}
       />
 
       <div className="p-4 lg:p-6 space-y-6">
@@ -1959,7 +1995,21 @@ function FinancesTabs() {
             role={views.tabs.length > 1 ? 'tabpanel' : undefined}
             aria-labelledby={views.tabs.length > 1 ? projectTabId(active) : undefined}
           >
-            {active === 'overview' && !loadErrors.includes('invoices') && <CompanyOverview />}
+            {active === 'overview' && (!issue ? (
+              invoicesLoading ? <OverviewLoading /> : <CompanyOverview />
+            ) : issue === 'failed' ? (
+              <EmptyState framed variant="error" title="Could not load company totals"
+                description="Try again to see the latest revenue and outstanding balances." onRetry={() => void retryFailedLoads()} />
+            ) : (
+              <FinanceEmpty
+                title="Company totals unavailable"
+                body={`Ask an owner for access to ${issue === 'time' ? 'team hours' : issue} to see the full report.`}
+                action={views.invoices && <UpcomingInvoicesLink />}
+              />
+            ))}
+            {views.invoices && (!views.tabs.includes('overview') || (active === 'overview' && issue === 'failed')) && (
+              <div className="flex justify-end"><UpcomingInvoicesLink /></div>
+            )}
             {active === 'time' && <TimesheetView />}
             {active === 'payroll' && (hasPayableTeam
               ? <PayrollPanel team={team} projects={projects} />
@@ -1970,9 +2020,7 @@ function FinancesTabs() {
                   action={<Button href="/team" variant="secondary" size="sm">Open Team</Button>}
                 />
               ))}
-            {active === 'earnings' && (
-              <EmployeeEarningsDashboard projects={projects} data={employeeEarnings ?? EMPTY_EMPLOYEE_EARNINGS} />
-            )}
+            {active === 'earnings' && <MyEarnings />}
           </div>
         ) : (
           // Reads invoices, nothing else here: the one place to go is Upcoming invoices.
@@ -1984,6 +2032,37 @@ function FinancesTabs() {
         )}
       </div>
     </div>
+  );
+}
+
+function MyEarnings() {
+  const { projects, employeeEarnings, earningsUpdating, loadErrors, retryFailedLoads } = useApp();
+  const { access, teamMemberId } = useAuth();
+  const { isDemoMode } = useDemo();
+  const onDemand = !isDemoMode && !!teamMemberId && teamMemberId === access?.member_id && earningsSource(access) === 'tab';
+  const payroll = useRead(onDemand ? payrollRead : null);
+  const personal = useMemo(() => payroll.data && teamMemberId
+    ? memberEarnings(payroll.data, teamMemberId) : null, [payroll.data, teamMemberId]);
+  const data = onDemand ? personal : employeeEarnings;
+  const failed = onDemand ? payroll.failed || payroll.refreshFailed : loadErrors.includes('employeeEarnings');
+  return (
+    <>
+      {!failed && data && (payroll.revalidating || earningsUpdating) && (
+        <p role="status" className="mb-3 text-xs text-zinc-300">
+          <Pill tone="waiting" dot>Updating</Pill> Showing your previous earnings.
+        </p>
+      )}
+      <EmployeeEarningsDashboard
+        projects={projects}
+        data={failed ? null : data}
+        fallback={failed ? (
+          <EmptyState variant="error" framed title="Could not load your earnings" description="Try again to check your latest hours and pay."
+            onRetry={onDemand ? payroll.reload : () => void retryFailedLoads()} />
+        ) : (
+          <SkeletonRows rows={4} leading="icon" label="Loading your earnings" className="glass-card rounded-xl" />
+        )}
+      />
+    </>
   );
 }
 

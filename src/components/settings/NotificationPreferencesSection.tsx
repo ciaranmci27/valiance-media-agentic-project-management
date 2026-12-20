@@ -6,7 +6,7 @@ import { Bell, Mail, MessageCircle, Send, Zap } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { isModuleEnabled } from '@/lib/access-control';
-import { peekRead, setReadData, useRead } from '@/lib/query-cache';
+import { addOptimistic, loadRead, peekReadBase, readSession, setReadData, useRead } from '@/lib/query-cache';
 import { notificationPreferencesRead } from '@/lib/reads';
 import { sendJson } from '@/lib/needs-you-actions';
 import { demoUpdateNotificationPreferences } from '@/lib/demo-notifications';
@@ -176,32 +176,54 @@ const NOTIF_GROUPS: {
 
 type Channel = 'in_app' | 'email' | 'chat';
 
-/** A change shown at once, saved, and put back if the server refuses. */
-function useSaveChoice() {
-  const { isDemoMode } = useDemo();
-  return async (patch: NotificationPreferencesPatch, words: string) => {
-    const read = notificationPreferencesRead(isDemoMode);
-    const before = peekRead(read);
-    if (before) {
-      setReadData(read, () => ({
-        ...before,
-        in_app: { ...before.in_app, ...(patch.in_app ?? {}) },
-        email: { ...before.email, ...(patch.email ?? {}) },
-        chat: { ...before.chat, ...(patch.chat ?? {}) },
-        email_enabled: patch.email_enabled ?? before.email_enabled,
-        chat_enabled: patch.chat_enabled ?? before.chat_enabled,
-      }));
-    }
-    try {
-      const after = isDemoMode
-        ? demoUpdateNotificationPreferences(patch)
-        : await sendJson<NotificationPreferencesView>('/api/workspace/notification-preferences', patch, 'PATCH');
-      setReadData(read, () => after);
-      toast('success', words);
-    } catch (error) {
-      if (before) setReadData(read, () => before);
-      toast('error', error instanceof Error && error.message ? error.message : 'Could not save that');
-    }
+// The cache outlives a settings page visit, so its pending saves must too.
+const preferenceSaves = new Map<string, Promise<void>>();
+
+// Keep pending choices layered over confirmed preferences. Each PATCH returns
+// the whole view, so wait for the previous response before sending the next.
+export function notificationSaver(isDemoMode: boolean, memberId: string | null) {
+  const session = readSession();
+  const read = notificationPreferencesRead(isDemoMode);
+  const key = `${session}:${read.key}:${memberId}`;
+  const active = () => session === readSession() && !!peekReadBase(read);
+  return (patch: NotificationPreferencesPatch, words: string) => {
+    if (!memberId || !active()) return Promise.resolve();
+    const pending = addOptimistic({
+      applies: (key) => key === read.key,
+      apply: (data) => {
+        const before = data as NotificationPreferencesView;
+        return {
+          ...before,
+          in_app: { ...before.in_app, ...patch.in_app },
+          email: { ...before.email, ...patch.email },
+          chat: { ...before.chat, ...patch.chat },
+          email_enabled: patch.email_enabled ?? before.email_enabled,
+          chat_enabled: patch.chat_enabled ?? before.chat_enabled,
+        };
+      },
+    });
+    const previous = preferenceSaves.get(key) ?? Promise.resolve();
+    const save = previous.then(async () => {
+      try {
+        if (!active()) return;
+        const after = isDemoMode
+          ? demoUpdateNotificationPreferences(patch)
+          : await sendJson<NotificationPreferencesView>('/api/workspace/notification-preferences', patch, 'PATCH');
+        if (!active()) return;
+        setReadData(read, () => after);
+        toast('success', words);
+      } catch (error) {
+        if (!active()) return;
+        toast('error', error instanceof Error && error.message ? error.message : 'Could not save that');
+        await loadRead(read, { force: true }).catch(() => undefined);
+      } finally {
+        // The confirmed response now owns this choice. Keep later layers.
+        pending.rollback();
+        if (preferenceSaves.get(key) === save) preferenceSaves.delete(key);
+      }
+    });
+    preferenceSaves.set(key, save);
+    return save;
   };
 }
 
@@ -212,10 +234,10 @@ function useSaveChoice() {
  * on; then each kind of update. Switches save at once (Rule 8).
  */
 export function NotificationPreferencesSection({ canManageAgents }: { canManageAgents: boolean }) {
-  const { access } = useAuth();
+  const { access, teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
   const prefs = useRead(notificationPreferencesRead(isDemoMode));
-  const save = useSaveChoice();
+  const save = notificationSaver(isDemoMode, teamMemberId);
 
   if (prefs.failed) {
     return <EmptyState framed variant="error" title="Could not load your notification settings" description="Check your connection, then try again." onRetry={prefs.reload} />;
@@ -250,7 +272,7 @@ export function NotificationPreferencesSection({ canManageAgents }: { canManageA
 
   // One switch per channel, in the same three columns on every row.
   const switches = (key: DeliveryKey | null, label: string, inApp: boolean, email: boolean, chat: boolean) => (
-    <div className="flex flex-shrink-0 items-center gap-3">
+    <div className="ml-auto flex flex-shrink-0 items-center gap-3">
       <span className="flex w-11 justify-center">
         {key === null
           // Questions, approvals and blockers are always on in the app: shown as an on switch that cannot be turned off.
@@ -294,7 +316,7 @@ export function NotificationPreferencesSection({ canManageAgents }: { canManageA
         <section className="glass-card card-fill rounded-xl p-4 lg:p-5" aria-labelledby="needs-you-delivery">
           <SettingsSectionHeader icon={Zap} headingId="needs-you-delivery" title="Questions, approvals and blockers" description="These always appear in My Tasks. Choose whether to get them by email or chat too." />
           <div className="flex justify-end pb-2">{columns}</div>
-          <div className="flex items-center justify-between gap-4 border-t border-white/[0.06] py-2.5">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4 border-t border-white/[0.06] py-2.5">
             <p className="min-w-0 text-sm text-zinc-300">Everything waiting on you</p>
             {switches(null, 'Questions, approvals and blockers', true, emailOn && view.email.needs_you, chatOn && view.chat.needs_you)}
           </div>
@@ -307,20 +329,20 @@ export function NotificationPreferencesSection({ canManageAgents }: { canManageA
         <div className="xl:columns-2 xl:gap-10">
           {groups.map(({ group, items }) => (
             <div key={group} className="break-inside-avoid pb-6 last:pb-0">
-              <div className="mb-1 flex items-center justify-between gap-4">
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
                 <GroupLabel as="h3">{group}</GroupLabel>
                 {columns}
               </div>
               <div className="divide-y divide-white/[0.06]">
                 {items.map(({ key, label, desc }) => (
-                  <div key={key} className="flex items-center justify-between gap-4 py-2.5">
+                  <div key={key} className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                     <div className="min-w-0 flex-1">
                       <p className="text-sm text-zinc-300">{label}</p>
                       <p className="mt-0.5 text-xs text-zinc-400">{view.in_app[key] ? desc : 'Off in the app, so it is not sent anywhere.'}</p>
                     </div>
                     {switches(
                       key,
-                      label,
+                      `${group}: ${label}`,
                       view.in_app[key],
                       updateDelivers({ inApp: view.in_app[key], channelOn: emailOn, choice: view.email[key] }),
                       updateDelivers({ inApp: view.in_app[key], channelOn: chatOn, choice: view.chat[key] }),

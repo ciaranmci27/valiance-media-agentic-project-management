@@ -17,7 +17,7 @@ import {
   GuideCallout, GuideFacts, GuideGlossary, GuideHero, GuideLiveState, GuidePage, GuidePrompts, GuideRows, GuideSteps, GuideText, type GuideSection,
 } from '@/components/guides/GuidePage';
 import { GUIDE_SETUP_HREFS, canRunCompanyAi, guideHref } from '@/components/guides/registry';
-import { agentLine, chatPresence } from '@/components/chat/chat-ui';
+import { agentLine, chatPresence, unavailableWords } from '@/components/chat/chat-ui';
 import { HIRE_HREF, aiHomeHref } from '@/lib/ai-home';
 import { useAuth } from '@/lib/auth-context';
 
@@ -26,7 +26,7 @@ import { useAuth } from '@/lib/auth-context';
  * words. What sets them apart from a personal assistant (the diagram), who
  * they are (the agents this viewer may message, live, each with Message),
  * how to ask them (example prompts that open the chat with the words typed),
- * Needs you, and what they never do alone. People who manage or hire agents
+ * Needs you, and what they never do alone. People who manage or create agents
  * get a chapter on running them: the AI server, hiring and rules,
  * with live state. Every name is the workspace's own, read at
  * render; with none known it says "your lead agent".
@@ -34,13 +34,13 @@ import { useAuth } from '@/lib/auth-context';
 export default function CompanyAiGuide() {
   const { access } = useAuth();
   const data = useAiGuide();
-  const { lead, ask, hub } = data;
+  const { lead, ask, hub, recommended } = data;
   const leadName = lead?.name ?? 'your lead agent';
   const LeadName = lead?.name ?? 'Your lead agent';
   const runs = canRunCompanyAi(access);
   const assistantName = data.assistant?.name ?? null;
-  // Example prompts go to the lead agent when this person may message it, else open the chooser.
-  const pick = data.canChat && data.companyAgents.length > 0 ? (text: string) => ask(text, lead?.id ?? null) : undefined;
+  // Example prompts go to the lead agent when this person may message it, else the first available agent.
+  const pick = data.canChat && !data.state.agentsPaused && recommended ? (text: string) => ask(text, recommended.id) : undefined;
 
   const sections: GuideSection[] = [
     {
@@ -83,12 +83,12 @@ export default function CompanyAiGuide() {
       id: 'who',
       title: 'Who the company agents are',
       icon: <Bot />,
-      action: data.canHire ? <Button href={HIRE_HREF} variant="secondary" size="sm">Hire an agent</Button> : undefined,
+      action: data.canHire ? <Button href={HIRE_HREF} variant="secondary" size="sm">New agent</Button> : undefined,
       children: (
         <div className="space-y-4">
           {hub.access.companyAgents && (
             <GuideText>
-              <p>In AI Agents, open Agents. Switch between Canvas view to see who directs whom and List view to check access and status. Drag an agent to arrange your own view. Reporting lines stay the same.</p>
+              <p>In AI Agents, open Agents. Choose Canvas to see who directs whom or Table to check access and status. Drag an agent to arrange your own view. Reporting lines stay the same.</p>
             </GuideText>
           )}
           <AgentList data={data} />
@@ -103,7 +103,7 @@ export default function CompanyAiGuide() {
         <div className="space-y-5">
           <GuideSteps
             steps={[
-              { title: 'Open Ask and pick who to ask', detail: 'Ask sits at the top of the sidebar. Not sure who? Start with ' + leadName + '.' },
+              { title: 'Open Ask and pick who to ask', detail: pick && recommended ? `Start with ${recommended.name} in Ask, at the top of the sidebar.` : 'Ask sits at the top of the sidebar.' },
               { title: 'Say what you need, in plain words', detail: 'The way you would ask a colleague. No special commands.' },
               { title: 'Point at the work', detail: <>Type <AtSign size={12} className="inline align-[-1px]" aria-label="at sign" /> to add a task, project or person, so it knows exactly what you mean.</> },
             ]}
@@ -177,7 +177,7 @@ export default function CompanyAiGuide() {
           terms={[
             { term: 'Company AI', meaning: 'The agents that work for the whole team, each with a job.' },
             { term: 'Agent', meaning: 'One AI team member with a role, like support or reports.' },
-            { term: 'Lead agent', meaning: `The agent the others report to, here ${leadName}. A good first one to ask.` },
+            { term: 'Lead agent', meaning: `The agent the others report to, here ${leadName}.` },
             { term: 'Needs you', meaning: 'The part of My Tasks for blockers, due reminders and work that is due.' },
             { term: 'Approval', meaning: 'A yes a person gives before an agent may do something.' },
             { term: 'AI server', meaning: 'The one place your company set up that runs its agents.' },
@@ -234,40 +234,46 @@ function AgentList({ data }: { data: AiGuideData }) {
         compact
         icon={<Bot />}
         title="No company agents shared with you yet"
-        description={data.canHire ? 'Hire one and share it with the people it works for.' : 'When one is shared with you, it shows here with what it does.'}
-        action={data.canHire ? <Button href={HIRE_HREF} size="sm">Hire an agent</Button> : undefined}
+        description={data.canHire ? 'Create an agent and choose who can use it.' : 'When one is shared with you, it shows here with what it does.'}
+        action={data.canHire ? <Button href={HIRE_HREF} size="sm">New agent</Button> : undefined}
       />
     );
   }
   return (
     <div>
       <ul className="divide-y divide-white/[0.06]">
-        {companyAgents.slice(0, shown).map((agent) => (
-          <li key={agent.id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
-            <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" {...chatPresence(agent)} />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium text-white">{agent.name}</p>
-              <p className="truncate text-xs text-zinc-400">{agentLine(agent)}</p>
-            </div>
-            <Button variant="secondary" size="sm" onClick={() => ask('', agent.id)} aria-label={`Message ${agent.name}`}>Message</Button>
-          </li>
-        ))}
+        {companyAgents.slice(0, shown).map((agent) => {
+          const down = unavailableWords(agent);
+          return (
+            <li key={agent.id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
+              <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" {...chatPresence(agent)} />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-white [overflow-wrap:anywhere]">{agent.name}</p>
+                <p className="text-xs text-zinc-400 [overflow-wrap:anywhere]">{down?.title ?? agentLine(agent)}</p>
+              </div>
+              <Button variant="secondary" size="sm" onClick={() => ask('', agent.id)} aria-label={`${down ? 'View chat with' : 'Message'} ${agent.name}`}>
+                {down ? 'View chat' : 'Message'}
+              </Button>
+            </li>
+          );
+        })}
       </ul>
       <ShowMore shown={Math.min(shown, companyAgents.length)} total={companyAgents.length} step={FIRST} onMore={() => setShown((n) => n + FIRST)} noun="agents" className="mt-3" />
     </div>
   );
 }
 
-/** People who manage or hire agents: what runs them, hiring and rules. */
+/** People who manage or create agents: what runs them, setup and rules. */
 function runningSection(data: AiGuideData): GuideSection {
   const { state } = data;
-  const server = state.aiServer.agents;
   const count = state.companyAgentCount;
   return {
     id: 'running-them',
     title: 'For people who run them',
     icon: <Settings2 />,
-    action: <Button href={GUIDE_SETUP_HREFS.companyAi} variant="secondary" size="sm">Open Agents</Button>,
+    action: state.access.setup
+      ? <Button href={GUIDE_SETUP_HREFS.aiSetup} variant="secondary" size="sm">Open Setup</Button>
+      : <Button href={GUIDE_SETUP_HREFS.companyAi} variant="secondary" size="sm">Open Agents</Button>,
     children: (
       <div className="space-y-4">
         <GuideRows
@@ -275,16 +281,15 @@ function runningSection(data: AiGuideData): GuideSection {
             {
               icon: <Server />,
               title: 'The AI server',
-              aside: server === null ? null : <Pill tone={server ? 'good' : 'waiting'} dot>{server ? 'Connected' : 'Not connected yet'}</Pill>,
               detail: 'One place your company sets up once, which runs every company agent. Agents can only work while it is connected.',
             },
             {
               icon: <Bot />,
-              title: 'Hiring',
+              title: 'New agents',
               aside: count === null ? null : <Pill tone="neutral">{count === 1 ? '1 agent' : `${count} agents`}</Pill>,
               detail: data.canHire
-                ? 'Hire an agent for a job, give it the projects it works on and choose who may ask it.'
-                : 'Owners hire agents. You can set up the ones you manage: their projects and who may ask them.',
+                ? 'Choose New on the Agents tab to give an agent a role, assign projects and choose who can use it.'
+                : 'Ask an Owner to create an agent. You can choose projects and users for the agents you manage.',
             },
             {
               icon: <Bot />,
@@ -309,7 +314,7 @@ function runningSection(data: AiGuideData): GuideSection {
 }
 
 function LiveState({ data }: { data: AiGuideData }) {
-  const { companyAgents, lead, ask, canChat, state } = data;
+  const { companyAgents, ask, canChat, state } = data;
   if (!canChat) {
     return <GuideLiveState tone="off" label="Open AI Agents" detail="Company agents are listed there." action={<Button href={GUIDE_SETUP_HREFS.companyAi} size="sm">Open</Button>} />;
   }
@@ -325,13 +330,14 @@ function LiveState({ data }: { data: AiGuideData }) {
       <GuideLiveState
         tone="waiting"
         label="None shared with you yet"
-        detail={data.canHire ? 'Hire your first agent to get started.' : 'Ask an Owner to share an agent with you.'}
-        action={data.canHire ? <Button href={HIRE_HREF} size="sm">Hire an agent</Button> : undefined}
+        detail={data.canHire ? 'Create your first company agent to get started.' : 'Ask an Owner to share an agent with you.'}
+        action={data.canHire ? <Button href={HIRE_HREF} size="sm">New agent</Button> : undefined}
       />
     );
   }
-  const n = companyAgents.length;
-  const first = lead?.id ? companyAgents.find((agent) => agent.id === lead.id) ?? companyAgents[0] : companyAgents[0];
+  const n = data.available.length;
+  const first = data.recommended;
+  if (!first) return <GuideLiveState tone="problem" label="No agents available" detail="See each agent below for details and past chats." />;
   return (
     <GuideLiveState
       tone="done"

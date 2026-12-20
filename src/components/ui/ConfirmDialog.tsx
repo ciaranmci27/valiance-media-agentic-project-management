@@ -1,5 +1,6 @@
 'use client';
 
+import { useOverlayHost } from './OverlayScope';
 import { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, Trash2 } from 'lucide-react';
@@ -46,6 +47,7 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const overlayHost = useOverlayHost();
   const titleId = useId();
   const returnFocusRef = useRef(returnFocus);
   useEffect(() => {
@@ -184,5 +186,5 @@ export function ConfirmDialog({
       `}</style>
     </div>
   );
-  return typeof document === 'undefined' ? dialog : createPortal(dialog, document.body);
+  return typeof document === 'undefined' ? dialog : createPortal(dialog, overlayHost ?? document.body);
 }

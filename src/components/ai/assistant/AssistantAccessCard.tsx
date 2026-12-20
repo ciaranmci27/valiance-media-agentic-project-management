@@ -9,6 +9,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
 import { ShowMore, SHOW_MORE_STEP } from '@/components/ui/ShowMore';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { EMAIL_PAGES } from '@/components/settings/settings-groups';
 import { workspaceApi } from '@/lib/agent-workspace';
 import { SWITCH_WORDS, type MyAssistantView } from '@/lib/assistant';
@@ -31,7 +32,8 @@ export function AssistantAccessCard({ assistant }: { assistant: NonNullable<MyAs
   const { teamMemberId, access } = useAuth();
   const params = useSearchParams();
   const query = teamMemberId && access && access.role !== 'guest' ? assistantAccessRead(teamMemberId, assistant.id) : null;
-  const { data, reload, failed } = useRead(query);
+  const { data: view, reload, failed } = useRead(query);
+  const data = view?.agent_id === assistant.id ? view : undefined;
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -48,8 +50,16 @@ export function AssistantAccessCard({ assistant }: { assistant: NonNullable<MyAs
   }, [anchor]);
 
   if (!query) return null;
-  if (failed) return <EmptyState framed variant="error" title="Couldn’t load additional features" description="Check your connection and try again." onRetry={reload} />;
-  if (!data || data.agent_id !== assistant.id) return null;
+  if (failed || (view && !data)) return <EmptyState framed variant="error" title="Couldn’t load additional features" description="Check your connection and try again." onRetry={reload} />;
+  const header = {
+    title: 'Additional features', icon: <SlidersHorizontal />,
+    action: <Button variant="ghost" size="sm" disabled={busy || !data} onClick={reload}>Refresh</Button>,
+  };
+  if (!data) return (
+    <Card {...header}>
+      <SkeletonRows label="Loading additional features" rows={1} action className="-mx-4 lg:-mx-5" />
+    </Card>
+  );
   const rows = data.options.filter(row => row.reason !== 'manual' && (row.reason !== 'restricted' || row === target));
   if (target && rows.includes(target)) rows.unshift(...rows.splice(rows.indexOf(target), 1));
   if (!data.adoption && !rows.length && !error && !result) return null;
@@ -85,7 +95,7 @@ export function AssistantAccessCard({ assistant }: { assistant: NonNullable<MyAs
   const option = confirm?.feature;
   const request = option?.action === 'request';
   return (
-    <Card title="Additional features" icon={<SlidersHorizontal />} action={<Button variant="ghost" size="sm" disabled={busy} onClick={reload}>Refresh</Button>}>
+    <Card {...header}>
       {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
       <p role="status" className="text-sm text-zinc-300">{busy ? 'Saving your choice' : result}</p>
       {data.adoption && <div id={target && target.reason === 'manual' ? anchor ?? undefined : undefined} tabIndex={-1} className="space-y-3">

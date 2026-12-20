@@ -7,19 +7,10 @@ import { Logo } from '@/components/ui/Logo';
 import { PORTAL_STEPS } from './loaderSteps';
 import { PortalRoot } from './PortalShell';
 
-/**
- * Waiting for the portal payload: the shared brand loader on the portal's
- * canvas. `leaving` dissolves the stage for the page, and `onLeft` is called
- * once that dissolve has finished playing.
- */
 export function PortalLoading({
-  leaving = false,
-  onLeft,
   steps = PORTAL_STEPS,
   announcement = 'Loading your portal',
 }: {
-  leaving?: boolean;
-  onLeft?: () => void;
   /** The lines the status reads, in order; the last one holds. */
   steps?: readonly string[];
   /** The one thing a screen reader hears, instead of every line. */
@@ -28,7 +19,7 @@ export function PortalLoading({
   return (
     <PortalRoot>
       <main className="flex flex-1 items-center justify-center px-5 sm:px-8">
-        <BrandLoader steps={steps} announcement={announcement} leaving={leaving} onLeft={onLeft} />
+        <BrandLoader steps={steps} announcement={announcement} />
       </main>
     </PortalRoot>
   );
@@ -39,11 +30,13 @@ export function PortalError({
   title,
   message,
   backHref,
+  onRetry,
 }: {
   title: string;
   message: string;
   /** When set, a "Back to portal" link follows the message. */
   backHref?: string;
+  onRetry?: () => void;
 }) {
   return (
     <PortalRoot>
@@ -52,6 +45,11 @@ export function PortalError({
           <Logo variant="dark" className="h-6 w-auto" />
           <h1 className="vm-h2 mt-8">{title}</h1>
           <p className="vm-muted mt-2.5 text-sm leading-relaxed">{message}</p>
+          {onRetry && (
+            <button type="button" onClick={onRetry} className="vm-btn vm-btn-primary vm-btn-sm mt-7 mr-2">
+              Try again
+            </button>
+          )}
           {backHref && (
             <Link href={backHref} className="vm-btn vm-btn-ghost vm-btn-sm mt-7">
               <ArrowLeft size={15} aria-hidden="true" />

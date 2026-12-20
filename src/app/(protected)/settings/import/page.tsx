@@ -2,6 +2,7 @@
 
 import { Suspense } from 'react';
 import { AsanaImportFlow } from '@/components/settings/import/AsanaImportFlow';
+import { Header, HeaderBack } from '@/components/layout/Header';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -18,7 +19,9 @@ export default function ImportPage() {
   if (!access) return <div className="min-h-screen" aria-busy="true" />;
   if (isDemoMode || !hasPermission(access, 'data.import')) {
     return (
-      <div className="mx-auto max-w-5xl px-4 py-10 lg:px-8">
+      <div className="min-h-screen">
+        <Header title="Import from Asana" subtitle="Bring projects, tasks, comments and files over from Asana."
+          back={<HeaderBack href="/settings">Settings</HeaderBack>} />
         <EmptyState
           framed
           title={isDemoMode ? 'Importing is off in the demo' : 'Importing needs permission'}

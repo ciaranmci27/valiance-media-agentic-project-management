@@ -1,8 +1,9 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { ChevronDown, Download, Eye, Pin } from 'lucide-react';
+import { ChevronDown, Eye, Pin } from 'lucide-react';
 import type { PortalData, PortalUpdateType } from '@/lib/types';
+import { DownloadButton } from './DownloadButton';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { useRegion } from '@/lib/region/context';
 import { SectionCard, SectionCount, SectionHeader } from './SectionHeader';
@@ -51,7 +52,7 @@ function AttachmentRow({
 }: {
   attachment: Attachment;
   onPreview: (file: PreviewFile) => void;
-  onDownload: (file: PreviewFile & { id: string }) => void;
+  onDownload: (file: PreviewFile & { id: string }) => Promise<void>;
   onLinkExpired?: () => void;
 }) {
   const isImage = attachment.mime_type.startsWith('image/');
@@ -82,11 +83,7 @@ function AttachmentRow({
         </button>
       </Tooltip>
       {!isHtml && (
-        <Tooltip content="Download">
-          <button type="button" onClick={() => onDownload(file)} aria-label={`Download ${attachment.name}`} className="vm-icon-btn h-9 w-9">
-            <Download size={15} aria-hidden="true" />
-          </button>
-        </Tooltip>
+        <DownloadButton name={attachment.name} download={() => onDownload(file)} />
       )}
     </li>
   );
@@ -101,7 +98,7 @@ export function UpdatesSection({
   updates: PortalData['updates'];
   onPreview: (file: PreviewFile) => void;
   /** Fires when the client downloads an attachment; the page emits file_download. */
-  onDownload: (file: PreviewFile & { id: string }) => void;
+  onDownload: (file: PreviewFile & { id: string }) => Promise<void>;
   /** A picture's link ran out (they last an hour): the page fetches fresh ones. */
   onLinkExpired?: () => void;
 }) {

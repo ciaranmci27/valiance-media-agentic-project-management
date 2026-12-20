@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   History, Eye, CheckCircle2, Clock, XCircle, X as XIcon,
 } from 'lucide-react';
@@ -10,6 +10,7 @@ import { useDemo } from '@/lib/demo-context';
 import { useApp } from '@/lib/store';
 import { demoClientCommunications } from '@/lib/demo-data';
 import { appLocale } from '@/lib/region';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { Button } from '@/components/ui/Button';
 import { Bone, EmptyCard, NoMatches, Skeleton } from './TabLayout';
 import ClientEmailPreviewModal from './ClientEmailPreviewModal';
@@ -43,45 +44,90 @@ const COLS = '@2xl:grid-cols-[88px_minmax(0,1.6fr)_minmax(0,1fr)_96px_92px]';
  * Every email sent to the client from this project, newest first, with alerts
  * waiting for approval pinned on top: the Communication tab's Sent view.
  */
-export function CommunicationHistory({ projectId, refreshSignal = 0, query = '' }: CommunicationHistoryProps) {
+export function CommunicationHistory(props: CommunicationHistoryProps) {
+  const { access } = useAuth();
+  const { isDemoMode } = useDemo();
+  const scope = JSON.stringify([props.projectId, access?.member_id, access?.principal_id, isDemoMode]);
+  return <SentHistory key={scope} {...props} isDemoMode={isDemoMode} />;
+}
+
+type HistoryResult =
+  | { status: 'ready'; rows: ClientCommunication[] }
+  | { status: 'denied' | 'failed' };
+
+export async function readSent(response: Response): Promise<HistoryResult> {
+  if ([401, 403, 404].includes(response.status)) return { status: 'denied' };
+  if (!response.ok) return { status: 'failed' };
+  const data = await response.json();
+  return Array.isArray(data?.communications)
+    ? { status: 'ready', rows: data.communications }
+    : { status: 'failed' };
+}
+
+function SentHistory({ projectId, refreshSignal = 0, query = '', isDemoMode }: CommunicationHistoryProps & { isDemoMode: boolean }) {
   const { access } = useAuth();
   const canReview = (comm: ClientCommunication) => hasPermission(access, 'communications.manage')
     && (comm.notification_type !== 'invoice' || hasPermission(access, 'invoices.manage'));
-  const { isDemoMode } = useDemo();
   const { commsRefreshSignal } = useApp();
 
-  const [comms, setComms] = useState<ClientCommunication[]>([]);
+  const [retry, setRetry] = useState(0);
+  const [rows, setRows] = useState<ClientCommunication[]>([]);
+  const comms = isDemoMode
+    ? demoClientCommunications
+        .filter(c => c.project_id === projectId)
+        .sort((a, b) => {
+          const aT = a.sent_at ?? a.dismissed_at ?? a.created_at;
+          const bT = b.sent_at ?? b.dismissed_at ?? b.created_at;
+          return new Date(bT).getTime() - new Date(aT).getTime();
+        })
+    : rows;
   // Until the first answer the list shows its skeleton, never "No emails sent yet".
-  const [loaded, setLoaded] = useState(false);
+  const [status, setStatus] = useState<'loading' | HistoryResult['status']>(isDemoMode ? 'ready' : 'loading');
+  const [refreshing, setRefreshing] = useState(false);
+  const loadComms = () => {
+    setRefreshing(true);
+    setRetry(n => n + 1);
+  };
   const [pendingModal, setPendingModal] = useState<ClientCommunication | null>(null);
   const [readonlyModal, setReadonlyModal] = useState<ClientCommunication | null>(null);
 
-  const loadComms = useCallback(async () => {
-    if (isDemoMode) {
-      setComms(
-        demoClientCommunications
-          .filter(c => c.project_id === projectId)
-          .sort((a, b) => {
-            const aT = a.sent_at ?? a.dismissed_at ?? a.created_at;
-            const bT = b.sent_at ?? b.dismissed_at ?? b.created_at;
-            return new Date(bT).getTime() - new Date(aT).getTime();
-          }),
-      );
-      setLoaded(true);
-      return;
-    }
-    try {
-      const res = await fetch(`/api/projects/${projectId}/client-communications`);
-      if (res.ok) {
-        const data = await res.json();
-        setComms(data.communications || []);
-      }
-    } finally {
-      setLoaded(true);
-    }
-  }, [projectId, isDemoMode]);
+  useEffect(() => {
+    if (isDemoMode) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    fetch(`/api/projects/${projectId}/client-communications`, { signal })
+      .then(readSent)
+      .catch(() => ({ status: 'failed' as const }))
+      .then(result => {
+        if (signal.aborted) return;
+        if (result.status === 'ready') setRows(result.rows);
+        if (result.status === 'denied') {
+          setRows([]);
+          setPendingModal(null);
+          setReadonlyModal(null);
+        }
+        setStatus(result.status);
+        setRefreshing(false);
+      });
+    return () => controller.abort();
+  }, [projectId, isDemoMode, refreshSignal, commsRefreshSignal, retry]);
 
-  useEffect(() => { loadComms(); }, [loadComms, refreshSignal, commsRefreshSignal]);
+  if (status === 'loading') return <SentSkeleton />;
+  if (status === 'denied') {
+    return <EmptyState framed variant="error" title="Sent emails are unavailable" description="Check your access to this project." />;
+  }
+  const failure = status === 'failed' && (
+    <EmptyState
+      framed
+      compact={comms.length > 0}
+      variant="error"
+      title={comms.length ? 'Sent emails may be out of date' : 'Could not load sent emails'}
+      description="Refresh the list before sending again."
+      onRetry={loadComms}
+      retrying={refreshing}
+    />
+  );
+  if (!comms.length && status === 'failed') return failure;
 
   const needle = query.trim().toLowerCase();
   const matching = needle
@@ -95,9 +141,8 @@ export function CommunicationHistory({ projectId, refreshSignal = 0, query = '' 
 
   return (
     <>
-      {!loaded ? (
-        <SentSkeleton />
-      ) : comms.length === 0 ? (
+      {failure}
+      {comms.length === 0 ? (
         <EmptyCard
           icon={<History />}
           title="No emails sent yet"
@@ -121,7 +166,7 @@ export function CommunicationHistory({ projectId, refreshSignal = 0, query = '' 
           {matching.length === 0 && <NoMatches>No emails match.</NoMatches>}
           <ul className="divide-y divide-white/[0.05]">
             {[...pending, ...rest].map(c => (
-              <CommRow key={c.id} comm={c} onReview={canReview(c) ? setPendingModal : undefined} onPreview={setReadonlyModal} />
+              <CommRow key={c.id} comm={c} onReview={status === 'ready' && canReview(c) ? setPendingModal : undefined} onPreview={setReadonlyModal} />
             ))}
           </ul>
         </section>

@@ -1,9 +1,12 @@
 'use client';
 
+import { agentAccessTables, permissionTables, projectAccessTables } from '@/lib/agent-read-scope';
 import type { AiServerView } from '@/lib/ai-server';
 import { auditQuery, type AgentsPauseState, type AuditEntry, type AuditFilters, type AuditSettings } from '@/lib/audit-log';
 import { DATA_RETENTION_DEFAULTS, type DataRetentionSettings } from '@/lib/data-retention';
 import { useCallback, useEffect, useRef } from 'react';
+import { useRouter } from 'next/navigation';
+import { agentPageHref } from '@/lib/ai-home';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -36,7 +39,7 @@ import {
   NO_RUN_FILTERS, RUN_FEED_COLUMNS, RUNS_PAGE_SIZE, runCursorFilter, runFeedQuery, toRunSummary, type RunCursor, type RunFeedFilters,
 } from '@/lib/agents-tab';
 import type {
-  AgentActivity, BillingForecastItem, ProjectBillingPlan, ProjectBillingRun, ProjectContext, TaskSource, TeamActivity,
+  AgentActivity, BillingForecastItem, ProjectBudgetHistoryEntry, ProjectBillingPlan, ProjectBillingRun, ProjectContext, TaskSource, TeamActivity,
 } from '@/lib/types';
 import { isInboxFilter, isInboxTab, type InboxAttention } from '@/lib/communications/inbox-view';
 import {
@@ -76,8 +79,7 @@ import { profileTimeZone } from '@/lib/time-zone';
 /**
  * Every read a screen makes outside the store, described once: its key, its
  * loader and the tables that make it stale. A screen reads through useRead
- * and whatever warms that screen (pointing at a link, the idle warm-up after
- * boot) builds the same read, so the two always share one cache entry.
+ * and whatever warms that screen (pointing at a link, for example) builds the same read, so the two always share one cache entry.
  */
 
 /** How many emails waiting on you the project Overview lists. */
@@ -130,6 +132,22 @@ export function projectEmailsRead(projectId: string, isDemo: boolean): Read<Proj
 /** The billing tables a forecast is computed from (several are not in live sync; see refreshBilling). */
 export const BILLING_TABLES = ['project_billing_plans', 'project_billing_runs', 'project_invoices', 'project_retainers',
   'project_retainer_amounts', 'project_retainer_periods', 'project_time_entries'] as const;
+
+// The cross-project calendar is keyed by both endpoints. A response for a
+// previous range can populate its own cache without replacing the current one.
+export function billingCalendarRead(from: string, months: number): Read<BillingForecastItem[]> {
+  const end = new Date(from + 'T00:00:00Z');
+  const day = end.getUTCDate();
+  end.setUTCMonth(end.getUTCMonth() + months + 1, 0);
+  end.setUTCDate(Math.min(day, end.getUTCDate()));
+  const until = end.toISOString().slice(0, 10);
+  return {
+    key: `billing-calendar:${from}:${until}`,
+    tables: [...BILLING_TABLES, 'projects'],
+    discardOn: projectAccessTables,
+    load: () => fetchBillingForecast(createClient(), null, { from, until }),
+  };
+}
 
 /**
  * The project's invoice forecast for the next two months from `today` (the
@@ -233,7 +251,7 @@ export function projectOverviewReads(projectId: string, can: ProjectReadAccess):
   ];
 }
 
-function useProjectReadAccess(): ProjectReadAccess {
+export function useProjectReadAccess(): ProjectReadAccess {
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
   const today = useBillingToday();
@@ -244,42 +262,6 @@ function useProjectReadAccess(): ProjectReadAccess {
     invoices: hasPermission(access, 'invoices.read') || hasPermission(access, 'invoices.manage'),
     agents: isModuleEnabled(access, 'agents'),
   };
-}
-
-/**
- * Warm a project's Overview on intent (pointer over or focus on a link to
- * it), so it opens with everything already in hand.
- */
-export function useWarmProject(): (projectId: string) => void {
-  const { isDemo, inbox, invoices, agents, today } = useProjectReadAccess();
-  return useCallback(
-    (projectId: string) => warmReads(projectOverviewReads(projectId, { isDemo, inbox, invoices, agents, today })),
-    [isDemo, inbox, invoices, agents, today],
-  );
-}
-
-/** Warmed after boot, idle time permitting: the active projects anyone would open next. */
-const IDLE_WARM_LIMIT = 8;
-
-/**
- * Once the workspace has loaded, warm every active project's Overview in
- * idle time, so opening any active project is instant even without pointing
- * at it first. Live sync marks those answers stale as rows change; opening
- * one then shows it at once and refreshes it behind itself.
- */
-export function useWarmActiveProjects(projectIds: readonly string[], ready: boolean) {
-  const warm = useWarmProject();
-  const ids = projectIds.slice(0, IDLE_WARM_LIMIT).join(',');
-  useEffect(() => {
-    if (!ready || !ids) return;
-    const run = () => ids.split(',').forEach(warm);
-    if (typeof window.requestIdleCallback === 'function') {
-      const handle = window.requestIdleCallback(run, { timeout: 3000 });
-      return () => window.cancelIdleCallback(handle);
-    }
-    const timer = window.setTimeout(run, 1500);
-    return () => window.clearTimeout(timer);
-  }, [ready, ids, warm]);
 }
 
 // ── Tasks ───────────────────────────────────────────────────────────────
@@ -463,20 +445,23 @@ export interface IntentHandlers {
  * moment. One shared timer, since there is one pointer. Spread the
  * handlers on whatever opens the screen being warmed.
  */
-export function useIntent(): (warm: () => void) => IntentHandlers {
+export function useIntent(scope?: unknown): (warm: () => void) => IntentHandlers {
   const timer = useRef<number | null>(null);
   const cancel = useCallback(() => {
     if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = null;
   }, []);
-  useEffect(() => cancel, [cancel]);
+  useEffect(() => cancel, [cancel, scope]);
   return useCallback((warm: () => void) => ({
     onMouseEnter: () => {
       cancel();
       timer.current = window.setTimeout(warm, HOVER_INTENT_MS);
     },
     onMouseLeave: cancel,
-    onFocus: warm,
+    onFocus: () => {
+      cancel();
+      warm();
+    },
   }), [cancel]);
 }
 
@@ -654,10 +639,10 @@ export function fetchNotificationGroups(filters: UpdateFilters, before: string |
 }
 
 /** One group's open Updates in a scope, newest first, as a grouped row expands. */
-export async function fetchGroupRows(groupKey: string, isDemo: boolean, scope: NotificationScope = 'all'): Promise<NotificationView[]> {
-  if (isDemo) return demoGroupRows(groupKey, scope);
-  const query = scoped({ group: groupKey, limit: '100' }, scope);
-  return (await getWorkspaceData<{ items: NotificationView[] }>(`/api/workspace/notifications?${query}`, 'notifications')).items;
+export async function fetchGroupRows(groupKey: string, isDemo: boolean, scope: NotificationScope = 'all', before: string | null = null) {
+  if (isDemo) return { items: demoGroupRows(groupKey, scope), next_cursor: null };
+  const query = scoped({ group: groupKey, limit: '100', ...(before ? { before } : {}) }, scope);
+  return getWorkspaceData<{ items: NotificationView[]; next_cursor: string | null }>(`/api/workspace/notifications?${query}`, 'notifications');
 }
 
 /** A page of the member's Updates after `before` (a page's next_cursor), for Load more. */
@@ -813,11 +798,30 @@ export function portalAnalyticsRead<T>(projectId: string, hideLocal: boolean, hi
   };
 }
 
+export function budgetHistoryRead(projectId: string): Read<ProjectBudgetHistoryEntry[]> {
+  return {
+    key: `project-budget-history:${projectId}`,
+    tables: ['projects', 'project_budget_history'],
+    discardOn: projectAccessTables,
+    load: async () => {
+      const response = await getJson<{ entries: ProjectBudgetHistoryEntry[] }>(
+        `/api/projects/${encodeURIComponent(projectId)}/budget-history`, 'budget history',
+      );
+      if (!Array.isArray(response.entries)) throw new Error('Budget history unavailable');
+      return response.entries;
+    },
+  };
+}
+
 /** Whether credential encryption is set up on the server (changes only with a deploy). */
 export const encryptionStatusRead: Read<boolean> = {
   key: 'encryption-status',
   ttlMs: 10 * 60_000,
-  load: async () => (await getJson<{ configured?: boolean }>('/api/encryption/status', 'encryption status')).configured === true,
+  load: async () => {
+    const { configured } = await getJson<{ configured?: boolean }>('/api/encryption/status', 'encryption status');
+    if (typeof configured !== 'boolean') throw new Error('Could not check credential setup');
+    return configured;
+  },
 };
 
 // ── Agent settings ──────────────────────────────────────────────────────
@@ -878,6 +882,7 @@ export function agentRunFeedRead(filters: RunFeedFilters, after: RunCursor | nul
       // The total is counted once, on the first page; later pages read only their rows.
       let request = createClient().from('agent_run_rows').select(`${RUN_FEED_COLUMNS}, sort_at`, query.after ? undefined : { count: 'exact' });
       for (const [column, value] of query.eq) request = request.eq(column, value);
+      for (const [column, values] of query.in) request = request.in(column, values);
       if (query.started.gte) request = request.gte('sort_at', query.started.gte);
       if (query.started.lt) request = request.lt('sort_at', query.started.lt);
       if (query.after) request = request.or(runCursorFilter(query.after));
@@ -1053,6 +1058,7 @@ async function allPages<T>(url: string, field: string): Promise<T[]> {
 export function agentsListRead(isDemo: boolean): Read<AgentListItem[]> {
   return {
     key: `agents-list${isDemo ? ':demo' : ''}`,
+    discardOn: agentAccessTables,
     tables: ['team_members', 'agent_owners', 'project_agents'],
     load: async () => (isDemo ? [] : allPages<AgentListItem>('/api/workspace/agents', 'agents')),
   };
@@ -1066,6 +1072,7 @@ export function agentsListRead(isDemo: boolean): Read<AgentListItem[]> {
 export function agentTreeRead(isDemo: boolean): Read<{ agents: AgentTreeNode[]; max_levels: number }> {
   return {
     key: `agent-tree${isDemo ? ':demo' : ''}`,
+    discardOn: agentAccessTables,
     tables: ['team_members', 'agent_audience'],
     load: async () => (isDemo ? demoAgentTree() : workspaceApi<{ agents: AgentTreeNode[]; max_levels: number }>('/api/workspace/agents/tree')),
   };
@@ -1090,8 +1097,8 @@ export function agentRolesRead(isDemo: boolean): Read<string[]> {
 export function personalizationRead(agentId: string, viewer: string): Read<ProfileView | null> {
   return {
     key: `agent-personalization:${viewer}:${agentId}`,
-    tables: ['team_members', 'assistant_preferences', 'agent_owners', 'agent_owner_groups', 'group_members',
-      'team_member_permissions', 'role_permissions', 'business_settings', 'ai_server_heartbeats'],
+    tables: ['team_members', 'assistant_preferences', 'business_settings', 'ai_server_heartbeats'],
+    discardOn: agentAccessTables,
     load: async () => {
       try {
         return await workspaceApi<ProfileView>(`/api/workspace/agents/${encodeURIComponent(agentId)}/profile`);
@@ -1104,12 +1111,20 @@ export function personalizationRead(agentId: string, viewer: string): Read<Profi
 }
 
 /** One agent's profile as the viewer may see it: rules, owners, assignments, keys (never secrets). */
-export function agentDetailRead(agentId: string, isDemo = false): Read<AgentDetail> {
+export function agentDetailRead(agentId: string, isDemo = false): Read<AgentDetail | null> {
   return {
     key: `agent-detail:${isDemo ? 'demo:' : ''}${agentId}`,
-    tables: ['team_members', 'project_agents', 'agent_owners', 'api_keys'],
+    tables: ['team_members', 'project_agents', 'api_keys'],
+    discardOn: agentAccessTables,
     load: async () => {
-      if (!isDemo) return workspaceApi<AgentDetail>(`/api/workspace/agents/${encodeURIComponent(agentId)}`);
+      if (!isDemo) {
+        try {
+          return await workspaceApi<AgentDetail>(`/api/workspace/agents/${encodeURIComponent(agentId)}`);
+        } catch (error) {
+          if (error instanceof WorkspaceApiError && [401, 403, 404].includes(error.status)) return null;
+          throw error;
+        }
+      }
       const detail = demoAgentDetail(agentId);
       if (!detail) throw new Error('No such agent');
       return detail;
@@ -1125,6 +1140,7 @@ export function agentDetailRead(agentId: string, isDemo = false): Read<AgentDeta
 export function agentAutonomyRead(agentId: string, isDemo = false): Read<AutonomyView | null> {
   return {
     key: `agent-autonomy:${isDemo ? 'demo:' : ''}${agentId}`,
+    discardOn: agentAccessTables,
     tables: ['team_members', 'questions'],
     ttlMs: 60_000,
     load: async () => {
@@ -1143,6 +1159,7 @@ export function agentAutonomyRead(agentId: string, isDemo = false): Read<Autonom
 export function agentContextRead(agentId: string, isDemo = false): Read<string> {
   return {
     key: `agent-context:${isDemo ? 'demo:' : ''}${agentId}`,
+    discardOn: agentAccessTables,
     tables: ['project_context', 'project_agents', 'team_members', 'project_goals', 'api_keys'],
     ttlMs: 60_000,
     load: async () => {
@@ -1192,14 +1209,24 @@ export function projectBriefSearchRead(projectId: string, q: string): Read<Brief
 
 /** Warm an agent's profile on intent: its detail and its first page of runs. */
 export function useAgentWarmer(): (agentId: string) => IntentHandlers {
+  const router = useRouter();
   const { isDemoMode } = useDemo();
+  const { access } = useAuth();
+  const runs = hasPermission(access, 'agents.manage');
   const intent = useIntent();
   return useCallback(
-    (agentId: string) => intent(() => warmReads([
-      agentDetailRead(agentId, isDemoMode),
-      agentRunFeedRead({ ...NO_RUN_FILTERS, agentId }, null, isDemoMode, 8),
-    ])),
-    [intent, isDemoMode],
+    (agentId: string) => intent(() => {
+      // Fetch the page code alongside its initial reads. A long directory
+      // should not prefetch every dynamic route just because it is visible.
+      router.prefetch(agentPageHref(agentId));
+      warmReads([
+        agentDetailRead(agentId, isDemoMode),
+        agentAutonomyRead(agentId, isDemoMode),
+        agentTemplatesRead(isDemoMode),
+        ...(runs ? [agentRunFeedRead({ ...NO_RUN_FILTERS, agentId }, null, isDemoMode, 8)] : []),
+      ]);
+    }),
+    [intent, isDemoMode, router, runs],
   );
 }
 
@@ -1568,6 +1595,7 @@ export const ASSISTANT_TABLES = [...INBOX_SORTING_TABLES, 'chat_connections', 'w
 export function myAssistantRead(isDemo: boolean): Read<MyAssistantView> {
   return {
     key: `my-assistant${isDemo ? ':demo' : ''}`,
+    discardOn: permissionTables,
     tables: ASSISTANT_TABLES,
     ttlMs: 5 * 60_000,
     load: async () => {
@@ -1605,6 +1633,7 @@ export function useAssistantAccessRefresh(active: boolean) {
 export function myAssistantActivityRead(isDemo = false): Read<AssistantActivity> {
   return {
     key: `my-assistant-activity${isDemo ? ':demo' : ''}`,
+    discardOn: projectAccessTables,
     tables: [...ASSISTANT_TABLES, 'tasks', 'task_events', 'agent_runs', 'agent_activities', 'communications.plans', 'communications.reply_drafts', 'communications.messages'],
     ttlMs: 60_000,
     load: async () => (isDemo ? DEMO_MY_ASSISTANT_ACTIVITY : workspaceApi<AssistantActivity>('/api/workspace/assistant/activity')),
@@ -1908,6 +1937,7 @@ const scopeParams = (ref: ScopeRef, extra: Record<string, string> = {}) => {
 export function scopedBriefRead(ref: ScopeRef): Read<ScopedBrief> {
   return {
     key: `scoped-brief:${scopeKey(ref)}`,
+    discardOn: ref.scope_type === 'workspace' ? permissionTables : agentAccessTables,
     tables: ['project_context'],
     load: () => workspaceApi<ScopedBrief>(`${scopePath(ref)}${scopeParams(ref)}`),
   };
@@ -1917,6 +1947,7 @@ export function scopedBriefRead(ref: ScopeRef): Read<ScopedBrief> {
 export function scopedBriefSearchRead(ref: ScopeRef, q: string): Read<BriefEntry[]> {
   return {
     key: `scoped-brief-search:${scopeKey(ref)}:${q}`,
+    discardOn: ref.scope_type === 'workspace' ? permissionTables : agentAccessTables,
     tables: ['project_context'],
     load: async () => (await workspaceApi<{ entries: BriefEntry[] }>(`${scopePath(ref)}/search${scopeParams(ref, { q })}`)).entries ?? [],
   };
@@ -1926,6 +1957,7 @@ export function scopedBriefSearchRead(ref: ScopeRef, q: string): Read<BriefEntry
 export function scopedBriefSectionRead(ref: ScopeRef, section: string, page: number, limit: number): Read<BriefEntry[]> {
   return {
     key: `scoped-brief-section:${scopeKey(ref)}:${section}:${page}:${limit}`,
+    discardOn: ref.scope_type === 'workspace' ? permissionTables : agentAccessTables,
     tables: ['project_context'],
     load: async () => {
       const data = await workspaceApi<ScopedBrief>(`${scopePath(ref)}${scopeParams(ref, { section, page: String(page), limit: String(limit) })}`);

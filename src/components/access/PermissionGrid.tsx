@@ -51,6 +51,9 @@ export interface PermissionGridProps {
   searchFrom?: number;
   /** Leave the special powers out. */
   hidePowers?: boolean;
+  /** API keys select individual scopes without adding implied grants. The caller
+   * lists compound cells and powers with their own descriptions below. */
+  independentScopes?: ReadonlyMap<string, string>;
 }
 
 interface CellView {
@@ -74,10 +77,25 @@ export function PermissionGrid({
   isAreaVisible,
   searchFrom = 12,
   hidePowers = false,
+  independentScopes,
 }: PermissionGridProps) {
   const uid = useId();
   const [query, setQuery] = useState('');
-  const grid = useMemo(() => scopesToGrid(value), [value]);
+  const grid = useMemo(() => {
+    const next = scopesToGrid(value);
+    if (independentScopes) {
+      for (const area of next.areas) {
+        for (const level of GRID_LEVELS) {
+          const cell = area.cells[level];
+          if (!cell) continue;
+          const description = independentScopes.get(cell.keys[0]);
+          if (cell.keys.length !== 1 || description === undefined) delete area.cells[level];
+          else if (description) cell.label = `${cell.label}. ${description}`;
+        }
+      }
+    }
+    return next;
+  }, [value, independentScopes]);
 
   const grantable = useMemo<ReadonlySet<string> | null>(
     () => (limits ? grantableSet(limits) : grantableProp ?? null),
@@ -116,14 +134,27 @@ export function PermissionGrid({
     return { cells, all: cells.length > 0 && on === cells.length, some: any };
   };
 
+  const setIndependent = (cells: GridCell[], on: boolean) => {
+    const keys = new Set<string>(cells.flatMap(cell => cell.keys.filter(may)));
+    onChange?.(on ? [...new Set([...value, ...keys])] : value.filter(key => !keys.has(key)));
+  };
+
+  const toggle = (area: GridArea, level: GridLevel) => {
+    const cell = area.cells[level]!;
+    if (independentScopes) setIndependent([cell], cell.state === 'off');
+    else emit(toggleCell(grid, area.id, level, grantable));
+  };
+
   const toggleColumn = (level: GridLevel) => {
     const { cells, all } = columnState(level);
+    if (independentScopes) return setIndependent(cells, !all);
     let next = grid;
     // Only cells this person may give: a column click never clears what they could not put back.
     for (const cell of cells) next = setCell(next, cell.area, level, !all, grantable);
     emit(next);
   };
 
+  if (independentScopes && !areas.length) return null;
   const showSearch = areas.length > searchFrom;
   const levelHeaderId = (level: GridLevel) => `${uid}-col-${level}`;
 
@@ -174,7 +205,7 @@ export function PermissionGrid({
                 {GRID_LEVELS.map((level) => (
                   <td key={level} className="px-2 py-2 text-center">
                     {area.cells[level]
-                      ? <GridCellControl view={viewOf(area.cells[level]!)} area={area} readOnly={readOnly} onToggle={() => emit(toggleCell(grid, area.id, level, grantable))} />
+                      ? <GridCellControl view={viewOf(area.cells[level]!)} area={area} readOnly={readOnly} onToggle={() => toggle(area, level)} />
                       : <span className="sr-only">Not available</span>}
                   </td>
                 ))}
@@ -195,7 +226,7 @@ export function PermissionGrid({
                 <div key={level} className="flex items-center gap-1.5 text-xs text-zinc-400">
                   {area.cells[level] ? (
                     <>
-                      <GridCellControl view={viewOf(area.cells[level]!)} area={area} readOnly={readOnly} onToggle={() => emit(toggleCell(grid, area.id, level, grantable))} />
+                      <GridCellControl view={viewOf(area.cells[level]!)} area={area} readOnly={readOnly} onToggle={() => toggle(area, level)} />
                       <span aria-hidden="true">{GRID_LEVEL_LABELS[level]}</span>
                     </>
                   ) : <span className="sr-only">{GRID_LEVEL_LABELS[level]}: not available</span>}
@@ -209,7 +240,7 @@ export function PermissionGrid({
         )}
       </ul>
 
-      {!hidePowers && grid.powers.length > 0 && (
+      {!independentScopes && !hidePowers && grid.powers.length > 0 && (
         <section aria-labelledby={`${uid}-powers`}>
           <h3 id={`${uid}-powers`} className="text-sm font-semibold text-white">Special powers</h3>
           <p className="mt-0.5 text-xs text-zinc-400">Things that reach beyond one area.</p>

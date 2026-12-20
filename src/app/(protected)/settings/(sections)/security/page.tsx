@@ -1,5 +1,8 @@
 'use client';
 
+import { useState } from 'react';
+import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
+
 import { AgentsPauseSection } from '@/components/settings/security/AgentsPauseSection';
 import { AuditLogSection } from '@/components/settings/security/AuditLogSection';
 import { AuditSettingsSection } from '@/components/settings/security/AuditSettingsSection';
@@ -19,8 +22,13 @@ import { CardRow } from '@/components/ui/Card';
  */
 export default function SecuritySettingsPage() {
   const { show } = useSettingsAccess();
+  const [dirtyAuditSettings, setDirtyAuditSettings] = useState(false);
+  const [dirtyDataRetention, setDirtyDataRetention] = useState(false);
+  const edits = [dirtyAuditSettings && 'Keeping the log', dirtyDataRetention && 'Keeping data'].filter(Boolean);
+  const guard = useDiscardGuard(edits.length > 0, () => {}, `You have unsaved edits in ${edits.join(' and ')}. Leaving discards them.`, { links: true });
   return (
     <>
+      {guard.dialog}
       {show.signInMethods && (
         <div id="sign-in-methods" className="scroll-mt-6">
           <SignInMethodsSection />
@@ -47,13 +55,13 @@ export default function SecuritySettingsPage() {
             <AuditLogSection />
           </div>
           <div id="audit-settings" className="scroll-mt-6">
-            <AuditSettingsSection />
+            <AuditSettingsSection onDirty={setDirtyAuditSettings} />
           </div>
         </>
       )}
       {show.dataRetention && (
         <div id="data-retention" className="scroll-mt-6">
-          <DataRetentionSection />
+          <DataRetentionSection onDirty={setDirtyDataRetention} />
         </div>
       )}
       {/* Carries its own anchor: it renders nothing while there is nothing to do. */}

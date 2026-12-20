@@ -5,7 +5,7 @@ import { MyInboxPage } from '@/components/settings/email/MyInboxPage';
 
 export default function YourInboxPage() {
   return (
-    <EmailSubpage title="Your inbox" need="mine">
+    <EmailSubpage need="mine">
       <MyInboxPage />
     </EmailSubpage>
   );

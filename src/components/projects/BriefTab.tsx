@@ -1,7 +1,7 @@
 'use client';
 
 import { Pill } from '@/components/ui/Pill';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefCallback } from 'react';
 import {
   AlertTriangle, Archive, BookOpen, Bot, CalendarDays, Check, CornerDownRight, Pencil, Pin, PinOff, Plus, RefreshCw, Search, Target, Trash2,
 } from 'lucide-react';
@@ -36,7 +36,7 @@ import { Select } from '@/components/ui/inputs/Select';
 import { Toggle } from '@/components/ui/inputs/Toggle';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
-import { Bone, Skeleton } from '@/components/projects/TabLayout';
+import { Bone, Skeleton, SkeletonRows } from '@/components/ui/Skeleton';
 import { toast } from '@/components/ui/Toast';
 import { UndoLine } from '@/components/ui/UndoLine';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -325,6 +325,7 @@ interface EntryWords {
 
 interface RowProps {
   canEdit: boolean;
+  editorRef?: RefCallback<HTMLDivElement>;
   actions: BriefActions;
   reach: PinnedReach;
   onDelete: (entry: BriefEntry) => void;
@@ -336,7 +337,7 @@ function SectionBlock({ pageRead, section, hint, emptyText, rowProps, canAdd = r
   /** A section's server page (from 2): the project's brief, or a scope's. */
   pageRead: (section: string, page: number) => Read<BriefEntry[]>;
   section: BriefSection;
-  emptyText: string;
+  emptyText?: string;
   hint?: string;
   rowProps: RowProps;
   /** Offer Add here (a person's memory has one Add above every section instead). */
@@ -351,6 +352,8 @@ function SectionBlock({ pageRead, section, hint, emptyText, rowProps, canAdd = r
   const total = Math.max(section.total ?? 0, section.entries.length);
   const loadedElsewhere = section.entries.length + serverPages * BRIEF_SERVER_PAGE;
   const onServer = Math.max(0, total - loadedElsewhere);
+  // Let the section keep its open Add form if the last saved entry moves.
+  if (!emptyText && !adding && !section.entries.length) return null;
   return (
     <section id={`brief-${section.key}`} aria-labelledby={`brief-h-${section.key}`} className="scroll-mt-6">
       <div className="flex items-end justify-between gap-3">
@@ -364,6 +367,7 @@ function SectionBlock({ pageRead, section, hint, emptyText, rowProps, canAdd = r
       </div>
       {adding && (
         <NewEntry
+          editorRef={rowProps.editorRef}
           pinLabel={rowProps.words?.pinLabel}
           onCancel={() => setAdding(false)}
           onSubmit={async (content, pin) => { if (await rowProps.actions.onAdd(section.key, content, pin)) setAdding(false); }}
@@ -404,7 +408,7 @@ function SectionPage({ read, render }: {
   return <ul className="mt-2 space-y-2">{orderBriefEntries(page.data ?? []).map(render)}</ul>;
 }
 
-function EntryRow({ entry, canEdit, actions, reach, onDelete, sections, words }: RowProps & { entry: BriefEntry }) {
+function EntryRow({ entry, canEdit, actions, reach, onDelete, sections, words, editorRef }: RowProps & { entry: BriefEntry }) {
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -435,7 +439,7 @@ function EntryRow({ entry, canEdit, actions, reach, onDelete, sections, words }:
   return (
     <li className={`group rounded-xl px-4 py-3 transition-colors ${entry.pinned && !beyond ? 'bg-brand-500/[0.07]' : 'bg-white/[0.025] hover:bg-white/[0.04]'}`}>
       {editing ? (
-        <div>
+        <div ref={editorRef}>
           <Textarea aria-label="Entry" value={draft} onChange={setDraft} rows={4} maxLength={CONTENT_MAX} disabled={saving} />
           <div className="mt-2 flex justify-end gap-2">
             <Button variant="ghost" size="sm" onClick={() => { setDraft(entry.content); setEditing(false); }} disabled={saving}>Cancel</Button>
@@ -507,7 +511,8 @@ function EntryRow({ entry, canEdit, actions, reach, onDelete, sections, words }:
   );
 }
 
-function NewEntry({ onCancel, onSubmit, pinLabel = `Pin: agents always see it (the newest ${PINNED_REACH.perScope})`, sections }: {
+function NewEntry({ onCancel, onSubmit, pinLabel = `Pin: agents always see it (the newest ${PINNED_REACH.perScope})`, sections, editorRef }: {
+  editorRef?: RefCallback<HTMLDivElement>;
   onCancel: () => void;
   onSubmit: (content: string, pinned: boolean, section?: BriefSectionKey) => Promise<void>;
   pinLabel?: string;
@@ -519,7 +524,7 @@ function NewEntry({ onCancel, onSubmit, pinLabel = `Pin: agents always see it (t
   const [section, setSection] = useState<BriefSectionKey>(sections?.[0]?.key ?? 'overview');
   const [busy, setBusy] = useState(false);
   return (
-    <div className="animate-slideDown mt-3 rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/[0.08]">
+    <div ref={editorRef} className="animate-slideDown mt-3 rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/[0.08]">
       {sections && (
         <div className="mb-3 max-w-xs">
           <Select label="Where it goes" value={section} onChange={(v) => setSection(v as BriefSectionKey)} options={sections.map((s) => ({ value: s.key, label: s.label }))} />
@@ -663,6 +668,16 @@ export function ContextBrief({ scope, emptyText, label }: {
   const demoReady = isDemoMode && (scope.scope_type === 'workspace' || scope.scope_type === 'group');
   const read = demoReady ? demoScopedBriefRead(scope) : scopedBriefRead(scope);
   const brief = useRead(isDemoMode && !demoReady ? null : read);
+  const company = scope.scope_type === 'workspace';
+  const searchInput = useRef<HTMLInputElement>(null);
+  // Searching replaces the sections and results, including every inline form.
+  // The single Add above the list stays mounted and does not need this guard.
+  const [editors, setEditors] = useState(0);
+  const trackEditor = useCallback((element: HTMLDivElement | null) => {
+    if (!element) return;
+    setEditors(count => count + 1);
+    return () => setEditors(count => count - 1);
+  }, []);
   const [q, setQ] = useState('');
   const [debounced, setDebounced] = useState('');
   useEffect(() => {
@@ -706,6 +721,23 @@ export function ContextBrief({ scope, emptyText, label }: {
   const actions = useBriefActions(scopeWriter(scope, demoReady), patchLocal, { removeFail: memory ? 'Could not delete it' : 'Could not archive it' });
 
   if (isDemoMode && !demoReady) return <p className="py-6 text-sm text-zinc-400">This is not part of the demo.</p>;
+  if (brief.loading && company) return (
+    <Skeleton label={`Loading ${name}`} className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Bone className="h-4 w-40" />
+        <Bone className="h-9 w-full sm:w-72" />
+      </div>
+      {[0, 1].map(i => (
+        <div key={i} className="space-y-3">
+          <Bone className="h-4 w-32" />
+          <div className="space-y-2 rounded-xl border border-white/[0.06] p-4">
+            <Bone className="h-4 w-3/4" />
+            <Bone className="h-3 w-1/3" />
+          </div>
+        </div>
+      ))}
+    </Skeleton>
+  );
   if (brief.loading) {
     return (
       <Skeleton label={`Loading ${name}`} className="space-y-6">
@@ -713,6 +745,8 @@ export function ContextBrief({ scope, emptyText, label }: {
       </Skeleton>
     );
   }
+  if (brief.failed && company) return <EmptyState compact variant="error" title={`Could not load ${name}`}
+    description="Check your connection and try again." onRetry={brief.reload} />;
   if (brief.failed) {
     return (
       <div role="alert" className="flex flex-col items-center gap-3 py-10 text-center">
@@ -723,14 +757,22 @@ export function ContextBrief({ scope, emptyText, label }: {
     );
   }
 
-  const searching = debounced.length >= 2;
+  // A new phrase must not inherit a count or retry action from the previous one.
+  const searching = (company ? q.trim() : debounced).length >= 2;
+  const pendingSearch = company && (debounced !== q.trim() || search.loading);
+  const clearSearch = () => {
+    setQ('');
+    setDebounced('');
+    searchInput.current?.focus();
+  };
   const results = searching
     ? (demoReady ? demoSearchEntries(scope, debounced) : search.data ?? all.filter((e) => e.content.toLowerCase().includes(debounced.toLowerCase())))
     : [];
-  // Only the sections that hold something show; one Add above them serves every section (DESIGN.md Rule 5: no wall of empty blocks).
-  const shownSections = sections.filter((s) => s.entries.length > 0);
   const addLabel = memory ? 'Add something to remember' : 'Add';
-  const rowProps: RowProps = { canEdit, actions, reach, onDelete: setDeleting, sections: sections.map((s) => ({ key: s.key, label: s.label })), words };
+  const rowProps: RowProps = {
+    canEdit, actions, reach, onDelete: setDeleting, sections: sections.map((s) => ({ key: s.key, label: s.label })), words,
+    editorRef: company ? trackEditor : undefined,
+  };
   const pinnedLine = memory ? (reach.pinned ? `${reach.pinned} pinned` : null) : pinnedReachLine(reach.pinned)?.replace('agents', words.reader ?? 'agents') ?? null;
   const agentNotes = scope.scope_type === 'agent' && canEdit && !demoReady;
   const agentWritten = agentNotes ? all.filter((e) => e.source === 'agent').length : 0;
@@ -774,7 +816,8 @@ export function ContextBrief({ scope, emptyText, label }: {
         </p>
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <div className="w-full sm:w-72">
-            <TextInput type="search" aria-label={`Search ${name}`} placeholder={`Search ${name}`} value={q} onChange={setQ} leftIcon={Search} clearable />
+            <TextInput ref={searchInput} type="search" aria-label={`Search ${name}`} placeholder={`Search ${name}`} value={q} onChange={setQ} leftIcon={Search} clearable
+              disabled={editors > 0} description={editors > 0 ? 'Save or cancel your entry before searching.' : undefined} />
           </div>
           {canEdit && !adding && (
             <Button variant="secondary" size="sm" icon={<Plus size={13} aria-hidden="true" />} onClick={() => setAdding(true)}>{addLabel}</Button>
@@ -806,12 +849,24 @@ export function ContextBrief({ scope, emptyText, label }: {
 
       {searching ? (
         <section aria-label="Search results" className="mt-5">
-          <p className="text-xs text-zinc-500" aria-live="polite">{results.length} {results.length === 1 ? 'match' : 'matches'}{search.loading ? ', searching' : ''}</p>
-          <ul className="mt-3 space-y-2">
-            {results.slice(0, 50).map((entry) => <EntryRow key={entry.id} entry={entry} {...rowProps} />)}
-          </ul>
+          {pendingSearch ? (
+            <SkeletonRows label={`Searching ${name}`} rows={2} />
+          ) : company && search.failed ? (
+            <EmptyState compact variant="error" title={`Could not search ${name}`}
+              description={results.length ? 'Only matches from loaded entries are shown below.' : 'Try again to search all entries.'}
+              onRetry={editors > 0 ? undefined : search.reload} />
+          ) : company && !results.length ? (
+            <EmptyState compact variant="filtered" title="No matching entries" onClearFilters={clearSearch} />
+          ) : (
+            <p className="text-xs text-zinc-500" aria-live="polite">{results.length} {results.length === 1 ? 'match' : 'matches'}{search.loading ? ', searching' : ''}</p>
+          )}
+          {!pendingSearch && results.length > 0 && (
+            <ul className="mt-3 space-y-2">
+              {results.slice(0, 50).map((entry) => <EntryRow key={entry.id} entry={entry} {...rowProps} />)}
+            </ul>
+          )}
         </section>
-      ) : shownSections.length === 0 ? (
+      ) : !all.length && !editors ? (
         adding ? null : (
           <EmptyState
             compact
@@ -823,7 +878,7 @@ export function ContextBrief({ scope, emptyText, label }: {
         )
       ) : (
         <div className="mt-5 space-y-8">
-          {shownSections.map((section) => (
+          {sections.map((section) => (
             <SectionBlock
               key={section.key}
               pageRead={(key, page) => scopedBriefSectionRead(scope, key, page, BRIEF_SERVER_PAGE)}
@@ -831,7 +886,6 @@ export function ContextBrief({ scope, emptyText, label }: {
               hint={memory ? undefined : SCOPE_SECTION_HINTS[section.key]}
               rowProps={rowProps}
               canAdd={!memory && canEdit}
-              emptyText="Nothing here yet."
             />
           ))}
         </div>

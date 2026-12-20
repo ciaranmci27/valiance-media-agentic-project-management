@@ -1,5 +1,6 @@
 'use client';
 
+import { useOverlayHost } from './OverlayScope';
 import { useState, useRef, useEffect, useCallback, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, MoreHorizontal } from 'lucide-react';
@@ -51,6 +52,7 @@ export function RowActionsMenu({ actions, label = 'Row actions', triggerClassNam
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState({ top: 0, left: 0 });
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const overlayHost = useOverlayHost();
   const menuRef = useRef<HTMLDivElement>(null);
 
   const estHeight = actions.length * 40 + actions.filter(a => a.divider).length * 9 + actions.filter(a => a.description).length * 32 + 8;
@@ -179,7 +181,7 @@ export function RowActionsMenu({ actions, label = 'Row actions', triggerClassNam
             ])}
           </div>
         </>,
-        document.body,
+        overlayHost ?? document.body,
       )}
     </>
   );

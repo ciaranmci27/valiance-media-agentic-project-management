@@ -85,6 +85,7 @@ export function LoginView({
               value={email}
               onChange={onEmail}
               placeholder="you@example.com"
+              disabled={loading || googleBusy}
               autoComplete="email"
               required
             />
@@ -95,6 +96,7 @@ export function LoginView({
                 value={passwordValue}
                 onChange={onPassword}
                 placeholder="Your password"
+                disabled={loading || googleBusy}
                 autoComplete="current-password"
                 required
                 showIcon={false}
@@ -109,7 +111,7 @@ export function LoginView({
               disabled={loading || googleBusy}
               className="w-full py-2.5 px-4 bg-brand-600 text-white text-sm font-medium rounded-lg hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
             >
-              {loading && <Loader2 size={16} className="animate-spin" />}
+              {loading && <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
               Sign in
             </button>
           </form>

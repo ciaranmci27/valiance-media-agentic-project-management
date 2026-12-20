@@ -12,8 +12,8 @@ import type { AgentRunStatus, AgentRunSummary } from '@/lib/agent-runs';
  * (scripts/verify-agent-analytics.ts checks it).
  *
  * Everything countable becomes a Fact: one kind, one agent, one project (or
- * none), one model (or none), one day, one value. Totals, the chart, the
- * sparklines and every breakdown (agent, project, model, role) are group-bys
+ * none), one model (or none), one day, one value. Totals, the chart and
+ * every breakdown (agent, project, model, role) are group-bys
  * over the same facts, so overall always equals the sum of any breakdown.
  *
  * Rules it keeps:
@@ -288,6 +288,33 @@ export function tileStates(totals: Sums, money: MoneyVisibility, runsAvailable =
     .filter((key) => money.show || !MONEY_METRICS.includes(key))
     .filter((key) => runsAvailable || !RUN_METRICS.includes(key))
     .map((key) => ({ key, hasData: metricHasData(key, totals) }));
+}
+
+/** Only publish figures whose sources responded, even when More stats is open. */
+export function reportCoverage(
+  tiles: TileState[],
+  events: { failed: boolean; reload: () => void },
+  reads: { runsFailed: boolean; questionsFailed: boolean; runStats?: Pick<RunStats, 'spend'> | null; reload: () => void },
+) {
+  const incomplete = events.failed || reads.runsFailed || reads.questionsFailed;
+  const usable = !incomplete ? tiles : tiles.filter(({ key }) => {
+    if (reads.runsFailed && RUN_METRICS.includes(key)) return false;
+    if (reads.questionsFailed && key === 'questions') return false;
+    if (!events.failed) return true;
+    // Incidents combine run failures and host events. Legacy spend depends on usage events.
+    if (key === 'prs' || key === 'blocked' || key === 'incidents') return false;
+    if (!reads.runStats?.spend && (key === 'tokens' || key === 'cost' || key === 'profit')) return false;
+    return true;
+  });
+  return {
+    incomplete,
+    unavailable: incomplete && !usable.some(tile => tile.hasData),
+    tiles: usable,
+    retry: () => {
+      if (events.failed) events.reload();
+      if (reads.runsFailed || reads.questionsFailed) reads.reload();
+    },
+  };
 }
 
 export const DEFAULT_TILE_CAP = 8;
@@ -1234,7 +1261,21 @@ export interface DayPoint {
   total: number;
 }
 
-/** One metric per day of the range, split by agent: the chart's bars and the tile's sparkline. */
+/** Group the requested report series once. Keep the same addition order as dailyByAgent. */
+export function dailyTotals(facts: Fact[], metrics: readonly MetricKey[], days: string[]): Map<MetricKey, number[]> {
+  const series = new Map(metrics.map((key) => [key, Array<number>(days.length).fill(0)]));
+  if (series.size === 0) return series;
+  const index = new Map(days.map((day, i) => [day, i]));
+  const groups = groupBy(facts, (f) => `${f.dateKey}${SEP}${f.agentId}`);
+  for (const [key, group] of groups) {
+    const i = index.get(key.split(SEP)[0]);
+    if (i === undefined) continue;
+    for (const [metric, values] of series) values[i] += metricValue(metric, group.sums);
+  }
+  return series;
+}
+
+/** One metric per day of the range, split by agent. */
 export function dailyByAgent(facts: Fact[], metric: MetricKey, days: string[]): DayPoint[] {
   const groups = groupBy(facts, (f) => `${f.dateKey}${SEP}${f.agentId}`);
   const byDay = new Map(days.map((d) => [d, { dateKey: d, perAgent: new Map<string, number>(), total: 0 }]));

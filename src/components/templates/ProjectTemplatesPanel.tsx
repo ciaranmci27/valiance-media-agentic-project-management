@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { LayoutTemplate, Plus, RefreshCw } from 'lucide-react';
+import { LayoutTemplate, Plus } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -12,6 +12,8 @@ import { taskTemplatesRead } from '@/lib/reads';
 import { canWriteTemplateIn } from '@/lib/template-ui';
 import { Button } from '@/components/ui/Button';
 import { TaskPanelShell } from '@/components/tasks/TaskPanelShell';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { PanelHeader } from '@/components/ui/PanelHeader';
 import { TemplatePanel } from './TemplatePanel';
 import { UseTemplatePanel } from './UseTemplatePanel';
@@ -69,8 +71,8 @@ export function ProjectTemplatesPanel({ projectId, onClose }: { projectId: strin
       onClose={onClose}
       header={<PanelHeader id="project-templates-title" title="This project's templates" detail={project?.name} onClose={onClose} />}
       footer={canWrite ? (
-        <div className="flex items-center justify-between gap-3 border-t border-white/[0.06] px-5 py-3">
-          <p className="truncate text-xs text-zinc-400">{rows.length} {rows.length === 1 ? 'template' : 'templates'}</p>
+        <div className="flex items-center justify-end gap-3 border-t border-white/[0.06] px-5 py-3">
+          {list.data && <p className="mr-auto truncate text-xs text-zinc-400">{rows.length} {rows.length === 1 ? 'template' : 'templates'}</p>}
           <Button size="sm" icon={<Plus size={14} aria-hidden="true" />} onClick={() => setView({ kind: 'edit', id: null })}>New template</Button>
         </div>
       ) : undefined}
@@ -79,21 +81,12 @@ export function ProjectTemplatesPanel({ projectId, onClose }: { projectId: strin
       <div className="space-y-4 px-5 pb-6">
         <p className="text-sm text-zinc-400">Playbooks that show only here and always create in this project. Use one from the Tasks toolbar.</p>
         {list.failed && !list.data ? (
-          <div role="alert" className="flex flex-col items-center gap-3 rounded-lg bg-white/[0.03] px-4 py-8 text-center">
-            <p className="text-sm text-zinc-300">Could not load the templates.</p>
-            <Button variant="secondary" size="sm" icon={<RefreshCw size={13} aria-hidden="true" />} onClick={list.reload}>Try again</Button>
-          </div>
+          <EmptyState compact variant="error" title="Could not load the templates" onRetry={list.reload} />
         ) : !list.data ? (
-          <p role="status" className="py-8 text-center text-sm text-zinc-400">Loading templates</p>
+          <SkeletonRows label="Loading templates" action />
         ) : rows.length === 0 ? (
-          <div className="rounded-lg bg-white/[0.03] px-4 py-8 text-center">
-            <LayoutTemplate className="mx-auto mb-2 text-zinc-500" size={24} aria-hidden="true" />
-            <p className="text-sm font-medium text-zinc-200">No templates for this project yet</p>
-            <p className="mx-auto mt-1 max-w-xs text-xs text-zinc-400">
-              {canWrite ? 'Set up work this project repeats (a sprint review, a print run) once, then make it in one click.' : 'Whoever manages this project can set them up.'}
-            </p>
-            {canWrite && <Button className="mt-4" size="sm" variant="secondary" icon={<Plus size={14} aria-hidden="true" />} onClick={() => setView({ kind: 'edit', id: null })}>New template</Button>}
-          </div>
+          <EmptyState compact icon={<LayoutTemplate />} title="No templates for this project yet"
+            description={canWrite ? 'Set up work this project repeats once, then reuse it from the Tasks toolbar.' : 'Whoever manages this project can set them up.'} />
         ) : (
           <ul className="divide-y divide-white/[0.06] rounded-lg border border-white/[0.06]">
             {rows.map((template) => (

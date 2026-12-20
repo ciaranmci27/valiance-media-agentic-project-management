@@ -1,5 +1,6 @@
 'use client';
 
+import { projectAccessTables } from '@/lib/agent-read-scope';
 import { createClient } from '@/lib/supabase/client';
 import {
   fetchAgentActivityRange,
@@ -23,6 +24,7 @@ export interface AgentAnalyticsEvents {
   truncated: boolean;
   /** The query failed; the report cannot speak for this range. */
   failed: boolean;
+  reload: () => void;
 }
 
 interface RangeResult {
@@ -59,7 +61,7 @@ const fetchRange = async (range: DateRange): Promise<RangeResult> => {
 };
 
 const rangeRead = (range: DateRange): Read<RangeResult> =>
-  ({ key: keyFor(range), load: () => fetchRange(range), ttlMs: REPORT_TTL_MS });
+  ({ key: keyFor(range), load: () => fetchRange(range), discardOn: projectAccessTables, ttlMs: REPORT_TTL_MS });
 
 /**
  * Warm a range before anyone looks at it, so opening the report is instant.
@@ -98,6 +100,7 @@ export function useAgentAnalyticsEvents(
     loading: enabled && query.loading,
     truncated: query.data?.truncated ?? false,
     failed: enabled && query.failed,
+    reload: query.reload,
   };
 }
 
@@ -114,7 +117,7 @@ export function useTaskReopens(options?: { enabled?: boolean }): {
 } {
   const enabled = options?.enabled !== false;
   const query = useRead<ReopenAnswer | null>(enabled
-    ? { key: 'task-reopens:v2', ttlMs: REPORT_TTL_MS, load: () => fetchTaskReopens(createClient()) }
+    ? { key: 'task-reopens:v2', discardOn: projectAccessTables, ttlMs: REPORT_TTL_MS, load: () => fetchTaskReopens(createClient()) }
     : null);
   const answer = query.failed ? null : query.data ?? null;
   return { rows: answer?.rows ?? null, since: answer?.since ?? null, loading: enabled && query.loading };

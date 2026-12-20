@@ -3,15 +3,38 @@
 import { useMemo } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
-import { hasPermission, isModuleEnabled } from '@/lib/access-control';
-import { useRead } from '@/lib/query-cache';
+import { hasPermission, isModuleEnabled, type AccessContext } from '@/lib/access-control';
+import { useRead, warmReads } from '@/lib/query-cache';
+import { agentHealthRead } from '@/lib/use-agent-health';
 import { useApp } from '@/lib/store';
 import { workingHostKeys } from '@/lib/host-keys-ui';
 import {
-  agentTreeRead, agentsPauseDemoRead, agentsPauseRead, assistantServiceReadFor, chatConnectionsReadFor, myAssistantRead, myIdentitiesRead,
+  agentTreeRead, agentsPauseDemoRead, agentsPauseRead, assistantServiceReadFor, chatConnectionsReadFor,
+  myAssistantRead, myIdentitiesRead, runningAgentRunsRead,
 } from '@/lib/reads';
 import type { MyAssistantView } from '@/lib/assistant';
 import { aiHomeAccess, aiHomeState, companyServerConnected, knownHostKeys, type AiHomeAccess, type AiHomeState } from '@/lib/ai-home';
+
+/** Only the company chart. The shell already reads the personal card.
+ * Chat discovery can signal an outage and waits for an actual visit. */
+export function warmAgentDirectory(access: AiHomeAccess, demo: boolean) {
+  if (!access.companyAgents) return;
+  warmReads([
+    agentTreeRead(demo), runningAgentRunsRead(demo),
+    ...(demo ? [agentsPauseDemoRead] : [agentsPauseRead, agentHealthRead]),
+  ]);
+}
+
+export function viewAccess(access: AccessContext | null | undefined, assistantsOn: boolean): AiHomeAccess {
+  return aiHomeAccess({
+    role: access?.role,
+    agentsOn: isModuleEnabled(access, 'agents'),
+    assistantsOn,
+    manageAgents: hasPermission(access, 'agents.manage'),
+    manageBudgets: hasPermission(access, 'agents.budgets'),
+    manageSuggestions: hasPermission(access, 'suggestions.manage'),
+  });
+}
 
 export interface AiHub {
   access: AiHomeAccess;
@@ -26,16 +49,9 @@ export function useAiHub(): AiHub {
   const person = !!access?.role && access.role !== 'agent';
   const assistant = useRead(agentsOn && person && teamMemberId ? myAssistantRead(isDemoMode) : null).data ?? null;
   return useMemo(() => ({
-    access: aiHomeAccess({
-      role: access?.role,
-      agentsOn,
-      assistantsOn: !!assistant?.agents_on && assistant.enabled,
-      manageAgents: hasPermission(access, 'agents.manage'),
-      manageBudgets: hasPermission(access, 'agents.budgets'),
-      manageSuggestions: hasPermission(access, 'suggestions.manage'),
-    }),
+    access: viewAccess(access, !!assistant?.agents_on && assistant.enabled),
     assistant,
-  }), [access, agentsOn, assistant]);
+  }), [access, assistant]);
 }
 
 /**
@@ -46,12 +62,12 @@ export function useAiHub(): AiHub {
  * agents). Every screen reads the same cache entries, so nothing is fetched
  * twice. Not for the sidebar: it needs only useAiHub.
  */
-export function useAiHomeState(hub: AiHub, enabled = true): AiHomeState {
+export function useAiHomeState(hub: AiHub): AiHomeState {
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
   const role = access?.role ?? null;
   const owner = role === 'owner';
-  const agentsOn = enabled && hub.access.entry;
+  const agentsOn = hub.access.entry;
   const manageAgents = hasPermission(access, 'agents.manage');
   const hasAssistant = agentsOn && hub.access.assistantContent && !!hub.assistant?.assistant;
   const identities = useRead(hasAssistant ? myIdentitiesRead(isDemoMode) : null).data ?? null;

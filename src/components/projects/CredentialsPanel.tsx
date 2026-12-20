@@ -2,7 +2,9 @@
 
 import { useUndoTrash } from './useUndoTrash';
 import { useState, useRef } from 'react';
-import { setReadData, useRead } from '@/lib/query-cache';
+import { useDemo } from '@/lib/demo-context';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { loadRead, useRead } from '@/lib/query-cache';
 import { encryptionStatusRead } from '@/lib/reads';
 import {
   ShieldCheck,
@@ -232,10 +234,13 @@ export function CredentialsPanel({ projectId }: CredentialsPanelProps) {
   });
 
   // Encryption status: a cached read (reads.ts), so the tab opens on its list.
-  const encryption = useRead(encryptionStatusRead);
+  const { isDemoMode } = useDemo();
+  const canRead = canManageCredentials || hasPermission(access, 'credentials.reveal_shared');
+  const canConfigure = canManageCredentials && hasPermission(access, 'settings.manage');
+  const encryption = useRead(canRead && !isDemoMode ? encryptionStatusRead : null);
   const encryptionStatus: 'loading' | 'configured' | 'not_configured' = encryption.data === true
     ? 'configured'
-    : encryption.data === false || encryption.failed ? 'not_configured' : 'loading';
+    : encryption.data === false ? 'not_configured' : 'loading';
   const [generatedKey, setGeneratedKey] = useState('');
   const [keyCopied, setKeyCopied] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -291,6 +296,7 @@ export function CredentialsPanel({ projectId }: CredentialsPanelProps) {
     try {
       const res = await fetch('/api/encryption/generate-key', { method: 'POST' });
       const data = await res.json();
+      if (!res.ok || typeof data.key !== 'string' || !data.key) throw new Error();
       setGeneratedKey(data.key);
     } catch {
       toast('error', 'Failed to generate key');
@@ -300,7 +306,12 @@ export function CredentialsPanel({ projectId }: CredentialsPanelProps) {
   };
 
   const handleCopyKey = async () => {
-    await navigator.clipboard.writeText(`APP_ENCRYPTION_KEY=${generatedKey}`);
+    try {
+      await navigator.clipboard.writeText(`APP_ENCRYPTION_KEY=${generatedKey}`);
+    } catch {
+      toast('error', 'Could not copy. Select and copy the value manually.');
+      return;
+    }
     setKeyCopied(true);
     toast('success', 'Copied to clipboard');
     setTimeout(() => setKeyCopied(false), 3000);
@@ -309,10 +320,7 @@ export function CredentialsPanel({ projectId }: CredentialsPanelProps) {
   const handleVerify = async () => {
     setVerifying(true);
     try {
-      const res = await fetch('/api/encryption/status');
-      const data = await res.json();
-      if (data.configured) {
-        setReadData(encryptionStatusRead, () => true);
+      if (await loadRead(encryptionStatusRead, { force: true })) {
         toast('success', 'Encryption configured successfully');
       } else {
         toast(
@@ -468,6 +476,14 @@ export function CredentialsPanel({ projectId }: CredentialsPanelProps) {
 
   // ── Loading state ───────────────────────────
   // The toolbar and a group of tiles, the shape of what loads.
+  if (isDemoMode || !canRead) {
+    return <EmptyState framed icon={<Lock />} title="Credentials unavailable"
+      description={isDemoMode ? 'Credentials are unavailable in the demo.' : 'Ask a workspace owner for access to credentials.'} />;
+  }
+  if (encryption.failed || encryption.refreshFailed) {
+    return <EmptyState framed variant="error" title="Could not check credential setup"
+      description="Check your connection and try again." onRetry={encryption.reload} />;
+  }
   if (encryptionStatus === 'loading') {
     return (
       <>
@@ -497,11 +513,11 @@ export function CredentialsPanel({ projectId }: CredentialsPanelProps) {
 
   // ── Encryption setup ────────────────────────
   if (encryptionStatus === 'not_configured') {
-    if (!canManageCredentials) {
+    if (!canConfigure) {
       return (
         <RailCard title="Credentials unavailable" icon={<Lock size={16} className="text-zinc-400" aria-hidden="true" />}>
           <p className="text-sm text-zinc-400">
-            Credential encryption has not been configured by an authorized manager.
+            Ask a workspace owner to finish setting up credentials.
           </p>
         </RailCard>
       );

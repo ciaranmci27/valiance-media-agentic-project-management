@@ -83,21 +83,3 @@ export function describeMime(mimeType: string): string {
   if (mimeType.startsWith('text/')) return 'Text';
   return mimeType;
 }
-
-/** Fetches the file as a blob and saves it, so cross-origin URLs download instead of navigating. */
-export async function downloadFile(url: string, name: string): Promise<void> {
-  try {
-    const res = await fetch(url);
-    const blob = await res.blob();
-    const objectUrl = URL.createObjectURL(blob);
-    const el = document.createElement('a');
-    el.href = objectUrl;
-    el.download = name;
-    document.body.appendChild(el);
-    el.click();
-    el.remove();
-    URL.revokeObjectURL(objectUrl);
-  } catch {
-    // silent: the file is still reachable through preview
-  }
-}

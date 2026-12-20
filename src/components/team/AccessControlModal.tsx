@@ -1,7 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Check, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Checkbox } from '@/components/ui/inputs/Checkbox';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import Modal from '@/components/ui/Modal';
 import {
   KEY_ONLY_PERMISSIONS,
@@ -35,43 +37,20 @@ type AccessData = {
 export type AccessKind = 'people' | 'agents';
 const EDITABLE_ROLES: Record<AccessKind, TeamRole[]> = { people: ['admin', 'member', 'guest'], agents: ['agent'] };
 
-// Presentational check box that matches the app Checkbox (sm) look. The permission
-// rows are whole-row <button>s, so the indicator itself is non-interactive.
-const BOX_BASE =
-  'h-4 w-4 flex flex-shrink-0 items-center justify-center rounded-[5px] border transition-all duration-150';
-// Explicit overrides: solid, bold ; they stand out from the inherited rows.
-const boxCheck = (
-  <span className={`${BOX_BASE} border-input-accent bg-input-accent text-input-accent-fg`}>
-    <Check size={11} strokeWidth={3} />
-  </span>
-);
-const boxDeny = (
-  <span className={`${BOX_BASE} border-red-500 bg-red-500 text-white`}>
-    <X size={11} strokeWidth={3} />
-  </span>
-);
-const boxEmpty = <span className={`${BOX_BASE} border-input-border bg-input-bg`} />;
-// Inherited: dashed "auto" box that mirrors the RESOLVED default ; a ghost check when
-// the role default is on, empty when off ; so you can read the effective value at a glance.
-const boxInherit = (inheritedOn: boolean) => (
-  <span className={`${BOX_BASE} border-dashed border-input-border-hover bg-transparent`}>
-    {inheritedOn ? <Check size={11} strokeWidth={3} className="text-zinc-400" /> : null}
-  </span>
-);
-
-export function AccessControlModal({
-  isOpen,
-  onClose,
-  team,
-  initialMemberId = null,
-  kind = 'people',
-}: {
+interface AccessProps {
   isOpen: boolean;
   onClose: () => void;
   team: TeamMember[];
   initialMemberId?: string | null;
   kind?: AccessKind;
-}) {
+}
+
+export function AccessControlModal(props: AccessProps) {
+  if (!props.isOpen) return null;
+  return <AccessEditor key={`${props.kind}:${props.initialMemberId}`} {...props} />;
+}
+
+function AccessEditor({ team, initialMemberId, kind = 'people', onClose }: AccessProps) {
   const editableRoles = EDITABLE_ROLES[kind];
   const [data, setData] = useState<AccessData>({ role_permissions: [], member_permissions: [] });
   // Permissions of a switched-off module are held by nobody, so the editor
@@ -83,52 +62,56 @@ export function AccessControlModal({
     return mod === 'core' || isModuleEnabled(access, mod);
   };
   const someModulesOff = MODULE_IDS.some((mod) => !isModuleEnabled(access, mod));
-  const [targetType, setTargetType] = useState<'role' | 'member'>('role');
+  const [targetType, setTargetType] = useState<'role' | 'member'>(initialMemberId ? 'member' : 'role');
   const [role, setRole] = useState<TeamRole>(editableRoles.includes('member') ? 'member' : editableRoles[0]);
-  const [memberId, setMemberId] = useState('');
-  const [channel, setChannel] = useState<AccessChannel>('app');
-  const [loading, setLoading] = useState(false);
+  const [chosenMember, setMemberId] = useState(initialMemberId);
+  const [preferredChannel, setChannel] = useState<AccessChannel>('app');
+  const [readState, setReadState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [attempt, setAttempt] = useState(0);
+  const pending = useRef(new Set<string>());
+  const [saving, setSaving] = useState(new Set<string>());
+  const needsRefresh = useRef(false);
 
   // Every agent, personal assistants too (marked), so an Owner sees and sets their exceptions as Team let them.
   const members = useMemo(() => team.filter((member) => (kind === 'agents'
     ? member.role === 'agent'
     : member.role !== 'owner' && member.role !== 'agent')), [team, kind]);
   const personOf = (member: TeamMember) => (member.delegate_of ? team.find((m) => m.id === member.delegate_of)?.name ?? null : null);
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const response = await fetch('/api/workspace/access', { cache: 'no-store' });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || 'Failed to load permissions');
-      setData(payload.data);
-      setMemberId((current) => {
-        if (initialMemberId && members.some((member) => member.id === initialMemberId))
-          return initialMemberId;
-        return current && members.some((member) => member.id === current)
-          ? current
-          : members[0]?.id || '';
-      });
-    } catch (error) {
-      toast('error', error instanceof Error ? error.message : 'Failed to load permissions');
-    } finally {
-      setLoading(false);
-    }
-  }, [initialMemberId, members]);
+  const memberId = chosenMember ?? members[0]?.id ?? '';
+  const reload = () => {
+    setReadState('loading');
+    setAttempt(n => n + 1);
+  };
   useEffect(() => {
-    if (!isOpen) return;
-    if (initialMemberId && members.some((member) => member.id === initialMemberId)) {
-      setTargetType('member');
-      setMemberId(initialMemberId);
-    } else {
-      setTargetType('role');
+    const controller = new AbortController();
+    async function load() {
+      try {
+        const response = await fetch('/api/workspace/access', { cache: 'no-store', signal: controller.signal });
+        const payload = await response.json();
+        if (!response.ok || !Array.isArray(payload.data?.role_permissions) || !Array.isArray(payload.data?.member_permissions)) {
+          throw new Error('Could not read access');
+        }
+        if (controller.signal.aborted) return;
+        setData(payload.data);
+        setReadState('ready');
+      } catch {
+        if (!controller.signal.aborted) setReadState('failed');
+      }
     }
     void load();
-  }, [initialMemberId, isOpen, load, members]);
+    return () => controller.abort();
+  }, [attempt]);
+
+  const selectedMember = members.find(member => member.id === memberId);
+  const subjectRole: TeamRole = targetType === 'role' ? role : (selectedMember?.role ?? 'member');
+  const channels = accessChannelsFor(subjectRole);
+  const channel = channels.includes(preferredChannel) ? preferredChannel : channels[0];
+  const cellKey = (permission: PermissionKey) =>
+    `${targetType}:${targetType === 'role' ? role : memberId}:${channel}:${permission}`;
 
   // Apply a single permission change functionally so rapid, concurrent edits to
   // different permissions never clobber each other (used for both the optimistic
-  // write and the revert-on-error). Each click fires its own request immediately ;
-  // nothing is blocked while another save is in flight.
+  // write and the revert-on-error). Only the affected cell waits for its write.
   const applyRole = (current: AccessData, permission: PermissionKey, on: boolean): AccessData => ({
     ...current,
     role_permissions: [
@@ -174,6 +157,10 @@ export function AccessControlModal({
   });
 
   const update = async (permission: PermissionKey, value: boolean | PermissionEffect | null) => {
+    const key = cellKey(permission);
+    if (readState !== 'ready' || pending.current.has(key) || (targetType === 'member' && !selectedMember)) return;
+    pending.current.add(key);
+    setSaving(new Set(pending.current));
     const priorRole = roleHas(permission);
     const priorMember = memberOverride(permission);
     if (targetType === 'role') setData((current) => applyRole(current, permission, Boolean(value)));
@@ -207,6 +194,14 @@ export function AccessControlModal({
       if (targetType === 'role') setData((current) => applyRole(current, permission, priorRole));
       else setData((current) => applyMember(current, permission, priorMember));
       toast('error', error instanceof Error ? error.message : 'Permission update failed');
+      needsRefresh.current = true;
+    } finally {
+      pending.current.delete(key);
+      setSaving(new Set(pending.current));
+      if (needsRefresh.current && !pending.current.size) {
+        needsRefresh.current = false;
+        reload();
+      }
     }
   };
 
@@ -224,23 +219,14 @@ export function AccessControlModal({
         row.permission_key === permission &&
         row.access_channel === channel,
     )?.effect || null;
-  const selectedMember = members.find((member) => member.id === memberId);
-  // Whose permissions these are: the role picked, or the member's role. An
-  // agent never signs in, so it has only the API channel.
-  const subjectRole: TeamRole = targetType === 'role' ? role : ((selectedMember?.role as TeamRole | undefined) ?? 'member');
-  const channels = accessChannelsFor(subjectRole);
-  const shownChannel: AccessChannel = channels.includes(channel) ? channel : channels[0];
-  useEffect(() => {
-    if (shownChannel !== channel) setChannel(shownChannel);
-  }, [shownChannel, channel]);
-
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={kind === 'agents' ? 'Agent permissions' : 'Roles & permissions'} size="4xl">
+    <Modal isOpen preventDismiss={saving.size > 0} onClose={onClose} title={kind === 'agents' ? 'Agent permissions' : 'Roles & permissions'} size="4xl">
       <div className="space-y-5">
         <div className="seg-track flex w-full">
           <button
             type="button"
             className={`seg-item flex-1 ${targetType === 'role' ? 'is-active' : ''}`}
+            aria-pressed={targetType === 'role'}
             onClick={() => setTargetType('role')}
           >
             {kind === 'agents' ? 'Every agent' : 'Role defaults'}
@@ -248,6 +234,7 @@ export function AccessControlModal({
           <button
             type="button"
             className={`seg-item flex-1 ${targetType === 'member' ? 'is-active' : ''}`}
+            aria-pressed={targetType === 'member'}
             onClick={() => setTargetType('member')}
           >
             {kind === 'agents' ? 'One agent' : 'Individual access'}
@@ -285,16 +272,16 @@ export function AccessControlModal({
             <div role="group" aria-label="Where it applies" className="flex h-[38px] rounded-lg border border-white/[0.08] p-1">
               <button
                 type="button"
-                aria-pressed={shownChannel === 'app'}
-                className={`h-full rounded-md px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1 ${shownChannel === 'app' ? 'bg-brand-600 text-white' : 'text-zinc-300'}`}
+                aria-pressed={channel === 'app'}
+                className={`h-full rounded-md px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1 ${channel === 'app' ? 'bg-brand-600 text-white' : 'text-zinc-300'}`}
                 onClick={() => setChannel('app')}
               >
                 App
               </button>
               <button
                 type="button"
-                aria-pressed={shownChannel === 'api'}
-                className={`h-full rounded-md px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1 ${shownChannel === 'api' ? 'bg-brand-600 text-white' : 'text-zinc-300'}`}
+                aria-pressed={channel === 'api'}
+                className={`h-full rounded-md px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1 ${channel === 'api' ? 'bg-brand-600 text-white' : 'text-zinc-300'}`}
                 onClick={() => setChannel('api')}
               >
                 API
@@ -307,7 +294,7 @@ export function AccessControlModal({
         <p className="text-xs text-zinc-400">
           {channels.length === 1
             ? 'Agents never sign in, so only what their keys may do is set here.'
-            : shownChannel === 'app'
+            : channel === 'app'
               ? 'App: what they can do signed in. API: what their API keys and connected AI tools may do.'
               : 'API: what their API keys and connected AI tools may do. A key also does only what is ticked on it. "Keys only" ones mean nothing in the app.'}
         </p>
@@ -319,12 +306,15 @@ export function AccessControlModal({
           </p>
         ) : (
           <p className="text-xs text-zinc-400">
-            Exceptions for {selectedMember?.name || 'this member'}. A dashed box follows the{' '}
-            {kind === 'agents' ? 'every-agent' : selectedMember?.role || 'role'} default. Click a row to cycle Inherit, Allow and Deny.
+            Choose Inherit to follow the role default, or choose Allow or Deny for {selectedMember?.name || 'this member'}.
           </p>
         )}
-        {loading ? (
-          <div className="py-10 text-center text-sm text-zinc-400">Loading access policy</div>
+        {readState === 'loading' ? (
+          <SkeletonRows label="Loading permissions" rows={6} action />
+        ) : readState === 'failed' ? (
+          <EmptyState variant="error" title="Could not load permissions" onRetry={reload} />
+        ) : targetType === 'member' && !selectedMember ? (
+          <EmptyState title={kind === 'agents' ? 'No agent selected' : 'No team member selected'} />
         ) : (
           <div className="grid md:grid-cols-2 gap-4">
             {PERMISSION_GROUPS.map((group) => ({
@@ -332,7 +322,7 @@ export function AccessControlModal({
               // Only where the server honours it: App for app checks, API for
               // API scopes, never what nothing reads, and nothing an agent cannot use for one.
               permissions: group.permissions.filter((permission) =>
-                permissionShown(permission.key) && permissionOffered(permission.key, shownChannel, subjectRole, NEVER_AGENT_SCOPES)
+                permissionShown(permission.key) && permissionOffered(permission.key, channel, subjectRole, NEVER_AGENT_SCOPES)
                   // Only an Owner gives or takes away Manage access (the server says the same).
                   && (permission.key !== 'access.manage' || access?.role === 'owner'),
               ),
@@ -356,74 +346,43 @@ export function AccessControlModal({
                           ? roleHas(permission.key, selectedMember.role as TeamRole)
                           : false;
 
-                      // Whole-row click: role tab toggles on/off; member tab cycles Inherit → Allow → Deny.
-                      const onRowClick = () => {
-                        if (isMember) {
-                          const next: PermissionEffect | null =
-                            override === null ? 'allow' : override === 'allow' ? 'deny' : null;
-                          void update(permission.key, next);
-                        } else {
-                          void update(permission.key, !roleOn);
-                        }
-                      };
-
-                      let box: ReactNode;
-                      let tag: ReactNode = null;
-                      if (isMember) {
-                        box =
-                          override === 'allow'
-                            ? boxCheck
-                            : override === 'deny'
-                              ? boxDeny
-                              : boxInherit(inherited);
-                        tag = (
-                          <span
-                            className={`text-[11px] font-medium tabular-nums ${override === 'allow' ? 'text-brand-300' : override === 'deny' ? 'text-red-400' : 'text-zinc-500'}`}
-                          >
-                            {override === 'allow'
-                              ? 'Allow'
-                              : override === 'deny'
-                                ? 'Deny'
-                                : `Inherit (${inherited ? 'on' : 'off'})`}
-                          </span>
-                        );
-                      } else {
-                        box = roleOn ? boxCheck : boxEmpty;
-                      }
-
-                      const stateLabel = isMember
-                        ? override === 'allow'
-                          ? 'Allowed'
-                          : override === 'deny'
-                            ? 'Denied'
-                            : `inheriting the role default (${inherited ? 'on' : 'off'})`
-                        : roleOn
-                          ? 'enabled'
-                          : 'disabled';
-
+                      const busy = saving.has(cellKey(permission.key));
+                      const label = (
+                        <span className="block text-sm font-medium text-zinc-100">
+                          {permission.label}
+                          {channel === 'api' && KEY_ONLY_PERMISSIONS.has(permission.key) && ' (keys only)'}
+                        </span>
+                      );
+                      const description = (
+                        <span className="block text-xs text-zinc-400">
+                          {permission.description}
+                          <code className="mt-0.5 block break-all font-mono text-[11px] text-zinc-500">{permission.key}</code>
+                        </span>
+                      );
                       return (
-                        <button
-                          type="button"
-                          key={permission.key}
-                          onClick={onRowClick}
-                          aria-label={`${permission.label}: ${stateLabel}. ${isMember ? 'Click to cycle Inherit, Allow, Deny.' : 'Click to toggle.'}`}
-                          className="w-full px-4 py-3 flex gap-3 justify-between items-center text-left transition-colors hover:bg-white/[0.03] focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500"
-                        >
-                          <div className="min-w-0">
-                            <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-medium text-zinc-100">
-                              {permission.label}
-                              {shownChannel === 'api' && KEY_ONLY_PERMISSIONS.has(permission.key) && (
-                                <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[11px] font-medium text-zinc-300">Keys only</span>
-                              )}
-                            </p>
-                            <p className="text-xs text-zinc-400 mt-0.5">{permission.description}</p>
-                            <code className="mt-0.5 block break-all font-mono text-[11px] text-zinc-500">{permission.key}</code>
-                          </div>
-                          <div className="flex items-center gap-2 flex-shrink-0">
-                            {tag}
-                            {box}
-                          </div>
-                        </button>
+                        <div key={permission.key} aria-busy={busy} className="space-y-2 px-4 py-3">
+                          {isMember ? (
+                            <>
+                              {label}
+                              {description}
+                              <Select
+                                size="sm"
+                                ariaLabel={permission.label}
+                                ariaDisabled={busy}
+                                value={override ?? 'inherit'}
+                                options={[
+                                  { value: 'inherit', label: `Inherit (${inherited ? 'on' : 'off'})` },
+                                  { value: 'allow', label: 'Allow' },
+                                  { value: 'deny', label: 'Deny' },
+                                ]}
+                                onChange={value => void update(permission.key, value === 'inherit' ? null : value as PermissionEffect)}
+                              />
+                            </>
+                          ) : (
+                            <Checkbox label={label} description={description} checked={roleOn} disabled={busy}
+                              onChange={checked => void update(permission.key, checked)} />
+                          )}
+                        </div>
                       );
                     })}
                   </div>
@@ -431,7 +390,7 @@ export function AccessControlModal({
               ))}
           </div>
         )}
-        {!loading && someModulesOff && (
+        {readState === 'ready' && someModulesOff && (
           <p className="text-xs text-zinc-500">Permissions for switched-off features are hidden.</p>
         )}
       </div>

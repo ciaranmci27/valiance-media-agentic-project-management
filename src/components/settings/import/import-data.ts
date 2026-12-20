@@ -12,6 +12,9 @@ import type { ImportPeople, ImportPick } from '@/lib/import/asana/people-types';
  * here polls.
  */
 
+// A replacement can see different projects and people under the same IDs.
+// Keep late answers scoped to the connection that requested them.
+let connectionRevision = 0;
 const BASE = '/api/workspace/imports/asana';
 
 export class ImportRequestError extends Error {
@@ -42,7 +45,7 @@ export const importStatusRead: Read<ImportStatus> = {
 /** What the token sees in one workspace (null: the first). Asana is the source, so a few minutes keeps it. */
 export function previewRead(workspaceId: string | null): Read<AsanaPreview> {
   return {
-    key: `asana-import-preview:${workspaceId ?? 'first'}`,
+    key: `asana-import-preview:${connectionRevision}:${workspaceId ?? 'first'}`,
     tables: [],
     ttlMs: 5 * 60_000,
     load: async () => parse<AsanaPreview>(await fetch(`${BASE}/sources${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ''}`, { cache: 'no-store' })),
@@ -53,7 +56,7 @@ export function previewRead(workspaceId: string | null): Read<AsanaPreview> {
 export function peopleRead(workspaceId: string, projectIds: string[]): Read<ImportPeople> {
   const ids = [...projectIds].sort().join(',');
   return {
-    key: `asana-import-people:${workspaceId}:${ids}`,
+    key: `asana-import-people:${connectionRevision}:${workspaceId}:${ids}`,
     tables: [],
     ttlMs: 5 * 60_000,
     load: async () => parse<ImportPeople>(await fetch(`${BASE}/people?workspace_id=${encodeURIComponent(workspaceId)}&project_ids=${encodeURIComponent(ids)}`, { cache: 'no-store' })),
@@ -102,12 +105,14 @@ function putJob(job: ImportJobView) {
 
 export async function saveAsanaToken(token: string): Promise<ImportStatus> {
   const status = await parse<ImportStatus>(await send('/token', 'PUT', { token }));
+  connectionRevision++;
   setReadData(importStatusRead, () => status);
   return status;
 }
 
 export async function removeAsanaToken(): Promise<ImportStatus> {
   const status = await parse<ImportStatus>(await send('/token', 'DELETE'));
+  connectionRevision++;
   setReadData(importStatusRead, () => status);
   return status;
 }

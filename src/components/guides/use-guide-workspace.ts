@@ -14,14 +14,16 @@ import type { GuideWorkspace } from '@/components/guides/registry';
  * Not ready while that read is on its way; a read that failed counts as off.
  * With the AI agents module off nothing is read: no assistant guide applies.
  */
-export function useGuideWorkspace(): { ready: boolean; workspace: GuideWorkspace } {
+export function useGuideWorkspace(enabled = true) {
   const { access, teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
-  const wanted = !!access && access.role !== 'agent' && !!teamMemberId && isModuleEnabled(access, 'agents');
+  const wanted = enabled && !!access && access.role !== 'agent' && !!teamMemberId && isModuleEnabled(access, 'agents');
   const read = useRead(wanted ? myAssistantRead(isDemoMode) : null);
   const view = read.data;
   return {
     ready: !wanted || !!view || read.failed,
-    workspace: { assistantsOn: !!view?.agents_on && !!view.enabled },
+    failed: wanted && !view && read.failed,
+    reload: read.reload,
+    workspace: { assistantsOn: !!view?.agents_on && !!view.enabled } satisfies GuideWorkspace,
   };
 }

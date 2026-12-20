@@ -91,6 +91,7 @@ export function ThreadProjectDialog({ isOpen, onClose, detail, onSaved }: Thread
   };
 
   const save = async () => {
+    if (saving) return;
     if (!projectId) {
       toast('error', 'Choose a project');
       return;
@@ -125,11 +126,11 @@ export function ThreadProjectDialog({ isOpen, onClose, detail, onSaved }: Thread
   const adding = filed.size > 0;
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={adding ? 'Add a project' : 'Set project'}
+    <Modal isOpen={isOpen} onClose={onClose} preventDismiss={saving} title={adding ? 'Add a project' : 'Set project'}
       size="lg"
       primaryAction={{ label: adding ? 'Add project' : 'Set project', onClick: () => void save(), disabled: !projectId, busy: saving }}
     >
-      <div className="space-y-5">
+      <div className="space-y-5" inert={saving} aria-busy={saving}>
         <div className="space-y-2">
           <Select
             label="Project"

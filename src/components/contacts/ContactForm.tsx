@@ -1,12 +1,13 @@
 'use client';
 
-import { useState, useEffect, useId } from 'react';
+import { useState, useId, useRef } from 'react';
 import { Plus, X } from 'lucide-react';
 import { Contact, ContactEmailDraft } from '@/lib/types';
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
 import { createClient } from '@/lib/supabase/client';
-import Modal, { ModalAdvanced } from '@/components/ui/Modal';
+import { PeopleEditor } from '@/components/contacts/PeopleEditor';
+import { ModalAdvanced } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { AvatarUpload } from '@/components/ui/AvatarUpload';
@@ -55,75 +56,49 @@ function toDrafts(rows: EmailRow[]): ContactEmailDraft[] {
 interface ContactFormProps {
   isOpen: boolean;
   onClose: () => void;
+  onCreated?: (id: string) => void;
   contact?: Contact | null;
 }
 
-export function ContactForm({ isOpen, onClose, contact }: ContactFormProps) {
+export function ContactForm(props: ContactFormProps) {
+  return props.isOpen ? <ContactEditor key={props.contact?.id ?? 'new'} {...props} /> : null;
+}
+
+function ContactEditor({ onClose, onCreated, contact }: ContactFormProps) {
   const { addContact, updateContact, getContactEmails, saveContactEmails } = useApp();
   const brand = useBrand();
   const { isDemoMode } = useDemo();
   const supabase = createClient();
 
-  const [name, setName] = useState('');
-  const [emailRows, setEmailRows] = useState<EmailRow[]>(() => [blankRow(true)]);
-  const [initialEmails, setInitialEmails] = useState('');
-  const [phone, setPhone] = useState('');
-  const [company, setCompany] = useState('');
-  const [notes, setNotes] = useState('');
+  const [name, setName] = useState(contact?.name ?? '');
+  const [emailRows, setEmailRows] = useState<EmailRow[]>(() => {
+    if (!contact) return [blankRow(true)];
+    const saved = getContactEmails(contact.id);
+    const rows: EmailRow[] = saved.length > 0
+      ? saved.map(row => ({ key: newRowKey(), id: row.id, email: row.email, label: row.label ?? '', is_primary: row.is_primary }))
+      : [{ ...blankRow(true), email: contact.email }];
+    if (!rows.some(row => row.is_primary)) rows[0] = { ...rows[0], is_primary: true };
+    return rows;
+  });
+  const [initialEmails] = useState(() => fingerprint(emailRows));
+  const [phone, setPhone] = useState(formatPhone(contact?.phone ?? ''));
+  const [company, setCompany] = useState(contact?.company ?? '');
+  const [notes, setNotes] = useState(contact?.notes ?? '');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const submitting = useRef(false);
   const [avatarBlob, setAvatarBlob] = useState<Blob | null>(null);
-  const [avatarPreview, setAvatarPreview] = useState<string | undefined>(undefined);
+  const [avatarPreview, setAvatarPreview] = useState<string | undefined>(contact?.avatar_url || undefined);
   const [avatarUploading, setAvatarUploading] = useState(false);
   // A new contact whose addresses failed to save: a retry saves them on it
   // instead of creating the contact twice.
   const [createdId, setCreatedId] = useState<string | null>(null);
 
   const emailsDirty = fingerprint(emailRows) !== initialEmails;
-  const isDirty = name !== (contact?.name || '') || emailsDirty ||
-    phone !== (contact?.phone || '') || company !== (contact?.company || '') ||
-    notes !== (contact?.notes || '');
-
-  useEffect(() => {
-    if (!isOpen || !isDirty) return;
-    const handler = (e: BeforeUnloadEvent) => { e.preventDefault(); };
-    window.addEventListener('beforeunload', handler);
-    return () => window.removeEventListener('beforeunload', handler);
-  }, [isOpen, isDirty]);
-
-  // Reset when the form opens or switches contact, never when the contact
-  // merely refreshes (live sync), which would wipe edits in progress.
-  const formKey = `${isOpen ? 'open' : 'closed'}:${contact?.id ?? 'new'}`;
-  const [preparedFor, setPreparedFor] = useState<string | null>(null);
-  if (formKey !== preparedFor) {
-    setPreparedFor(formKey);
-    if (contact) {
-      const saved = getContactEmails(contact.id);
-      const rows: EmailRow[] = saved.length > 0
-        ? saved.map(row => ({ key: newRowKey(), id: row.id, email: row.email, label: row.label ?? '', is_primary: row.is_primary }))
-        : [{ ...blankRow(true), email: contact.email }];
-      if (!rows.some(row => row.is_primary)) rows[0] = { ...rows[0], is_primary: true };
-      setEmailRows(rows);
-      setInitialEmails(fingerprint(rows));
-      setName(contact.name);
-      setPhone(formatPhone(contact.phone));
-      setCompany(contact.company);
-      setNotes(contact.notes);
-      setAvatarPreview(contact.avatar_url || undefined);
-    } else {
-      const rows = [blankRow(true)];
-      setEmailRows(rows);
-      setInitialEmails(fingerprint(rows));
-      setName('');
-      setPhone('');
-      setCompany('');
-      setNotes('');
-      setAvatarPreview(undefined);
-    }
-    setAvatarBlob(null);
-    setErrors({});
-    setCreatedId(null);
-  }
+  const [initial] = useState(contact);
+  const isDirty = name !== (initial?.name ?? '') || emailsDirty ||
+    phone !== formatPhone(initial?.phone ?? '') || company !== (initial?.company ?? '') ||
+    notes !== (initial?.notes ?? '') || (!contact && !!avatarBlob);
 
   const updateRow = (key: string, patch: Partial<EmailRow>) => {
     setEmailRows(prev => prev.map(row => (row.key === key ? { ...row, ...patch } : row)));
@@ -179,8 +154,8 @@ export function ContactForm({ isOpen, onClose, contact }: ContactFormProps) {
       try {
         if (isDemoMode) {
           const blobUrl = URL.createObjectURL(blob);
+          if (!await updateContact(contact.id, { avatar_url: blobUrl })) return;
           setAvatarPreview(blobUrl);
-          await updateContact(contact.id, { avatar_url: blobUrl });
           toast('success', 'Avatar updated');
         } else {
           // Fixed path per contact: upsert replaces previous file, no storage bloat
@@ -192,8 +167,8 @@ export function ContactForm({ isOpen, onClose, contact }: ContactFormProps) {
 
           const { data: { publicUrl } } = pmStorage(supabase).from(BUCKETS.avatars).getPublicUrl(path);
           const url = `${publicUrl}?t=${Date.now()}`;
+          if (!await updateContact(contact.id, { avatar_url: url })) return;
           setAvatarPreview(url);
-          await updateContact(contact.id, { avatar_url: url });
           toast('success', 'Avatar updated');
         }
       } catch {
@@ -210,19 +185,32 @@ export function ContactForm({ isOpen, onClose, contact }: ContactFormProps) {
   };
 
   const handleRemoveAvatar = async () => {
-    setAvatarPreview(undefined);
-    setAvatarBlob(null);
     if (contact) {
-      await updateContact(contact.id, { avatar_url: '' });
+      setAvatarUploading(true);
+      const removed = await updateContact(contact.id, { avatar_url: '' });
+      setAvatarUploading(false);
+      if (!removed) return;
       toast('success', 'Avatar removed');
     }
+    setAvatarPreview(undefined);
+    setAvatarBlob(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validate()) return;
+    if (submitting.current || avatarUploading || !isDirty || !validate()) return;
 
+    submitting.current = true;
     setSaving(true);
+    try {
+      await saveContact();
+    } finally {
+      submitting.current = false;
+      setSaving(false);
+    }
+  };
+
+  const saveContact = async () => {
     const drafts = toDrafts(emailRows);
     const primaryEmail = drafts.find(draft => draft.is_primary)?.email ?? '';
     const contactData = {
@@ -235,18 +223,16 @@ export function ContactForm({ isOpen, onClose, contact }: ContactFormProps) {
 
     // Stays open when the addresses fail to save (the store says why), so nothing typed is lost.
     let emailsSaved = true;
-    const existingId = contact?.id ?? createdId;
-    if (existingId) {
+    let contactId = contact?.id ?? createdId;
+    if (contactId) {
       // contacts.email mirrors the primary address, so saveContactEmails owns it.
       // A retry on a just-created contact leaves its avatar (already uploaded) alone.
-      await updateContact(existingId, contact ? { ...contactData, avatar_url: contact.avatar_url || '' } : contactData);
-      if (emailsDirty || createdId) emailsSaved = await saveContactEmails(existingId, drafts);
+      if (!await updateContact(contactId, contactData)) return;
+      if (emailsDirty || createdId) emailsSaved = await saveContactEmails(contactId, drafts);
     } else {
       const newContact = await addContact({ ...contactData, avatar_url: '', email: primaryEmail });
-      if (!newContact) {
-        setSaving(false);
-        return;
-      }
+      if (!newContact) return;
+      contactId = newContact.id;
       // The database creates the primary row itself; extra addresses and labels need a save.
       if (drafts.length > 1 || drafts.some(draft => draft.label)) {
         emailsSaved = await saveContactEmails(newContact.id, drafts);
@@ -275,19 +261,21 @@ export function ContactForm({ isOpen, onClose, contact }: ContactFormProps) {
       }
     }
 
-    setSaving(false);
-    if (emailsSaved) onClose();
+    if (!emailsSaved) return;
+    if (!contact) onCreated?.(contactId);
+    onClose();
   };
 
   const formId = useId();
 
   return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
+    <PeopleEditor
       title={contact ? 'Edit contact' : 'New contact'}
-      size="lg"
-      primaryAction={{ label: contact || createdId ? 'Save contact' : 'Add contact', form: formId, busy: saving }}
+      form={formId}
+      dirty={isDirty}
+      saving={saving || avatarUploading}
+      onClose={onClose}
+      saveLabel={contact || createdId ? 'Save contact' : 'Add contact'}
     >
       <form id={formId} onSubmit={handleSubmit} className="space-y-4">
         <div className="flex justify-center">
@@ -391,6 +379,6 @@ export function ContactForm({ isOpen, onClose, contact }: ContactFormProps) {
         />
         </ModalAdvanced>
       </form>
-    </Modal>
+    </PeopleEditor>
   );
 }

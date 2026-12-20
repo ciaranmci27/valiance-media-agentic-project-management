@@ -5,6 +5,7 @@ import { useState } from 'react';
 
 import { useParams, useRouter } from 'next/navigation';
 import { useApp } from '@/lib/store';
+import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { Header } from '@/components/layout/Header';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { LeadForm } from '@/components/leads/LeadForm';
@@ -104,21 +105,27 @@ export default function LeadDetailPage() {
   const [isProposalFormOpen, setIsProposalFormOpen] = useState(false);
   const [editingProposal, setEditingProposal] = useState<LeadProposal | null>(null);
   const [isEditingNotes, setIsEditingNotes] = useState(false);
+  const [savingNotes, setSavingNotes] = useState(false);
   const [notesValue, setNotesValue] = useState('');
 
   const leadId = params.id as string;
   const lead = getLead(leadId);
 
+  const subtitle = 'Review past conversations, proposals and upcoming follow-ups.';
+
   if (!lead) {
     return (
-      <div className="animate-fadeIn min-h-screen p-4 lg:p-6">
-        <EmptyState
-          framed
-          icon={<Target />}
-          title="Lead not found"
-          description="It may have moved to Trash, or it is not shared with you."
-          action={<Button size="sm" variant="secondary" onClick={() => router.push('/leads')}>Back to leads</Button>}
-        />
+      <div className="animate-fadeIn min-h-screen">
+        <Header title="Lead details" subtitle="Check the lead link or ask a teammate for access." />
+        <div className="p-4 lg:p-6">
+          <EmptyState
+            framed
+            icon={<Target />}
+            title="Lead not found"
+            description="It may have moved to Trash, or it is not shared with you."
+            action={<Button size="sm" variant="secondary" onClick={() => router.push('/leads')}>Back to leads</Button>}
+          />
+        </div>
       </div>
     );
   }
@@ -166,18 +173,22 @@ export default function LeadDetailPage() {
     <div className="animate-fadeIn min-h-screen">
       <Header
         title="Lead details"
-        actions={canManageLeads ? (
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" onClick={() => setIsEditOpen(true)} icon={<Edit size={16} />}>
-              <span className="hidden [@media(min-width:400px)]:inline">Edit</span>
-            </Button>
-            {canConvert && (
-              <Button variant="secondary" onClick={() => setIsConvertOpen(true)} icon={<ArrowRightCircle size={16} />}>
-                <span className="hidden [@media(min-width:400px)]:inline">Convert</span>
-              </Button>
-            )}
-          </div>
-        ) : undefined}
+        subtitle={subtitle}
+        actions={canManageLeads && (
+          <RowActionsMenu
+            label={`Actions for ${lead.name}`}
+            triggerClassName="liquid-glass !p-0 w-9 h-9 flex items-center justify-center !text-zinc-300"
+            actions={[
+              { label: 'Edit', icon: <Edit size={14} />, onClick: () => setIsEditOpen(true) },
+              { label: 'Move to Trash', icon: <Trash2 size={14} />, variant: 'danger', onClick: () => void handleDelete() },
+            ]}
+          />
+        )}
+        primaryAction={canManageLeads && canConvert && (
+          <Button aria-label="Convert lead" onClick={() => setIsConvertOpen(true)} icon={<ArrowRightCircle size={16} />}>
+            Convert
+          </Button>
+        )}
       />
 
       <div className="p-4 lg:p-6 space-y-6">
@@ -261,8 +272,8 @@ export default function LeadDetailPage() {
                 </button>
               )}
             </div>
-            {isEditingNotes ? (
-              <div className="space-y-2">
+            {canManageLeads && isEditingNotes ? (
+              <div className="space-y-2" inert={savingNotes}>
                 <RichTextEditor
                   value={notesValue}
                   onChange={setNotesValue}
@@ -270,22 +281,18 @@ export default function LeadDetailPage() {
                   rows={3}
                 />
                 <div className="flex justify-end gap-2">
-                  <button
-                    onClick={() => setIsEditingNotes(false)}
-                    className="px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/[0.06] rounded-lg transition-colors"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={async () => {
+                  <Button size="sm" variant="secondary" disabled={savingNotes} onClick={() => setIsEditingNotes(false)}>Cancel</Button>
+                  <Button size="sm" disabled={savingNotes} aria-busy={savingNotes} onClick={async () => {
+                    setSavingNotes(true);
+                    const saved = await updateLead(lead.id, { notes: notesValue });
+                    setSavingNotes(false);
+                    if (saved) {
                       setIsEditingNotes(false);
-                      const ok = await updateLead(lead.id, { notes: notesValue });
-                      if (ok) toast('success', 'Notes updated');
-                    }}
-                    className="px-3 py-1.5 text-xs text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors"
-                  >
-                    Save
-                  </button>
+                      toast('success', 'Notes updated');
+                    }
+                  }}>
+                    {savingNotes ? 'Saving' : 'Save'}
+                  </Button>
                 </div>
               </div>
             ) : (
@@ -417,20 +424,15 @@ export default function LeadDetailPage() {
                           {author && <span>by {author.name}</span>}
                         </div>
                       </div>
-                      {canManageLeads && <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity flex-shrink-0">
-                        <button
-                          onClick={() => handleEditInteraction(interaction)}
-                          className="p-1.5 text-zinc-600 hover:text-brand-500 transition-all"
-                        >
-                          <Edit size={14} />
-                        </button>
-                        <button
-                          onClick={() => void trashInteraction(interaction.id)}
-                          className="p-1.5 text-zinc-600 hover:text-red-500 transition-all"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>}
+                      {canManageLeads && (
+                        <RowActionsMenu
+                          label={`Actions for interaction ${interaction.title}`}
+                          actions={[
+                            { label: 'Edit', icon: <Edit size={14} />, onClick: () => handleEditInteraction(interaction) },
+                            { label: 'Move to Trash', icon: <Trash2 size={14} />, variant: 'danger', onClick: () => void trashInteraction(interaction.id) },
+                          ]}
+                        />
+                      )}
                     </div>
                   );
                 })}
@@ -487,20 +489,15 @@ export default function LeadDetailPage() {
                           </p>
                         )}
                       </div>
-                      {canManageLeads && <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity flex-shrink-0">
-                        <button
-                          onClick={() => handleEditProposal(proposal)}
-                          className="p-1.5 text-zinc-600 hover:text-brand-500 transition-all"
-                        >
-                          <Edit size={14} />
-                        </button>
-                        <button
-                          onClick={() => void trashProposal(proposal.id)}
-                          className="p-1.5 text-zinc-600 hover:text-red-500 transition-all"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>}
+                      {canManageLeads && (
+                        <RowActionsMenu
+                          label={`Actions for proposal ${proposal.title}`}
+                          actions={[
+                            { label: 'Edit', icon: <Edit size={14} />, onClick: () => handleEditProposal(proposal) },
+                            { label: 'Move to Trash', icon: <Trash2 size={14} />, variant: 'danger', onClick: () => void trashProposal(proposal.id) },
+                          ]}
+                        />
+                      )}
                     </div>
                   );
                 })}
@@ -518,16 +515,11 @@ export default function LeadDetailPage() {
         </div>
 
         {/* Contacts + Files row */}
-        <div className="card-row lg:grid-cols-2">
+        <div className={`card-row ${canReadFiles ? 'lg:grid-cols-2' : ''}`}>
           <LeadContactsSection leadId={leadId} readOnly={!canManageLeads} />
           {canReadFiles && <FileAttachments entityType="lead" entityId={leadId} />}
         </div>
 
-        {canManageLeads && <div className="flex justify-end">
-          <Button variant="danger" onClick={() => void handleDelete()} icon={<Trash2 size={16} />}>
-            Move to Trash
-          </Button>
-        </div>}
       </div>
 
       {/* Modals */}

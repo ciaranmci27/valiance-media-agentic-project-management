@@ -6,6 +6,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Checkbox } from '@/components/ui/inputs/Checkbox';
 import { Pill } from '@/components/ui/Pill';
 import { useDemo } from '@/lib/demo-context';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { useRead } from '@/lib/query-cache';
 import { agentTreeRead, assistantSettingsReadFor } from '@/lib/reads';
 import type { HostKeyAgents } from '@/lib/host-keys-ui';
@@ -60,24 +61,12 @@ export function HostAgentsChecklist({ selected, onChange, bound = [], disabled =
   if (tree.failed && !tree.data) {
     return <EmptyState variant="error" compact title="Could not load your agents" description="Check your connection and try again." onRetry={tree.reload} />;
   }
-  if (!tree.data || loading) {
-    return (
-      <ul className="space-y-3" aria-busy="true">
-        <span className="sr-only" role="status">Loading agents</span>
-        {[0, 1, 2].map((i) => (
-          <li key={i} className="flex items-center gap-3" aria-hidden="true">
-            <span className="h-[18px] w-[18px] animate-pulse rounded bg-white/[0.05] motion-reduce:animate-none" />
-            <span className="h-3 w-32 animate-pulse rounded bg-white/[0.05] motion-reduce:animate-none" />
-          </li>
-        ))}
-      </ul>
-    );
-  }
+  if (!tree.data || loading) return <SkeletonRows label="Loading agents" leading="check" rows={3} />;
   if (agents.length === 0 && suspended.length === 0) {
     return (
       <div>
         {everyAssistant}
-        <EmptyState compact icon={<Network />} title="No company agents yet" description="Hire an agent first, then tick it here." />
+        <EmptyState compact icon={<Network />} title="No company agents yet" description="Create a company agent, then select it here." />
       </div>
     );
   }

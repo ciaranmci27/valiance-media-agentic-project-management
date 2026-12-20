@@ -5,12 +5,12 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useApp, defaultFilters } from '@/lib/store';
-import { Header } from '@/components/layout/Header';
+import { Header, HeaderCreate } from '@/components/layout/Header';
 import { ContactForm } from '@/components/contacts/ContactForm';
 import { ExtraEmails } from '@/components/contacts/ContactCard';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { ShowMore, SHOW_MORE_STEP } from '@/components/ui/ShowMore';
+import { SHOW_MORE_STEP } from '@/components/ui/ShowMore';
 import { Avatar } from '@/components/ui/Avatar';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
@@ -30,9 +30,8 @@ export default function ContactsPage() {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<Contact | null>(null);
   const undoTrash = useUndoTrash();
-  const [visibleCount, setVisibleCount] = useState(SHOW_MORE_STEP);
 
-  useEffect(() => { setFilters(defaultFilters); }, []);
+  useEffect(() => { setFilters(defaultFilters); }, [setFilters]);
 
   const handleEdit = (contact: Contact) => {
     setEditingContact(contact);
@@ -47,7 +46,7 @@ export default function ContactsPage() {
   const searchLower = filters.search.toLowerCase();
   // Contacts with any address (primary or not) that matches the search.
   const emailMatches = filters.search
-    ? new Set(contactEmails.filter(row => row.email.includes(searchLower)).map(row => row.contact_id))
+    ? new Set(contactEmails.filter(row => row.email.toLowerCase().includes(searchLower)).map(row => row.contact_id))
     : null;
   const filtered = filters.search
     ? contacts.filter(c =>
@@ -161,13 +160,9 @@ export default function ContactsPage() {
     <div className="animate-fadeIn min-h-screen">
       <Header
         title="Contacts"
-        subtitle={<span className="hidden sm:inline">{contacts.length} {contacts.length === 1 ? 'contact' : 'contacts'}</span>}
+        subtitle="Find email addresses and phone numbers for your contacts."
         searchPlaceholder="Search contacts"
-        actions={canManageContacts ? (
-          <Button onClick={() => setIsFormOpen(true)} icon={<Plus size={16} />}>
-            Add contact
-          </Button>
-        ) : undefined}
+        primaryAction={canManageContacts && <HeaderCreate noun="contact" onClick={() => setIsFormOpen(true)} />}
       />
 
       <div className="p-4 lg:p-6">
@@ -179,25 +174,19 @@ export default function ContactsPage() {
             description={!canManageContacts ? 'No contacts are shared with you yet.' : canConvertLeads ? 'Add a contact, or convert a lead when it is won.' : 'Add the people you work with.'}
             action={canManageContacts ? <Button size="sm" variant="secondary" icon={<Plus size={14} />} onClick={() => setIsFormOpen(true)}>Add contact</Button> : undefined}
           />
+        ) : filtered.length === 0 ? (
+          <EmptyState framed variant="filtered" title="No contacts match your search" description="Try another name, company or email." onClearFilters={() => setFilters(defaultFilters)} />
         ) : (
-          <>
-            <DataTable
-              columns={columns}
-              data={filtered.slice(0, visibleCount)}
-              keyExtractor={(c) => c.id}
-              onRowClick={(c) => router.push(`/contacts/${c.id}`)}
-              initialSort={{ key: 'name', dir: 'asc' }}
-              emptyState="No contacts match your search"
-              mobileCard={mobileCard}
-            />
-            <ShowMore
-              shown={Math.min(visibleCount, filtered.length)}
-              total={filtered.length}
-              step={SHOW_MORE_STEP}
-              onMore={() => setVisibleCount(prev => prev + SHOW_MORE_STEP)}
-              noun="contacts"
-            />
-          </>
+          <DataTable
+            columns={columns}
+            data={filtered}
+            pageSize={SHOW_MORE_STEP}
+            noun="contacts"
+            keyExtractor={(c) => c.id}
+            onRowClick={(c) => router.push(`/contacts/${c.id}`)}
+            initialSort={{ key: 'name', dir: 'asc' }}
+            mobileCard={mobileCard}
+          />
         )}
       </div>
 

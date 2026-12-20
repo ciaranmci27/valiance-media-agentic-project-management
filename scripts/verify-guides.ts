@@ -17,7 +17,7 @@ import type { AccessContext, PermissionKey, TeamRole } from '@/lib/access-contro
 import { MODULE_IDS } from '@/lib/modules/registry';
 import {
   GUIDES, GUIDE_SETUP_HREFS, canHaveAssistant, canHavePersonalInbox, canReadSharedInboxes, canRunCompanyAi, canSetUpSharedInboxes, canUseCompanyAi,
-  GUIDE_HOMES, findGuide, guideBack, guideHref, guidesFor, type GuideWorkspace,
+  GUIDE_HOMES, needsGuideWorkspace, findGuide, guideBack, guideHref, guidesFor, type GuideWorkspace,
 } from '@/components/guides/registry';
 import { AI_TAB_GUIDES, aiGuideFor } from '@/components/ai/ai-guide-links';
 import { EMAIL_CARD_GUIDES, EMAIL_GUIDES, emailCardGuide } from '@/components/settings/email/email-links';
@@ -43,6 +43,12 @@ const guest = viewer('guest', ['tasks.read_assigned']);
 const agent = viewer('agent', ['*']);
 const suspended = viewer('member', ['inbound_email.read', 'inbound_email.personal'], { status: 'suspended' });
 const inboxOff = viewer('owner', ['*'], { modules: MODULE_IDS.filter((id) => id !== 'inbox') });
+
+check('email and company guides need no assistant read', ['my-inbox', 'shared-inboxes', 'company-ai', 'unknown'].every(slug => !needsGuideWorkspace(owner, slug)));
+check('assistant guide checks workspace availability', needsGuideWorkspace(owner, 'your-assistant'));
+check('legacy guide redirect skips an irrelevant assistant read', !needsGuideWorkspace(owner));
+check('legacy guide redirect checks assistant availability before company AI', needsGuideWorkspace(noEmail));
+check('ineligible roles never wait for assistants', !needsGuideWorkspace(agent, 'your-assistant'));
 
 const slugs = (access: AccessContext | null) => guidesFor(access).map((guide) => guide.slug).filter((slug) => !AI_SLUGS.includes(slug));
 const AI_SLUGS = ['your-assistant', 'company-ai'];
@@ -144,7 +150,7 @@ check('Inbox module off: no card links, even for an Owner', emailCardGuide('your
 check('a guest gets no card links', emailCardGuide('yourInbox', guest) === null && emailCardGuide('teamInboxes', guest) === null);
 check('each card guide is in the registry', Object.values(EMAIL_CARD_GUIDES).every((guide) => GUIDES.some((each) => each.slug === guide.slug)));
 
-// The AI tabs' header links, by the registry's rules.
+// The two parts of the agents directory each have their own guide.
 check('AI Agents > Your assistant links Your assistant', aiGuideFor('assistant', aiMember, on)?.href === '/guides/your-assistant' && aiGuideFor('assistant', aiMember, on)?.label === 'How your assistant works');
 check('AI Agents > Agents links Company AI', aiGuideFor('agents', aiMember, on)?.href === '/guides/company-ai' && aiGuideFor('agents', aiMember, on)?.label === 'How company AI works');
 check('AI Agents > Setup links no guide', aiGuideFor('setup', aiOwner, on) === null);
@@ -155,6 +161,14 @@ check('agents module off: no AI guide link', aiGuideFor('assistant', agentsOff, 
 check('an agent session gets no AI guide link', aiGuideFor('assistant', aiAgent, on) === null && aiGuideFor('agents', aiAgent, on) === null);
 check('each AI tab guide is in the registry', Object.values(AI_TAB_GUIDES).every((guide) => !!guide && GUIDES.some((each) => each.slug === guide.slug)));
 check('each AI guide goes back to its own page', homeOf(AI_TAB_GUIDES.assistant!.slug)?.href === '/ai?tab=assistant' && homeOf(AI_TAB_GUIDES.agents!.slug)?.href === '/ai?tab=agents');
+
+const personalCard = aiGuideFor('assistant', aiMember, on, { fromAgents: true });
+const assistantGuide = findGuide('your-assistant', aiMember, on)!;
+check('the personal card links to its own guide and Back returns to the directory',
+  personalCard?.href === '/guides/your-assistant?from=agents'
+  && guideBack(assistantGuide, new URL(personalCard.href, 'https://example.org').searchParams.get('from')).href === '/ai?tab=agents');
+check('the same guide opened in Manage returns to the assistant', guideBack(assistantGuide, null).href === '/ai?tab=assistant');
+check('the directory return address applies only to the personal guide', guideBack(findGuide('my-inbox', member)!, 'agents').href === GUIDE_HOMES.email.href);
 
 // ── Not-found ───────────────────────────────────────────────────────────
 check('a known guide opens for someone who may read it', findGuide('my-inbox', member)?.slug === 'my-inbox');
@@ -247,8 +261,19 @@ for (const [file, key] of [['MyInboxSetup.tsx', 'myInboxFromSetup'], ['NewShared
   check(`${file}: its guide link opens in the same tab and comes back`, linked && !/target="_blank"[^>]*(EMAIL_GUIDES|guideLink)|(EMAIL_GUIDES|guideLink)[^>]*target="_blank"/.test(source));
 }
 const aiHome = readFileSync(join(root, 'src/components/ai/AiHomePage.tsx'), 'utf8');
-check('AI links the open tab\'s guide in the header as a Guide button', /aiGuideFor\(guideTab,/.test(aiHome) && aiHome.includes(guideButton('16', 'guide.href', 'guide.label')));
-check('AI links one guide per page', (aiHome.match(/aiGuideFor\(/g) ?? []).length === 1);
+const aiHeader = aiHome.slice(aiHome.indexOf('<Header'), aiHome.indexOf('<Tabs'));
+const directory = aiHome.slice(aiHome.indexOf("panel('agents'"), aiHome.indexOf("panel('suggestions'"));
+check('only the personal detail page keeps its own header guide',
+  /personal\s*\?\s*guideButton\('assistant', true\)/.test(aiHeader) && aiHeader.match(/guideButton\(/g)?.length === 1);
+check('the personal card and both company rosters get the correct guide',
+  /<AssistantCard .*guide=\{guideButton\('assistant'\)/.test(directory)
+  && /<AgentOrgChart .*guide=\{guideButton\('agents'\)/.test(directory)
+  && /<WhoYouCanAsk .*guide=\{guideButton\('agents'\)/.test(directory));
+const aiSource = (file: string) => readFileSync(join(root, 'src/components/ai', file + '.tsx'), 'utf8');
+check('assigned and unassigned assistant cards both show the personal guide',
+  (aiSource('YourAssistantTab').match(/\{guide\}/g) ?? []).length === 2);
+check('the company guide appears alongside roster controls, including on the member card',
+  aiSource('AgentOrgChart').includes('{guide}') && aiSource('company/WhoYouCanAsk').includes('action={guide}'));
 // No sidebar entry and no list of guides: /guides only sends people on.
 const sidebar = readFileSync(join(root, 'src/components/layout/Sidebar.tsx'), 'utf8');
 check('the sidebar has no Guides entry', !/['"`]\/guides/.test(sidebar) && !/guidesFor|useGuideWorkspace/.test(sidebar));

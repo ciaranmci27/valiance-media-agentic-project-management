@@ -113,6 +113,10 @@ export function aiTabsFor(access: AiHomeAccess) {
 
 // ── Where this person stands with AI ────────────────────────────────────
 
+export function canHireCompanyAgent(input: Pick<AiHomeStateInput, 'role' | 'agentsOn' | 'hireAgents' | 'manageTeam' | 'isDemo'>): boolean {
+  return input.agentsOn && (input.hireAgents ?? input.role === 'owner') && input.manageTeam && !input.isDemo;
+}
+
 /** What aiHomeState reads; each fact null while unknown (not loaded, or not this person's to read). */
 export interface AiHomeStateInput extends AiHomeViewer {
   /** team.manage: whoever hires also manages the team. */
@@ -217,7 +221,7 @@ export function aiHomeState(input: AiHomeStateInput): AiHomeState {
     agentsOn: input.agentsOn,
     assistantsOn,
     manageAgents: input.manageAgents && !isGuest,
-    canHire: input.agentsOn && (input.hireAgents ?? role === 'owner') && input.manageTeam && !input.isDemo,
+    canHire: canHireCompanyAgent(input),
     hasAssistant,
     assistantSetup,
     chatAppsConnected,
@@ -228,57 +232,6 @@ export function aiHomeState(input: AiHomeStateInput): AiHomeState {
     agentsPaused: !!input.pausedAt,
     access,
   };
-}
-
-// ── Company AI's first run ──────────────────────────────────────────────
-
-export type CompanySetupStepKey = 'server' | 'hire' | 'chat';
-
-export interface CompanySetup {
-  /**
-   * checklist: an Owner with steps left; health: an Owner with all three
-   * done (one line); ask: someone who cannot set it up, told who does;
-   * loading: an Owner while a fact is still unknown (nothing flashes);
-   * none: nothing to show (the module off, a guest, the demo, or a manager
-   * who is not an Owner once agents are hired).
-   */
-  mode: 'checklist' | 'health' | 'ask' | 'loading' | 'none';
-  /** The three steps, in order; done is null while unknown. */
-  steps: { key: CompanySetupStepKey; done: boolean | null }[];
-  done: number;
-  total: number;
-  /** The first step not done. */
-  next: CompanySetupStepKey | null;
-}
-
-/**
- * Company AI's first run, from where the person stands (aiHomeState) plus
- * the AI server's own heartbeat (`serverLive`, the AI server read; null
- * while unknown). Three steps, each done from live state: an AI server
- * checked in (its heartbeat, or a used company agents key), a company agent
- * hired, a company chat app connected and on. Only an Owner reads all three
- * (the AI server and chat apps are theirs), so only an Owner gets the
- * checklist; once all are done it is one health line. Anyone else on
- * Company AI who cannot set it up reads who runs it instead: a member
- * always, a manager while there are no agents yet.
- */
-export function companySetup(state: AiHomeState, facts: { serverLive: boolean | null; demo?: boolean }): CompanySetup {
-  const server = facts.serverLive === true || state.aiServer.agents === true ? true : facts.serverLive === null && state.aiServer.agents === null ? null : false;
-  const steps: CompanySetup['steps'] = [
-    { key: 'server', done: server },
-    { key: 'hire', done: state.companyAgentCount === null ? null : state.companyAgentCount > 0 },
-    { key: 'chat', done: state.chatAppsConnected.company },
-  ];
-  const done = steps.filter((s) => s.done === true).length;
-  const next = steps.find((s) => s.done !== true)?.key ?? null;
-  const base = { steps, done, total: steps.length, next };
-  if (!state.access.knowledge || facts.demo) return { ...base, mode: 'none' };
-  if (state.role === 'owner') {
-    if (steps.some((s) => s.done === null)) return { ...base, mode: 'loading' };
-    return { ...base, mode: done === steps.length ? 'health' : 'checklist' };
-  }
-  if (!state.access.companyAgents) return { ...base, mode: 'ask' };
-  return { ...base, mode: state.companyAgentCount === 0 ? 'ask' : 'none' };
 }
 
 /** Names in words: "Ciara", "Ciara and Sam", "Ciara, Sam and Lee", "Ciara, Sam and 3 others". */
@@ -298,16 +251,8 @@ export function companyRunByLine(ownerNames: readonly string[], viewer: { manage
   const who = ownerNames.length ? namesInWords(ownerNames) : 'your workspace Owners';
   const them = ownerNames.length === 1 ? ownerNames[0] : 'them';
   return viewer.manageAgents
-    ? `${who} ${ownerNames.length === 1 ? 'sets' : 'set'} up company AI here: the AI server, hiring agents and chat apps. Ask ${them} to hire your first agent.`
+    ? `${who} ${ownerNames.length === 1 ? 'sets' : 'set'} up the AI server, company agents and chat apps. Ask ${them} to create your first agent.`
     : `${who} ${ownerNames.length === 1 ? 'runs' : 'run'} the company's agents. To get help from one, or to change what one does, ask ${them}.`;
-}
-
-// Only the heartbeat confirms a connection. An active account can still be idle or paused.
-export function companyHealthParts(input: { serverLive: boolean | null; agentsPaused: boolean; chatApps: readonly string[] }): string[] {
-  const parts = [input.serverLive === null ? 'Server status unknown' : input.serverLive ? 'AI server connected' : 'AI server not connected'];
-  if (input.agentsPaused) parts.push('Every agent paused');
-  parts.push(input.chatApps.length ? `${namesInWords([...new Set(input.chatApps)])} connected` : 'No chat app');
-  return parts;
 }
 
 /**
@@ -581,6 +526,13 @@ export function knownHostKeys<K extends { last_used_at: string | null; paused_at
 /** Whether any AI server runs company agents: a working key that has been used and is not paused; null while unknown. */
 export function companyServerConnected(keys: readonly { last_used_at: string | null; paused_at?: string | null }[] | null): boolean | null {
   return keys === null ? null : keys.some((k) => !!k.last_used_at && !k.paused_at);
+}
+
+export type RosterView = 'list' | 'canvas';
+
+/** Phones start with a readable list. Elsewhere use the count before search or paging. */
+export function orgChartView(count: number, preferred: RosterView | null, phone: boolean): RosterView {
+  return preferred ?? (!phone && count < 10 ? 'canvas' : 'list');
 }
 
 export interface OrgNode {

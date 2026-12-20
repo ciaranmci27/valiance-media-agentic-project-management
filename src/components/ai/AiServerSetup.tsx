@@ -15,7 +15,9 @@ import {
   agentRuntimeImage, AI_SERVER_SECRET_PATTERN, AI_SERVER_DOCS_URL, BACKUP_PASSPHRASE_NOTE, makeBackupPassphrase, AI_SERVER_KEY_CAN, AI_SERVER_KEY_CANNOT, aiServerDownLine, aiServerDownSince, aiServerWorking, liveChecks, pmUrlFrom, RUNTIME_PROVIDERS,
   runtimeCommands, runtimeComposeFile, runtimeEnvFile, type AiServerView, type LiveCheck, type RuntimeProvider,
 } from '@/lib/ai-server';
-import { invalidateTables } from '@/lib/query-cache';
+import { useDemo } from '@/lib/demo-context';
+import { invalidateTables, warmRead } from '@/lib/query-cache';
+import { aiServerReadFor } from '@/lib/reads';
 
 type Kind = 'standard' | 'own';
 
@@ -39,7 +41,8 @@ function saveFile(name: string, text: string) {
 }
 
 /** Owner-only installation. Provider credentials and backups stay in the local file. */
-export function AiServerSetup({ view, reload, onDone, onHostKey, initialSecret, startAt = 0 }: {
+export function AiServerSetup({ active, view, reload, onDone, onHostKey, initialSecret, startAt = 0 }: {
+  active: boolean;
   view: AiServerView | null;
   /** A key just made elsewhere (Replace key), shown once on the key step and filled into .env. */
   initialSecret?: string;
@@ -50,6 +53,7 @@ export function AiServerSetup({ view, reload, onDone, onHostKey, initialSecret, 
   /** Opened again from a connected card: straight to the live check. */
   startAt?: number;
 }) {
+  const { isDemoMode } = useDemo();
   const [kind, setKind] = useState<Kind>('standard');
   const steps = kind === 'standard' ? STANDARD_STEPS : OWN_STEPS;
   const [index, setIndex] = useState(startAt);
@@ -104,10 +108,21 @@ export function AiServerSetup({ view, reload, onDone, onHostKey, initialSecret, 
 
   // The live check reads the heartbeat every few seconds while it is on screen.
   useEffect(() => {
-    if (step !== 'check') return;
-    const timer = setInterval(reload, 5000);
-    return () => clearInterval(timer);
-  }, [step, reload]);
+    if (!active || step !== 'check') return;
+    // Ignore the normal TTL but join any ongoing check. Superseding a slow
+    // request on each tick could leave the wizard waiting indefinitely.
+    const poll = { ...aiServerReadFor(isDemoMode), ttlMs: 0 };
+    const check = () => {
+      if (document.visibilityState === 'visible') void warmRead(poll);
+    };
+    check();
+    const timer = setInterval(check, 5000);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [active, step, isDemoMode]);
 
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
   const timeZone = typeof Intl === 'undefined' ? 'UTC' : Intl.DateTimeFormat().resolvedOptions().timeZone;

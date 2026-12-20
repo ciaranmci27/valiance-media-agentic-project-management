@@ -1,9 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { BookOpen, Calendar, CalendarCog, ChevronLeft, CircleAlert, Edit, Layers, Trash2, Users } from 'lucide-react';
+import { BookOpen, Calendar, CalendarCog, CircleAlert, Edit, Layers, Trash2, Users } from 'lucide-react';
 import { useApp, defaultFilters } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -13,14 +12,15 @@ import { projectSectionRead } from '@/lib/reads';
 import { PROJECT_SECTION_LABEL, inProjectSection, projectSectionProgress } from '@/lib/project-sections';
 import { isDateOverdue } from '@/lib/date-utils';
 import { useTaskUrlParam } from '@/lib/use-task-url';
-import { Header } from '@/components/layout/Header';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { Header, HeaderBack } from '@/components/layout/Header';
 import { Avatar } from '@/components/ui/Avatar';
 import { Button } from '@/components/ui/Button';
 import { useTrashTask } from '@/components/tasks/useTrashTask';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { toast } from '@/components/ui/Toast';
 import { LinkedText } from '@/components/ui/LinkedText';
-import { Bone, EmptyCard, Skeleton, useKeptViews } from '@/components/projects/TabLayout';
+import { Bone, Skeleton, useKeptViews } from '@/components/projects/TabLayout';
 import { Tabs, tabId, tabPanelId } from '@/components/ui/Tabs';
 import { Card } from '@/components/ui/Card';
 import { ProjectTaskViews } from '@/components/projects/ProjectTaskViews';
@@ -33,6 +33,12 @@ import { ProjectSectionProgressBar, ProjectSectionStatusPill, projectSectionDate
 import { leaveTrashNotice, trashProjectSection, writeError } from '@/components/project-sections/project-section-actions';
 
 type Segment = 'board' | 'log' | 'brief';
+
+const SUBTITLES: Record<Segment, string> = {
+  board: 'Track tasks and deadlines for this part of the project.',
+  log: 'Follow decisions, updates and issues as work progresses.',
+  brief: 'Review what the team needs to know about this work.',
+};
 
 const CHIP = 'inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-white/[0.04] px-2.5 py-1 text-xs text-zinc-300';
 
@@ -68,8 +74,8 @@ export default function ProjectSectionPage() {
   const { openTask } = useTaskUrlParam();
 
   const board = useMemo(() => inProjectSection(sectionId), [sectionId]);
-  const progress = projectSectionProgress(tasks.filter((t) => t.project_id === projectId), sectionId);
-  const linkableTasks = tasks.filter((t) => t.project_id === projectId && t.initiative_id === sectionId);
+  const linkableTasks = useMemo(() => tasks.filter(t => t.project_id === projectId && t.initiative_id === sectionId), [tasks, projectId, sectionId]);
+  const progress = projectSectionProgress(linkableTasks, sectionId);
 
   // Guests read no log; the brief is the agents module's and needs its own grant (as the project's Brief tab).
   const canReadLog = !!detail && detail.recent_entries !== null;
@@ -96,34 +102,26 @@ export default function ProjectSectionPage() {
     ? { role: 'tabpanel' as const, id: tabPanelId('initiative', key), 'aria-labelledby': tabId('initiative', key) }
     : {});
 
-  const back = (
-    <Link
-      href={backHref}
-      className="inline-flex max-w-full items-center gap-1 text-zinc-400 hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 rounded"
-    >
-      <ChevronLeft size={14} className="flex-shrink-0" aria-hidden="true" />
-      <span className="truncate">{project ? `${project.name}, ${PROJECT_SECTION_LABEL.plural}` : PROJECT_SECTION_LABEL.plural}</span>
-    </Link>
-  );
+  const back = <HeaderBack href={backHref}>{project ? `${project.name}, ${PROJECT_SECTION_LABEL.plural}` : PROJECT_SECTION_LABEL.plural}</HeaderBack>;
 
   if (!detail) {
     return (
       <div className="animate-fadeIn min-h-screen">
         <Header
-          title={read.failed ? `${PROJECT_SECTION_LABEL.singular} not found` : (
+          title={read.failed ? `${PROJECT_SECTION_LABEL.singular} unavailable` : (
             <span className="inline-block h-7 w-56 max-w-full rounded bg-white/[0.06] motion-safe:animate-pulse align-middle">
               <span className="sr-only">Loading</span>
             </span>
           )}
-          subtitle={back}
+          back={back}
+          subtitle={read.failed ? 'Check the link or ask a teammate for project access.' : SUBTITLES.board}
         />
         <div className="px-4 lg:px-6 pt-5 pb-6">
           {read.failed ? (
-            <EmptyCard
-              icon={<Layers />}
-              title={`This ${PROJECT_SECTION_LABEL.lower} isn't here`}
-              description="It may have moved to Trash, or you may not have access to its project."
-              action={<Link href={backHref}><Button size="sm" variant="secondary">Back to {PROJECT_SECTION_LABEL.lowerPlural}</Button></Link>}
+            <EmptyState framed variant="error" icon={<Layers />}
+              title={`Couldn’t load this ${PROJECT_SECTION_LABEL.lower}`}
+              description="Check your connection and try again. The section may have moved to Trash or you may need access."
+              onRetry={read.reload}
             />
           ) : (
             <Skeleton label={`Loading the ${PROJECT_SECTION_LABEL.lower}`} className="glass-card rounded-xl p-5 space-y-3">
@@ -164,14 +162,11 @@ export default function ProjectSectionPage() {
       <Header
         title={live.name}
         wrapTitle
-        subtitle={back}
-        actions={menu.length > 0 && (
+        back={back}
+        subtitle={SUBTITLES[segment]}
+        subtitleOptions={segments.map(({ key }) => SUBTITLES[key])}
+        titleAction={menu.length > 0 && (
           <div className="flex items-center gap-2">
-            {detail.can.edit && (
-              <Button variant="secondary" size="sm" icon={<Edit size={14} aria-hidden="true" />} onClick={() => setEditing(true)} className="max-sm:hidden">
-                Edit
-              </Button>
-            )}
             <RowActionsMenu
               label={`${PROJECT_SECTION_LABEL.singular} actions`}
               triggerClassName="liquid-glass !p-0 w-9 h-9 flex items-center justify-center !text-zinc-300"
@@ -193,7 +188,7 @@ export default function ProjectSectionPage() {
             ) : undefined}
           />
         )}
-        {changingDates && detail.template_run && (
+        {changingDates && detail.can.edit && detail.template_run && (
           <ChangeDatesPanel
             run={detail.template_run}
             sectionId={live.id}
@@ -224,15 +219,11 @@ export default function ProjectSectionPage() {
                 <span className="truncate">{dates}{overdue ? ', past target' : ''}</span>
               </span>
             )}
-            {openIssues !== null && openIssues > 0 && (
-              <button
-                type="button"
-                onClick={() => setSegment('log')}
-                className={`${CHIP} !bg-amber-500/[0.14] !text-amber-300 hover:!bg-amber-500/20 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500`}
-              >
+            {openIssues !== null && (
+              <span className={CHIP}>
                 <CircleAlert size={13} aria-hidden="true" />
                 {openIssues} open {openIssues === 1 ? 'issue' : 'issues'}
-              </button>
+              </span>
             )}
           </div>
           {live.description ? (
@@ -282,7 +273,7 @@ export default function ProjectSectionPage() {
               projectId={projectId}
               sectionId={sectionId}
               canLog={detail.can.log}
-              openIssueCount={openIssues ?? 0}
+              openIssueCount={openIssues}
               linkableTasks={linkableTasks}
               onOpenTask={openTask}
             />
@@ -306,8 +297,8 @@ export default function ProjectSectionPage() {
         )}
       </div>
 
-      {editing && (
-        <ProjectSectionPanel projectId={projectId} section={live} onClose={() => setEditing(false)} />
+      {editing && detail.can.edit && (
+        <ProjectSectionPanel key={live.id} projectId={projectId} section={live} onClose={() => setEditing(false)} />
       )}
 
     </div>

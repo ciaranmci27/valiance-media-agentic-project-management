@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { Filter, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -47,6 +47,7 @@ export function MailRulesSection() {
   const client = useMemo(() => inboxClient(isDemoMode), [isDemoMode]);
   const { rules, loadError, saving, change, reload } = useSenderRules(true, () => announceInboxChange());
   const addButtonId = useId();
+  const senderRef = useRef<HTMLInputElement>(null);
 
   const [form, setForm] = useState<RuleForm | null>(null);
   const [senderError, setSenderError] = useState<string | undefined>();
@@ -89,6 +90,7 @@ export function MailRulesSection() {
       // A rule for the same sender and topic was switched off and replaced.
       await reload();
     } catch (error) {
+      requestAnimationFrame(() => senderRef.current?.focus());
       toast('error', error instanceof Error ? error.message : 'Could not save the rule');
     } finally {
       setAdding(false);
@@ -117,6 +119,8 @@ export function MailRulesSection() {
 
       {form && (
         <form
+          inert={adding}
+          aria-busy={adding}
           onSubmit={save}
           noValidate
           aria-label="New mail rule"
@@ -125,6 +129,7 @@ export function MailRulesSection() {
           <h3 className="text-sm font-medium text-white">New rule</h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <TextInput
+              ref={senderRef}
               label="From"
               value={form.sender}
               onChange={(value) => update('sender', value)}
@@ -159,7 +164,7 @@ export function MailRulesSection() {
             maxLength={500}
           />
           <div className="flex justify-end gap-2 pt-4 border-t border-white/[0.08]">
-            <Button type="button" variant="secondary" onClick={close}>Cancel</Button>
+            <Button type="button" variant="secondary" disabled={adding} onClick={close}>Cancel</Button>
             <Button type="submit" disabled={adding}>{adding ? 'Saving' : 'Save rule'}</Button>
           </div>
         </form>

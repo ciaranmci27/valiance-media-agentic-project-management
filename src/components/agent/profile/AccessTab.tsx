@@ -1,6 +1,8 @@
 'use client';
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { AccessFieldsSkeleton, AccessColumns } from './ProfileLoading';
+import { draftAfterSave } from './profile-state';
 import { InboxPowersNote } from '@/components/agent/InboxPowersNote';
 import Link from 'next/link';
 import { KeyRound, Network, Server, ShieldCheck, SlidersHorizontal, Users } from 'lucide-react';
@@ -65,12 +67,21 @@ function demoStops(isDemoMode: boolean): boolean {
   return isDemoMode;
 }
 
-export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, reads, advancedOpen = false }: {
+type ReportDirty = (dirty: boolean) => void;
+
+function useReportDirty(report: ReportDirty, dirty: boolean) {
+  useEffect(() => { report(dirty); }, [report, dirty]);
+  useEffect(() => () => report(false), [report]);
+}
+
+export function AccessTab({ detail, keyPowers, suspended, managedBy, onAudienceDirty, onModelDirty, connect, reads, advancedOpen = false }: {
   detail: AgentDetail;
   keyPowers: KeyPowers;
   suspended: boolean;
   /** Its owners and the way to change them (the profile's owners row). */
   managedBy: ReactNode;
+  onAudienceDirty: ReportDirty;
+  onModelDirty: ReportDirty;
   /** How its host connects (the snippets), under its keys. */
   connect?: ReactNode;
   /** What it reads (its AGENTS.md), full width below both columns. */
@@ -81,7 +92,8 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
   const { isDemoMode } = useDemo();
   const agentId = detail.agent.id;
   const name = detail.agent.name;
-  const access = useRead(agentAccessRead(agentId, isDemoMode));
+  const person = detail.agent.delegate_of ? detail.person ?? null : null;
+  const access = useRead(person ? null : agentAccessRead(agentId, isDemoMode));
   const powers = useRead(detail.keys !== undefined && !detail.agent.delegate_of ? agentPowersRead(agentId, isDemoMode) : null);
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const powerKeys = powers.data?.agent_id === agentId && !powers.data.personal
@@ -93,7 +105,6 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
   // Exceptions (Deny too) and what every agent gets by default: the Roles & permissions editor for agents, for who manages access (the server's rule).
   const canManageAccess = !isDemoMode && (viewer?.role === 'owner' || hasPermission(viewer, 'access.manage'));
   const [permissionsOpen, setPermissionsOpen] = useState(false);
-  const person = detail.agent.delegate_of ? detail.person ?? null : null;
   const ownKeys = keyPowers.edit && canEditOwnAssistantKey(viewer, detail.agent.delegate_of)
     && team.some(member => member.id === agentId && member.role === 'agent');
   const [now] = useState(() => Date.now());
@@ -127,7 +138,7 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
                 {person.name || 'One person'}&apos;s personal assistant. Only they can use it. They control its settings under Your assistant in AI.
               </p>
             </Card>
-            <AssistantRunsOnCard agentId={agentId} name={name} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'} />
+            <AssistantRunsOnCard onDirtyChange={onModelDirty} agentId={agentId} name={name} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'} />
           </>
         )}
         side={(
@@ -149,17 +160,17 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
       main={(
         <>
           {access.loading && !access.data ? (
-            <Skeleton label="Loading access" className="flex flex-col gap-6">{[0, 1].map((i) => <Bone key={i} className="h-36 rounded-xl" />)}</Skeleton>
+            <AccessFieldsSkeleton />
           ) : !access.data ? (
             <EmptyState variant="error" title="Could not load who can use it" description="Try again in a moment." onRetry={access.reload} framed />
           ) : (
             <>
               <WorksForCard access={access.data} />
-              <WhoCanUseCard access={access.data} />
+              <WhoCanUseCard key={String(access.data.can_manage)} onDirtyChange={onAudienceDirty} access={access.data} />
             </>
           )}
 
-          <WhereItRunsCard agentId={agentId} name={name} runtimeHosted={detail.agent.runtime_hosted === true} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'}
+          <WhereItRunsCard onDirtyChange={onModelDirty} agentId={agentId} name={name} runtimeHosted={detail.agent.runtime_hosted === true} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'}
             {...hostMove} blocked={detail.host_move_blocked || hostMove.blocked} />
 
           <Card title="Managed by" icon={<ShieldCheck />} id="access-managers" description="They change its setup, get its questions and approve what it asks for.">
@@ -206,10 +217,7 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
 function AccessLayout({ main, side, advanced, advancedOpen, children }: { main: ReactNode; side: ReactNode; advanced: ReactNode; advancedOpen: boolean; children?: ReactNode }) {
   return (
     <div className="flex flex-col gap-6">
-      <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
-        <div className="flex min-w-0 flex-col gap-6">{main}</div>
-        <div className="flex min-w-0 flex-col gap-6">{side}</div>
-      </div>
+      <AccessColumns main={main} side={side} />
       {advanced && (
         <ModalAdvanced label="Advanced: tools, connection and what it reads" defaultOpen={advancedOpen}>
           <div className="flex flex-col gap-6">{advanced}</div>
@@ -350,7 +358,7 @@ function WorksForCard({ access }: { access: AgentAccessView }) {
 }
 
 /** Who can use it: a picker of Everyone, roles, groups and people, an Except list, saved with the bar. */
-function WhoCanUseCard({ access }: { access: AgentAccessView }) {
+function WhoCanUseCard({ access, onDirtyChange }: { access: AgentAccessView; onDirtyChange: ReportDirty }) {
   const { isDemoMode } = useDemo();
   const { team } = useApp();
   const groups = useRead(allGroupsRead(isDemoMode)).data ?? [];
@@ -363,6 +371,7 @@ function WhoCanUseCard({ access }: { access: AgentAccessView }) {
   const [busy, setBusy] = useState(false);
   const value = draft ?? saved;
   const dirty = !!draft && (JSON.stringify(draft.include) !== JSON.stringify(saved.include) || JSON.stringify(draft.exclude) !== JSON.stringify(saved.exclude));
+  useReportDirty(onDirtyChange, access.can_manage && (dirty || busy));
   const read = agentAccessRead(access.agent_id, isDemoMode);
   const people = team.filter((m) => m.role !== 'agent' && m.status !== 'suspended').sort((a, b) => a.name.localeCompare(b.name));
   const subjects = [
@@ -377,13 +386,14 @@ function WhoCanUseCard({ access }: { access: AgentAccessView }) {
   ];
 
   const save = async () => {
+    if (!access.can_manage || !dirty || busy) return;
     const audience = audienceFromLists(value.include, value.exclude);
     if (demoStops(isDemoMode)) { setDraft(null); return; }
     setBusy(true);
     try {
       const next = await workspaceApi<AgentAccessView>(`/api/workspace/agents/${encodeURIComponent(access.agent_id)}/access`, { method: 'PUT', body: { audience: audience.map(({ kind, ref, effect }) => ({ kind, ...(ref ? { ref } : {}), effect })) } });
       setReadData(read, () => next);
-      setDraft(null);
+      setDraft(current => draftAfterSave(current, draft));
       toast('success', 'Saved');
     } catch (error) {
       toast('error', error instanceof Error ? error.message : 'Could not save');
@@ -439,7 +449,8 @@ function WhoCanUseCard({ access }: { access: AgentAccessView }) {
  * the app's PATCH /api/v1/agents/{id}); it saves at once with Undo. Moving it
  * onto the AI server asks first when it would replace a hand-made key.
  */
-function WhereItRunsCard({ agentId, name, runtimeHosted, model, canChange, blocked, takesOver, serverKeys }: ReturnType<typeof agentHostMove> & {
+function WhereItRunsCard({ onDirtyChange, agentId, name, runtimeHosted, model, canChange, blocked, takesOver, serverKeys }: ReturnType<typeof agentHostMove> & {
+  onDirtyChange: ReportDirty;
   agentId: string; name: string; runtimeHosted: boolean; canChange: boolean;
   /** Its own model on the AI server (runtime_model); null: it follows the AI server's. */
   model: string | null;
@@ -448,7 +459,7 @@ function WhereItRunsCard({ agentId, name, runtimeHosted, model, canChange, block
   const [changed, setChanged] = useState<boolean | null>(null);
   const [pending, setPending] = useState<{ next: boolean; undo: boolean } | null>(null);
   // Its model: only for an agent the AI server runs.
-  const modelForm = useRuntimeModelForm(agentId, model, canChange);
+  const modelForm = useRuntimeModelForm(agentId, model, canChange && runtimeHosted, onDirtyChange);
   const save = async (next: boolean, undo = false) => {
     setBusy(true);
     try {
@@ -520,8 +531,8 @@ function WhereItRunsCard({ agentId, name, runtimeHosted, model, canChange, block
  * Where an assistant runs: always on your AI server, with its own model
  * there for a workspace Owner to set.
  */
-function AssistantRunsOnCard({ agentId, name, model, canChange }: { agentId: string; name: string; model: string | null; canChange: boolean }) {
-  const modelForm = useRuntimeModelForm(agentId, model, canChange);
+function AssistantRunsOnCard({ agentId, name, model, canChange, onDirtyChange }: { onDirtyChange: ReportDirty; agentId: string; name: string; model: string | null; canChange: boolean }) {
+  const modelForm = useRuntimeModelForm(agentId, model, canChange, onDirtyChange);
   return (
     <Card title="Where it runs" icon={<Server />} id="access-runs-on" bodyClassName="px-4 lg:px-5">
       <div className="space-y-4 pb-4 lg:pb-5">
@@ -542,7 +553,7 @@ function AssistantRunsOnCard({ agentId, name, model, canChange }: { agentId: str
  * (PATCH /api/workspace/agents/{id}, the app's PATCH /api/v1/agents/{id});
  * empty clears it, so it follows the AI server's model. Anyone else reads it.
  */
-function useRuntimeModelForm(agentId: string, saved: string | null, canChange: boolean): { field: ReactNode; bar: ReactNode } {
+function useRuntimeModelForm(agentId: string, saved: string | null, canChange: boolean, onDirtyChange: ReportDirty): { field: ReactNode; bar: ReactNode } {
   const [draft, setDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // What this save stored, until the agent's page reads it back.
@@ -551,14 +562,16 @@ function useRuntimeModelForm(agentId: string, saved: string | null, canChange: b
   const value = draft ?? current ?? '';
   const next = value.trim();
   const dirty = draft !== null && next !== (current ?? '');
+  useReportDirty(onDirtyChange, canChange && (dirty || busy));
   const invalid = next !== '' && !RUNTIME_MODEL_PATTERN.test(next);
   const save = async () => {
+    if (!canChange || !dirty || busy || invalid) return;
     setBusy(true);
     try {
       await workspaceApi(`/api/workspace/agents/${encodeURIComponent(agentId)}`, { method: 'PATCH', body: { runtime_model: next || null } });
       invalidateTables(['team_members']);
       setStored({ base: saved, value: next || null });
-      setDraft(null);
+      setDraft(current => draftAfterSave(current, draft));
       toast('success', 'Saved');
     } catch (error) {
       toast('error', error instanceof Error ? error.message : 'Could not save its model');

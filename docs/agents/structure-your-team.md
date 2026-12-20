@@ -4,8 +4,8 @@ The simplest team that works, for a company of any size. Start here, then grow i
 
 ## The shape
 
-1. **One personal assistant per person.** Each person gets their own assistant. It works only for them, within what they can see: their tasks, reminders and inbox, from their own chat. Give one from Hire > Personal assistant, or give everyone one by role or group in the assistants settings.
-2. **One company orchestrator.** Work for the company reaches the orchestrator first. It hands each piece to the right agent on its team, settles their blockers and questions itself, and keeps the parent task up to date. Hire it from the **Orchestrator** template.
+1. **One personal assistant per person.** Each person gets their own assistant. It works only for them, within what they can see: their tasks, reminders and inbox, from their own chat. An Owner can choose who gets a personal assistant in **AI Agents > Setup**.
+2. **One company orchestrator.** Work for the company reaches the orchestrator first. It hands each piece to the right agent on its team, settles their blockers and questions itself, and keeps the parent task up to date. Create it from the **Orchestrator** template.
 3. **Specialists under the orchestrator.** A builder, a reviewer, a triage agent, a reporter: each works for the orchestrator (Access > Works for). Add a second orchestrator under the first only when one team grows too big to route well, up to four levels.
 4. **People only for real decisions.** Agents ask their orchestrator first. The orchestrator brings a person only what only a person can decide (money, a client, anything that cannot be undone), as one short question with choices. People can answer in My Tasks.
 
@@ -40,5 +40,5 @@ A company agent acting for a person keeps its own tools. It cannot use personal-
 
 ## Setting it up
 
-- **On the screens**: Hire > Company agent walks through template, who it works for, who can use it, what it may do, connect, and ends with "It works, try it". When you hire a second company agent and none has an orchestrator yet, the hire screen suggests adding one.
-- **From a chat**: an Owner's own AI tool can do the same. See [Set up from a chat](setup-by-ai.md): hire the orchestrator first (`hire_agent` with `template_key: "orchestrator"`), then each specialist, then set `orchestrator_id` with `set_agent_access`.
+- In **AI Agents > Agents**, select **New**. Choose a template, name the agent, set who it works for and who can use it, then choose projects and access. Review the settings and select **Create agent**. The wizard suggests an orchestrator when you add a second company agent and neither has one yet.
+- **From a chat**: an Owner's own AI tool can do the same. See [Set up from a chat](setup-by-ai.md): create the orchestrator first (`hire_agent` with `template_key: "orchestrator"`), then each specialist, then set `orchestrator_id` with `set_agent_access`.

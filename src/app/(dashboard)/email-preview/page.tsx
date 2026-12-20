@@ -38,23 +38,25 @@ export default function EmailPreviewPage() {
   const groups = ['Team', 'Client', 'Invoice'] as const;
 
   return (
-    <div className="min-h-screen bg-zinc-100 p-6">
+    <div className="min-h-screen p-4 sm:p-6">
       <div className="max-w-[750px] mx-auto">
-        <h1 className="text-lg font-semibold text-zinc-900 mb-1">Email Template Preview</h1>
+        <h1 className="text-lg font-semibold text-white mb-1">Email template preview</h1>
         <p className="text-sm text-zinc-400 mb-5">Preview all email templates with sample data.</p>
 
         {groups.map(group => (
-          <div key={group} className="mb-3">
+          <div key={group} role="group" aria-label={group} className="mb-3">
             <GroupLabel>{group}</GroupLabel>
             <div className="flex flex-wrap gap-1.5 mb-1">
               {TEMPLATES.filter(t => t.group === group).map(t => (
                 <button
                   key={t.key}
+                  type="button"
+                  aria-pressed={active === t.key}
                   onClick={() => setActive(t.key)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                  className={`min-h-9 px-2.5 py-1 text-xs font-medium rounded-md border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400 ${
                     active === t.key
-                      ? 'bg-brand-600 text-white'
-                      : 'bg-white border border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+                      ? 'border-brand-500 bg-brand-500 text-on-accent'
+                      : 'border-white/[0.08] text-zinc-300 hover:bg-white/[0.06]'
                   }`}
                 >
                   {t.label}
@@ -64,13 +66,13 @@ export default function EmailPreviewPage() {
           </div>
         ))}
 
-        <div className="bg-white rounded-xl border border-zinc-200 overflow-hidden mt-4">
+        <div className="rounded-xl border border-white/[0.08] overflow-hidden mt-4">
           <iframe
             key={active}
             src={`/api/email-preview?template=${active}`}
             className="w-full border-0"
             style={{ height: '900px' }}
-            title={`Preview: ${active}`}
+            title={`Preview: ${TEMPLATES.find(template => template.key === active)?.label}`}
           />
         </div>
       </div>

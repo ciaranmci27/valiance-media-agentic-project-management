@@ -1,5 +1,48 @@
 import type { Presence } from '@/lib/agents-ui';
-import type { AppChatAgent } from '@/lib/chat/app-chat';
+import type { AppChatAgent, AppChatSettingsView } from '@/lib/chat/app-chat';
+
+// Delivery chooses a verified account at send time. Keep Off available if the link disappears.
+export function awayMenuItem({ away_channel, away_forward }: AppChatSettingsView) {
+  if (!away_channel && !away_forward) return {
+    label: 'Link a chat app',
+    description: 'Link an account, then return here to turn on forwarding.',
+    checked: undefined,
+  };
+  return {
+    label: 'Forward replies across chats',
+    description: away_channel
+      ? 'PM automatically picks a linked app for private replies after a minute away or when you switch chats. Setup tests stay here.'
+      : 'Forwarding is on. Turn it off to prevent replies going to a chat app when it reconnects.',
+    checked: away_forward,
+  };
+}
+
+/** Only unnamed links may resume a chat. A URL or remembered choice still needs list membership. */
+export function openChatId(named: string | null, chats: readonly { agent: { id: string } }[] | undefined, wide: boolean, last: string | null, preferred: string | null) {
+  const find = (id: string | null) => chats?.find(chat => chat.agent.id === id)?.agent.id;
+  if (named !== null) return find(named) ?? null;
+  if (!wide) return null;
+  return find(last) ?? find(preferred) ?? chats?.[0]?.agent.id ?? null;
+}
+
+/** A superseded search cannot report results or errors. Null means the read failed. */
+export function watchChatSearch<T>(request: Promise<T>, report: (result: T | null) => void) {
+  let current = true;
+  void request.then(result => { if (current) report(result); }, () => { if (current) report(null); });
+  return () => { current = false; };
+}
+
+/** The dock belongs to the open conversation. Keep the return path from Ask. */
+export function chatSelectionHref(href: string, open: string | null, next: string | null): string {
+  const url = new URL(href, 'http://x');
+  if (next !== open) {
+    url.searchParams.delete('task');
+    url.searchParams.delete('initiative');
+  }
+  if (next) url.searchParams.set('agent', next);
+  else url.searchParams.delete('agent');
+  return url.pathname + url.search + url.hash;
+}
 
 /** What an agent is, under its name in a conversation's header (how it is shows on its avatar's dot and above the message box). */
 export function agentRole(agent: Pick<AppChatAgent, 'role' | 'kind'>): string {

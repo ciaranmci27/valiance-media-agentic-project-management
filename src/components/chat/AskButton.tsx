@@ -1,15 +1,15 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { isModuleEnabled } from '@/lib/access-control';
 import { useRead, warmRead } from '@/lib/query-cache';
-import { appChatThreadRead, appChatUnreadRead, appChatsRead } from '@/lib/reads';
+import { appChatUnreadRead, appChatsRead } from '@/lib/reads';
 import { openAsk } from '@/lib/chat/app-chat-client';
 import { ICONS } from '@/lib/icons';
-import { ASK_STATE_EVENT, isMacPlatform, readLast } from './AskPanel';
+import { ASK_STATE_EVENT, isMacPlatform } from './AskPanel';
 import { askShortcut } from '@/lib/chat/app-chat';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { useLayers } from '@/components/ui/panel-stack';
@@ -40,7 +40,8 @@ export function AskButton() {
   const [panelOpen, setPanelOpen] = useState(false);
   // The shell renders only in the browser (after sign-in), so the platform is known at once.
   const [shortcut] = useState(() => askShortcut(isMacPlatform()));
-  useEffect(() => {
+  // Listen before the host announces a restored dock on the first paint.
+  useLayoutEffect(() => {
     const onState = (event: Event) => setPanelOpen(!!(event as CustomEvent<{ open: boolean }>).detail?.open);
     window.addEventListener(ASK_STATE_EVENT, onState);
     return () => window.removeEventListener(ASK_STATE_EVENT, onState);
@@ -121,11 +122,10 @@ export function AskButton() {
   if (!visible) return null;
   const unread = data.unread > 0;
   const typing = (data.working?.length ?? 0) > 0 && workingUntil > now;
-  // Pointing at it warms the panel: the chats and the last conversation, so it opens with them.
-  const warm = () => {
+  // The list can alert admins about an unavailable assistant. Start only when Ask opens.
+  const open = () => {
     void warmRead(appChatsRead(false));
-    const last = readLast();
-    if (last) void warmRead(appChatThreadRead(last));
+    openAsk();
   };
   const Icon = ICONS.agent;
   const label = typing ? 'Chat with AI, an agent is replying' : unread ? 'Chat with AI, new answers waiting' : 'Chat with AI';
@@ -134,9 +134,7 @@ export function AskButton() {
       <Tooltip content={<span className="inline-flex items-center gap-2">Chat with AI <kbd className="font-sans text-zinc-400">{shortcut.label}</kbd></span>} position="left">
         <button
           type="button"
-          onPointerEnter={warm}
-          onFocus={warm}
-          onClick={() => openAsk()}
+          onClick={open}
           aria-label={label}
           aria-keyshortcuts={shortcut.aria}
           className="ask-fab-button animate-scaleIn relative flex h-12 w-12 items-center justify-center rounded-full bg-brand-500 text-white sm:h-[52px] sm:w-[52px] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-surface)]"

@@ -4,7 +4,6 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, Copy, ExternalLink, RotateCw } from 'lucide-react';
 import { formatAgo } from '@/lib/time-format';
 import { Button } from '@/components/ui/Button';
-import { toast } from '@/components/ui/Toast';
 
 /** Small shared pieces of Settings > Updates. */
 
@@ -41,33 +40,40 @@ export function ExternalLinkText({ href, children }: { href: string; children: R
 
 /** An environment variable or command, in mono, with a copy button for its text. */
 export function CopyCode({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
+  const [result, setResult] = useState<'copied' | 'failed' | null>(null);
+  const copied = result === 'copied';
   const timer = useRef<number | null>(null);
   useEffect(() => () => { if (timer.current) window.clearTimeout(timer.current); }, []);
 
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(true);
+      setResult('copied');
       if (timer.current) window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => setCopied(false), 2000);
+      timer.current = window.setTimeout(() => setResult(null), 2000);
     } catch {
-      toast('error', 'Couldn\'t copy. Select the name and copy it by hand.');
+      if (timer.current) window.clearTimeout(timer.current);
+      setResult('failed');
     }
   };
 
   return (
-    <span className="inline-flex max-w-full items-center gap-0.5 rounded-md bg-white/[0.06] py-0.5 pl-2 pr-0.5 align-middle">
-      <code className="min-w-0 truncate font-mono text-xs text-zinc-100">{text}</code>
-      <button
-        type="button"
-        onClick={() => void copy()}
-        aria-label={copied ? `Copied ${text}` : `Copy ${text}`}
-        className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-      >
-        {copied ? <Check size={12} className="text-emerald-300" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-      </button>
-    </span>
+    <>
+      <span className="inline-flex max-w-full items-center gap-0.5 rounded-md bg-white/[0.06] py-0.5 pl-2 pr-0.5 align-middle">
+        <code className="min-w-0 select-all [overflow-wrap:anywhere] font-mono text-xs text-zinc-100">{text}</code>
+        <button
+          type="button"
+          onClick={() => void copy()}
+          aria-label={copied ? `Copied ${text}` : `Copy ${text}`}
+          className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+        >
+          {copied ? <Check size={12} className="text-emerald-300" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+        </button>
+      </span>
+      {result === 'failed' && (
+        <span role="alert" className="mt-1 block text-xs text-input-error">Couldn&apos;t copy. Select the text and copy it manually.</span>
+      )}
+    </>
   );
 }
 

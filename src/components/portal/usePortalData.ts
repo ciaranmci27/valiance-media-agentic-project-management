@@ -2,13 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PortalFileLinks } from '@/lib/portal-file-links';
-import { filesWithFreshLinks, PORTAL_LINK_REFRESH_MS, withFreshLinks } from './portal-links';
+import { createPortalAccess, filesWithFreshLinks, portalRefusal, PORTAL_LINK_REFRESH_MS, withFreshLinks } from './portal-links';
 import type { PortalData } from '@/lib/types';
 import type { PinInputRef } from '@/components/ui/PinInput';
 import { toast } from '@/components/ui/Toast';
-import { PORTAL_STEPS, loaderHoldMs } from './loaderSteps';
-import { useLoaderPhase } from './useLoaderPhase';
-
 export interface PortalBranding {
   logo_url: string;
   accent_color: string;
@@ -29,14 +26,18 @@ export function getStoredPin(token: string): string {
   }
 }
 
+function forgetStoredPin(token: string) {
+  try { sessionStorage.removeItem(`portal-pin-${token}`); } catch { /* Private browsing. */ }
+}
+
 /** `?demo=true` when the app is in demo mode, otherwise ''. */
 export function portalDemoQuery(): string {
-  const isDemo = localStorage.getItem('valiance-demo-mode') === 'true'
-    || process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
-  const params = new URLSearchParams();
-  if (isDemo) params.set('demo', 'true');
-  const qs = params.toString();
-  return qs ? `?${qs}` : '';
+  if (process.env.NEXT_PUBLIC_DEMO_MODE === 'true') return '?demo=true';
+  try {
+    return localStorage.getItem('valiance-demo-mode') === 'true' ? '?demo=true' : '';
+  } catch {
+    return '';
+  }
 }
 
 /** One session id per portal-token per tab. Regenerated each new tab so the
@@ -84,9 +85,7 @@ function getClientContext() {
 export function usePortalData(token: string) {
   const [data, setData] = useState<PortalData | null>(null);
   const [loading, setLoading] = useState(true);
-  // The loader holds and then dissolves after `loading` clears; the page only
-  // mounts its content at 'done', so anything that reads the DOM waits for it.
-  const { phase, onLeft: onLoaderLeft } = useLoaderPhase(loading, loaderHoldMs(PORTAL_STEPS));
+  const [retryable, setRetryable] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pinRequired, setPinRequired] = useState(false);
   const [pin, setPin] = useState('');
@@ -106,14 +105,44 @@ export function usePortalData(token: string) {
     sessionId.current = getOrCreateClientSessionId(token);
   }
 
-  /** Fire-and-forget event emitter. Uses keepalive so events sent during page
-   *  unload (e.g. final heartbeat) still flush. Swallows errors so analytics
-   *  can never break the UI. Skips events that have no session id yet
-   *  (SSR / pre-hydrate). */
+  const [localFiles, setLocalFiles] = useState<PortalData['files']>([]);
+  const [fileUploading, setFileUploading] = useState(false);
+  const [access, setAccess] = useState<ReturnType<typeof createPortalAccess> | null>(null);
+  useEffect(() => () => access?.abort(), [access]);
+
+  // A stale response cannot lock a visitor out of a newer session.
+  const checkAccess = useCallback(async (response: Response) => {
+    if (!access || access.signal.aborted) return false;
+    if (response.ok) return true;
+    const refusal = await portalRefusal(response);
+    if (access.signal.aborted) return false;
+    if (!refusal) return true;
+
+    access.abort();
+    setAccess(null);
+    setData(null);
+    setLocalFiles([]);
+    setFileUploading(false);
+    setPin('');
+    setBranding(null);
+    if (refusal.kind === 'pin') {
+      if (!refusal.lock) forgetStoredPin(token);
+      setPinRequired(true);
+      setPinLockMessage(refusal.lock);
+      setPinError(Boolean(refusal.lock));
+    } else {
+      setRetryable(true);
+      setError('This portal is not available.');
+    }
+    return false;
+  }, [access, token]);
+
+  /** Tracking checks the same PIN as the portal. Only explicit access
+   * refusals end the session. Network errors and event quotas do not. */
   const track = useCallback<TrackFn>((eventType, metadata = {}) => {
-    if (!sessionId.current) return;
+    if (!sessionId.current || !access || access.signal.aborted) return;
     try {
-      const storedPin = getStoredPin(token);
+      const storedPin = access.pin;
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         'x-portal-session-id': sessionId.current,
@@ -129,15 +158,16 @@ export function usePortalData(token: string) {
           client: getClientContext(),
         }),
         keepalive: true,
-      }).catch(() => { /* silent */ });
+      }).then(checkAccess).catch(() => { /* silent */ });
     } catch {
       /* silent */
     }
-  }, [token]);
+  }, [token, access, checkAccess]);
 
-  const fetchPortal = useCallback(async (pinValue?: string) => {
+  const fetchPortal = useCallback(async (pinValue?: string, signal?: AbortSignal) => {
     if (pinValue) setPinSubmitting(true);
     else setLoading(true);
+    setRetryable(false);
     setError(null);
     setPinError(false);
 
@@ -148,14 +178,14 @@ export function usePortalData(token: string) {
       const headers: Record<string, string> = {};
       if (effectivePin) headers['x-portal-pin'] = effectivePin;
       if (sessionId.current) headers['x-portal-session-id'] = sessionId.current;
-      const res = await fetch(`/api/portal/${token}${portalDemoQuery()}`, { headers });
+      const res = await fetch(`/api/portal/${token}${portalDemoQuery()}`, { headers, signal, cache: 'no-store' });
 
       if (res.status === 401 || res.status === 429) {
         const body = await res.json();
         if (body.pin_required) {
           // A stored PIN that no longer works is stale; drop it silently.
           // A lockout says nothing about the stored PIN, so it stays.
-          if (!pinValue && effectivePin && !body.locked) sessionStorage.removeItem(`portal-pin-${token}`);
+          if (!pinValue && effectivePin && !body.locked) forgetStoredPin(token);
           setPinRequired(true);
           if (body.branding) setBranding(body.branding);
           if (pinValue || body.locked) {
@@ -164,45 +194,50 @@ export function usePortalData(token: string) {
             setPin('');
             setTimeout(() => pinRef.current?.focus(), 300);
           }
-          setLoading(false);
-          setPinSubmitting(false);
           return;
         }
       }
 
       if (res.status === 404) {
         setError('This portal is not available.');
-        setLoading(false);
-        setPinSubmitting(false);
         return;
       }
 
       if (!res.ok) {
+        setRetryable(true);
         setError('Something went wrong. Please try again later.');
-        setLoading(false);
-        setPinSubmitting(false);
         return;
       }
 
       const portalData: PortalData = await res.json();
+      if (signal?.aborted) return;
+      setAccess(createPortalAccess(effectivePin));
+      setPin('');
+      setLocalFiles(portalData.files);
       setData(portalData);
       linksAtRef.current = Date.now();
       setPinRequired(false);
       setPinLockMessage(null);
 
       if (effectivePin) {
-        sessionStorage.setItem(`portal-pin-${token}`, effectivePin);
+        try { sessionStorage.setItem(`portal-pin-${token}`, effectivePin); } catch { /* Private browsing. */ }
       }
     } catch {
+      if (signal?.aborted) return;
+      setRetryable(true);
       setError('Failed to load portal. Please check your connection.');
     } finally {
-      setLoading(false);
-      setPinSubmitting(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+        setPinSubmitting(false);
+      }
     }
   }, [token]);
 
   useEffect(() => {
-    fetchPortal();
+    const controller = new AbortController();
+    void fetchPortal(undefined, controller.signal);
+    return () => controller.abort();
   }, [fetchPortal]);
 
   const submitPin = useCallback((value: string) => {
@@ -234,7 +269,11 @@ export function usePortalData(token: string) {
       }
     };
     if (document.visibilityState === 'visible') start();
-    const onVis = () => (document.visibilityState === 'visible' ? start() : stop());
+    const onVis = () => {
+      if (document.visibilityState !== 'visible') return stop();
+      track('heartbeat');
+      start();
+    };
     document.addEventListener('visibilitychange', onVis);
     return () => {
       document.removeEventListener('visibilitychange', onVis);
@@ -242,32 +281,30 @@ export function usePortalData(token: string) {
     };
   }, [data, pinRequired, track]);
 
-  // section_view: observe each top-level <section data-portal-section="..."> on
-  // the page and fire once per section per session. The set lives in a ref so
-  // re-renders don't re-fire events. The sections only exist once the loader
-  // has left, so this waits for that rather than for the data alone.
   // Files live in private buckets and their links last an hour: an open page
   // asks for fresh ones before they run out (checked each minute and when the
   // tab comes back), and when a picture fails to load. Not a visit, so no
   // analytics event.
-  const linksTriedAtRef = useRef(0);
   const refreshLinks = useCallback(async () => {
-    if (Date.now() - linksTriedAtRef.current < 30_000) return;
-    linksTriedAtRef.current = Date.now();
-    try {
-      const storedPin = getStoredPin(token);
-      const headers: Record<string, string> = {};
-      if (storedPin) headers['x-portal-pin'] = storedPin;
-      const res = await fetch(`/api/portal/${token}/links${portalDemoQuery()}`, { headers, cache: 'no-store' });
-      if (!res.ok) return;
-      const links: PortalFileLinks = await res.json();
-      setData((prev) => (prev ? withFreshLinks(prev, links) : prev));
-      setLocalFiles((prev) => filesWithFreshLinks(prev, links));
-      linksAtRef.current = Date.now();
-    } catch {
-      /* the next check tries again */
-    }
-  }, [token]);
+    if (!access || access.signal.aborted || portalDemoQuery()) return;
+    return access.refresh(async () => {
+      try {
+        const storedPin = access.pin;
+        const headers: Record<string, string> = {};
+        if (storedPin) headers['x-portal-pin'] = storedPin;
+        const res = await fetch(`/api/portal/${token}/links`, { headers, signal: access.signal, cache: 'no-store' });
+        if (!await checkAccess(res) || !res.ok) return;
+        const links: PortalFileLinks = await res.json();
+        if (access.signal.aborted) return;
+        setData((prev) => (prev ? withFreshLinks(prev, links) : prev));
+        setLocalFiles((prev) => filesWithFreshLinks(prev, links));
+        linksAtRef.current = Date.now();
+        return links;
+      } catch {
+        /* the next check tries again */
+      }
+    });
+  }, [token, access, checkAccess]);
   const hasData = data !== null;
   useEffect(() => {
     if (!hasData || pinRequired) return;
@@ -286,7 +323,7 @@ export function usePortalData(token: string) {
 
   const firedSectionsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    if (!data || pinRequired || phase !== 'done') return;
+    if (!data || pinRequired) return;
     const els = document.querySelectorAll<HTMLElement>('[data-portal-section]');
     if (els.length === 0) return;
     const observer = new IntersectionObserver((entries) => {
@@ -300,45 +337,42 @@ export function usePortalData(token: string) {
     }, { threshold: 0.4 });
     els.forEach((el) => observer.observe(el));
     return () => observer.disconnect();
-  }, [data, pinRequired, phase, track]);
-
-  // Client uploads land in local state so the list updates without a refetch.
-  const [localFiles, setLocalFiles] = useState<PortalData['files']>([]);
-  const [fileUploading, setFileUploading] = useState(false);
-
-  useEffect(() => {
-    if (data?.files) setLocalFiles(data.files);
-  }, [data?.files]);
+  }, [data, pinRequired, track]);
 
   const uploadFile = useCallback(async (file: File) => {
+    if (!access || access.signal.aborted) return;
     setFileUploading(true);
     try {
-      const storedPin = getStoredPin(token);
+      const storedPin = access.pin;
       const body = new FormData();
       body.append('file', file);
       const headers: Record<string, string> = {};
       if (storedPin) headers['x-portal-pin'] = storedPin;
       const res = await fetch(`/api/portal/${token}/files`, { method: 'POST', body, headers });
+      if (!await checkAccess(res)) return;
       if (!res.ok) {
         const json = await res.json().catch(() => ({ error: 'Upload failed' }));
         toast('error', json.error || 'Upload failed');
         return;
       }
       const newFile = await res.json();
+      if (access?.signal.aborted) return;
       setLocalFiles(prev => [newFile, ...prev]);
       toast('success', `"${file.name}" uploaded successfully`);
     } catch {
-      toast('error', 'Upload failed. Please check your connection.');
+      if (!access?.signal.aborted) toast('error', 'Upload failed. Please check your connection.');
     } finally {
-      setFileUploading(false);
+      if (!access?.signal.aborted) setFileUploading(false);
     }
-  }, [token]);
+  }, [token, access, checkAccess]);
 
   return {
     data,
     loading,
-    phase,
-    onLoaderLeft,
+    checkAccess,
+    signal: access?.signal,
+    accessPin: access?.pin,
+    retry: retryable ? () => void fetchPortal() : undefined,
     error,
     branding,
     pinRequired,

@@ -1,3 +1,4 @@
+import { Bone } from './Skeleton';
 import Link from 'next/link';
 import type { CSSProperties, ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronRight, Minus, type LucideIcon } from 'lucide-react';
@@ -40,6 +41,8 @@ export interface Stat {
 interface StatStripProps {
   /** Two to eight stats. Falsy entries are skipped, so a conditional stat is `cond && {...}`. */
   stats: (Stat | false | null | undefined)[];
+  /** Compact label and value pairs. Keep qualifications in the label and selection in the chart. */
+  layout?: 'standard' | 'summary';
   /** Inside a card already: no surface of its own, edges aligned to the card's content. */
   bare?: boolean;
   /** Values show as placeholders while the figures load; labels stay. */
@@ -77,21 +80,23 @@ function textLength(node: ReactNode) {
  * sparkline beside the value. Context wraps to two lines, so it never sets
  * the width.
  */
-function fitFor(items: Stat[], bare: boolean) {
+function fitFor(items: Stat[], bare: boolean, summary: boolean) {
   const anySpark = items.some(stat => stat.spark);
   const cell = Math.max(
     ...items.map(stat => {
       const labelChars = textLength(stat.label) ?? 14;
-      const label = labelChars * 0.42 + (stat.icon ? 1.25 : 0);
+      const label = labelChars * (summary ? 0.39 : 0.42) + (stat.icon ? 1.25 : 0);
       const valueChars = stat.value === null || stat.value === undefined ? 5 : textLength(stat.value) ?? 7;
       const value = valueChars * 0.72 + (anySpark ? 5.25 : 0);
       return Math.max(label, value, 5.5);
     }),
   ) + (bare ? 2 : 2.5);
   const count = items.length;
-  const columns = count >= 4 && count % 2 === 0 ? count / 2 : null;
+  // Keep expanded reports in complete rows, including a three by three for nine totals.
+  const columns = summary && count === 9 ? 3 : count >= 4 && count % 2 === 0 ? count / 2 : null;
   const grid = columns ? snap(Math.max(GRID_MIN, columns * cell)) : undefined;
-  return { row: snap(count * cell), grid, columns: columns ?? count };
+  const row = summary && columns && count > 6 ? undefined : snap(Math.max(summary ? GRID_MIN : 0, count * cell));
+  return { row, grid, columns: columns ?? count };
 }
 
 /**
@@ -103,10 +108,11 @@ function fitFor(items: Stat[], bare: boolean) {
  * never becomes a grid of separate tiles, so an odd stat is never left alone
  * on a row.
  */
-export function StatStrip({ stats, bare = false, loading = false, label, className = '' }: StatStripProps) {
+export function StatStrip({ stats, layout = 'standard', bare = false, loading = false, label, className = '' }: StatStripProps) {
   const items = stats.filter((stat): stat is Stat => !!stat);
   if (items.length === 0) return null;
-  const fit = fitFor(items, bare);
+  const summary = layout === 'summary';
+  const fit = fitFor(items, bare, summary);
 
   return (
     <div
@@ -118,16 +124,17 @@ export function StatStrip({ stats, bare = false, loading = false, label, classNa
       <ul
         aria-label={label}
         aria-busy={loading || undefined}
-        className={`flex flex-col divide-y divide-white/[0.06] [--strip-cols:var(--strip-g)] strip-row:grid strip-row:grid-cols-[repeat(var(--strip-cols),minmax(0,1fr))] strip-row:divide-y-0 strip-row:overflow-hidden strip-line:[--strip-cols:var(--strip-n)] ${
+        className={`flex flex-col [--strip-cols:var(--strip-g)] strip-row:grid strip-row:grid-cols-[repeat(var(--strip-cols),minmax(0,1fr))] strip-row:divide-y-0 strip-row:overflow-hidden strip-line:[--strip-cols:var(--strip-n)] ${
           // Bare strips line their stats up with the card's content edges.
-          bare ? '-my-2.5 strip-row:-mx-4 strip-row:-my-3' : ''
+          summary ? 'gap-y-1.5 py-3.5 strip-row:gap-y-4 strip-row:py-4' :
+            'divide-y divide-white/[0.06] ' + (bare ? '-my-2.5 strip-row:-mx-4 strip-row:-my-3' : '')
         }`}
       >
         {items.map((stat, index) => {
           const key = stat.id ?? (typeof stat.label === 'string' ? stat.label : String(index));
           const Icon = stat.icon;
           const interactive = !!stat.href || !!stat.onSelect;
-          const pad = bare ? 'py-2.5 strip-row:px-4 strip-row:py-3' : 'px-4 py-3 strip-row:px-5 strip-row:py-4';
+          const pad = summary ? 'px-4 lg:px-5' : bare ? 'py-2.5 strip-row:px-4 strip-row:py-3' : 'px-4 py-3 strip-row:px-5 strip-row:py-4';
           const cellClass = `relative grid h-full w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 text-left [grid-template-areas:'label_value''context_value'] strip-row:content-start strip-row:items-start strip-row:gap-x-3 strip-row:[grid-template-areas:'label_label''value_spark''context_context'] ${pad} ${
             interactive
               ? `transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 ${
@@ -141,7 +148,7 @@ export function StatStrip({ stats, bare = false, loading = false, label, classNa
             <>
               <span
                 className={`[grid-area:label] flex min-w-0 items-center gap-1.5 text-sm strip-row:text-xs strip-row:font-medium ${
-                  stat.selected ? 'text-brand-300' : 'text-zinc-300 strip-row:text-zinc-500'
+                  stat.selected ? 'text-brand-300' : summary ? 'text-zinc-400' : 'text-zinc-300 strip-row:text-zinc-500'
                 }`}
               >
                 {Icon && <Icon size={14} className={`flex-shrink-0 ${stat.selected ? 'text-brand-400' : 'text-zinc-500'}`} aria-hidden="true" />}
@@ -149,16 +156,16 @@ export function StatStrip({ stats, bare = false, loading = false, label, classNa
                   // A long label may be cut off: the full text shows below on hover.
                   <Tooltip content={stat.label} position="bottom" offset={12} className="min-w-0"><span className="block min-w-0 truncate">{stat.label}</span></Tooltip>
                 ) : (
-                  <span className="min-w-0 truncate">{stat.label}</span>
+                  <span className={summary ? 'min-w-0' : 'min-w-0 truncate'}>{stat.label}</span>
                 )}
               </span>
               <span className="[grid-area:value] flex min-w-0 items-center justify-end gap-1.5 strip-row:mt-1 strip-row:justify-start">
                 {loading ? (
-                  <span className="inline-block h-5 w-14 rounded bg-white/[0.07] motion-safe:animate-pulse strip-row:my-1 strip-row:w-16" aria-hidden="true" />
+                  <Bone className="h-5 w-14 strip-row:my-1 strip-row:w-16" />
                 ) : stat.value === null || stat.value === undefined ? (
                   <span className="text-sm font-medium text-zinc-500 strip-row:leading-7">{stat.empty ?? 'None'}</span>
                 ) : (
-                  <span className={`min-w-0 truncate text-base font-semibold tabular-nums strip-row:text-xl strip-row:leading-7 strip-row:tracking-tight ${TONES[stat.tone ?? 'default']}`}>
+                  <span className={`min-w-0 ${summary ? 'text-base/5 [overflow-wrap:anywhere]' : 'truncate text-base'} font-semibold tabular-nums strip-row:text-xl strip-row:leading-7 strip-row:tracking-tight ${TONES[stat.tone ?? 'default']}`}>
                     {stat.value}
                   </span>
                 )}
@@ -183,7 +190,9 @@ export function StatStrip({ stats, bare = false, loading = false, label, classNa
             // the list clips the ones on its outer edges.
             <li
               key={key}
-              className="min-w-0 strip-row:[box-shadow:-1px_0_0_0_rgba(var(--ink),0.06),0_-1px_0_0_rgba(var(--ink),0.06)]"
+              className={summary
+                ? 'min-w-0 strip-row:[box-shadow:-1px_0_0_rgba(var(--ink),0.07)]'
+                : 'min-w-0 strip-row:[box-shadow:-1px_0_0_0_rgba(var(--ink),0.06),0_-1px_0_0_rgba(var(--ink),0.06)]'}
             >
               {stat.href ? (
                 <Link href={stat.href} className={cellClass}>{body}</Link>

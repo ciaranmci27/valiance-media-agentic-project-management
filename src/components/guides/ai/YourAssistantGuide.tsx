@@ -217,7 +217,15 @@ export default function YourAssistantGuide() {
         <GuideHero
           icon={<ICONS.ai />}
           lead={`${It} is your own AI helper: it keeps your work moving and asks before anything that matters.`}
-          live={<LiveState data={data} />}
+          live={(
+            <div className="space-y-2">
+              <LiveState data={data} />
+              {assistant?.state === 'working' && data.chatsLoading && <GuideLiveState tone="waiting" label="Loading chat" loading />}
+              {assistant?.state === 'working' && data.chatsFailed && (
+                <GuideLiveState tone="problem" label="Chat didn’t load" action={<Button variant="secondary" size="sm" onClick={data.reloadChats}>Try again</Button>} />
+              )}
+            </div>
+          )}
         >
           <p>
             It is not the same as company AI, the agents that work for the whole team.

@@ -71,7 +71,7 @@ export async function closeAssistantAsks(service: SupabaseClient, personId: stri
 export async function hirePersonalAssistant(service: SupabaseClient, caller: AgentCaller, body: HirePersonal, options: { keepAsk?: string } = {}): Promise<HirePersonalResult> {
   requireAgentsEnabled(caller.access);
   if (caller.access.role !== 'owner' || caller.access.status !== 'active') {
-    throw forbidden('Only an Owner hires a personal assistant for someone', { reason: 'owner_only' });
+    throw forbidden('Only an Owner can create a personal assistant for someone', { reason: 'owner_only' });
   }
   const { data: settings, error: settingsError } = await service.from('business_settings').select('assistants_enabled').limit(1).maybeSingle();
   if (settingsError && !/assistants_enabled/.test(settingsError.message ?? '')) throw settingsError;

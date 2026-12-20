@@ -32,7 +32,7 @@ export function TaskReminders({ task }: { task: Task }) {
       )}
 
       <AddReminderRow
-        onAdd={(draft) => void addReminder({ ...draft, task_id: task.id, project_id: task.project_id })}
+        onAdd={(draft) => addReminder({ ...draft, task_id: task.id, project_id: task.project_id })}
         placeholder="What has to happen next"
         ownerChoices={ownerChoices}
       />

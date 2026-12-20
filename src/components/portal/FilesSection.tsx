@@ -2,8 +2,9 @@
 import { FileInput } from '@/components/ui/inputs/FileInput';
 
 import { useRef } from 'react';
-import { Download, Eye, Loader2, Upload } from 'lucide-react';
+import { Eye, Loader2, Upload } from 'lucide-react';
 import type { PortalData } from '@/lib/types';
+import { DownloadButton } from './DownloadButton';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { SectionCard, SectionCount, SectionHeader } from './SectionHeader';
 import { FileTypeIcon, describeMime, formatFileSize, type PreviewFile } from './format';
@@ -21,7 +22,7 @@ export function FilesSection({
   uploading: boolean;
   onUpload: (file: File) => void;
   onPreview: (file: PreviewFile) => void;
-  onDownload: (file: PreviewFile & { id: string }) => void;
+  onDownload: (file: PreviewFile & { id: string }) => Promise<void>;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -71,16 +72,7 @@ export function FilesSection({
                     <Eye size={16} aria-hidden="true" />
                   </button>
                 </Tooltip>
-                <Tooltip content="Download">
-                  <button
-                    type="button"
-                    onClick={() => onDownload(asPreview(file))}
-                    aria-label={`Download ${file.name}`}
-                    className="vm-icon-btn"
-                  >
-                    <Download size={16} aria-hidden="true" />
-                  </button>
-                </Tooltip>
+                <DownloadButton name={file.name} download={() => onDownload(asPreview(file))} />
               </div>
             </li>
           ))}

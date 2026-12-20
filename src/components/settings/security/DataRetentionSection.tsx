@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { HardDrive } from 'lucide-react';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
-import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { SettingsSaveBar } from '@/components/settings/SettingsSaveBar';
 import { Select } from '@/components/ui/inputs/Select';
 import { toast } from '@/components/ui/Toast';
@@ -13,7 +13,7 @@ import { useAuth } from '@/lib/auth-context';
 import { DATA_RETENTION_FIELDS, DATA_RETENTION_RUN_UTC, retentionChoices, shortenedRetention, type DataRetentionKey, type DataRetentionSettings } from '@/lib/data-retention';
 import { useRetentionConfirm } from '@/components/settings/security/RetentionConfirm';
 import { useDemo } from '@/lib/demo-context';
-import { invalidateTables, setReadData, useRead } from '@/lib/query-cache';
+import { invalidateTables, peekReadBase, setReadData, useRead } from '@/lib/query-cache';
 import { dataRetentionRead } from '@/lib/reads';
 
 const FOREVER = 'forever';
@@ -28,22 +28,25 @@ const toDays = (value: string) => (value === FOREVER ? null : Number(value));
  * module that is off are hidden. The demo shows the defaults, with nothing
  * to change, and says so.
  */
-export function DataRetentionSection() {
+export function DataRetentionSection({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
   const read = useRead(dataRetentionRead(isDemoMode));
   const settings = read.data;
-  const [draft, setDraft] = useState<Record<DataRetentionKey, string> | null>(null);
+  const [edits, setEdits] = useState<Partial<Record<DataRetentionKey, string>>>({});
   const [busy, setBusy] = useState(false);
   const fields = useMemo(() => DATA_RETENTION_FIELDS.filter((field) => !field.module || isModuleEnabled(access, field.module)), [access]);
   const saved = useMemo(() => (settings
     ? Object.fromEntries(fields.map((field) => [field.key, toValue(settings[field.key])])) as Record<DataRetentionKey, string>
     : null), [settings, fields]);
-  useEffect(() => { setDraft(saved); }, [saved]);
+  const draft = saved ? { ...saved, ...edits } : null;
 
   const changed = !!draft && !!saved && fields.some((field) => draft[field.key] !== saved[field.key]);
   const confirm = useRetentionConfirm(DATA_RETENTION_RUN_UTC);
-  const guard = useDiscardGuard(changed, () => setDraft(saved));
+  useEffect(() => {
+    onDirty(changed);
+    return () => onDirty(false);
+  }, [changed, onDirty]);
 
   const save = () => {
     if (!draft || !saved || !settings) return;
@@ -52,13 +55,21 @@ export function DataRetentionSection() {
     void confirm.ask(shorter.map((key) => {
       const field = fields.find((f) => f.key === key)!;
       return { key, label: field.label, days: body[key] as number, unit: key === 'chat_retention_days' ? 'texts' as const : 'rows' as const };
-    }), () => { void write(body); });
+    }), () => {
+      // A live refresh can change which periods are shorter during the count.
+      if (JSON.stringify(peekReadBase(dataRetentionRead(isDemoMode))) !== JSON.stringify(settings)) {
+        toast('error', 'Retention settings changed. Check the new values and save again.');
+        return;
+      }
+      void write(body);
+    });
   };
 
   const write = async (body: Partial<DataRetentionSettings>) => {
     setBusy(true);
     try {
       const next = await workspaceApi<DataRetentionSettings>('/api/workspace/data-retention', { method: 'PUT', body });
+      setEdits({});
       setReadData(dataRetentionRead(isDemoMode), () => next);
       invalidateTables(['business_settings']);
       toast('success', 'Data retention saved');
@@ -79,8 +90,10 @@ export function DataRetentionSection() {
         title="Keeping data"
         description="How long data that grows on its own is kept. Older data is removed once a day; anything still in use stays."
       />
-      {!settings || !draft ? (
-        <p className="text-sm text-zinc-400" role="status">{read.failed ? 'Could not load the settings.' : 'Loading'}</p>
+      {!settings && read.failed ? (
+        <EmptyState compact variant="error" title="Could not load the settings" onRetry={read.reload} />
+      ) : !settings || !draft ? (
+        <p className="text-sm text-zinc-400" role="status">Loading</p>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {isDemoMode && (
@@ -91,21 +104,24 @@ export function DataRetentionSection() {
               key={field.key}
               label={field.label}
               value={draft[field.key]}
-              onChange={(value) => setDraft((current) => (current ? { ...current, [field.key]: value } : current))}
+              onChange={(value) => setEdits((current) => {
+                const next = { ...current, [field.key]: value };
+                if (saved?.[field.key] === value) delete next[field.key];
+                return next;
+              })}
               options={retentionChoices(field, settings[field.key]).map((choice) => ({ value: toValue(choice.value), label: choice.label }))}
               helperText={field.help}
-              disabled={busy || isDemoMode}
+              disabled={busy || confirm.counting || isDemoMode}
             />
           ))}
         </div>
       )}
       {confirm.dialog}
-      {guard.dialog}
       {!isDemoMode && (
         <SettingsSaveBar
           dirty={changed}
           saving={busy || confirm.counting}
-          onDiscard={() => setDraft(saved)}
+          onDiscard={() => setEdits({})}
           onSave={save}
         />
       )}

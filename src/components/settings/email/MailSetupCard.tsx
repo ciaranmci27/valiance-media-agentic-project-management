@@ -52,7 +52,7 @@ export function receivingSetupRow(relay: Read<string>): SetupRow {
   if (!domain) {
     return { ...row, meta: 'Set up a relay domain first to get forwarding instructions for each inbox.', broken: true, fix: 'Set up relay domain' };
   }
-  return { ...row, meta: <span className="break-all">Relay domain: {domain}</span>, broken: false, summary: `Relay domain: ${domain}` };
+  return { ...row, meta: <span className="break-all">Domain saved: {domain}. Check the record and ask an Owner to confirm the receiving keys.</span>, broken: false, summary: `Domain saved: ${domain}` };
 }
 
 export function MailSetupCard({ problems, relay, smtp, rules, addresses }: {
@@ -105,7 +105,7 @@ export function MailSetupCard({ problems, relay, smtp, rules, addresses }: {
     const withProject = addresses ? addresses.addresses.filter((row) => row.project_id).length : 0;
     const domains = addresses ? addresses.domains.length : 0;
     rows.push({
-      key: 'addresses', href: EMAIL_PAGES.addresses, icon: <AtSign />, title: 'Addresses and projects', broken: false,
+      key: 'addresses', href: EMAIL_PAGES.addresses, icon: <AtSign />, title: 'Addresses and projects', broken: addresses === null,
       meta: addresses === undefined ? 'Checking' : addresses === null ? 'Could not load the addresses'
         : total === 0 ? 'No addresses yet. Add the addresses mail comes in on and which project each one is for.'
           : [plural(total, 'address', 'addresses'), `${withProject} with a project`, ...(domains > 0 ? [plural(domains, 'domain', 'domains')] : [])].join(', '),
@@ -123,7 +123,7 @@ export function MailSetupCard({ problems, relay, smtp, rules, addresses }: {
     : checking ? null
     : broken.length > 0 ? <Pill tone="problem" dot>Needs a fix</Pill>
     : problem('my_inbox') || problem('team_inbox') ? <Pill tone="waiting" dot>Check inboxes</Pill>
-    : <Pill tone="good" dot>Working</Pill>;
+    : relay !== false ? <Pill tone="waiting" dot>Check delivery</Pill> : <Pill tone="neutral" dot>Configured</Pill>;
 
   const description = checking ? 'Checking'
     : broken.length > 0 ? `${broken.map((row) => row.title).join(' and ')} ${broken.length === 1 ? 'needs' : 'need'} a look.`

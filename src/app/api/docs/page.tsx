@@ -86,17 +86,17 @@ function ParamTable({
   if (!params || params.length === 0) return null;
   return (
     <div className="mt-3">
-      <p className="text-xs font-semibold text-zinc-500 mb-2">{title}</p>
+      <p className="text-xs font-semibold text-zinc-600 mb-2">{title}</p>
       <div className="overflow-x-auto">
         <table className="w-full text-sm border border-zinc-100 rounded-lg overflow-hidden">
           <thead>
             <tr className="bg-zinc-50 border-b border-zinc-200">
-              <th className="text-left py-2 px-3 text-xs font-medium text-zinc-500">Name</th>
-              <th className="text-left py-2 px-3 text-xs font-medium text-zinc-500">Type</th>
+              <th className="text-left py-2 px-3 text-xs font-medium text-zinc-600">Name</th>
+              <th className="text-left py-2 px-3 text-xs font-medium text-zinc-600">Type</th>
               {showRequired && (
-                <th className="text-left py-2 px-3 text-xs font-medium text-zinc-500">Required</th>
+                <th className="text-left py-2 px-3 text-xs font-medium text-zinc-600">Required</th>
               )}
-              <th className="text-left py-2 px-3 text-xs font-medium text-zinc-500">Description</th>
+              <th className="text-left py-2 px-3 text-xs font-medium text-zinc-600">Description</th>
             </tr>
           </thead>
           <tbody>
@@ -106,7 +106,7 @@ function ParamTable({
                   <code className="text-brand-600 font-mono text-xs">{p.name}</code>
                 </td>
                 <td className="py-2 px-3">
-                  <code className="text-zinc-400 font-mono text-xs">{p.type}</code>
+                  <code className="text-zinc-600 font-mono text-xs">{p.type}</code>
                 </td>
                 {showRequired && (
                   <td className="py-2 px-3">
@@ -186,17 +186,17 @@ export default async function ApiDocsPage() {
                 <span className="px-2 py-0.5 text-xs font-semibold bg-brand-50 text-brand-600 rounded-full">
                   v1
                 </span>
-                <span className="px-2 py-0.5 text-xs font-medium bg-zinc-100 text-zinc-500 rounded-full">
+                <span className="px-2 py-0.5 text-xs font-medium bg-zinc-100 text-zinc-600 rounded-full">
                   {endpoints.length} endpoints
                 </span>
-                <span className="px-2 py-0.5 text-xs font-medium bg-zinc-100 text-zinc-500 rounded-full">
+                <span className="px-2 py-0.5 text-xs font-medium bg-zinc-100 text-zinc-600 rounded-full">
                   {API_VERSION_HEADER}: {API_VERSION}
                 </span>
               </div>
-              <p className="text-sm text-zinc-500 mt-1">
+              <p className="text-sm text-zinc-600 mt-1">
                 REST API for managing projects, tasks, leads, contacts, and more.
               </p>
-              <p className="text-xs text-zinc-400 mt-1">
+              <p className="text-xs text-zinc-600 mt-1">
                 A section tagged with a feature answers only while that feature is switched on for the workspace.
               </p>
             </div>
@@ -216,7 +216,7 @@ export default async function ApiDocsPage() {
                 </div>
                 <div>
                   <h2 className="font-semibold text-zinc-900">Authentication</h2>
-                  <p className="text-sm text-zinc-500">Include your API key in every request</p>
+                  <p className="text-sm text-zinc-600">Include your API key in every request</p>
                 </div>
               </div>
 
@@ -248,15 +248,15 @@ export default async function ApiDocsPage() {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="p-3 bg-zinc-50 rounded-lg border border-zinc-100">
                   <p className="text-sm font-medium text-zinc-700">Rate Limit</p>
-                  <p className="text-xs text-zinc-500 mt-0.5">120 requests/minute per key. Bodies up to 1 MB (5 MB for a file sent inline), else 413 body_too_large</p>
+                  <p className="text-xs text-zinc-600 mt-0.5">120 requests/minute per key. Bodies up to 1 MB (5 MB for a file sent inline), else 413 body_too_large</p>
                 </div>
                 <div className="p-3 bg-zinc-50 rounded-lg border border-zinc-100">
                   <p className="text-sm font-medium text-zinc-700">Pagination</p>
-                  <p className="text-xs text-zinc-500 mt-0.5">?page=1&limit=25 (max 100). A page past the end is empty, with meta.total.</p>
+                  <p className="text-xs text-zinc-600 mt-0.5">?page=1&limit=25 (max 100). A page past the end is empty, with meta.total.</p>
                 </div>
                 <div className="p-3 bg-zinc-50 rounded-lg border border-zinc-100">
                   <p className="text-sm font-medium text-zinc-700">Read-only Keys</p>
-                  <p className="text-xs text-zinc-500 mt-0.5">Block POST/PUT/PATCH/DELETE</p>
+                  <p className="text-xs text-zinc-600 mt-0.5">Block POST/PUT/PATCH/DELETE</p>
                 </div>
               </div>
 
@@ -265,8 +265,8 @@ export default async function ApiDocsPage() {
                   Safe retries:{' '}
                   <code className="px-1.5 py-0.5 bg-zinc-100 rounded text-xs font-mono">{IDEMPOTENCY_DOC.header}</code>
                 </p>
-                <p className="text-xs text-zinc-500 mt-1">{IDEMPOTENCY_DOC.summary}</p>
-                <ul className="mt-2 space-y-1 list-disc pl-4 text-xs text-zinc-500">
+                <p className="text-xs text-zinc-600 mt-1">{IDEMPOTENCY_DOC.summary}</p>
+                <ul className="mt-2 space-y-1 list-disc pl-4 text-xs text-zinc-600">
                   {IDEMPOTENCY_DOC.rules.map((rule) => (
                     <li key={rule}>{rule}</li>
                   ))}
@@ -278,8 +278,8 @@ export default async function ApiDocsPage() {
                   Acting for someone:{' '}
                   <code className="px-1.5 py-0.5 bg-zinc-100 rounded text-xs font-mono">{ACT_FOR_DOC.header}</code>
                 </p>
-                <p className="text-xs text-zinc-500 mt-1">{ACT_FOR_DOC.summary}</p>
-                <ul className="mt-2 space-y-1 list-disc pl-4 text-xs text-zinc-500">
+                <p className="text-xs text-zinc-600 mt-1">{ACT_FOR_DOC.summary}</p>
+                <ul className="mt-2 space-y-1 list-disc pl-4 text-xs text-zinc-600">
                   {ACT_FOR_DOC.rules.map((rule) => (
                     <li key={rule}>{rule}</li>
                   ))}
@@ -297,7 +297,7 @@ export default async function ApiDocsPage() {
                 </div>
                 <div>
                   <h2 className="font-semibold text-zinc-900">Response Format</h2>
-                  <p className="text-sm text-zinc-500">
+                  <p className="text-sm text-zinc-600">
                     All responses follow a consistent JSON structure
                   </p>
                 </div>
@@ -336,14 +336,14 @@ export default async function ApiDocsPage() {
 
               {/* Status and error code reference */}
               <div className="mt-6">
-                <p className="text-xs font-medium text-zinc-500 mb-2">Status and error codes</p>
+                <p className="text-xs font-medium text-zinc-600 mb-2">Status and error codes</p>
                 <div className="overflow-x-auto rounded-lg border border-zinc-200">
                   <table className="w-full text-sm">
                     <thead className="bg-zinc-50">
                       <tr>
-                        <th className="text-left py-2 px-3 text-xs font-medium text-zinc-500">HTTP</th>
-                        <th className="text-left py-2 px-3 text-xs font-medium text-zinc-500">error.code</th>
-                        <th className="text-left py-2 px-3 text-xs font-medium text-zinc-500">Meaning</th>
+                        <th className="text-left py-2 px-3 text-xs font-medium text-zinc-600">HTTP</th>
+                        <th className="text-left py-2 px-3 text-xs font-medium text-zinc-600">error.code</th>
+                        <th className="text-left py-2 px-3 text-xs font-medium text-zinc-600">Meaning</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-100">
@@ -363,7 +363,7 @@ export default async function ApiDocsPage() {
                         <tr key={code}>
                           <td className="py-2 px-3 font-mono text-xs text-zinc-700 align-top">{status}</td>
                           <td className="py-2 px-3 font-mono text-xs text-zinc-700 align-top whitespace-nowrap">{code}</td>
-                          <td className="py-2 px-3 text-xs text-zinc-500">{meaning}</td>
+                          <td className="py-2 px-3 text-xs text-zinc-600">{meaning}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -374,7 +374,7 @@ export default async function ApiDocsPage() {
               {/* Access-denied detail example */}
               <div className="mt-6">
                 <p className="text-xs font-medium text-red-600 mb-2">Access denied (403) with guidance</p>
-                <p className="text-sm text-zinc-500 mb-2">
+                <p className="text-sm text-zinc-600 mb-2">
                   Authorization is two-factor: a permission must be on both the API key&apos;s scopes and the linked
                   member&apos;s role. A 403 reports which side is missing, so a client knows exactly what to grant and where.
                 </p>
@@ -393,7 +393,7 @@ export default async function ApiDocsPage() {
     }
   }
 }`}</pre>
-                <p className="text-xs text-zinc-500 mt-2">
+                <p className="text-xs text-zinc-600 mt-2">
                   <span className="font-medium text-zinc-600">reason</span> values include{' '}
                   <code className="rounded bg-zinc-100 px-1 py-0.5 text-[11px]">missing_key_scope</code>,{' '}
                   <code className="rounded bg-zinc-100 px-1 py-0.5 text-[11px]">missing_member_permission</code>,{' '}
@@ -424,7 +424,7 @@ export default async function ApiDocsPage() {
                 </div>
                 <div>
                   <h2 className="font-semibold text-zinc-900">Connect an Agent (MCP)</h2>
-                  <p className="text-sm text-zinc-500">The same API as tools, for Claude Code, Codex, Hermes and any other MCP client</p>
+                  <p className="text-sm text-zinc-600">The same API as tools, for Claude Code, Codex, Hermes and any other MCP client</p>
                 </div>
               </div>
 
@@ -471,8 +471,8 @@ mcp_servers:
 
               <div className="mb-4 rounded-lg border border-violet-200 bg-violet-50 p-3 text-xs text-violet-900">
                 With AI agents on, each agent member has a profile, set by the Owner in Team:{' '}
-                {AGENT_PROFILES.map((profile) => profile.label).join(', ')}, or one of the workspace's own. Core's generic sees every tool the
-                agent's keys allow; an install adds its own in src/custom/agent-profiles.ts and an Owner adds more as rows
+                {AGENT_PROFILES.map((profile) => profile.label).join(', ')}, or one of the workspace&apos;s own. The generic profile sees every tool the
+                agent&apos;s keys allow. An install adds its own in src/custom/agent-profiles.ts and an Owner adds more as rows
                 (POST /api/v1/agent-profiles), each listing the tools it sees.
               </div>
 
@@ -485,9 +485,9 @@ mcp_servers:
                     <caption className="sr-only">MCP tools with what each needs</caption>
                     <thead className="bg-zinc-50">
                       <tr>
-                        <th scope="col" className="text-left py-2 px-3 text-xs font-medium text-zinc-500">Tool</th>
-                        <th scope="col" className="text-left py-2 px-3 text-xs font-medium text-zinc-500">What it does</th>
-                        <th scope="col" className="text-left py-2 px-3 text-xs font-medium text-zinc-500">Needs</th>
+                        <th scope="col" className="text-left py-2 px-3 text-xs font-medium text-zinc-600">Tool</th>
+                        <th scope="col" className="text-left py-2 px-3 text-xs font-medium text-zinc-600">What it does</th>
+                        <th scope="col" className="text-left py-2 px-3 text-xs font-medium text-zinc-600">Needs</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -505,7 +505,7 @@ mcp_servers:
                               </span>
                             )}
                           </td>
-                          <td className="py-2 px-3 font-mono text-xs text-zinc-500">
+                          <td className="py-2 px-3 font-mono text-xs text-zinc-600">
                             {(Array.isArray(tool.permission) ? tool.permission : [tool.permission]).join(' or ') || 'any key'}
                             {tool.requires?.length ? ` and ${tool.requires.join(' and ')}` : ''}
                             {tool.agentsOnly ? ' (agents)' : ''}
@@ -513,7 +513,7 @@ mcp_servers:
                               const first = Array.isArray(tool.permission) ? tool.permission[0] : tool.permission;
                               const mod = first ? moduleOfPermission(first) : 'core';
                               return mod === 'core' ? null : (
-                                <span className="block font-sans text-[11px] text-zinc-400">{MODULES[mod].label}</span>
+                                <span className="block font-sans text-[11px] text-zinc-600">{MODULES[mod].label}</span>
                               );
                             })()}
                           </td>
@@ -535,7 +535,7 @@ mcp_servers:
                 </div>
                 <div>
                   <h2 className="font-semibold text-zinc-900">Connect AI (OAuth)</h2>
-                  <p className="text-sm text-zinc-500">People sign their own AI tools in, with no key</p>
+                  <p className="text-sm text-zinc-600">People sign their own AI tools in, with no key</p>
                 </div>
               </div>
               <p className="text-sm text-zinc-600">{CONNECT_AI_DOC.summary}</p>
@@ -575,12 +575,12 @@ mcp_servers:
                       <div className="flex items-center gap-2 flex-wrap">
                         <h2 className="font-semibold text-zinc-900">{group.name}</h2>
                         {group.module && (
-                          <span className="px-2 py-0.5 text-xs font-medium bg-zinc-100 text-zinc-500 rounded-full">
+                          <span className="px-2 py-0.5 text-xs font-medium bg-zinc-100 text-zinc-600 rounded-full">
                             {MODULES[group.module].label}
                           </span>
                         )}
                       </div>
-                      <p className="text-sm text-zinc-500">
+                      <p className="text-sm text-zinc-600">
                         {group.endpoints.length} endpoint
                         {group.endpoints.length !== 1 ? 's' : ''}
                       </p>
@@ -610,7 +610,7 @@ mcp_servers:
                               </code>
                               {ep.deprecated && <DeprecatedBadge />}
                             </div>
-                            <p className="text-sm text-zinc-500 mt-0.5">{ep.description}</p>
+                            <p className="text-sm text-zinc-600 mt-0.5">{ep.description}</p>
                             {ep.deprecated && (
                               <p className="text-xs text-amber-800 mt-1">
                                 Use instead: {ep.deprecated.replacement}. Keeps working until it is removed {ep.deprecated.removal}.
@@ -629,11 +629,11 @@ mcp_servers:
                               </div>
                             )}
                             <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                              <span className="text-[11px] font-medium text-zinc-400">Scope</span>
+                              <span className="text-[11px] font-medium text-zinc-600">Scope</span>
                               {getEndpointScopes(ep).map((scope, index, scopes) => (
                                 <span key={scope} className="inline-flex items-center gap-1">
                                   <code className="rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] text-zinc-700">{scope}</code>
-                                  {index < scopes.length - 1 && <span className="text-[11px] text-zinc-400">or</span>}
+                                  {index < scopes.length - 1 && <span className="text-[11px] text-zinc-600">or</span>}
                                 </span>
                               ))}
                             </div>

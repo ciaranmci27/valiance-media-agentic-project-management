@@ -14,10 +14,11 @@
  *
  *   npm run -s test:inbox-instant
  */
+import { appendInboxPage, currentInboxPage } from '../src/components/inbox/inbox-page';
 import { addOptimistic, beginSeq, invalidateTables, loadRead, optimistic, peekRead, withOptimistic, type Read } from '../src/lib/query-cache';
 import { changeThreadDetail, detailFace, invertMove, reopenChange, moveThreadInAttention, moveThreadInList, patchThreadRow, rowMove, rowWaiting, threadMove } from '../src/lib/communications/inbox-optimistic';
 import { waitsOnYou } from '../src/lib/communications/inbox-view';
-import { detailWithAgent, teamWithAgent, treeWithAgent } from '../src/lib/agent-optimistic';
+import { agentChanges, detailWithAgent, teamWithAgent, treeWithAgent } from '../src/lib/agent-optimistic';
 import type { AgentDetail } from '../src/lib/agent-workspace';
 import type { AgentTreeNode } from '../src/lib/api/agent-hierarchy';
 import type { TeamMember } from '../src/lib/types';
@@ -139,6 +140,14 @@ async function cacheChanges() {
 function threadMoves() {
   const at = '2026-12-06T10:00:00Z';
   const needsYou = detailOf('t1', [message('m1', 'handled', 'task', { reviewed_at: at }), message('m2', 'needs_human', 'needs_human')]);
+  const first = { key: 'mail-a', seq: 5, data: listOf([rowOf(needsYou)]) };
+  first.data.latest_code = { thread_id: needsYou.id, code: '000000', sender: null, received_at: at };
+  check('Changing mailbox hides the previous rows, counts and code before a response', currentInboxPage(first, 'mail-b') === null);
+  check('Refreshing the same mailbox keeps its current response', currentInboxPage(first, 'mail-a') === first);
+  const next = { key: 'mail-b', seq: 6, data: listOf([]) };
+  check('An append cannot carry mail or a code between inboxes', appendInboxPage(first, next) === next);
+  const combined = appendInboxPage(first, { ...next, key: first.key });
+  check('Same mailbox pagination keeps its code, rows and sequence', combined.data.latest_code === first.data.latest_code && combined.data.threads.length === 1 && combined.seq === 5);
   const handled = changeThreadDetail(needsYou, { kind: 'handled', at, by: null });
   check('Mark handled: every waiting email is handled and reviewed', handled.messages.every((m) => m.status === 'handled' && m.reviewed_at), handled.messages);
   check('Mark handled: the thread reads handled', handled.state === 'handled', handled.state);
@@ -288,6 +297,8 @@ function agentChangesCheck() {
   const retiredDetail = detailWithAgent(detail, { retiredAt: '2026-12-06T10:00:00Z' });
   check('its profile reads retired', !!retiredDetail.agent.retired_at && retiredDetail.agent.status === 'suspended');
   check('restoring it reads active again', detailWithAgent(retiredDetail, { retiredAt: null }).agent.status === 'active');
+  const pendingPause = agentChanges('a2', { pausedAt: '2026-12-06T10:00:00Z' }).find(change => change.applies('agent-detail:a2'))!;
+  check('a refused profile stays unavailable even during a pending pause', pendingPause.apply(null, 'agent-detail:a2', false) === null);
   const tree = { agents: [{ id: 'a2', retired_at: null } as AgentTreeNode], max_levels: 3 };
   check('the org chart moves it to Retired', !!treeWithAgent(tree, 'a2', { retiredAt: '2026-12-06T10:00:00Z' }).agents[0].retired_at);
 }

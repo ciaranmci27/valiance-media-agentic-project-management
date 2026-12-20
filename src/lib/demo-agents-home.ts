@@ -334,7 +334,8 @@ export function demoRunFeedPage(filters: RunFeedFilters, after: RunCursor | null
   const query = runFeedQuery(filters, after, pageSize, timeZone);
   // The demo's sort_at is started_at; newest first, then the higher id, like the view.
   const rows = demoRunRows().map(summaryOf)
-    .filter((row) => query.eq.every(([column, value]) => (row as unknown as Record<string, unknown>)[column] === value))
+    .filter((row) => query.eq.every(([column, value]) => row[column] === value))
+    .filter((row) => query.in.every(([column, values]) => values.includes(row[column] ?? '')))
     .filter((row) => (!query.started.gte || row.started_at >= query.started.gte) && (!query.started.lt || row.started_at < query.started.lt))
     .sort((a, b) => (a.started_at === b.started_at ? (a.id < b.id ? 1 : -1) : a.started_at < b.started_at ? 1 : -1));
   const at = query.after;

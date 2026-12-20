@@ -12,6 +12,9 @@
  *
  *   npm run -s test:needs-you
  */
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { CountBadge } from '@/components/ui/CountBadge';
 import { attentionRows, myAttention } from '@/lib/my-attention';
 import { computeNeedsYou, type NeedsYouItem } from '@/lib/autonomy';
 import { buildAgentNeedsYou, needsForAgent } from '@/lib/agents-tab';
@@ -33,6 +36,11 @@ function check(label: string, ok: boolean, detail?: unknown) {
   if (ok) passed++;
   else failures.push(detail === undefined ? label : `${label}: ${JSON.stringify(detail)}`);
 }
+
+const emptyBadge = { count: 0, label: '0 reminders coming up' };
+check('other surfaces still hide zero counts', renderToStaticMarkup(createElement(CountBadge, emptyBadge)) === '');
+const reminderBadge = renderToStaticMarkup(createElement(CountBadge, { ...emptyBadge, showZero: true, tone: 'neutral' }));
+check('a loaded empty section can show a labelled zero', reminderBadge.includes('>0<') && reminderBadge.includes(emptyBadge.label));
 
 function task(id: string, fields: Partial<Task> = {}): Task {
   return {

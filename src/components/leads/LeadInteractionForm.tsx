@@ -1,11 +1,12 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { LeadInteraction, LEAD_INTERACTION_TYPES } from '@/lib/types';
+import { PeopleEditor } from '@/components/contacts/PeopleEditor';
+import { useState } from 'react';
+import { LeadInteraction } from '@/lib/types';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { toLocalDatetimeString } from '@/lib/date-utils';
-import Modal, { ModalAdvanced } from '@/components/ui/Modal';
+import { ModalAdvanced } from '@/components/ui/Modal';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/inputs/Select';
 import { Textarea } from '@/components/ui/inputs/Textarea';
@@ -28,23 +29,15 @@ const typeOptions = [
   { value: 'follow_up', label: 'Follow-up' },
 ];
 
-export function LeadInteractionForm({
-  isOpen,
-  onClose,
-  leadId,
-  interaction,
-}: LeadInteractionFormProps) {
+export function LeadInteractionForm(props: LeadInteractionFormProps) {
+  return props.isOpen ? <LeadInteractionEditor key={props.interaction?.id ?? 'new'} {...props} /> : null;
+}
+
+function LeadInteractionEditor({ onClose, leadId, interaction }: LeadInteractionFormProps) {
   const { addLeadInteraction, updateLeadInteraction, team } = useApp();
   const { teamMemberId } = useAuth();
   const tz = profileTimeZone(team.find((m) => m.id === teamMemberId));
 
-  const [type, setType] = useState<LeadInteraction['type']>('note');
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [occurredDate, setOccurredDate] = useState('');
-  const [occurredTime, setOccurredTime] = useState('');
-  const [scheduledDate, setScheduledDate] = useState('');
-  const [scheduledTime, setScheduledTime] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
@@ -60,29 +53,23 @@ export function LeadInteractionForm({
     return `${date}T${time || '09:00'}`;
   };
 
-  useEffect(() => {
-    if (interaction) {
-      setType(interaction.type);
-      setTitle(interaction.title);
-      setDescription(interaction.description);
-      const [od, ot] = splitDateTime(interaction.occurred_at);
-      setOccurredDate(od);
-      setOccurredTime(ot);
-      const [sd, st] = splitDateTime(interaction.scheduled_at);
-      setScheduledDate(sd);
-      setScheduledTime(st);
-    } else {
-      setType('note');
-      setTitle('');
-      setDescription('');
-      const [od, ot] = splitDateTime(new Date().toISOString());
-      setOccurredDate(od);
-      setOccurredTime(ot);
-      setScheduledDate('');
-      setScheduledTime('');
-    }
-    setErrors({});
-  }, [interaction, isOpen]);
+  const [initial] = useState(() => ({
+    type: interaction?.type ?? 'note',
+    title: interaction?.title ?? '',
+    description: interaction?.description ?? '',
+    occurred: splitDateTime(interaction ? interaction.occurred_at : new Date().toISOString()),
+    scheduled: splitDateTime(interaction?.scheduled_at),
+  }));
+  const [type, setType] = useState(initial.type);
+  const [title, setTitle] = useState(initial.title);
+  const [description, setDescription] = useState(initial.description);
+  const [occurredDate, setOccurredDate] = useState(initial.occurred[0]);
+  const [occurredTime, setOccurredTime] = useState(initial.occurred[1]);
+  const [scheduledDate, setScheduledDate] = useState(initial.scheduled[0]);
+  const [scheduledTime, setScheduledTime] = useState(initial.scheduled[1]);
+  const dirty = type !== initial.type || title !== initial.title || description !== initial.description ||
+    occurredDate !== initial.occurred[0] || occurredTime !== initial.occurred[1] ||
+    scheduledDate !== initial.scheduled[0] || scheduledTime !== initial.scheduled[1];
 
   const validate = () => {
     const errs: Record<string, string> = {};
@@ -95,7 +82,7 @@ export function LeadInteractionForm({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validate()) return;
+    if (saving || !dirty || !validate()) return;
 
     setSaving(true);
     const occurredLocal = joinDateTime(occurredDate, occurredTime);
@@ -110,25 +97,25 @@ export function LeadInteractionForm({
       completed: interaction?.completed ?? false,
     };
 
-    if (interaction) {
-      await updateLeadInteraction(interaction.id, data);
-    } else {
-      await addLeadInteraction(data);
-    }
-
+    const saved = interaction
+      ? await updateLeadInteraction(interaction.id, data)
+      : await addLeadInteraction(data);
     setSaving(false);
-    onClose();
+    if (saved) onClose();
+    else setErrors({ form: 'Could not save this interaction. Try again.' });
   };
 
   return (
-    <Modal
-      isOpen={isOpen}
+    <PeopleEditor
       onClose={onClose}
       title={interaction ? 'Edit interaction' : 'Add interaction'}
-      size="lg"
-      primaryAction={{ label: interaction ? 'Save interaction' : 'Add interaction', form: 'lead-interaction-form', busy: saving }}
+      saveLabel={interaction ? 'Save interaction' : 'Add interaction'}
+      form="lead-interaction-form"
+      dirty={dirty}
+      saving={saving}
     >
       <form id="lead-interaction-form" onSubmit={handleSubmit} className="space-y-4">
+        {errors.form && <p role="alert" className="text-sm text-input-error">{errors.form}</p>}
         <Select
           label="Type"
           value={type}
@@ -176,6 +163,6 @@ export function LeadInteractionForm({
         )}
 
       </form>
-    </Modal>
+    </PeopleEditor>
   );
 }

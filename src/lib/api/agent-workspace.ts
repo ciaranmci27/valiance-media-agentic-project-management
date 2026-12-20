@@ -16,9 +16,8 @@ import {
   agentsOwnedBy,
   callerChannel,
   callerHolds,
-  canManageAgent,
   checkOwnerIds,
-  isAgentOwner,
+  profileOwnership,
   ownersOf,
   ownerGroupsOf,
   addOwnerGroups,
@@ -450,28 +449,36 @@ export async function agentDetail(service: SupabaseClient, viewer: AgentCaller, 
   if (!canHooks) omitted.push('webhooks');
   // A personal agent works for one person (team_members.delegate_of): its keys are theirs to make, its escalation theirs.
   const delegateId = typeof row.delegate_of === 'string' ? row.delegate_of : null;
-  const [health, run, assignments, owners, keys, webhooks, templateKey, access, canManage, ownerGroups, limitState, isOwner, person, heldScopes, chart, audiences, colors] = await Promise.all([
+  const companyOwner = viewer.access.role === 'owner' && !delegateId;
+  // The profile and its current run must agree on ownership, including group membership.
+  const management = profileOwnership(service, viewer, agentId);
+  const keyRead = canKeys ? memberApiKeys(service, agentId) : Promise.resolve(null);
+  const [
+    health, run, assignments, owners, keys, webhooks, templateKey, access, { canManage, isOwner, ownerGroups },
+    limitState, person, heldScopes, audiences, colors, pool, copies, history, origins, moveIssue,
+  ] = await Promise.all([
     service.from('agent_health').select('*').eq('member_id', agentId).maybeSingle().then(({ data }) => (data as Row | null) ?? null),
     service.from('agent_runs').select('*').eq('agent_id', agentId).eq('status', 'running').order('started_at', { ascending: false }).limit(1)
       .then(async ({ data, error }) => {
         if (error || !data?.length) return null;
         const [summary] = await presentStoredRuns(service, data as Row[]);
-        return summary?.status === 'running' ? summary : null;
+        if (summary?.status !== 'running') return null;
+        const managed = (await management).canManage ? new Set([agentId]) : undefined;
+        const visible = await runsVisibleTo(service, viewer, [summary], managed);
+        return visible.has(summary.id) ? summary : null;
       }),
     listAgentAssignments(service, viewer, agentId, { offset: 0, limit: AGENT_DETAIL_ASSIGNMENTS }).catch((error) => {
       if (error instanceof ApiError && error.statusCode === 503) return { rows: [] as ProjectAgentAssignment[], total: 0, hidden_count: 0 };
       throw error;
     }),
     ownersOf(service, [agentId]).then((map) => map.get(agentId) ?? []),
-    canKeys ? memberApiKeys(service, agentId) : Promise.resolve(null),
+    keyRead,
     canHooks ? listWebhookEndpoints(service, { memberId: agentId }) : Promise.resolve(null),
-    appliedTemplateKey(service, agentId),
+    // The full member row already has the template and chart fields on current installs.
+    'agent_template_key' in row ? row.agent_template_key as string | null : appliedTemplateKey(service, agentId),
     memberProjectAccess(service, viewer, [agentId]).then((map) => map.get(agentId) ?? { visible: [], total: 0 }),
-    canManageAgent(service, viewer, agentId),
-    ownerGroupsOf(service, [agentId]).then((map) => map.get(agentId) ?? []),
+    management,
     loadLimitState(service, agentId, true),
-    // One of its owners, in person or through a group: who may open its profile without agents.manage.
-    isAgentOwner(service, agentId, viewer.memberId),
     delegateId
       ? service.from('team_members').select('id, name, status').eq('id', delegateId).maybeSingle().then(({ data }) => (data as Row | null) ?? null)
       : Promise.resolve(null),
@@ -479,20 +486,16 @@ export async function agentDetail(service: SupabaseClient, viewer: AgentCaller, 
     canKeys && !delegateId
       ? resolveMemberAccess(service, agentId).then((agentAccess) => (agentAccess ? apiScopesFor(agentAccess) as string[] : []))
       : Promise.resolve(null),
-    loadAgentAccess(service, [agentId]).then((map) => map.get(agentId) ?? null),
-    audienceSummaries(service, [agentId]),
+    delegateId ? null : audienceSummaries(service, [agentId]),
     agentColors(service, [agentId]),
-  ]);
-  const origins = keys?.length ? await agentKeyOrigins(service, agentId) : null;
-  // Its workers (a pool on one key): distinct live instances, and how many work now.
-  // What it did, for a workspace Owner deciding whether it can be deleted for good (a personal agent never is).
-  const checkEnded = row.runtime_hosted === false && !delegateId && viewer.access.role === 'owner' && keys
-    && !keys.some(key => !key.expires_at || Date.parse(key.expires_at) > Date.now());
-  const [pool, copies, history, moveIssue] = await Promise.all([
     liveInstances(service, agentId),
     loadCopiesState(service, agentId),
-    viewer.access.role === 'owner' && !delegateId ? agentHistory(service, agentId) : Promise.resolve(undefined),
-    checkEnded ? endedCompanyMoveIssue(service, row) : Promise.resolve(undefined),
+    // Only a workspace Owner deciding whether a company agent can be deleted needs history.
+    companyOwner ? agentHistory(service, agentId) : undefined,
+    keyRead.then(keys => keys?.length ? agentKeyOrigins(service, agentId) : null),
+    keyRead.then(keys => companyOwner && row.runtime_hosted === false && keys
+      && !keys.some(key => !key.expires_at || Date.parse(key.expires_at) > Date.now())
+      ? endedCompanyMoveIssue(service, row) : undefined),
   ]);
   return {
     agent: { ...agentView(row), avatar_tone: colors.get(agentId) ?? null, delegate_of: delegateId },
@@ -513,7 +516,7 @@ export async function agentDetail(service: SupabaseClient, viewer: AgentCaller, 
     live_instances: pool,
     // Its copies holding work now against max_copies (null on a database before the setting).
     copies,
-    current_run: run && (await runsVisibleTo(service, viewer, [run], canManage ? new Set([agentId]) : undefined)).has(run.id) ? run : null,
+    current_run: run,
     projects: assignments.rows,
     projects_total: assignments.total,
     projects_hidden: assignments.hidden_count,
@@ -540,10 +543,10 @@ export async function agentDetail(service: SupabaseClient, viewer: AgentCaller, 
     can_manage: canManage,
     is_owner: isOwner,
     // Its place in the chart and who can use it (get_agent_access has the whole picture).
-    orchestrator_id: chart?.orchestrator_id ?? null,
-    reachable_directly: chart?.reachable_directly ?? true,
-    ask_first: chart?.ask_first ?? false,
-    audience_summary: delegateId ? { limited: true, words: 'Only its person' } : audiences.get(agentId) ?? audienceWords([]),
+    orchestrator_id: (row.orchestrator_id as string | null | undefined) ?? null,
+    reachable_directly: row.reachable_directly !== false,
+    ask_first: row.ask_first === true,
+    audience_summary: delegateId ? { limited: true, words: 'Only its person' } : audiences?.get(agentId) ?? audienceWords([]),
     ...(history !== undefined ? { history } : {}),
     omitted,
   };
@@ -796,7 +799,7 @@ export async function hireAgent(
   requireAgentsEnabled(caller.access);
   // Hiring is agents.hire (Owners by default, grantable), on the caller's channel: a key must carry it.
   if (!callerHolds(caller, 'agents.hire')) {
-    throw forbidden('Hiring an agent needs permission to hire agents. Owners have it; an Owner can give it to you.', { reason: 'owner_only', needs: 'agents.hire' });
+    throw forbidden('Ask an Owner for the Create agents permission.', { reason: 'owner_only', needs: 'agents.hire' });
   }
 
   // 1. Check everything first.
@@ -1011,10 +1014,10 @@ async function claimHireRequest(service: SupabaseClient, requestId: string, memb
   if (readError) throw readError;
   const row = data as { hired_by: string; agent_id: string | null } | null;
   if (row && row.hired_by !== memberId) {
-    throw new ApiError(409, 'CONFLICT', 'That request_id belongs to another hire. Send a new one for a new hire.', { reason: 'request_id_reused' });
+    throw new ApiError(409, 'CONFLICT', 'That request_id belongs to a different request. Use a new request_id for each new agent.', { reason: 'request_id_reused' });
   }
   if (row?.agent_id) {
-    throw new ApiError(409, 'CONFLICT', 'This hire already went through; nothing more was made. Its key secret was shown once, in the first answer.', {
+    throw new ApiError(409, 'CONFLICT', 'This request already created an agent. Any key secret was shown only in the first response.', {
       reason: 'already_hired', agent_id: row.agent_id,
     });
   }
@@ -1029,7 +1032,7 @@ async function claimHireRequest(service: SupabaseClient, requestId: string, memb
     .select('request_id');
   if (takeError) throw takeError;
   if ((taken ?? []).length > 0) return requestId;
-  throw new ApiError(409, 'CONFLICT', 'This hire is still being made. Wait for the first answer.', { reason: 'hire_in_progress' });
+  throw new ApiError(409, 'CONFLICT', 'Agent creation is already in progress. Wait for the first response.', { reason: 'hire_in_progress' });
 }
 
 /** How long an unfinished hire claim holds its request id before a retry may take it over. */
@@ -1107,11 +1110,11 @@ async function undoHire(service: SupabaseClient, caller: AgentCaller, state: Hir
   });
   if (error) console.error('[agents] hire rollback audit failed', error);
   if (failure instanceof ApiError) {
-    throw new ApiError(failure.statusCode, failure.code, `The agent was not hired: ${failure.message}. What this call made was undone.`, {
+    throw new ApiError(failure.statusCode, failure.code, `Agent setup stopped. ${failure.message}. Check the agent in Team before trying again.`, {
       ...(typeof failure.details === 'object' && failure.details ? failure.details as Row : {}),
       ...details,
       reason: (failure.details as Row | undefined)?.reason ?? details.reason,
     });
   }
-  throw new ApiError(500, 'HIRE_INCOMPLETE', 'The agent was not hired: it stopped partway. What this call made was undone.', details);
+  throw new ApiError(500, 'HIRE_INCOMPLETE', 'Agent setup stopped before it finished. Check the agent in Team before trying again.', details);
 }

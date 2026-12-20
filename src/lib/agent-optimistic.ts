@@ -69,7 +69,7 @@ export function treeWithAgent<T extends { agents: AgentTreeNode[] }>(tree: T, ag
 export function agentChanges(agentId: string, state: AgentState): OptimisticChange[] {
   return [
     { applies: (key) => key === TEAM_KEY, apply: (data) => teamWithAgent(data as TeamMember[], agentId, state) },
-    { applies: (key) => key === detailKey(agentId), apply: (data) => detailWithAgent(data as AgentDetail, state) },
+    { applies: (key) => key === detailKey(agentId), apply: (data) => data === null ? null : detailWithAgent(data as AgentDetail, state) },
     { applies: (key) => key === TREE_KEY, apply: (data) => treeWithAgent(data as { agents: AgentTreeNode[] }, agentId, state) },
   ];
 }

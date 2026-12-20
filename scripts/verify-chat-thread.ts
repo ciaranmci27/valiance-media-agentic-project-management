@@ -24,6 +24,7 @@
  *
  *   npx tsx --tsconfig tsconfig.mcp-test.json scripts/verify-chat-thread.ts
  */
+import { beginThreadReveal } from '../src/components/chat/ThreadSearch';
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { join } from 'node:path';
@@ -37,7 +38,7 @@ import {
 import { wholeMessageExcerpt } from '../src/lib/chat/compose';
 import { dictatedDraft, speechText } from '../src/lib/chat/dictation';
 import { activeRequest, queueDecision } from '../src/lib/chat/chat-queue';
-import { awayLine } from '../src/components/chat/chat-ui';
+import { awayLine, awayMenuItem, chatSelectionHref, openChatId, watchChatSearch } from '../src/components/chat/chat-ui';
 import { chatPlainText, excerptInMessage, excerptInMessageWords, ownWords } from '../src/lib/chat/plain-text';
 
 let passed = 0;
@@ -168,6 +169,54 @@ check('the cached page itself is not changed', cached.messages.length === 2 && m
 const late = msg('m0', '2026-12-04T09:59:00.000Z');
 check('a message older than the newest lands in time order', mergeSince(cached, since({ messages: [late] })).messages[0].id === 'm0');
 
+// A switch replaces only this page's selection. A docked record belongs to its chat.
+const full = '/ai/chat?from=%2Fmy-tasks&agent=a&task=t&initiative=i';
+{
+  const chats = ['first', 'server', 'last', 'named'].map(id => ({ agent: { id } }));
+  for (const wide of [true, false]) {
+    const pick = (named: string | null, list?: typeof chats) => openChatId(named, list, wide, 'last', 'server');
+    check('a named link waits for membership', pick('named') === null && pick('removed') === null);
+    check('a remembered chat waits for membership', pick(null) === null);
+    check('an explicit recipient never falls back', pick('removed', chats) === null && pick('', chats) === null && pick('named', []) === null);
+    check('a valid recipient wins', pick('named', chats) === 'named');
+    check('only a wide unnamed visit resumes', pick(null, chats) === (wide ? 'last' : null));
+  }
+  check('the server pick then the first chat are wide defaults',
+    openChatId(null, chats, true, 'removed', 'server') === 'server' && openChatId(null, chats, true, null, null) === 'first');
+}
+
+async function chatSearchOrder() {
+  // A history request may ignore cancellation or resolve just before a new jump.
+  for (const result of [true, false]) {
+    const active = { current: null as AbortController | null };
+    let finishOld!: (result: boolean) => void;
+    const older = beginThreadReveal(active, () => new Promise<boolean>(resolve => { finishOld = resolve; }));
+    const newer = beginThreadReveal(active, async () => true);
+    check('the newer loaded match wins immediately', await newer.done === true);
+    finishOld(result);
+    check('a superseded jump cannot flash, report failure or replace history', older.signal.aborted && await older.done === null);
+    older.cancel();
+    check('old cleanup never cancels a newer reveal', !newer.signal.aborted);
+  }
+  const answers: (string | null)[] = [];
+  const report = (answer: string | null) => answers.push(answer);
+  let finish!: (answer: string) => void;
+  const stop = watchChatSearch(new Promise<string>(resolve => { finish = resolve; }), report);
+  stop();
+  watchChatSearch(Promise.resolve('new'), report);
+  await Promise.resolve();
+  finish('old');
+  await Promise.resolve();
+  check('a late search cannot replace the latest result', isDeepStrictEqual(answers, ['new']));
+  watchChatSearch(Promise.reject(new Error('offline')), report);
+  await Promise.resolve();
+  check('a failed search is distinct from an empty answer', answers[1] === null);
+}
+
+check('switching chats retains the way back and clears the dock', chatSelectionHref(full, 'a', 'b') === '/ai/chat?from=%2Fmy-tasks&agent=b');
+check('reselecting the chat keeps its open record', chatSelectionHref(full, 'a', 'a') === full);
+check('All chats on a phone drops the selection', chatSelectionHref('/ai/chat?agent=a', 'a', null) === '/ai/chat');
+
 // ── The thread read: whole once, then ?since ───────────────────────────
 
 async function readLayer() {
@@ -178,10 +227,12 @@ async function readLayer() {
     return new Response(JSON.stringify({ success: true, data: answerWith(url) }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   };
   const { appChatThreadRead } = await import('../src/lib/reads');
-  const { loadRead, peekRead } = await import('../src/lib/query-cache');
+  const { loadRead, peekRead, warmRead } = await import('../src/lib/query-cache');
   const read = appChatThreadRead('agent-1');
   answerWith = () => page([mine, answer]);
-  const first = await loadRead(read, { force: true });
+  const selected = warmRead(read);
+  const first = await loadRead(appChatThreadRead('agent-1'));
+  check('selection and opening share one thread request', await selected === first && calls.length === 1);
   check('first read is the whole page', calls.length === 1 && !calls[0].includes('since='), calls);
   answerWith = (url) => (url.includes('since=') ? since({ messages: [answer], statuses: [{ id: 'm1', status: 'waiting', hold: null }], working_until: '2026-12-04T10:02:00.000Z' }) : page([mine]));
   for (let i = 0; i < 15; i++) await loadRead(read, { force: true });
@@ -343,8 +394,20 @@ check('a refused message (4xx) is edited or removed, never retried as is', sendF
 
 {
   const read = (...parts: string[]) => readFileSync(join(__dirname, '..', 'src', 'components', ...parts), 'utf8');
+  const unlinked = { away_forward: false, away_channel: null };
+  check('without a linked account and with forwarding off, the action opens chat accounts',
+    awayMenuItem(unlinked).checked === undefined);
+  check('a lost connection still lets a person switch forwarding off',
+    awayMenuItem({ ...unlinked, away_forward: true }).checked === true);
+  const linked = awayMenuItem({ away_forward: false, away_channel: { provider: 'slack', label: 'Slack' } });
+  check('forwarding describes the scope and automatic destination without promising a provider',
+    linked.checked === false && /across chats/i.test(linked.label) && /private/i.test(linked.description)
+      && /automatically/i.test(linked.description) && !/Slack/i.test(linked.label + linked.description));
   const page = read('chat', 'ChatsPage.tsx');
   const panel = read('chat', 'AskPanel.tsx');
+  check('list and search waits have distinct busy labels', page.includes('label="Loading chats"') && page.includes('label="Searching chats"') && read('chat', 'AgentChooser.tsx').includes('<Skeleton label={label}'));
+  check('search results target the selected message', page.includes('onOpen(agent.id, message.id)'));
+  check('both headers share the search action', [page, panel].every(file => file.includes('search.action,')));
   const menu = read('ui', 'RowActionsMenu.tsx');
   check('the Chats page and the Ask panel both put the away setting last in the More menu', [page, panel].every((file) => file.includes('const away = useAwayAction();') && file.includes('...(away ? [away] : []),')));
   check('the Chats page search row has no settings popover', !page.includes('<Popover') && !page.includes('Settings2'));
@@ -424,7 +487,7 @@ async function assistantShortcuts() {
     && !projectQuestion('assistant', project, ['projects.read', 'invoices.read'], 'A\nSend now'));
 }
 
-void readLayer().then(refusedFiles).then(assistantShortcuts).then(() => {
+void readLayer().then(chatSearchOrder).then(refusedFiles).then(assistantShortcuts).then(() => {
   if (failures.length) {
     console.error(`verify-chat-thread: ${failures.length} failed, ${passed} passed`);
     for (const failure of failures) console.error(`  x ${failure}`);

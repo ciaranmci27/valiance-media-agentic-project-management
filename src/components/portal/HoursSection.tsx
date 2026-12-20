@@ -79,6 +79,7 @@ function weeklyHours(entries: Entry[], firstDay: WeekStart): { weeks: WeekBucket
 /** Hours per week as bars, the current week at full strength, the tallest bar labelled. */
 function WeeklyChart({ entries }: { entries: Entry[] }) {
   const { weekStart } = useRegion();
+  const [showWeeks, setShowWeeks] = useState(false);
   const { weeks, toToday } = useMemo(() => weeklyHours(entries, weekStart), [entries, weekStart]);
   const max = Math.max(...weeks.map(w => w.hours));
   const peakIndex = weeks.findIndex(w => w.hours === max);
@@ -153,6 +154,25 @@ function WeeklyChart({ entries }: { entries: Entry[] }) {
           ))}
         </div>
       </div>
+      <button
+        type="button"
+        aria-expanded={showWeeks}
+        onClick={() => setShowWeeks(value => !value)}
+        className="vm-btn vm-btn-ghost vm-btn-sm mt-6 w-full sm:w-auto"
+      >
+        <ChevronDown size={15} aria-hidden="true" className={showWeeks ? 'rotate-180' : ''} />
+        {showWeeks ? 'Hide weekly totals' : 'Show weekly totals'}
+      </button>
+      {showWeeks && (
+        <dl className="mt-3 text-sm">
+          {weeks.map(week => (
+            <div key={week.start.getTime()} className="vm-row flex flex-wrap justify-between gap-2 py-2">
+              <dt>Week of {formatMonthDay(week.start)}</dt>
+              <dd className="vm-mono">{formatHoursMinutes(week.hours)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
     </div>
   );
 }

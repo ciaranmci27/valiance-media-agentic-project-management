@@ -2,10 +2,12 @@
 
 import { useState, useEffect } from 'react';
 import { ChevronLeft, ChevronRight, Download, Pencil } from 'lucide-react';
+import { toast } from './Toast';
 import { IconButton } from '@/components/ui/IconButton';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import Modal from '@/components/ui/Modal';
+import { downloadFile } from '@/lib/storage/download-file';
 import { storedFileHref } from '@/lib/storage/stored-file-url';
 import { useScriptNonce } from '@/lib/security/script-nonce';
 import { withScriptNonce } from '@/lib/security/preview-nonce';
@@ -49,6 +51,7 @@ interface FilePreviewModalProps {
   isOpen: boolean;
   onClose: () => void;
   file: { name: string; file_url: string; mime_type: string } | null;
+  onDownload?: () => Promise<void>;
   onEdit?: (file: { name: string; file_url: string; mime_type: string }) => void;
   /** One of several (a chat message's photos): "2 of 4" with previous and next, also on the arrow keys. */
   position?: { index: number; count: number; onPrev: () => void; onNext: () => void };
@@ -156,7 +159,7 @@ function SpreadsheetTable({ rows }: { rows: string[][] }) {
   );
 }
 
-export function FilePreviewModal({ isOpen, onClose, file, onEdit, position }: FilePreviewModalProps) {
+export function FilePreviewModal({ isOpen, onClose, file, onEdit, onDownload, position }: FilePreviewModalProps) {
   const [content, setContent] = useState<string | null>(null);
   // The page's script nonce: an HTML preview's own scripts run only with it (srcdoc takes the page's policy).
   const nonce = useScriptNonce();
@@ -186,6 +189,7 @@ export function FilePreviewModal({ isOpen, onClose, file, onEdit, position }: Fi
         try {
           const XLSX = await import('xlsx');
           const res = await fetch(storedFileHref(file.file_url));
+          if (!res.ok) throw new Error('Preview unavailable');
           const buf = await res.arrayBuffer();
           const wb = XLSX.read(buf, { type: 'array' });
           const ws = wb.Sheets[wb.SheetNames[0]];
@@ -200,7 +204,10 @@ export function FilePreviewModal({ isOpen, onClose, file, onEdit, position }: Fi
     } else if (isCsv) {
       setLoading(true);
       fetch(storedFileHref(file.file_url))
-        .then(res => res.text())
+        .then(res => {
+          if (!res.ok) throw new Error('Preview unavailable');
+          return res.text();
+        })
         .then(text => {
           setContent(text);
           setSheetRows(parseCsvToRows(text));
@@ -210,7 +217,10 @@ export function FilePreviewModal({ isOpen, onClose, file, onEdit, position }: Fi
     } else if (isTextBasedFile(file.mime_type, file.name)) {
       setLoading(true);
       fetch(storedFileHref(file.file_url))
-        .then(res => res.text())
+        .then(res => {
+          if (!res.ok) throw new Error('Preview unavailable');
+          return res.text();
+        })
         .then(text => setContent(text))
         .catch(() => setContent(null))
         .finally(() => setLoading(false));
@@ -235,18 +245,11 @@ export function FilePreviewModal({ isOpen, onClose, file, onEdit, position }: Fi
 
   const handleDownload = async () => {
     try {
-      const res = await fetch(storedFileHref(file.file_url));
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = file.name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } catch {
-      // silent
+      if (onDownload) await onDownload();
+      else await downloadFile(storedFileHref(file.file_url), file.name);
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return;
+      toast('error', `Could not download ${file.name}. Try again.`);
     }
   };
 

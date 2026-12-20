@@ -1,11 +1,15 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import type { Project } from '@/lib/types';
+import { projectAccessTables } from '@/lib/agent-read-scope';
+import { afterProjectIntent } from '@/lib/route-loading';
+import { projectOverviewReads, useIntent, useProjectReadAccess } from '@/lib/reads';
 import { workspaceApi } from '@/lib/agent-workspace';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { presets, emptyExperience, experienceWriteSchema, publishExperience, type ExperienceData, type ExperienceWrite } from '@/lib/project-experience';
-import { invalidateTables, setReadData, useRead, type Read } from '@/lib/query-cache';
+import { invalidateTables, setReadData, useRead, warmReads, type Read } from '@/lib/query-cache';
 import { toast } from '@/components/ui/Toast';
 
 const url = '/api/workspace/project-experience';
@@ -23,18 +27,37 @@ function sample(member: string, project?: string): ExperienceData {
   return { ...result, workspace: root.workspace, overrides };
 }
 
+function experienceRead(isDemoMode: boolean, member: string, role: string | undefined, projectId?: string | null): Read<ExperienceData> {
+  return {
+    key: JSON.stringify(['project-experience', isDemoMode, member, role, projectId]),
+    tables, discardOn: projectAccessTables,
+    load: () => isDemoMode ? Promise.resolve(sample(member, projectId ?? undefined))
+      : workspaceApi<ExperienceData>(projectId ? url + '?projectId=' + encodeURIComponent(projectId) : url),
+  };
+}
+
+// Warm one intended destination. Scanning a list or opening an unrelated
+// page should never start the whole workspace's project reports.
+export function useProjectIntent() {
+  const { teamMemberId, access } = useAuth();
+  const can = useProjectReadAccess();
+  const intent = useIntent(access);
+  return (project: Pick<Project, 'id' | 'created_at' | 'is_home'>) => intent(() => {
+    if (!teamMemberId || access?.status !== 'active' || document.hidden) return;
+    const read = experienceRead(can.isDemo, teamMemberId, access.role, project.id);
+    void afterProjectIntent(read, project.created_at ?? '', () => {
+      warmReads(projectOverviewReads(project.id, { ...can, invoices: can.invoices && !project.is_home }));
+    });
+  });
+}
+
 export function useProjectExperience(projectId?: string | null) {
   const { teamMemberId, access } = useAuth();
   const { isDemoMode } = useDemo();
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
   const member = teamMemberId ?? '';
-  const read: Read<ExperienceData> = {
-    key: JSON.stringify(['project-experience', isDemoMode, member, access?.role, projectId]),
-    tables,
-    load: () => isDemoMode ? Promise.resolve(sample(member, projectId ?? undefined))
-      : workspaceApi<ExperienceData>(projectId ? url + '?projectId=' + encodeURIComponent(projectId) : url),
-  };
+  const read = experienceRead(isDemoMode, member, access?.role, projectId);
   const state = useRead(member && projectId !== null ? read : null);
 
   async function save(write: ExperienceWrite): Promise<boolean> {

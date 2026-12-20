@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, X as XIcon, RotateCcw, Paperclip, FileText, ExternalLink } from 'lucide-react';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
@@ -165,7 +165,33 @@ function attachmentsFromMetadata(
 
 // ─── Modal ───────────────────────────────────────────────────────────────────
 
+interface Draft {
+  overrides: Record<string, string>;
+  to?: string[];
+  cc: string[];
+  bcc: string[];
+}
+
+// Only the initial draft can inherit a default To. Clearing it must never
+// silently restore the primary contact returned by the preview API.
+export function reviewedDraft(
+  draft: Draft,
+  result: Pick<PreviewResult, 'to' | 'cc' | 'bcc' | 'subject' | 'html' | 'defaults'>,
+  signal: AbortSignal,
+): Draft | null {
+  if (signal.aborted || !result.subject?.trim() || !result.html?.trim() || !result.to?.length) return null;
+  const to = draft.to ?? result.to;
+  if (JSON.stringify([to, draft.cc, draft.bcc]) !== JSON.stringify([result.to, result.cc, result.bcc])) return null;
+  return { ...draft, to, overrides: { ...result.defaults, ...draft.overrides } };
+}
+
 export default function ClientEmailPreviewModal(props: ClientEmailPreviewModalProps) {
+  if (!props.open) return null;
+  const key = JSON.stringify([props.projectId, props.manual, props.pending?.id, props.readonlyComm?.id]);
+  return <EmailEditor key={key} {...props} />;
+}
+
+function EmailEditor(props: ClientEmailPreviewModalProps) {
   const { open, onClose, projectId, manual, pending, readonlyComm, onCompleted } = props;
   const { getContactsByProject } = useApp();
 
@@ -192,143 +218,82 @@ export default function ClientEmailPreviewModal(props: ClientEmailPreviewModalPr
       .map(c => ({ email: c.email, name: c.name }));
   }, [getContactsByProject, projectId]);
 
-  const [overrides, setOverrides] = useState<Record<string, string>>({});
-  const [preview, setPreview] = useState<PreviewResult | null>(null);
-  const [loadingPreview, setLoadingPreview] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [initialDraft] = useState<Draft>(() => ({
+    overrides: pending?.slot_overrides ?? {},
+    to: pending?.recipients?.to?.length ? pending.recipients.to : undefined,
+    cc: pending?.recipients?.cc ?? [],
+    bcc: pending?.recipients?.bcc ?? [],
+  }));
+  const [draft, setDraft] = useState(initialDraft);
+  const { overrides, to = [], cc, bcc } = draft;
+  const [reviewed, setReviewed] = useState<Draft | null>(null);
+  const [preview, setPreview] = useState<PreviewResult | null>(() => readonlyComm ? {
+    to: readonlyComm.recipients?.to || [],
+    cc: readonlyComm.recipients?.cc || [],
+    bcc: readonlyComm.recipients?.bcc || [],
+    subject: readonlyComm.subject || '',
+    html: readonlyComm.rendered_html || '',
+    text: ('rendered_text' in readonlyComm && typeof readonlyComm.rendered_text === 'string') ? readonlyComm.rendered_text : '',
+    defaults: {},
+    metadata: readonlyComm.metadata || {},
+  } : null);
+  const [previewError, setError] = useState<string | null>(null);
+  const error = draft.to?.length === 0 ? 'Add at least one recipient.' : previewError;
   const [submitting, setSubmitting] = useState(false);
-  const seededRef = useRef(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
-
-  const [to, setTo] = useState<string[]>([]);
-  const [cc, setCc] = useState<string[]>([]);
-  const [bcc, setBcc] = useState<string[]>([]);
-  const [showCc, setShowCc] = useState(false);
-  const [showBcc, setShowBcc] = useState(false);
-  const recipientsSeededRef = useRef(false);
+  const [showCc, setShowCc] = useState(cc.length > 0);
+  const [showBcc, setShowBcc] = useState(bcc.length > 0);
+  const current = reviewed === draft && !!preview;
+  const loadingPreview = !readonlyComm && !current && !error;
+  const edit = (patch: Partial<Draft>) => {
+    setDraft(prev => ({ ...prev, ...patch }));
+    setError(null);
+  };
   const attachments = useMemo<PreviewAttachment[]>(() => {
     if (preview?.attachments?.length) return preview.attachments;
     return attachmentsFromMetadata(projectId, type, preview?.metadata, context.invoiceId);
   }, [context.invoiceId, preview, projectId, type]);
 
-  // Reset state when modal (re)opens
-  useEffect(() => {
-    if (!open) {
-      seededRef.current = false;
-      recipientsSeededRef.current = false;
-      setOverrides({});
-      setPreview(null);
-      setError(null);
-      setSubmitting(false);
-      setTo([]);
-      setCc([]);
-      setBcc([]);
-      setShowCc(false);
-      setShowBcc(false);
-      return;
-    }
-    // Seed overrides from pending.slot_overrides only when the reviewer has
-    // actually customized fields. Automated enqueues store an empty {} which
-    // must fall through so the server-rendered defaults populate the inputs.
-    const pendingOverrides = pending?.slot_overrides as Record<string, string> | undefined;
-    if (pendingOverrides && Object.keys(pendingOverrides).length > 0 && !seededRef.current) {
-      setOverrides({ ...pendingOverrides });
-      seededRef.current = true;
-    }
-    // Seed recipients from pending.recipients if present
-    if (pending?.recipients && !recipientsSeededRef.current) {
-      const r = pending.recipients;
-      if (r.to?.length) setTo(r.to);
-      if (r.cc?.length) { setCc(r.cc); setShowCc(true); }
-      if (r.bcc?.length) { setBcc(r.bcc); setShowBcc(true); }
-      recipientsSeededRef.current = true;
-    }
-  }, [open, pending]);
-
-  const runPreview = useCallback(async (nextOverrides: Record<string, string>) => {
-    if (!type) return;
-    setLoadingPreview(true);
-    setError(null);
-    try {
-      const recipientsPayload = (to.length || cc.length || bcc.length)
-        ? { to, cc, bcc }
-        : undefined;
-      const res = await fetch(`/api/projects/${projectId}/client-communications`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'preview',
-          type,
-          slotOverrides: nextOverrides,
-          context,
-          recipients: recipientsPayload,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Preview failed');
-        setPreview(null);
-      } else {
-        setPreview(data as PreviewResult);
-        // Seed overrides with defaults on first successful preview
-        if (!seededRef.current && data.defaults) {
-          setOverrides({ ...(data.defaults as Record<string, string>) });
-          seededRef.current = true;
-        }
-        // Adopt server's default recipients on first preview if we have none yet
-        if (!recipientsSeededRef.current && Array.isArray(data.to) && data.to.length) {
-          setTo(data.to);
-          recipientsSeededRef.current = true;
-        }
+  // Each edit replaces the draft immediately, including during the debounce.
+  // Keep the old iframe mounted for scroll continuity, but never submit it.
+  useLayoutEffect(() => {
+    if (!type || readonlyComm || reviewed === draft || error) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const run = async () => {
+      try {
+        const res = await fetch(`/api/projects/${projectId}/client-communications`, {
+          method: 'POST',
+          signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'preview', type, slotOverrides: draft.overrides, context,
+            recipients: { to: draft.to, cc: draft.cc, bcc: draft.bcc },
+          }),
+        });
+        const data = await res.json();
+        if (signal.aborted) return;
+        if (!res.ok) throw new Error(data.error || 'Preview failed');
+        const snapshot = reviewedDraft(draft, data, signal);
+        if (!snapshot) throw new Error('Check the email content and recipients before sending.');
+        setPreview(data);
+        setDraft(snapshot);
+        setReviewed(snapshot);
+      } catch (err) {
+        if (!signal.aborted) setError(err instanceof Error ? err.message : 'Preview failed');
       }
-    } catch (err: any) {
-      setError(err?.message || 'Preview failed');
-      setPreview(null);
-    } finally {
-      setLoadingPreview(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, type, context]);
-
-  // Initial preview when modal opens. In readonly mode we don't call the
-  // preview API; the stored row already contains the exact subject and HTML
-  // that was sent (or attempted), so we seed the preview state from it and
-  // populate the recipient display from the stored row.
-  useEffect(() => {
-    if (!open || !type) return;
-    if (readonlyComm) {
-      setPreview({
-        to: readonlyComm.recipients?.to || [],
-        cc: readonlyComm.recipients?.cc || [],
-        bcc: readonlyComm.recipients?.bcc || [],
-        subject: readonlyComm.subject || '',
-        html: readonlyComm.rendered_html || '',
-        text: (readonlyComm as any).rendered_text || '',
-        defaults: {},
-        metadata: readonlyComm.metadata || {},
-      });
-      if (readonlyComm.recipients?.to?.length) setTo(readonlyComm.recipients.to);
-      if (readonlyComm.recipients?.cc?.length) setCc(readonlyComm.recipients.cc);
-      if (readonlyComm.recipients?.bcc?.length) setBcc(readonlyComm.recipients.bcc);
-      return;
-    }
-    runPreview(pending?.slot_overrides ? (pending.slot_overrides as Record<string, string>) : {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, type]);
-
-  // Debounced re-render when overrides change. Skipped in readonly mode
-  // (there is no editor pane, so overrides can't change).
-  useEffect(() => {
-    if (!open || !seededRef.current || readonlyComm) return;
-    const h = setTimeout(() => runPreview(overrides), 400);
-    return () => clearTimeout(h);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [overrides]);
+    };
+    const timer = setTimeout(run, draft === initialDraft ? 0 : 400);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [projectId, type, context, initialDraft, draft, reviewed, readonlyComm, error]);
 
   // Paint preview HTML imperatively into the iframe. First paint does a full
   // document.write; subsequent paints swap only <body> innerHTML so the
   // browser doesn't navigate, doesn't flash white, and keeps scroll position.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!preview || !iframeRef.current) return;
     const doc = iframeRef.current.contentDocument;
     if (!doc) return;
@@ -358,16 +323,16 @@ export default function ClientEmailPreviewModal(props: ClientEmailPreviewModalPr
   }, [preview]);
 
   const handleSlotChange = (key: string, value: string) => {
-    setOverrides(prev => ({ ...prev, [key]: value }));
+    edit({ overrides: { ...overrides, [key]: value } });
   };
 
   const resetSlot = (key: string) => {
     if (!preview?.defaults) return;
-    setOverrides(prev => ({ ...prev, [key]: preview.defaults[key] ?? '' }));
+    handleSlotChange(key, preview.defaults[key] ?? '');
   };
 
   const handleSend = async () => {
-    if (!type) return;
+    if (!type || !current || submitting) return;
     if (to.length === 0) {
       toast('error', 'Add at least one recipient');
       return;
@@ -393,15 +358,15 @@ export default function ClientEmailPreviewModal(props: ClientEmailPreviewModalPr
         onCompleted?.();
         onClose();
       }
-    } catch (err: any) {
-      toast('error', err?.message || 'Failed to send email');
+    } catch (err) {
+      toast('error', err instanceof Error ? err.message : 'Failed to send email');
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleApprove = async () => {
-    if (!pending) return;
+    if (!pending || !current || submitting) return;
     if (to.length === 0) {
       toast('error', 'Add at least one recipient');
       return;
@@ -425,8 +390,8 @@ export default function ClientEmailPreviewModal(props: ClientEmailPreviewModalPr
         onCompleted?.();
         onClose();
       }
-    } catch (err: any) {
-      toast('error', err?.message || 'Failed to approve');
+    } catch (err) {
+      toast('error', err instanceof Error ? err.message : 'Failed to approve');
     } finally {
       setSubmitting(false);
     }
@@ -449,8 +414,8 @@ export default function ClientEmailPreviewModal(props: ClientEmailPreviewModalPr
         onCompleted?.();
         onClose();
       }
-    } catch (err: any) {
-      toast('error', err?.message || 'Failed to dismiss');
+    } catch (err) {
+      toast('error', err instanceof Error ? err.message : 'Failed to dismiss');
     } finally {
       setSubmitting(false);
     }
@@ -475,13 +440,14 @@ export default function ClientEmailPreviewModal(props: ClientEmailPreviewModalPr
       primaryAction={mode === 'readonly' ? undefined : {
         label: submitting ? 'Sending' : 'Send email',
         onClick: () => void (mode === 'pending' ? handleApprove() : handleSend()),
-        disabled: loadingPreview || !preview,
+        disabled: !current || submitting,
         busy: submitting,
       }}
     >
       {error && (
         <div className="mb-3 rounded-lg border border-rose-500/30 bg-rose-500/15 px-3 py-2 text-sm text-rose-300">
-          {error}
+          <span role="alert">{error}</span>
+          {draft.to?.length !== 0 && <Button variant="ghost" size="sm" onClick={() => setError(null)}>Try again</Button>}
         </div>
       )}
 
@@ -500,7 +466,7 @@ export default function ClientEmailPreviewModal(props: ClientEmailPreviewModalPr
             <RecipientRow
               label="To"
               value={to}
-              onChange={setTo}
+              onChange={value => edit({ to: value })}
               contactOptions={contactOptions}
               excludeEmails={[...cc, ...bcc]}
               disabled={submitting}
@@ -509,22 +475,22 @@ export default function ClientEmailPreviewModal(props: ClientEmailPreviewModalPr
               <RecipientRow
                 label="Cc"
                 value={cc}
-                onChange={setCc}
+                onChange={value => edit({ cc: value })}
                 contactOptions={contactOptions}
                 excludeEmails={[...to, ...bcc]}
                 disabled={submitting}
-                onRemove={() => { setCc([]); setShowCc(false); }}
+                onRemove={() => { edit({ cc: [] }); setShowCc(false); }}
               />
             ) : null}
             {showBcc ? (
               <RecipientRow
                 label="Bcc"
                 value={bcc}
-                onChange={setBcc}
+                onChange={value => edit({ bcc: value })}
                 contactOptions={contactOptions}
                 excludeEmails={[...to, ...cc]}
                 disabled={submitting}
-                onRemove={() => { setBcc([]); setShowBcc(false); }}
+                onRemove={() => { edit({ bcc: [] }); setShowBcc(false); }}
               />
             ) : null}
             {(!showCc || !showBcc) && (
@@ -599,7 +565,7 @@ export default function ClientEmailPreviewModal(props: ClientEmailPreviewModalPr
             </div>
           )}
           <div className="flex items-center justify-between border-b border-white/[0.08] bg-surface-raised px-3 py-2 text-xs text-zinc-300">
-            <span>Preview</span>
+            <span role="status">{preview && !readonlyComm && !current ? 'Previous preview' : 'Preview'}</span>
             {loadingPreview && (
               <span className="flex items-center gap-1">
                 <Loader2 size={12} className="animate-spin" />

@@ -14,10 +14,11 @@ import { groupsPageRead, GROUP_TABLES, GROUPS_PAGE_SIZE } from '@/lib/reads';
 import { demoCreateGroup, demoGroupsPage } from '@/lib/demo-project-agents';
 import { workspaceApi, fieldErrorsFrom } from '@/lib/agent-workspace';
 import { GROUP_DESCRIPTION_MAX, GROUP_NAME_MAX, slugifyGroupName, type GroupView } from '@/lib/groups';
-import { Header } from '@/components/layout/Header';
+import { Header, HeaderCreate } from '@/components/layout/Header';
 import { Button } from '@/components/ui/Button';
 import Modal, { ModalAdvanced } from '@/components/ui/Modal';
 import { Card } from '@/components/ui/Card';
+import { CountBadge } from '@/components/ui/CountBadge';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ShowMore } from '@/components/ui/ShowMore';
 import { Bone, Skeleton } from '@/components/projects/TabLayout';
@@ -51,12 +52,12 @@ export default function GroupsPage() {
   const search = useDebounced(filters.search.trim());
   const readFor = useCallback((page: number) => (isDemoMode
     ? { key: `groups:demo-sample:${search}:${page}`, tables: GROUP_TABLES, load: async () => demoGroupsPage(search) }
-    : groupsPageRead(search, page, false)), [search, isDemoMode]);
+    : groupsPageRead(search, page, false)), [isDemoMode, search]);
   const list = usePagedRead<GroupView>(readFor, search);
 
   const href = (g: GroupView) => `/team/groups/${g.id}`;
   const countLine = (g: GroupView) => `${g.member_count} member${g.member_count === 1 ? '' : 's'}${g.lead_count ? `, ${g.lead_count} lead${g.lead_count === 1 ? '' : 's'}` : ''}`;
-  const newGroup = canManage ? <Button icon={<Plus size={16} aria-hidden="true" />} onClick={() => setCreating(true)}>New group</Button> : undefined;
+  const newGroup = canManage ? <Button variant="secondary" size="sm" icon={<Plus size={16} aria-hidden="true" />} onClick={() => setCreating(true)}>New group</Button> : undefined;
 
   // A row list in one card (Rule 4), the intro in the card's header (Rule 17).
   const row = (g: GroupView) => (
@@ -79,9 +80,9 @@ export default function GroupsPage() {
     <div className="animate-fadeIn min-h-screen">
       <Header
         title="Team"
-        subtitle={<span className="hidden sm:inline">{list.loading ? 'Loading groups' : `${list.total} group${list.total === 1 ? '' : 's'}`}</span>}
+        subtitle="Browse team groups and see which ones you belong to."
         searchPlaceholder="Search groups"
-        actions={newGroup}
+        primaryAction={canManage && <HeaderCreate noun="group" onClick={() => setCreating(true)} />}
       />
       <TeamTabs active="groups" />
 
@@ -89,6 +90,9 @@ export default function GroupsPage() {
         <Card
           title="Groups"
           icon={<UsersRound size={16} aria-hidden="true" />}
+          afterTitle={!list.failed && !list.loading && (
+            <CountBadge count={list.total} label={`${list.total} ${list.total === 1 ? 'group' : 'groups'}`} tone="neutral" showZero />
+          )}
           description={`Ask a group instead of one person. Every member gets the question and any of them can answer. A group can also own agents, handle an inbox and own ${PROJECT_SECTION_LABEL.lowerPlural}.`}
           bodyClassName="pb-1"
         >
@@ -123,7 +127,7 @@ export default function GroupsPage() {
           ) : (
             <>
               <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">{list.rows.map(row)}</ul>
-              <ShowMore shown={list.rows.length} total={list.total} step={GROUPS_PAGE_SIZE} onMore={list.loadMore} noun="groups" className="border-t border-white/[0.06]" />
+              <ShowMore shown={list.rows.length} total={list.total} step={GROUPS_PAGE_SIZE} busy={list.loadingMore} onMore={list.loadMore} noun="groups" className="border-t border-white/[0.06]" />
               {list.moreFailed && <p role="alert" className="px-4 pb-3 text-center text-xs text-red-300">Could not load more. Try again.</p>}
             </>
           )}
@@ -186,10 +190,11 @@ function CreateGroupModal({ isOpen, onClose, onCreated }: { isOpen: boolean; onC
       isOpen={isOpen}
       onClose={close}
       title="New group"
+      preventDismiss={busy}
       size="md"
       primaryAction={{ label: busy ? 'Creating' : 'Create group', form: 'new-group-form', busy }}
     >
-      <form id="new-group-form" onSubmit={submit} className="space-y-4">
+      <form inert={busy} id="new-group-form" onSubmit={submit} className="space-y-4">
         <TextInput label="Name *" value={name} onChange={setName} placeholder="Finance" error={errors.name} autoFocus maxLength={GROUP_NAME_MAX} />
         <Textarea label="About" value={description} onChange={setDescription} rows={3} maxLength={GROUP_DESCRIPTION_MAX} placeholder="What this group handles, so people know when to ask it." />
         <ModalAdvanced defaultOpen={Boolean(slug || errors.slug)}>

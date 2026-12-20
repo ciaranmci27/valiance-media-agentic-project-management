@@ -89,7 +89,7 @@ export function Stepper({ steps, current, reached, onJump, label = 'Progress' }:
 /** The page around a flow: title, a way out, the stepper, the step, and an aside. */
 export function FlowShell({ title, subtitle, exitHref, exitLabel = 'Cancel', onExit, stepper, aside, children }: {
   title: string;
-  subtitle?: ReactNode;
+  subtitle: string;
   exitHref: string;
   exitLabel?: string;
   /** Asks before leaving (unsaved work, a secret not yet saved): called instead of following the link. */

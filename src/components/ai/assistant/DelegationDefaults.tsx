@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -50,7 +51,16 @@ export function DelegationDefaults() {
 
   if (!query) return null;
   if (failed) return <EmptyState framed variant="error" title="Couldn’t check assistant access" description="Refresh before reviewing access." onRetry={reload} />;
-  if (!data) return <div className="glass-card h-28 rounded-xl motion-safe:animate-pulse" aria-busy="true" aria-label="Checking assistant access" />;
+  const header = {
+    id: 'assistant-access', title: 'Assistant access', icon: <ShieldCheck />,
+    description: 'Choose how people can add features within their own access. Manually connected assistants need owner approval and a separate choice by their person.',
+    action: <Button size="sm" variant="secondary" disabled={busy || !data} onClick={reload}>Refresh access</Button>,
+  };
+  if (!data) return (
+    <Card {...header} bodyClassName="">
+      <SkeletonRows label="Checking assistant access" action rows={2} />
+    </Card>
+  );
 
   const save = async (change: Change) => {
     if (busy) return;
@@ -105,9 +115,7 @@ export function DelegationDefaults() {
   const pending = data.requests.filter((row) => row.state === 'pending');
   const rows = [...pending, ...data.requests.filter((row) => row.state !== 'pending')];
   return (
-    <Card id="assistant-access" title="Assistant access" icon={<ShieldCheck />}
-      description="Choose how people can add features within their own access. Manually connected assistants need owner approval and a separate choice by their person."
-      action={<Button size="sm" variant="secondary" disabled={busy} onClick={reload}>Refresh access</Button>}>
+    <Card {...header}>
       <div className="space-y-4">
         {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
         <p role="status" className="text-sm text-zinc-300">{busy ? 'Saving access' : result || (pending.length

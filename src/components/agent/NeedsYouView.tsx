@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { Bone, Skeleton } from '@/components/projects/TabLayout';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { useRouter } from 'next/navigation';
 import { Check, Clock, Eye, GitMerge, Lightbulb, MessageSquareWarning, MoreHorizontal, Send, Server, X } from 'lucide-react';
 import { useApp } from '@/lib/store';
@@ -28,7 +28,6 @@ import { aiServerDownSinceWords } from '@/lib/ai-server';
 import { BUDGET_SNOOZE_KIND, SNOOZE_CHOICES, snoozeUntil, type SnoozeChoice, type SnoozeKind } from '@/lib/notifications';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { Button } from '@/components/ui/Button';
-import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ShowMore } from '@/components/ui/ShowMore';
 import { QuestionCard } from '@/components/questions/QuestionCard';
@@ -346,7 +345,7 @@ export function NeedsYouView({ items, onOpenTask, limit, review = false }: {
 
 /** How far back Decided reaches. */
 const DECIDED_DAYS = 30;
-const DECIDED_PAGE = 20;
+const DECIDED_PAGE = 5;
 
 interface DecidedEntry {
   id: string;
@@ -372,6 +371,7 @@ export function DecidedList({ onOpenTask }: { onOpenTask: (taskId: string) => vo
   const mayReview = hasPermission(access, 'suggestions.manage');
   const { isDemoMode } = useDemo();
   const decided = useRead(decidedQuestionsRead(isDemoMode));
+  const warmTask = useTaskWarmer();
   const [pages, setPages] = useState(1);
   // When this list was opened: the 30 days it covers.
   const [openedAt] = useState(() => Date.now());
@@ -422,20 +422,20 @@ export function DecidedList({ onOpenTask }: { onOpenTask: (taskId: string) => vo
 
   const incomplete = loadErrors.some((key) => key === 'team' || key === 'projects' || (mayReview && key === 'suggestions'));
   if (decided.failed || incomplete) {
-    return <EmptyState framed variant="error" title="Could not load recent decisions" description="Check your connection and try again."
+    return <EmptyState variant="error" title="Could not load recent decisions" description="Check your connection and try again."
       onRetry={() => { if (decided.failed) decided.reload(); if (incomplete) void retryFailedLoads(); }} />;
   }
   if (loading || (decided.loading && !decided.data)) {
-    return <Skeleton label="Loading decisions"><Bone className="h-36 w-full" /></Skeleton>;
+    return <SkeletonRows label="Loading decisions" leading="avatar" />;
   }
   if (entries.length === 0) {
-    return <EmptyState framed icon={<Clock />} title="No recent decisions" description="Answers and decisions from the last 30 days appear here." />;
+    return <EmptyState compact icon={<Clock />} title="No recent decisions" description="Answers to questions and reviewed suggestions appear here." />;
   }
 
   const shown = entries.slice(0, pages * DECIDED_PAGE);
   return (
-    <Card icon={<Clock />} title="Decisions in the last 30 days" bodyClassName="">
-      <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
+    <>
+      <ul className="divide-y divide-white/[0.06]">
         {shown.map((entry) => {
           const agent = entry.agentId ? memberById.get(entry.agentId) : undefined;
           const project = entry.projectId ? projectById.get(entry.projectId) : undefined;
@@ -449,7 +449,7 @@ export function DecidedList({ onOpenTask }: { onOpenTask: (taskId: string) => vo
                   {project && <><span aria-hidden="true">·</span><span>{project.name}</span></>}
                 </p>
                 {entry.taskId ? (
-                  <button type="button" onClick={() => onOpenTask(entry.taskId!)} className="mt-1 block max-w-full rounded text-left text-sm font-medium leading-snug text-white hover:text-brand-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                  <button type="button" onClick={() => onOpenTask(entry.taskId!)} {...warmTask(entry.taskId)} className="mt-1 block max-w-full rounded text-left text-sm font-medium leading-snug text-white hover:text-brand-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
                     {entry.title}
                   </button>
                 ) : (
@@ -467,6 +467,6 @@ export function DecidedList({ onOpenTask }: { onOpenTask: (taskId: string) => vo
         })}
       </ul>
       <ShowMore shown={shown.length} total={entries.length} step={DECIDED_PAGE} onMore={() => setPages(pages + 1)} noun="decisions" />
-    </Card>
+    </>
   );
 }

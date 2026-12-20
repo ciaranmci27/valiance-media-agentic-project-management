@@ -10,8 +10,7 @@ import { PinGate } from '@/components/portal/PinGate';
 import { PortalRoot } from '@/components/portal/PortalShell';
 import { PortalError, PortalLoading } from '@/components/portal/PortalStates';
 import { describeMime } from '@/components/portal/format';
-import { FILE_STEPS, loaderHoldMs } from '@/components/portal/loaderSteps';
-import { useLoaderPhase } from '@/components/portal/useLoaderPhase';
+import { FILE_STEPS } from '@/components/portal/loaderSteps';
 import { getStoredPin, portalDemoQuery } from '@/components/portal/usePortalData';
 
 interface FileInfo {
@@ -33,10 +32,14 @@ export default function PortalFilePage() {
   const token = (params.token as string).toLowerCase();
   const fileId = params.fileId as string;
 
+  return <PortalFile key={JSON.stringify([token, fileId])} token={token} fileId={fileId} />;
+}
+
+function PortalFile({ token, fileId }: { token: string; fileId: string }) {
   const [file, setFile] = useState<FileInfo | null>(null);
   const [htmlContent, setHtmlContent] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const { phase, onLeft: onLoaderLeft } = useLoaderPhase(loading, loaderHoldMs(FILE_STEPS));
+  const [retryable, setRetryable] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pinRequired, setPinRequired] = useState(false);
   const [pin, setPin] = useState('');
@@ -49,6 +52,7 @@ export default function PortalFilePage() {
   const fetchFile = useCallback(async (pinValue?: string) => {
     if (pinValue) setPinSubmitting(true);
     else setLoading(true);
+    setRetryable(false);
     setError(null);
     setPinError(false);
 
@@ -60,7 +64,7 @@ export default function PortalFilePage() {
       // URL where it would leak into logs and browser history
       const headers: Record<string, string> = {};
       if (effectivePin) headers['x-portal-pin'] = effectivePin;
-      const res = await fetch(url, { headers });
+      const res = await fetch(url, { headers, cache: 'no-store' });
 
       if (res.status === 401 || res.status === 429) {
         const body = await res.json();
@@ -86,31 +90,40 @@ export default function PortalFilePage() {
       }
 
       if (!res.ok) {
+        setRetryable(true);
         setError('Something went wrong. Please try again later.');
         return;
       }
 
       const data: FileInfo = await res.json();
+      if (effectivePin) {
+        try { sessionStorage.setItem(`portal-pin-${token}`, effectivePin); } catch { /* Private browsing. */ }
+      }
+
+      // A fragment-only placeholder would load this portal page again inside its own frame.
+      const source = data.file_url?.trim();
+      if (!source || source.startsWith('#')) {
+        setError(`No preview is available for ${data.name}.`);
+        return;
+      }
+      if (data.mime_type === 'text/html') {
+        try {
+          const htmlRes = await fetch(source);
+          if (!htmlRes.ok) {
+            setRetryable(true);
+            setError('Could not open the file. Try again for a fresh link.');
+            return;
+          }
+          setHtmlContent(await htmlRes.text());
+        } catch {
+          // Some external hosts only allow opening in the sandboxed frame.
+        }
+      }
       setFile(data);
       setPinRequired(false);
       setPinLockMessage(null);
-
-      if (effectivePin) {
-        sessionStorage.setItem(`portal-pin-${token}`, effectivePin);
-      }
-
-      if (data.mime_type === 'text/html' && data.file_url && data.file_url !== '#') {
-        try {
-          const htmlRes = await fetch(data.file_url);
-          if (htmlRes.ok) {
-            const text = await htmlRes.text();
-            setHtmlContent(text);
-          }
-        } catch {
-          // Fall back to iframe src
-        }
-      }
     } catch {
+      setRetryable(true);
       setError('Failed to load file. Please check your connection.');
     } finally {
       setLoading(false);
@@ -127,11 +140,9 @@ export default function PortalFilePage() {
     fetchFile(value);
   };
 
-  if (phase !== 'done') {
+  if (loading) {
     return (
       <PortalLoading
-        leaving={phase === 'leaving'}
-        onLeft={onLoaderLeft}
         steps={FILE_STEPS}
         announcement="Loading your file"
       />
@@ -143,6 +154,7 @@ export default function PortalFilePage() {
       <PortalError
         title="File unavailable"
         message={error}
+        onRetry={retryable ? () => void fetchFile() : undefined}
         backHref={`/portal/${token}`}
       />
     );

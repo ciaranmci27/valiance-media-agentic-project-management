@@ -2,7 +2,7 @@
 
 Everything the agent setup screens do is also an MCP tool and a REST route. An Owner can connect their own AI tool to the MCP server and say "set up a triage agent for the Support project", and the AI does it through the same checks as the screens.
 
-Not sure what to hire? Start with [How to structure your agent team](structure-your-team.md): one assistant per person, one company orchestrator, specialists under it, people only for decisions.
+Not sure which agents you need? Start with [How to structure your agent team](structure-your-team.md): one assistant per person, one company orchestrator, specialists under it, people only for decisions.
 
 ## Who sees the setup tools
 
@@ -14,12 +14,12 @@ A tool shows up only for a key that holds its permission, on both the key and it
 
 ## Set up agents with AI (one hour)
 
-The first screen of Hire (`/ai/agents/new`) asks **Personal assistant or company agent?**; for a company agent, **Set it up with AI** is the other way in beside the step-by-step path. With AI, an Owner lets their own AI tool do the setup for one hour:
+Open **AI Agents > Agents** and select **New** (`/ai/agents/new`). On the first step, an Owner can choose **Set it up with AI** and give their AI tool one hour to set up company agents.
 
 - **A connected tool** (Connect AI): "Let Claude set up agents for the next hour", after a consent step that lists exactly what it allows. For that hour the connection also gets the agent setup tools below, with the Owner's own API powers. Its other tools stay what they were.
 - **No connected tool**: a one-hour setup key of the Owner's own (`pk_setup_...`, shown once), with copy-ready settings that carry it in a header, never the URL. It carries only `team.read`, `team.manage`, `project_members.manage`, `projects.read`, `api_keys.manage_all` and `webhooks.manage`, and works on the setup routes only (`403 ai_setup_only` anywhere else).
 
-A ready prompt to copy tells the AI to read `pm_guide` first (in a session it explains the session and lists the agent templates), ask what it needs, hire each agent with `hire_agent`, and read each one back. The page lists each agent as the AI hires it, with its role, powers and projects, and a link to its profile.
+A ready prompt to copy tells the AI to read `pm_guide` first (in a session it explains the session and lists the agent templates), ask what it needs, create each agent with `hire_agent`, and read each one back. The page lists each agent as the AI creates it, with its role, powers and projects, and a link to its profile.
 
 The rules:
 
@@ -35,7 +35,7 @@ Secrets (keys, signing secrets) come back once. The AI should hand them straight
 
 ## Set up an agent
 
-One call does it all: `hire_agent` (`POST /api/v1/agents/hire`), the same as the Hire an agent screen: name, `template_key`, `project_ids` with `project_settings`, owners, rules, and with `create_key` a key carrying `scopes`. Everything is checked before anything is written; a failure partway undoes what it made.
+One call does it all: `hire_agent` (`POST /api/v1/agents/hire`), the same as the New agent wizard: name, `template_key`, `project_ids` with `project_settings`, owners, rules, and with `create_key` a key carrying `scopes`. Everything is checked before anything is written; a failure partway undoes what it made.
 
 Or step by step, in the order `pm_guide` recommends:
 
@@ -93,7 +93,7 @@ Templates grant nothing the caller could not grant: applying one needs every sco
 
 ## Profiles
 
-A profile names which MCP tools an agent sees. Core ships `generic`: every tool its keys allow. It also ships lean ones that list only what one role uses, so each turn sends the model far fewer tool schemas: `lean-assistant`, `lean-coordinator`, `lean-builder`, `lean-reviewer`, `lean-auditor` and `lean-bookkeeper`. The `personal-assistant` and `builder` templates start new agents on `lean-assistant` and `lean-builder`; an agent already hired keeps its profile until an Owner picks another.
+A profile names which MCP tools an agent sees. Core ships `generic`: every tool its keys allow. It also ships lean ones that list only what one role uses, so each turn sends the model far fewer tool schemas: `lean-assistant`, `lean-coordinator`, `lean-builder`, `lean-reviewer`, `lean-auditor` and `lean-bookkeeper`. The `personal-assistant` and `builder` templates start new agents on `lean-assistant` and `lean-builder`; an existing agent keeps its profile until an Owner picks another.
 
 - **In code**: `src/custom/agent-profiles.ts`.
 - **As data**: `create_agent_profile` (`POST /api/v1/agent-profiles`), `update_agent_profile`. A profile agents still use cannot be archived (`409 profile_in_use`).

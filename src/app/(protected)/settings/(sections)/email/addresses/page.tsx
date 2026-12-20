@@ -5,7 +5,7 @@ import { YourAddressesSection } from '@/components/settings/email/YourAddressesS
 
 export default function EmailAddressesPage() {
   return (
-    <EmailSubpage title="Addresses and projects" need="inbox">
+    <EmailSubpage need="inbox">
       <YourAddressesSection />
     </EmailSubpage>
   );

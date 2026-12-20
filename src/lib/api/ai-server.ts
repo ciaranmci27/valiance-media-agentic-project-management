@@ -341,8 +341,8 @@ function servesAgent(serves: AiServerServes, agent: Row): boolean {
   return agent.delegate_of ? serves.assistants || serves.listed.includes(agent.id) : serves.company;
 }
 
-async function runtimeAgentRows(service: SupabaseClient, serves: AiServerServes): Promise<Row[]> {
-  const assistantsOn = (serves.assistants || serves.listed.length > 0) && (await readAssistantSettings(service)).enabled;
+async function runtimeAgentRows(service: SupabaseClient, serves: AiServerServes, assistantsEnabled?: boolean): Promise<Row[]> {
+  const assistantsOn = (serves.assistants || serves.listed.length > 0) && (assistantsEnabled ?? (await readAssistantSettings(service)).enabled);
   const [personal, company] = await Promise.all([
     assistantsOn
       ? withAgentColumns((columns) => readAll<Row>((from, to) => service.from('team_members').select(columns).eq('role', 'agent').not('delegate_of', 'is', null).order('id').range(from, to)))
@@ -385,13 +385,38 @@ async function liveKeysOf(service: SupabaseClient, ids: string[]): Promise<Map<s
   return out;
 }
 
+/** The owner’s live check and the runtime roster must agree on which agents need keys. */
+async function runtimeKeyState(service: SupabaseClient, rows: Row[]) {
+  const [keys, manual] = await Promise.all([
+    liveKeysOf(service, rows.map(row => row.id)),
+    manualAssistantIds(service, rows.filter(row => row.delegate_of).map(row => row.id)),
+  ]);
+  return (row: Row) => {
+    const agentKeys = keys.get(row.id) ?? [];
+    const handInstalled = !!row.delegate_of && manual.has(row.id);
+    const needsKey = !handInstalled && row.status !== 'suspended' && !row.retired_at && agentKeys.length === 0;
+    return { agentKeys, handInstalled, needsKey };
+  };
+}
+
+/** The live check needs counts only. Skip profiles, preferences, pause details and revision hashes. */
+async function runtimeAgentCounts(service: SupabaseClient, rows: Row[]): Promise<AiServerView['agents']> {
+  const running = rows.filter(row => !row.retired_at);
+  const keyState = await runtimeKeyState(service, running);
+  const assistants = running.filter(row => row.delegate_of).length;
+  return {
+    total: running.length, assistants, company: running.length - assistants,
+    needs_key: running.filter(row => keyState(row).needsKey).length,
+  };
+}
+
 async function presentAgents(service: SupabaseClient, rows: Row[], serverIds: string[]): Promise<AiServerAgent[]> {
   const personIds = [...new Set(rows.map((row) => row.delegate_of).filter(Boolean) as string[])];
-  const [people, keys, pause, preferences, manual] = await Promise.all([
+  const [people, keyState, pause, preferences] = await Promise.all([
     personIds.length
       ? service.from('team_members').select('id, name, timezone').in('id', personIds).then(({ data }) => new Map(((data ?? []) as Row[]).map((p) => [p.id as string, p])))
       : Promise.resolve(new Map<string, Row>()),
-    liveKeysOf(service, rows.map((row) => row.id as string)),
+    runtimeKeyState(service, rows),
     agentsPauseState(service),
     readAll<Row>((from, to) => service.from('assistant_preferences')
       .select('agent_id, updated_at, routine_person_id, routines').order('agent_id').range(from, to))
@@ -401,16 +426,14 @@ async function presentAgents(service: SupabaseClient, rows: Row[], serverIds: st
           .select('agent_id, updated_at').order('agent_id').range(from, to));
       })
       .then(data => new Map(data.map(p => [p.agent_id, p]))),
-    manualAssistantIds(service, rows.filter(row => row.delegate_of).map(row => row.id)),
   ]);
   return rows.map((row) => {
     const retired = !!row.retired_at;
     const status = row.status === 'suspended' ? 'suspended' : 'active';
-    const agentKeys = keys.get(row.id) ?? [];
+    const { agentKeys, handInstalled, needsKey } = keyState(row);
     const owned = agentKeys.filter(key => !key.replaced && key.issuer && serverIds.includes(key.issuer));
     const pref = preferences.get(row.id);
     const routines = pref?.routine_person_id === row.delegate_of ? readRoutines(pref?.routines) : [];
-    const handInstalled = !!row.delegate_of && manual.has(row.id);
     return {
       id: row.id,
       kind: row.delegate_of ? 'personal' : 'company',
@@ -424,7 +447,7 @@ async function presentAgents(service: SupabaseClient, rows: Row[], serverIds: st
       paused: !retired && (status === 'suspended' || !!row.agent_paused_at || !!row.delegate_paused_at || !!pause.paused_at),
       retired,
       ...(row.delegate_of ? { key_management: handInstalled ? 'manual' as const : 'managed' as const, assistant_routines: routines } : {}),
-      needs_key: !handInstalled && status === 'active' && !retired && agentKeys.length === 0,
+      needs_key: needsKey,
       expires_at: owned.length === 1 ? owned[0].expires_at : null,
       keys: agentKeys.map(({ id, name, prefix, expires_at, last_used_at, created_at, replaced }) =>
         ({ id, name, prefix, expires_at, last_used_at, created_at, replaced })),
@@ -862,6 +885,17 @@ const EMPTY_VIEW = (assistantsOn: boolean): AiServerView => ({
   backup: { state: 'unknown', last_at: null, size_bytes: null, kept: 0 },
 });
 
+/** Backup status depends only on the newest heartbeat and the age of its key. */
+async function heartbeatsAndBackup(service: SupabaseClient, keys: Row[]) {
+  const { data } = await service.from('ai_server_heartbeats').select('*').in('api_key_id', keys.map(key => key.id));
+  const beats = (data ?? []) as Row[];
+  const newest = [...beats].sort((a, b) => b.reported_at.localeCompare(a.reported_at))[0];
+  const latestKey = newest && keys.find(key => key.id === newest.api_key_id);
+  const enabled = typeof newest?.backups_enabled === 'boolean' ? newest.backups_enabled : null;
+  const backup = await readBackupSummary(service, enabled, latestKey?.created_at ?? null);
+  return { beats, latestId: newest?.api_key_id as string | undefined, backup };
+}
+
 /**
  * The AI server as an Owner reads it (GET /api/workspace/ai-server, GET
  * /api/v1/ai-server/status): its working keys with each one's last
@@ -870,9 +904,11 @@ const EMPTY_VIEW = (assistantsOn: boolean): AiServerView => ({
  */
 export async function aiServerView(service: SupabaseClient, access: AccessContext): Promise<AiServerView> {
   requireOwner(access, 'reads the AI server');
-  const assistantsOn = (await readAssistantSettings(service)).enabled;
-  const { data, error } = await service.from('api_keys').select('id, name, key_prefix, created_at, last_used_at, expires_at, revoked_at, paused_at')
-    .eq('ai_server', true).is('revoked_at', null).order('created_at', { ascending: false });
+  const [{ enabled: assistantsOn }, { data, error }] = await Promise.all([
+    readAssistantSettings(service),
+    service.from('api_keys').select('id, name, key_prefix, created_at, last_used_at, expires_at, revoked_at, paused_at')
+      .eq('ai_server', true).is('revoked_at', null).order('created_at', { ascending: false }),
+  ]);
   if (error) {
     if (missingRuntimeSchema(error)) return EMPTY_VIEW(assistantsOn);
     throw error;
@@ -880,25 +916,21 @@ export async function aiServerView(service: SupabaseClient, access: AccessContex
   const keys = ((data ?? []) as Row[]).filter(liveKey);
   if (keys.length === 0) return EMPTY_VIEW(assistantsOn);
   const ids = keys.map((key) => key.id as string);
-  const [{ data: beats }, { data: marks }, agents, collected] = await Promise.all([
-    service.from('ai_server_heartbeats').select('*').in('api_key_id', ids),
+  const [{ beats, latestId, backup }, { data: marks }, agents, collected] = await Promise.all([
+    heartbeatsAndBackup(service, keys),
     // The down alert (pm.ai_server_watch). Before the migration there is none: no outage.
     service.from('watchdog_marks').select('subject_id, since').eq('kind', 'ai_server_down').in('subject_id', ids),
-    keyServes(service, ids).then((serves) => runtimeAgentRows(service, serves)).then((rows) => presentAgents(service, rows, ids)),
+    keyServes(service, ids).then(serves => runtimeAgentRows(service, serves, assistantsOn)).then(rows => runtimeAgentCounts(service, rows)),
     readAll<Row>((from, to) => service.from('api_keys').select('team_member_id, expires_at, revoked_at').in('created_by_key_id', ids).is('revoked_at', null).order('id').range(from, to))
       .catch(() => [] as Row[]),
   ]);
   const pausedKeys = new Set(keys.filter((key) => key.paused_at).map((key) => key.id as string));
   const downBy = aiServerDownByKey(
-    ((beats ?? []) as Row[]).map((row) => ({ api_key_id: row.api_key_id as string, reported_at: row.reported_at as string, watched: !pausedKeys.has(row.api_key_id) })),
+    beats.map((row) => ({ api_key_id: row.api_key_id as string, reported_at: row.reported_at as string, watched: !pausedKeys.has(row.api_key_id) })),
     new Map(((marks ?? []) as Row[]).map((row) => [row.subject_id as string, row.since as string])),
   );
-  const beatBy = new Map(((beats ?? []) as Row[]).map((row) => [row.api_key_id as string, { ...presentHeartbeat(row), down_since: downBy.get(row.api_key_id) ?? null }]));
-  const latest = [...beatBy.values()].sort((a, b) => b.reported_at.localeCompare(a.reported_at))[0] ?? null;
-  const running = agents.filter((agent) => !agent.retired);
-  // Backups belong to the workspace; whether they are on is what the newest beat says. With none yet, late once the key it beats on is older than 36 hours.
-  const latestKey = latest ? keys.find((key) => beatBy.get(key.id) === latest) : undefined;
-  const backup = await readBackupSummary(service, latest?.backups_enabled ?? null, latestKey?.created_at ?? null);
+  const beatBy = new Map(beats.map((row) => [row.api_key_id as string, { ...presentHeartbeat(row), down_since: downBy.get(row.api_key_id) ?? null }]));
+  const latest = latestId ? beatBy.get(latestId) ?? null : null;
   return {
     app_version: currentVersion(),
     assistants_on: assistantsOn,
@@ -907,12 +939,7 @@ export async function aiServerView(service: SupabaseClient, access: AccessContex
       expires_at: key.expires_at ?? null, paused_at: key.paused_at ?? null, heartbeat: beatBy.get(key.id) ?? null,
     })),
     heartbeat: latest,
-    agents: {
-      total: running.length,
-      assistants: running.filter((agent) => agent.kind === 'personal').length,
-      company: running.filter((agent) => agent.kind === 'company').length,
-      needs_key: running.filter((agent) => agent.needs_key).length,
-    },
+    agents,
     collected: new Set(collected.filter(liveKey).map((row) => row.team_member_id as string)).size,
     backup,
   };

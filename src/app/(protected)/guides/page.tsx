@@ -2,8 +2,10 @@
 
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { guidesFor } from '@/components/guides/registry';
+import { Skeleton, Bone } from '@/components/projects/TabLayout';
+import { guidesFor, needsGuideWorkspace } from '@/components/guides/registry';
 import { useGuideWorkspace } from '@/components/guides/use-guide-workspace';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { useAuth } from '@/lib/auth-context';
 
 /**
@@ -14,10 +16,11 @@ import { useAuth } from '@/lib/auth-context';
 export default function GuidesRedirect() {
   const router = useRouter();
   const { access, loading } = useAuth();
-  const { ready, workspace } = useGuideWorkspace();
-  const target = loading || !access || !ready ? null : guidesFor(access, workspace)[0]?.home.href ?? '/dashboard';
+  const { ready, workspace, failed, reload } = useGuideWorkspace(needsGuideWorkspace(access));
+  const target = loading || !access || !ready || failed ? null : guidesFor(access, workspace)[0]?.home.href ?? '/dashboard';
   useEffect(() => {
     if (target) router.replace(target);
   }, [target, router]);
-  return null;
+  if (failed) return <EmptyState variant="error" title="Couldn’t load the guide" description="Check your connection and try again." onRetry={reload} />;
+  return <Skeleton label="Opening the guide destination" className="p-4 lg:p-6"><Bone className="h-36 rounded-xl" /></Skeleton>;
 }

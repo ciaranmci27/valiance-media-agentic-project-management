@@ -173,7 +173,7 @@ export function AuditLogSection() {
           </ul>
         )}
         {data && entries.length > 0 && (
-          <ShowMore shown={entries.length} total={total} step={data.page_size} onMore={() => { void showMore(); }} noun="audit log rows" className="pb-0" />
+          <ShowMore busy={loadingMore} shown={entries.length} total={total} step={data.page_size} onMore={() => { void showMore(); }} noun="audit log rows" className="pb-0" />
         )}
       </div>
     </section>

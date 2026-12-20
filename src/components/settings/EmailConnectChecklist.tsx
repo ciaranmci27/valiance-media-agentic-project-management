@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Check, ChevronDown, Copy } from 'lucide-react';
 import { toast } from '@/components/ui/Toast';
 import { formatAgo } from '@/lib/time-format';
+import { Pill } from '@/components/ui/Pill';
 import { Tooltip } from '@/components/ui/Tooltip';
 
 /**
@@ -84,6 +85,7 @@ export interface EmailConnectChecklistProps {
   verification?: { code: string; verifiedAt: string | null } | null;
   /** Shown instead of the checklist while mail to this address is dropped. */
   offNote?: string | null;
+  deliveryError?: string | null;
   /** Someone's own inbox: the steps speak to that one person about their own mail. */
   personal?: boolean;
 }
@@ -94,11 +96,12 @@ export function EmailConnectChecklist({
   lastReceivedAt,
   verification = null,
   offNote = null,
+  deliveryError = null,
   personal = false,
 }: EmailConnectChecklistProps) {
   const stepsId = useId();
   const connectedAt = lastReceivedAt ?? verification?.verifiedAt ?? null;
-  const connected = connectedAt !== null;
+  const connected = !deliveryError && connectedAt !== null;
   const [open, setOpen] = useState(false);
 
   // Announce a change of status politely (first email in, or a new route).
@@ -107,7 +110,7 @@ export function EmailConnectChecklist({
   const [wasConnected, setWasConnected] = useState(connected);
   if (wasConnected !== connected) {
     setWasConnected(connected);
-    setAnnouncement(connected ? 'Connected. The first email arrived.' : 'Waiting for the first email');
+    setAnnouncement(deliveryError ? 'Check forwarding.' : connected ? 'Forwarding confirmed.' : 'Waiting for the first email');
   }
 
   const statusText = connected
@@ -189,7 +192,9 @@ export function EmailConnectChecklist({
             </li>
             <li className="flex items-start gap-2">
               <StepNumber n={3} />
-              {connected ? (
+              {deliveryError ? (
+                <Pill tone="problem" dot>Check forwarding</Pill>
+              ) : connected ? (
                 <p className="flex min-w-0 items-center gap-2">
                   <span aria-hidden="true" className="h-2 w-2 flex-shrink-0 rounded-full bg-emerald-500" />
                   <span><span className="font-medium text-emerald-300">Connected</span>, {statusText}</span>

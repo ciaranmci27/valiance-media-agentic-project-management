@@ -79,7 +79,9 @@ export function BudgetPanel({ target, list, onClose, onSaved }: {
   // Changed from what the panel opened with (a prefilled role is not a change).
   const openedWho = editing ? (editing.target.role ?? editing.target.id ?? '') : fresh?.role ?? '';
   const dirty = !isDemoMode && (editing ? amount !== editing.monthly_usd : who !== openedWho || amount !== '');
-  const guard = useDiscardGuard(dirty && !saving, onClose, editing ? 'Your change to this budget is not saved. Discarding it cannot be undone.' : 'This budget is not set yet. Discarding it cannot be undone.');
+  const guard = useDiscardGuard(dirty, onClose, editing ? 'Your change to this budget is not saved. Discarding it cannot be undone.' : 'This budget is not set yet. Discarding it cannot be undone.');
+
+  const requestClose = () => { if (!saving) guard.requestClose(); };
 
   const save = async () => {
     setAttempted(true);
@@ -114,9 +116,9 @@ export function BudgetPanel({ target, list, onClose, onSaved }: {
   return (
     <TaskPanelShell
       labelledBy="ai-budget-title"
-      onClose={guard.requestClose}
+      onClose={requestClose}
       after={guard.dialog}
-      header={<PanelHeader id="ai-budget-title" title="Budget" detail={editing ? editing.target.name : 'A monthly limit on AI use'} onClose={guard.requestClose} />}
+      header={<PanelHeader id="ai-budget-title" title="Budget" detail={editing ? editing.target.name : 'A monthly limit on AI use'} onClose={requestClose} />}
       footer={(
         <SaveBar
           placement="panel"
@@ -141,7 +143,7 @@ export function BudgetPanel({ target, list, onClose, onSaved }: {
           value={scope}
           onChange={(next) => { setScope(next); setWho(''); }}
           options={SCOPE_OPTIONS.map((o) => ({ ...o, disabled: !!editing && o.value !== scope }))}
-          disabled={!!editing}
+          disabled={saving || !!editing}
         />
         <Select
           label={whoLabel}
@@ -154,10 +156,11 @@ export function BudgetPanel({ target, list, onClose, onSaved }: {
           emptyText={scope === 'role' ? 'Every role has a budget' : scope === 'family' ? 'Everyone has a budget' : 'Every agent has a budget'}
           error={attempted ? problems.who : undefined}
           helperText={editing ? 'To move a budget to someone else, remove it and add another.' : undefined}
-          disabled={!!editing}
+          disabled={saving || !!editing}
         />
         <NumberInput
           label="Monthly amount"
+          disabled={saving}
           prefix="$"
           min={0.01}
           step={5}

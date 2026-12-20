@@ -10,6 +10,7 @@ import { YourInboxRows, inboxMeta, sortProblemsFirst } from '@/components/settin
 import { teamInboxHref } from '@/components/settings/email/TeamInboxesCard';
 import { useTurnOnLine } from '@/components/settings/email/ForwardingGuide';
 import { MAIL_STATE_PILL, emailHomeState, mailState, pickRelayDomain, type InboxHealthFields, type Loaded } from '@/lib/email-home';
+import { OWNERS_READ_PERSONAL_LINE } from '@/lib/communications/inbox-types';
 import { useDemo } from '@/lib/demo-context';
 import { useRead, type ReadState } from '@/lib/query-cache';
 import { inboxMembershipsRead, myInboxesRead, relayDomainRead, teamInboxesRead } from '@/lib/reads';
@@ -50,8 +51,8 @@ export function InboxEmptyState() {
   const teamList = sortProblemsFirst<InboxHealthFields & { name: string; address: string }>(state.team === 'manage' ? team?.inboxes ?? [] : memberships?.inboxes ?? []);
 
   return (
-    <div className="flex h-full items-center justify-center overflow-y-auto p-6">
-      <div className="w-full max-w-2xl">
+    <div className="flex h-full flex-col overflow-y-auto p-6">
+      <div className="m-auto w-full max-w-2xl">
         <div className="text-center">
           <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-white/[0.06]">
             <InboxIcon size={22} className="text-zinc-400" aria-hidden="true" />
@@ -81,7 +82,7 @@ export function InboxEmptyState() {
               )}
               <RowList label="Your email">
                 {state.yourInbox === 'connect' && (
-                  <ActionRow icon={<UserRound />} title="Your inbox" meta="Your own address. Only you see its mail here."
+                  <ActionRow icon={<UserRound />} title="Your inbox" meta="Forward mail from your own address."
                     actions={ready ? <Button size="sm" href={EMAIL_PAGES.mine}>Connect your inbox</Button> : undefined} />
                 )}
                 {state.yourInbox === 'list' && mine && <YourInboxRows inboxes={mine.inboxes} open={false} />}
@@ -97,6 +98,7 @@ export function InboxEmptyState() {
                       : undefined} />
                 ))}
               </RowList>
+              {mine?.owners_read_personal && <p className="mt-3 text-center text-xs text-zinc-400">{OWNERS_READ_PERSONAL_LINE}.</p>}
               {!ready && <p className="mt-3 text-center text-xs text-zinc-400">{turnOnLine}</p>}
             </>
           )}

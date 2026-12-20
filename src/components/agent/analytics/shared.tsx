@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { useId, useState } from 'react';
 import { ChevronDown, type LucideIcon } from 'lucide-react';
 import { Tooltip } from '@/components/ui/Tooltip';
@@ -84,13 +85,7 @@ export function Card({
 
 /** The card body while figures are measured: held height, no fake numbers. */
 export function CardSkeleton({ rows = 3 }: { rows?: number }) {
-  return (
-    <div className="p-5 space-y-3" aria-hidden="true">
-      {Array.from({ length: rows }).map((_, i) => (
-        <div key={i} className="h-5 w-full rounded bg-white/[0.05] motion-safe:animate-pulse" />
-      ))}
-    </div>
-  );
+  return <SkeletonRows label="Loading metrics" rows={rows} detail={false} action />;
 }
 
 /** An empty state that names what is missing, never a zero standing in for it. */

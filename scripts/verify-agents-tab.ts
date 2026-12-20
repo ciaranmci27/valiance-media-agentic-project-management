@@ -6,13 +6,16 @@
  *
  *   npm run -s test:agents-tab
  */
+import './verify-run-filters';
+import { suggestionMetadata } from '@/components/agent/EditSuggestionModal-state';
+import { approvalDefaults } from '@/components/agent/ApproveModal-state';
 import { demoRunFeedPage } from '@/lib/demo-agents-home';
 import { computeNeedsYou } from '@/lib/autonomy';
 import {
-  agentBacklog, agentPausedNow, agentRulesInWords, agentsTabFrom, backlogLine, buildAgentNeedsYou, canSeeRunTrace, currentRunByAgent, needsForAgent,
+  agentBacklog, agentPausedNow, agentRulesInWords, agentsTabFrom, backlogLine, buildAgentNeedsYou, canSeeRunTrace, currentRunByAgent, needsForAgent, oldestReadyByAgent,
   formatRunDuration, runDurationMs, runFeedQuery, runCursorFilter, runCursorOf, mergeRunPages, runPill, runTokens, toRunSummary, NO_RUN_FILTERS, RUN_STATUS_LABELS, RUNS_PAGE_SIZE,
 } from '@/lib/agents-tab';
-import { INFO_ANSWER_MARKER, pendingSuggestionsInReach, reviewSelection, reviewSuggestions, suggestionsInReach } from '@/lib/suggestion-reach';
+import { INFO_ANSWER_MARKER, pendingSuggestionsInReach, reviewProjectOptions, reviewSelection, reviewSuggestions, suggestionsInReach, type ReviewStatus } from '@/lib/suggestion-reach';
 import { AGENT_RUN_STALE_AFTER_SECONDS, RUN_FILTER_STATUSES, runDisplayStatus, type AgentRunSummary } from '@/lib/agent-runs';
 import { APPROVAL_DETAIL_ROWS_MAX, APPROVAL_DETAIL_VALUE_MAX, approvalDetailRows, type QuestionView } from '@/lib/questions';
 import type { Project, Task, TaskSuggestion, TeamMember } from '@/lib/types';
@@ -204,6 +207,31 @@ check('an unknown tab opens Needs you', agentsTabFrom('reports') === 'needs-you'
   check('nothing waiting is zero', quiet.total === 0 && quiet.questions.length === 0 && quiet.inReview.length === 0);
 }
 
+// Editing and approving an unassigned suggestion after a save and reload.
+{
+  const meta = {
+    ai_readiness_recommendation: 'ai_ready',
+    evidence: [{ quote: 'Missing sitemap' }], subject_key: 'sitemap', question_id: 'question',
+    acceptance_criteria: ['Add sitemap'],
+  };
+  const approve = (metadata: TaskSuggestion['metadata']) =>
+    approvalDefaults({ metadata, assigned_to: null }, BUILDER);
+  check('AI ready with criteria defaults to the developer', approve(meta).initialAssignee === BUILDER);
+  const saved = JSON.parse(JSON.stringify(suggestionMetadata(meta, 'Add file', ' Add sitemap\n ', '')));
+  check('Unclassified removes the recommendation from saved metadata', !('ai_readiness_recommendation' in saved));
+  check('Unclassified defaults to Needs spec without assigning the developer',
+    approve(saved).initialMode === 'needs_spec' && !approve(saved).initialAssignee);
+  check('editing preserves the original finding and criteria',
+    saved.subject_key === meta.subject_key && saved.question_id === meta.question_id &&
+    saved.evidence[0].quote === meta.evidence[0].quote && saved.acceptance_criteria.join() === 'Add sitemap' &&
+    meta.ai_readiness_recommendation === 'ai_ready');
+  const concurrent = suggestionMetadata({ ...meta, proposed_fix: 'Newest text', acceptance_criteria: ['Latest'] }, undefined, undefined, '');
+  check('a classification change keeps newer criteria and proposal', concurrent.proposed_fix === 'Newest text' &&
+    concurrent.acceptance_criteria.join() === 'Latest' && !('ai_readiness_recommendation' in concurrent));
+  const human = suggestionMetadata(meta, '', 'Add sitemap', 'human_only');
+  check('Human overrides AI ready', approve(human).initialMode === 'human_only' && !approve(human).initialAssignee);
+}
+
 // ── Suggestions in reach ──────────────────────────────────────────────
 {
   // Generic installs: suggestions come from any agent (inbox triage, an
@@ -220,20 +248,30 @@ check('an unknown tab opens Needs you', agentsTabFrom('reports') === 'needs-you'
     { id: 'elsewhere', status: 'pending', project_id: OTHER_PROJECT_ID, created_at: '2026-11-24T09:00:00Z' },
   ] as TaskSuggestion[];
   const reached = suggestionsInReach(rows, reach);
+  const choices = reach.map(p => ({ id: p.id, name: p.id }));
+  const noVisibleRows = new Set(rows.map(s => s.id));
+  const options = reviewProjectOptions(choices, reached, noVisibleRows, [PROJECT_ID, OTHER_PROJECT_ID]);
+  check('suggestions: a selected project stays removable after snooze, but an inaccessible name never returns',
+    options.length === 1 && options[0].id === PROJECT_ID);
+  check('suggestions: removing the last selection hides an empty project',
+    !reviewProjectOptions(choices, reached, noVisibleRows, []).length);
   const hidden = new Set(['audit']);
-  const queue = (view: 'pending' | 'waiting' | 'all', project = '', decision: '' | 'approved' = '') =>
-    reviewSuggestions(reached, hidden, view, project, decision).map((s) => s.id).join();
-  check('suggestions: pending returns answers to the reviewer and excludes snoozed work', queue('pending') === 'triage,answered');
-  check('suggestions: waiting only includes unanswered requests', queue('waiting') === 'asked');
-  check('suggestions: all keeps snoozed work hidden and puts actionable items first', queue('all') === 'triage,answered,asked,done');
-  check('suggestions: project and decision filters intersect', queue('all', QUIET_PROJECT_ID, 'approved') === 'done' && !queue('all', PROJECT_ID, 'approved'));
-  check('suggestions: undoing a snooze restores the original order', reviewSuggestions(reached, new Set(), 'pending', '', '').map((s) => s.id).join() === 'audit,triage,answered');
+  const queue = (statuses: ReviewStatus[], projects: string[] = []) =>
+    reviewSuggestions(reached, hidden, statuses, projects).map((s) => s.id).join();
+  check('suggestions: pending returns answers to the reviewer and excludes snoozed work', queue(['pending']) === 'triage,answered');
+  check('suggestions: waiting only includes unanswered requests', queue(['waiting']) === 'asked');
+  check('suggestions: all keeps snoozed work hidden and puts actionable items first', queue([]) === 'triage,answered,asked,done');
+  check('suggestions: project and decision filters intersect', queue(['approved'], [QUIET_PROJECT_ID]) === 'done' && !queue(['approved'], [PROJECT_ID]));
+  check('suggestions: multiple statuses and projects combine without duplicates',
+    queue(['waiting', 'pending'], [QUIET_PROJECT_ID, PROJECT_ID]) === 'triage,answered,asked'
+      && queue(['waiting', 'pending'], [QUIET_PROJECT_ID]) === 'triage');
+  check('suggestions: undoing a snooze restores the original order', reviewSuggestions(reached, new Set(), ['pending'], []).map((s) => s.id).join() === 'audit,triage,answered');
   const bundled = reached.map((s) => ({ ...s, bundle_key: 'shared' }));
   const allSelected = new Set(rows.map((s) => s.id));
-  const selection = reviewSelection(reviewSuggestions(bundled, hidden, 'all', '', ''), allSelected);
+  const selection = reviewSelection(reviewSuggestions(bundled, hidden, [], []), allSelected);
   check('selection: snoozed, handled, waiting and out-of-scope items never enter the bulk action', selection.selected.map((s) => s.id).join() === 'triage,answered');
   check('selection: the same bundle key in two projects never makes a shared task', selection.bundleGroups.length === 0 && selection.singles.length === 2);
-  const restored = reviewSelection(reviewSuggestions(bundled, new Set(), 'pending', PROJECT_ID, ''), allSelected);
+  const restored = reviewSelection(reviewSuggestions(bundled, new Set(), ['pending'], [PROJECT_ID]), allSelected);
   check('selection: a bundle includes the answered request and only selected project results', restored.bundleGroups.length === 1 && restored.bundleGroups[0].map((s) => s.id).join() === 'audit,answered' && !restored.singles.length);
   const pending = pendingSuggestionsInReach(rows, reach).map((s) => s.id);
   check('reach: every pending suggestion in a reachable project counts, from any agent, and an answered info request with them', pending.join() === 'audit,triage,answered', pending);
@@ -367,12 +405,17 @@ check('an unknown tab opens Needs you', agentsTabFrom('reports') === 'needs-you'
 
   const now = Date.parse('2026-11-24T12:00:00Z');
   const waiting = (mins: number) => [{ status: 'todo' as const, ai_readiness: 'ai_ready' as const, assignee_ids: [BUILDER], updated_at: new Date(now - mins * 60_000).toISOString() }];
-  check('fresh ready work is not a backlog', agentBacklog(waiting(10), BUILDER, now, false) === null);
-  const behind = agentBacklog(waiting(40), BUILDER, now, false);
+  const shared = { ...waiting(40)[0], assignee_ids: [AUDITOR, BUILDER] };
+  const oldest = oldestReadyByAgent([shared, ...waiting(180), ...waiting(10), { ...shared, status: 'done' }]);
+  check('one queue scan keeps the oldest ready work per assignee', oldest.size === 2 &&
+    oldest.get(BUILDER) === now - 180 * 60_000 && oldest.get(AUDITOR) === now - 40 * 60_000);
+  check('single profile keeps only its own queue', oldestReadyByAgent([shared, ...waiting(180)], AUDITOR).size === 1);
+  check('fresh ready work is not a backlog', agentBacklog(oldestReadyByAgent(waiting(10)).get(BUILDER), now, false) === null);
+  const behind = agentBacklog(oldest.get(AUDITOR), now, false);
   check('ready work past one missed pickup is waiting', behind?.state === 'behind' && backlogLine(behind) === 'Work waiting 40m', behind);
-  const stalled = agentBacklog(waiting(180), BUILDER, now, false);
+  const stalled = agentBacklog(oldest.get(BUILDER), now, false);
   check('past the stall threshold it is unclaimed', stalled?.state === 'stalled' && backlogLine(stalled) === 'Work unclaimed 3h', stalled);
-  check('a busy agent shows no backlog', agentBacklog(waiting(180), BUILDER, now, true) === null);
+  check('a busy agent shows no backlog', agentBacklog(oldest.get(BUILDER), now, true) === null);
 
   // Pause every agent: every card reads Paused while it is on.
   check('pause-all: every agent reads paused while the workspace is paused', agentPausedNow({ status: 'active', agent_paused_at: null }, '2026-11-24T11:00:00Z'));
@@ -380,8 +423,8 @@ check('an unknown tab opens Needs you', agentsTabFrom('reports') === 'needs-you'
     && !agentPausedNow({ status: 'active', agent_paused_at: null }, null));
   check('pause-all: a suspended agent reads suspended, not paused', !agentPausedNow({ status: 'suspended', agent_paused_at: null }, '2026-11-24T11:00:00Z'));
   check('someone else\'s or unready work is not this agent\'s backlog',
-    agentBacklog(waiting(180), AUDITOR, now, false) === null
-    && agentBacklog([{ ...waiting(180)[0], ai_readiness: 'human_only' as never }], BUILDER, now, false) === null);
+    agentBacklog(oldestReadyByAgent(waiting(180)).get(AUDITOR), now, false) === null
+    && !oldestReadyByAgent([{ ...waiting(180)[0], ai_readiness: 'human_only' as never }]).has(BUILDER));
 }
 
 // ── Approval details: Show all ────────────────────────────────────────

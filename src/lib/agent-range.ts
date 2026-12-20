@@ -17,12 +17,23 @@ export const PRESET_OPTIONS: { value: RangePreset; label: string }[] = [
   { value: '30d', label: 'Last 30 days' },
   { value: '90d', label: 'Last 90 days' },
   { value: 'mtd', label: 'Month to date' },
-  { value: 'all', label: 'All time' },
+  // Keep the saved key, but name only the window this feed can establish.
+  { value: 'all', label: 'Recent activity' },
   { value: 'custom', label: 'Custom' },
 ];
 
 /** What the report opens on, and therefore what is worth warming. */
 export const DEFAULT_PRESET: RangePreset = '30d';
+
+/** The oldest date in the capped narrative feed, in the viewer's time zone. */
+export function recentActivityStart(feed: readonly { created_at: string }[], timezone?: string): string | null {
+  let earliest: string | null = null;
+  for (const event of feed) {
+    const day = toLocalDateKey(event.created_at, timezone);
+    if (!earliest || day < earliest) earliest = day;
+  }
+  return earliest;
+}
 
 export function resolveRange(
   preset: RangePreset,
@@ -58,7 +69,7 @@ export function resolveRange(
 /**
  * The range the report will open on for this viewer.
  *
- * `earliestDateKey` is null here on purpose: it only affects the "all time"
+ * `earliestDateKey` is null here on purpose: it only affects the recent activity
  * preset, which is never the default, so a warmer does not need workspace
  * history to compute the right key.
  */

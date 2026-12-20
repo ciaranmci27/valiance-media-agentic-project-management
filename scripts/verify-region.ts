@@ -19,6 +19,8 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { forecastKey, forecastTotals } from '../src/lib/finance/billing-forecast';
+import type { BillingForecastItem } from '../src/lib/types';
 import type { PGlite } from '@electric-sql/pglite';
 import { actAs, createFullSchemaDatabase, schemaAt, schemaBeforeMigration } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
@@ -273,12 +275,60 @@ async function retainerDrafts() {
   };
   await retainer('US support', 'USD', 1000);
   await retainer('EU support', 'EUR', 800);
+  const forecast = async (month: string, settings?: object) => (await db.query<{ items: BillingForecastItem[] }>(
+    'SELECT pm.billing_forecast($1, $2::date, $2::date, $3::jsonb) AS items',
+    [project, month, settings ? JSON.stringify(settings) : null])).rows[0].items;
+  const shapeOf = (items: BillingForecastItem[]) => items.map(i =>
+    `${i.currency} ${i.exact + i.estimated} x${i.lines.length}`).sort().join(', ');
+  await actAs(db, null);
+  const before = await forecast('2026-11-01');
   await db.query("SELECT pm.generate_retainer_drafts('2026-11-21')");
   const drafts = await db.query<{ currency: string; amount: string; lines: number }>(
     `SELECT currency, amount::text, jsonb_array_length(line_items)::int AS lines FROM pm.project_invoices
      WHERE project_id = $1 AND auto_generated ORDER BY currency`, [project]);
   const shape = drafts.rows.map((r) => `${r.currency} ${Number(r.amount)} x${r.lines}`).join(', ');
   same('retainers: one draft per currency, each its own sum', shape, 'EUR 800 x1, USD 1000 x1');
+  same('same date forecast matches the actual two drafts', shapeOf(before), shape);
+  const after = await forecast('2026-11-01');
+  same('actual draft amounts stay in their own currency', shapeOf(after), shape);
+  same('each drafted invoice keeps its identity', new Set(after.map(i => i.invoice_id)).size, 2);
+
+  await db.exec('RESET ROLE');
+  const member = (await db.query<{ id: string }>(
+    "INSERT INTO pm.team_members (name, email) VALUES ('Sam', 'sam@region.example') RETURNING id")).rows[0].id;
+  await db.query(`INSERT INTO pm.project_time_entries(project_id, member_id, start_time, end_time, segments, hourly_rate, approval_status)
+    VALUES ($1, $2, '2026-11-24T12:00Z', '2026-11-24T14:00Z',
+      '[{"start":"2026-11-24T12:00Z","end":"2026-11-24T14:00Z"}]', 40, 'approved')`, [project, member]);
+  await db.query(`INSERT INTO pm.project_billing_plans(project_id, hours_trigger, starts_on, currency, paused)
+    VALUES ($1, 'days_of_month', '2026-12-01', 'EUR', true)`, [project]);
+  await actAs(db, null);
+  const paused = await forecast('2026-12-01');
+  same('paused hours stay visible in their plan currency', shapeOf(paused.filter(i => i.status === 'paused')), 'EUR 80 x1');
+  same('paused hours do not attach to an active retainer', shapeOf(paused.filter(i => i.status === 'upcoming')), shape);
+  const totals = forecastTotals(paused, 'GBP');
+  same('calendar ignores the workspace currency and the paused estimate',
+    totals.map(t => `${t.currency} ${t.exact} + ${t.estimated}`).join(', '), 'EUR 800 + 0, USD 1000 + 0');
+  same('same-day rows have distinct list keys', new Set(paused.map(forecastKey)).size, 3);
+  const resumed = await forecast('2026-12-01', { paused: false });
+  same('only the same currency joins the resumed plan', shapeOf(resumed), 'EUR 880 x2, USD 1000 x1');
+  same('separate billing keeps hours apart', shapeOf(await forecast('2026-12-01', { paused: false, combine_with_retainer: false })),
+    'EUR 80 x1, EUR 800 x1, USD 1000 x1');
+  await db.query("SELECT pm.generate_retainer_drafts('2026-12-01')");
+  await db.query("SELECT pm.generate_billing_drafts('2026-12-01')");
+  same('paused billing job matches the active forecast', shapeOf((await forecast('2026-12-01')).filter(i => i.status === 'draft')), shape);
+  await db.exec('RESET ROLE');
+  await db.query('UPDATE pm.project_billing_plans SET paused = false WHERE project_id = $1', [project]);
+  await db.query("SELECT pm.generate_billing_drafts('2026-12-01')");
+  await actAs(db, null);
+  const drafted = await forecast('2026-12-01', { combine_with_retainer: false });
+  same('resumed hours join only the EUR invoice even after a settings change', shapeOf(drafted), shapeOf(resumed));
+  same('the EUR invoice has both sources', drafted.find(i => i.currency === 'EUR')?.sources, 'retainer,hours');
+  const merged = (await db.query<{ currency: string; amount: string; lines: number }>(
+    `SELECT currency, amount::text, jsonb_array_length(line_items)::int AS lines FROM pm.project_invoices
+     WHERE project_id = $1 AND date = '2026-12-01' ORDER BY currency`, [project])).rows;
+  same('resumed forecast matches stored invoice amounts and lines',
+    merged.map(r => `${r.currency} ${Number(r.amount)} x${r.lines}`).join(', '), shapeOf(resumed));
+  await db.exec('RESET ROLE');
   const failed = await db.query<{ n: number }>("SELECT count(*)::int AS n FROM pm.project_billing_runs WHERE project_id = $1 AND outcome = 'failed'", [project]);
   same('retainers: neither draft failed', failed.rows[0].n, 0);
   // A hand-built mix is refused rather than labelled with one currency.

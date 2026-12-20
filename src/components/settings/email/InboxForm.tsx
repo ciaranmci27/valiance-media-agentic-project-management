@@ -4,7 +4,7 @@ import { useId, useMemo, useState } from 'react';
 import { AlertTriangle, ChevronDown } from 'lucide-react';
 import { HandlerNotice } from './HandlerNotice';
 import { handlerIssue, handlerOption, type SortingAgents } from './handler-readiness';
-import { Button } from '@/components/ui/Button';
+import { EmailEditPanel } from './EmailEditPanel';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Select, type SelectOption } from '@/components/ui/inputs/Select';
 import { MultiSelect } from '@/components/ui/inputs/MultiSelect';
@@ -378,16 +378,8 @@ export function InboxForm({
   };
 
   return (
-    <form
-      className="mb-6 p-4 bg-white/[0.03] border border-white/[0.08] rounded-lg space-y-5 animate-slideDown"
-      aria-label={editing ? `Edit ${editing.name}` : 'New inbox'}
-      noValidate
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!blocked) onSave();
-      }}
-    >
-      <h3 className="text-sm font-medium text-white">{editing ? `Edit ${editing.name}` : 'New inbox'}</h3>
+    <EmailEditPanel title={editing ? `Edit ${editing.name}` : 'New inbox'} form={form} saving={saving} blocked={blocked}
+      saveLabel={editing ? 'Save changes' : 'Create inbox'} onSave={onSave} onCancel={onCancel}>
 
       <div className="space-y-3">
         <RadioGroup<HandlerKind>
@@ -429,7 +421,7 @@ export function InboxForm({
         )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4">
         <TextInput
           label="Name"
           value={form.name}
@@ -483,7 +475,7 @@ export function InboxForm({
       <fieldset className="space-y-3">
         <legend className="text-sm font-medium text-zinc-300">Defaults</legend>
         <p className="text-xs text-zinc-400 -mt-1">Used only when a request leaves the answer out. A request that names someone or a project keeps its choice.</p>
-        <div className={`grid grid-cols-1 gap-4 ${canSetDecisions ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
+        <div className={'grid grid-cols-1 gap-4'}>
           <Select
             label="New work goes to"
             visibleLabel="New work goes to"
@@ -538,7 +530,7 @@ export function InboxForm({
         {advancedOpen && (
           <div id={advancedId} className="mt-4 space-y-5">
             <div className="space-y-2">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4">
                 <TextInput
                   label="Relay name"
                   value={form.routing_local_part}
@@ -625,7 +617,7 @@ export function InboxForm({
               </fieldset>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4">
               <Select
                 label="Triage"
                 visibleLabel="Triage"
@@ -645,15 +637,7 @@ export function InboxForm({
         )}
       </div>
 
-      <div className="flex gap-2 pt-4 border-t border-white/[0.08]">
-        <Button type="submit" disabled={saving || blocked}>
-          {saving ? 'Saving...' : editing ? 'Save changes' : 'Create inbox'}
-        </Button>
-        <Button type="button" variant="secondary" onClick={onCancel}>
-          Cancel
-        </Button>
-      </div>
-    </form>
+    </EmailEditPanel>
   );
 }
 

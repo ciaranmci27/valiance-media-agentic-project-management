@@ -42,6 +42,8 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export function TeamStep({ onNext, onSkip, onBack }: WizardStepProps) {
   const { team, upsertLocalTeamMember } = useApp();
   const { teamMemberId } = useAuth();
+  const draftsList = useRef<HTMLUListElement>(null);
+  const focusInvalid = () => requestAnimationFrame(() => draftsList.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
   const nextKey = useRef(1);
   const [rows, setRows] = useState<Row[]>([{ key: 0, name: '', email: '', role: 'member', state: 'draft' }]);
   const [busy, setBusy] = useState(false);
@@ -77,7 +79,10 @@ export function TeamStep({ onNext, onSkip, onBack }: WizardStepProps) {
       update(row.key, { error });
       if (error) valid = false;
     }
-    if (!valid) return;
+    if (!valid) {
+      focusInvalid();
+      return;
+    }
 
     setBusy(true);
     drafts.forEach((row) => update(row.key, { state: 'sending', error: undefined }));
@@ -95,6 +100,7 @@ export function TeamStep({ onNext, onSkip, onBack }: WizardStepProps) {
         needsAttention = true;
       }
     }
+    if (results.some(({ result }) => !result.ok && result.field)) focusInvalid();
     // Everyone emailed: nothing left to do here.
     if (!needsAttention) onNext();
     else setRows((current) => current.some((row) => row.state === 'draft') ? current : [...current, { key: nextKey.current++, name: '', email: '', role: 'member', state: 'draft' }]);
@@ -159,7 +165,7 @@ export function TeamStep({ onNext, onSkip, onBack }: WizardStepProps) {
 
       <div>
         {sentRows.length > 0 && <h2 className="mb-3 text-xs font-medium text-zinc-400">Invite someone else</h2>}
-        <ul className="space-y-4">
+        <ul ref={draftsList} className="space-y-4">
           {draftRows.map((row, index) => (
             <li key={row.key} className="grid grid-cols-1 gap-3 rounded-xl bg-white/[0.02] p-3 ring-1 ring-inset ring-white/[0.06] sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_9rem_auto] sm:items-start sm:bg-transparent sm:p-0 sm:ring-0">
               <TextInput
@@ -187,7 +193,8 @@ export function TeamStep({ onNext, onSkip, onBack }: WizardStepProps) {
                 label={index === 0 ? 'Role' : undefined}
                 ariaLabel="Role"
                 value={row.role}
-                onChange={(role) => update(row.key, { role: role as InviteRole })}
+                onChange={(role) => update(row.key, { role: role as InviteRole, error: row.error?.field === 'role' ? undefined : row.error })}
+                error={row.error?.field === 'role' ? row.error.message : undefined}
                 options={ROLE_OPTIONS}
                 disabled={row.state === 'sending'}
               />

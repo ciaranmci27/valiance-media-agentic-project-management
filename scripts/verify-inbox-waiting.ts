@@ -7,6 +7,7 @@ import { DEMO_MY_ASSISTANT } from '../src/lib/assistant-demo';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { FilterButton } from '../src/components/ui/FilterButton';
 import { DraftBody } from '../src/components/inbox/ReplyDraft';
 import { readFileSync } from 'node:fs';
 import { showWaitingCard, waitingForSort, sortIssue } from '../src/lib/communications/inbox-waiting';
@@ -34,6 +35,21 @@ for (const screen of ['ReplyDraft', 'ThreadView', 'ThreadAgentCard', 'MessageCar
   const source = readFileSync('src/components/inbox/' + screen + '.tsx', 'utf8');
   assert.doesNotMatch(source, /is writing it|shows here in a minute|Reading this email|will read it in full|Reading the notes|aria-busy=\{!!activity\}/);
 }
+// Inbox keeps the same icon target whether zero or all four filters are set.
+const toolbarProps = { label: 'Filter email', iconOnly: 'toolbar', size: 'sm', children: null } as const;
+const filterTrigger = (activeCount: number) => renderToStaticMarkup(createElement(FilterButton, { ...toolbarProps, activeCount }));
+const idle = filterTrigger(0);
+const filtered = filterTrigger(4);
+for (const trigger of [idle, filtered]) {
+  assert.match(trigger, /<button[^>]*class="[^"]*h-7 w-7/);
+  assert.match(trigger, /aria-haspopup="dialog"/);
+  assert.doesNotMatch(trigger, /liquid-glass/);
+}
+assert.match(idle, /aria-label="Filter email"/);
+assert.doesNotMatch(idle, /count-badge/);
+assert.match(filtered, /aria-label="Filter email, 4 active"/);
+assert.match(filtered, /absolute[^>]*>.*count-badge.*>4</);
+
 const body = 'Just checking in. Is <Friday> still good?';
 const ready = { status: 'ready', body } as const;
 const reviewed = renderToStaticMarkup(createElement(DraftBody, {
