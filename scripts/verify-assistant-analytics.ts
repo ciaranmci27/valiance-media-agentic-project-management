@@ -15,11 +15,28 @@ export async function verifyAssistantAnalytics(): Promise<void> {
   try {
     const migration = readFileSync(join(__dirname, '..', 'supabase', 'migrations', '20261221020300_assistant_analytics.sql'), 'utf8');
     const reports = readFileSync(join(__dirname, '..', 'supabase', 'migrations', '20261221051639_agent_report_read_cost.sql'), 'utf8');
+    const batch = readFileSync(join(__dirname, '..', 'supabase', 'migrations', '20261221163751_analytics_session_batch.sql'), 'utf8');
     await db.transaction(async tx => {
       await tx.exec(migration);
       await tx.exec(reports);
       await tx.exec(reports);
+      await tx.exec(batch);
+      await tx.exec(batch);
     });
+
+    // Fast counters must retain the previous coercion and overflow rules.
+    const counters = await db.query<{ value: string }>(`SELECT pm.agent_analytics_int(v)::text AS value
+      FROM unnest(ARRAY[null,'','0','002','-1','2.5','1e3','NaN','oops','999999999999999999',
+        '9223372036854775807','9223372036854775808']) AS v`);
+    assert.deepEqual(counters.rows.map(r => r.value),
+      ['0', '0', '0', '2', '0', '3', '1000', '0', '0', '999999999999999999', '9223372036854775807', '0']);
+
+    // The original check performs a separate session lookup for every
+    // suspected poll. Fail deterministically if a bulk read uses it again.
+    await db.exec(`CREATE OR REPLACE FUNCTION pm.agent_report_duplicate(p_id uuid, p_turn jsonb)
+      RETURNS boolean LANGUAGE plpgsql STABLE SECURITY INVOKER AS $$
+      BEGIN RAISE EXCEPTION 'per-turn report lookup'; END;
+      $$;`);
 
     const id = async (sql: string, args: unknown[]) => (await db.query<{ id: string }>(sql + ' RETURNING id', args)).rows[0].id;
     const member = async (name: string, role: string) => {
@@ -185,6 +202,9 @@ export async function verifyAssistantAnalytics(): Promise<void> {
       return { first, later, session: shared.session_id };
     };
     const pair = await turnPair();
+    const secondPair = await turnPair();
+    // A different agent can reuse the session ID without invalidating the pair.
+    await legacyEvent(own, 'turn.failed', 20, { session_id: secondPair.session, source_turn_id: cron() });
     const project = await id("INSERT INTO pm.projects (name) VALUES ('Review')", []);
     const ambiguous = async (kind: 'usage.recorded' | 'turn.completed' | 'turn.failed', projectId: string | null, principal: string | null) => {
       const candidate = await turnPair();
@@ -212,6 +232,8 @@ export async function verifyAssistantAnalytics(): Promise<void> {
       await turnPair({}, company, 17),
     ];
     await actAs(db, manager.user);
+    const duplicates = await db.query<{ id: string }>('SELECT pm.agent_report_duplicate_ids() AS id');
+    assert.deepEqual(duplicates.rows.map(r => r.id).sort(), [pair.first, secondPair.first].sort());
     const visibleIds = (await db.query<{ id: string }>('SELECT id FROM pm.agent_run_feed')).rows.map(r => r.id);
     assert(!visibleIds.includes(pair.first) && visibleIds.includes(pair.later), 'only the proven duplicate leaves Runs');
     for (const row of distinct) assert(visibleIds.includes(row.first), 'keep ambiguous and unrelated work');
@@ -245,6 +267,7 @@ export async function verifyAssistantAnalytics(): Promise<void> {
     await db.query("UPDATE pm.workspace_modules SET enabled = false WHERE module_id = 'agents'");
     await actAs(db, owner.user);
     const disabled = await stats();
+    assert.deepEqual((await db.query('SELECT pm.agent_report_duplicate_ids()')).rows, []);
     assert.deepEqual(disabled.roster, []);
     assert.deepEqual(disabled.groups, []);
     assert.deepEqual(disabled.chats, []);
