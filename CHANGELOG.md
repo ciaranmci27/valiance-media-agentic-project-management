@@ -9,6 +9,12 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.144 (2026-12-20)
+
+### Changed
+
+- Update the AI server to give morning summaries more time to read a large Inbox. Sorting and summaries can retry an interrupted read once before starting work. This retry cannot repeat an AI turn, a mail change or a delivery.
+
 ## 2.0.143 (2026-12-20)
 
 ### Added
