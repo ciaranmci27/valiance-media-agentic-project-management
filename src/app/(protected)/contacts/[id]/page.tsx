@@ -7,6 +7,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useApp } from '@/lib/store';
 import { Header } from '@/components/layout/Header';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { DataReadError } from '@/components/ui/DataReadError';
 import { ProjectCard } from '@/components/projects/ProjectCard';
 import { ProjectForm } from '@/components/projects/ProjectForm';
 import { ContactForm } from '@/components/contacts/ContactForm';
@@ -29,7 +30,7 @@ import { useUndoTrash } from '@/components/projects/useUndoTrash';
 export default function ContactDetailPage() {
   const params = useParams();
   const router = useRouter();
-  const { getContact, getContactEmails, getProjectsByContact, getInvoicesByContact, getProject, leads, leadContacts, deleteProject, updateContact, homeOnly } = useApp();
+  const { getContact, getContactEmails, getProjectsByContact, getInvoicesByContact, getProject, leads, leadContacts, deleteProject, updateContact, homeOnly, loadErrors, refreshData } = useApp();
   const { access } = useAuth();
   const canManageContacts = hasPermission(access, 'contacts.manage');
   const canManageProjects = hasPermission(access, 'projects.manage');
@@ -52,17 +53,22 @@ export default function ContactDetailPage() {
   const subtitle = 'See how to reach this person and review their projects.';
 
   if (!contact) {
+    const failed = loadErrors.includes('contacts');
     return (
       <div className="animate-fadeIn min-h-screen">
-        <Header title="Contact details" subtitle="Check the contact link or ask a teammate for access." />
+        <Header title="Contact details" subtitle={failed ? subtitle : 'Check the contact link or ask a teammate for access.'} />
         <div className="p-4 lg:p-6">
-          <EmptyState
-            framed
-            icon={<UserCircle />}
-            title="Contact not found"
-            description="It may have moved to Trash, or it is not shared with you."
-            action={<Button size="sm" variant="secondary" onClick={() => router.push('/contacts')}>Back to contacts</Button>}
-          />
+          {failed ? (
+            <DataReadError title="Could not load this contact" onRetry={() => refreshData(['contacts'])} />
+          ) : (
+            <EmptyState
+              framed
+              icon={<UserCircle />}
+              title="Contact not found"
+              description="It may have moved to Trash, or it is not shared with you."
+              action={<Button size="sm" variant="secondary" onClick={() => router.push('/contacts')}>Back to contacts</Button>}
+            />
+          )}
         </div>
       </div>
     );

@@ -1,12 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import Modal from '@/components/ui/Modal';
 import RetainersModal from '@/components/projects/RetainersModal';
 import { createClient } from '@/lib/supabase/client';
-import { loadRead, peekRead } from '@/lib/query-cache';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { SkeletonRows } from '@/components/ui/Skeleton';
+import { setReadData, useRead } from '@/lib/query-cache';
 import { projectBillingPlanRead, projectBillingRunsRead, projectForecastUntilRead, projectRetainersRead } from '@/lib/reads';
-import type { BillingForecastItem, ProjectBillingPlan, ProjectBillingRun, ProjectInvoice, TeamMember } from '@/lib/types';
+import type { ProjectInvoice, TeamMember } from '@/lib/types';
 import { BillingForecastList } from './BillingForecastList';
 import { HoursBillingForm, describePlan } from './HoursBillingForm';
 
@@ -48,55 +50,27 @@ export default function BillingModal({
 }: Props) {
   const supabase = useMemo(() => createClient(), []);
   const [tab, setTab] = useState<BillingTab>(initialTab);
-  // Cached reads (reads.ts), warmed when the Billing tab opens: the modal
-  // paints what is already known and reads again behind it.
-  const [plan, setPlan] = useState<ProjectBillingPlan | null>(() => peekRead(projectBillingPlanRead(projectId)) ?? null);
-  const [runs, setRuns] = useState<ProjectBillingRun[]>(() => (peekRead(projectBillingRunsRead(projectId)) ?? []).slice(0, 8));
-  const [forecast, setForecast] = useState<BillingForecastItem[] | null>(
-    () => peekRead(projectForecastUntilRead(projectId, addMonths(today, 12))) ?? null);
   const [months, setMonths] = useState(12);
-  const activeRetainers = (bundle: { retainers: Array<{ status: string; end_date: string | null }> } | undefined) =>
-    (bundle?.retainers ?? []).filter((retainer) => retainer.status === 'active' && (!retainer.end_date || retainer.end_date >= today));
-  const [openEndedRetainer, setOpenEndedRetainer] = useState(
-    () => activeRetainers(peekRead(projectRetainersRead(projectId, false))).some((retainer) => !retainer.end_date));
-  const [hasRetainer, setHasRetainer] = useState(() => activeRetainers(peekRead(projectRetainersRead(projectId, false))).length > 0);
-  const [error, setError] = useState<string | null>(null);
+  // The same cached reads as the Billing tab. Each keeps its last answer and retries independently.
+  const enabled = isOpen && !isDemoMode;
+  const planRead = projectBillingPlanRead(projectId);
+  const schedule = useRead(enabled ? planRead : null);
+  const runs = useRead(enabled ? projectBillingRunsRead(projectId) : null);
+  const retainers = useRead(enabled ? projectRetainersRead(projectId, false) : null);
+  const forecast = useRead(enabled ? projectForecastUntilRead(projectId, addMonths(today, months)) : null);
+  const plan = schedule.data;
+  const active = retainers.data?.retainers.filter(retainer =>
+    retainer.status === 'active' && (!retainer.end_date || retainer.end_date >= today));
+  const hasRetainer = Boolean(active?.length);
+  const continues = active?.some(retainer => !retainer.end_date)
+    || Boolean(plan && plan.hours_trigger !== 'manual' && !plan.ends_on && !plan.paused);
 
-  // `fresh` after a change made here; opening uses answers still fresh.
-  const load = useCallback(async (fresh = false) => {
-    if (isDemoMode) {
-      setPlan(null);
-      setForecast([]);
-      return;
-    }
-    setError(null);
-    try {
-      const [nextPlan, nextRuns, bundle, nextForecast] = await Promise.all([
-        loadRead(projectBillingPlanRead(projectId), { force: fresh }),
-        loadRead(projectBillingRunsRead(projectId), { force: fresh }),
-        loadRead(projectRetainersRead(projectId, false), { force: fresh }),
-        loadRead(projectForecastUntilRead(projectId, addMonths(today, months)), { force: fresh }),
-      ]);
-      setPlan(nextPlan);
-      setRuns(nextRuns.slice(0, 8));
-      setForecast(nextForecast);
-      const active = activeRetainers(bundle);
-      setHasRetainer(active.length > 0);
-      setOpenEndedRetainer(active.some((retainer) => !retainer.end_date));
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'Billing could not load');
-    }
-    // activeRetainers reads only today.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isDemoMode, months, projectId, today]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const handle = window.setTimeout(() => void load(), 0);
-    return () => window.clearTimeout(handle);
-  }, [isOpen, load]);
-
-  const continues = openEndedRetainer || Boolean(plan && plan.hours_trigger !== 'manual' && !plan.ends_on && !plan.paused);
+  // Keep the editors mounted after the first visit so a tab switch or a retry preserves unsaved changes.
+  const [visited, setVisited] = useState<BillingTab[]>([initialTab]);
+  const changeTab = (next: BillingTab) => {
+    setTab(next);
+    setVisited(current => current.includes(next) ? current : [...current, next]);
+  };
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Project billing" size="2xl">
@@ -110,7 +84,7 @@ export default function BillingModal({
             type="button"
             role="tab"
             aria-selected={tab === item.key}
-            onClick={() => setTab(item.key)}
+            onClick={() => changeTab(item.key)}
             className={`seg-item ${tab === item.key ? 'is-active' : ''}`}
           >
             {item.label}
@@ -118,60 +92,90 @@ export default function BillingModal({
         ))}
       </div>
 
-      {isDemoMode && tab !== 'retainers' ? (
+      {isDemoMode && tab !== 'retainers' && (
         <p className="text-sm text-zinc-400">Billing schedules are disabled in demo mode.</p>
-      ) : error && tab !== 'retainers' ? (
-        <p className="text-sm text-red-300" role="alert">{error}</p>
-      ) : null}
+      )}
 
-      {tab === 'upcoming' && !isDemoMode && !error && (
-        forecast === null ? (
-          <p className="text-sm text-zinc-500">Working out what is coming…</p>
-        ) : (
-          <div className="space-y-4">
-            {plan && <p className="text-xs text-zinc-400">{describePlan(plan, hasRetainer)}</p>}
+      {enabled && tab !== 'retainers' && (schedule.failed || schedule.refreshFailed) && (
+        <EmptyState compact variant="error" title={schedule.failed ? 'Could not load the schedule' : 'Could not refresh the schedule'}
+          description={plan ? 'Showing the last schedule.' : undefined} onRetry={schedule.reload} />
+      )}
+      {enabled && tab !== 'retainers' && (retainers.failed || retainers.refreshFailed) && (
+        <EmptyState compact variant="error" title="Could not check active retainers" onRetry={retainers.reload} />
+      )}
+
+      {tab === 'upcoming' && enabled && (
+        <div className="space-y-4">
+          {plan && active && <p className="text-xs text-zinc-400">{describePlan(plan, hasRetainer)}</p>}
+          {forecast.failed || forecast.refreshFailed ? (
+            <EmptyState compact variant="error"
+              title={forecast.failed ? 'Could not load the billing forecast' : 'Could not refresh the billing forecast'}
+              description={forecast.data?.length ? 'Showing the last forecast.' : undefined} onRetry={forecast.reload} />
+          ) : forecast.loading || (forecast.revalidating && !forecast.data?.length) ? (
+            <SkeletonRows label="Loading the billing forecast" action />
+          ) : null}
+          {forecast.data && (forecast.data.length > 0 || (!forecast.refreshFailed && !forecast.revalidating)) && (
             <BillingForecastList
-              items={forecast}
+              items={forecast.data}
               continues={continues}
-              onShowMore={months < 24 ? () => setMonths((value) => value + 12) : undefined}
-              emptyText="Nothing bills on its own yet."
+              onShowMore={months < 24 ? () => setMonths(24) : undefined}
+              emptyText={`No drafts scheduled in the next ${months} months.`}
               currency={plan?.currency}
             />
-          </div>
-        )
+          )}
+        </div>
       )}
 
-      {tab === 'retainers' && (
-        <RetainersModal
-          embedded
-          isOpen={isOpen}
-          onClose={onClose}
-          projectId={projectId}
-          invoices={invoices}
-          team={team}
-          today={today}
-          canManage={canManage}
-          canManageSplits={canManageSplits}
-          isDemoMode={isDemoMode}
-          onChanged={() => void load(true)}
-        />
-      )}
-
-      {tab === 'hours' && !isDemoMode && !error && (
-        plan === null ? (
-          <p className="text-sm text-zinc-500">Loading the schedule…</p>
-        ) : (
-          <HoursBillingForm
-            supabase={supabase}
+      {visited.includes('retainers') && (
+        <div hidden={tab !== 'retainers'}>
+          <RetainersModal
+            key={`${projectId}:${canManage}:${canManageSplits}`}
+            embedded
+            plainRead={retainers}
+            isOpen={isOpen}
+            onClose={onClose}
             projectId={projectId}
-            plan={plan}
-            runs={runs}
-            hasRetainer={hasRetainer}
-            canManage={canManage}
+            invoices={invoices}
+            team={team}
             today={today}
-            onSaved={(saved) => { setPlan(saved); void load(true); }}
+            canManage={canManage}
+            canManageSplits={canManageSplits}
+            isDemoMode={isDemoMode}
+            onChanged={() => {
+              // The editor refreshes its own bundle. Shares use a different cache key.
+              if (canManageSplits) retainers.reload();
+              forecast.reload();
+              runs.reload();
+            }}
           />
-        )
+        </div>
+      )}
+
+      {visited.includes('hours') && enabled && (
+        <div hidden={tab !== 'hours'}>
+          {schedule.loading && <SkeletonRows label="Loading the schedule" action />}
+          {plan && (
+            <HoursBillingForm
+              key={`${projectId}:${canManage}`}
+              visible={tab === 'hours'}
+              supabase={supabase}
+              projectId={projectId}
+              plan={plan}
+              runs={runs.data?.slice(0, 8) ?? []}
+              hasRetainer={hasRetainer}
+              canManage={canManage}
+              today={today}
+              onSaved={(saved) => {
+                setReadData(planRead, () => saved);
+                forecast.reload();
+                runs.reload();
+              }}
+            />
+          )}
+          {(runs.failed || runs.refreshFailed) && (
+            <EmptyState compact variant="error" title="Could not load recent runs" onRetry={runs.reload} />
+          )}
+        </div>
       )}
     </Modal>
   );

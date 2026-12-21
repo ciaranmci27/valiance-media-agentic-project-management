@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
 import { toast } from '@/components/ui/Toast';
 import { DateInput } from '@/components/ui/inputs/DateInput';
@@ -85,6 +87,7 @@ const RUN_LABEL: Record<ProjectBillingRun['outcome'], string> = {
 };
 
 interface Props {
+  visible: boolean;
   supabase: SupabaseClient;
   projectId: string;
   plan: ProjectBillingPlan;
@@ -95,18 +98,20 @@ interface Props {
   onSaved: (plan: ProjectBillingPlan) => void;
 }
 
-export function HoursBillingForm({ supabase, projectId, plan, runs, hasRetainer, canManage, today, onSaved }: Props) {
-  const [draft, setDraft] = useState<ProjectBillingPlan>(plan);
+export function HoursBillingForm({ visible, supabase, projectId, plan, runs, hasRetainer, canManage, today, onSaved }: Props) {
+  // A refresh may replace the saved plan while the person is still editing it.
+  const [edits, setEdits] = useState<ProjectBillingPlan | null>(null);
+  const draft = edits ?? plan;
   const [saving, setSaving] = useState(false);
-  const [preview, setPreview] = useState<BillingForecastItem[] | null>(null);
-  const [previewError, setPreviewError] = useState(false);
-  const customTerms = !TERMS.includes(draft.payment_terms_days);
-  const [termsMode, setTermsMode] = useState<string>(customTerms ? 'custom' : String(draft.payment_terms_days));
-
-  useEffect(() => setDraft(plan), [plan]);
+  const [selectedTerms, setSelectedTerms] = useState<string | null>(null);
+  const termsMode = selectedTerms ?? (TERMS.includes(draft.payment_terms_days) ? String(draft.payment_terms_days) : 'custom');
+  const reset = () => {
+    setEdits(null);
+    setSelectedTerms(null);
+  };
   const dirty = JSON.stringify(draft) !== JSON.stringify(plan);
   const set = <K extends keyof ProjectBillingPlan>(key: K, value: ProjectBillingPlan[K]) =>
-    setDraft((current) => ({ ...current, [key]: value }));
+    setEdits(current => ({ ...(current ?? plan), [key]: value }));
 
   const scheduled = draft.hours_trigger === 'days_of_month' || draft.hours_trigger === 'every_weeks';
   const amountTrigger = draft.hours_trigger === 'reaches_amount' || draft.hours_trigger === 'fixed_blocks';
@@ -119,19 +124,23 @@ export function HoursBillingForm({ supabase, projectId, plan, runs, hasRetainer,
     return null;
   }, [draft, amountTrigger, today]);
 
-  // Live preview of the next drafts with the unsaved settings.
+  // Only show a preview for the exact settings currently in the form.
+  const [attempt, setAttempt] = useState(0);
+  const request = useMemo(() => ({ draft, projectId, today, attempt, visible }), [draft, projectId, today, attempt, visible]);
+  const [answer, setAnswer] = useState<{ request: typeof request; items: BillingForecastItem[] | null }>();
+  const preview = answer?.request === request ? answer.items : undefined;
   useEffect(() => {
-    if (problem) return;
+    if (problem || !request.visible) return;
     let cancelled = false;
     const handle = window.setTimeout(() => {
       const until = new Date(`${today}T12:00:00`);
       until.setMonth(until.getMonth() + 3);
       fetchBillingForecast(supabase, projectId, { until: until.toISOString().slice(0, 10), previewPlan: draft })
-        .then((items) => { if (!cancelled) { setPreview(items.slice(0, 4)); setPreviewError(false); } })
-        .catch(() => { if (!cancelled) setPreviewError(true); });
+        .then((items) => { if (!cancelled) setAnswer({ request, items: items.slice(0, 4) }); })
+        .catch(() => { if (!cancelled) setAnswer({ request, items: null }); });
     }, 400);
     return () => { cancelled = true; window.clearTimeout(handle); };
-  }, [draft, problem, projectId, supabase, today]);
+  }, [draft, problem, projectId, request, supabase, today]);
 
   const save = async () => {
     if (problem) return;
@@ -148,6 +157,7 @@ export function HoursBillingForm({ supabase, projectId, plan, runs, hasRetainer,
         ...(draft.hours_trigger === plan.hours_trigger && startsOn ? { starts_on: startsOn } : {}),
       });
       onSaved(saved);
+      reset();
       toast('success', 'Billing schedule saved');
     } catch (error) {
       toast('error', error instanceof Error ? error.message : 'Could not save the billing schedule');
@@ -293,7 +303,7 @@ export function HoursBillingForm({ supabase, projectId, plan, runs, hasRetainer,
             helperText="Sets the due date of every drafted invoice on this project, retainer drafts included."
             value={termsMode}
             onChange={(value) => {
-              setTermsMode(value);
+              setSelectedTerms(value);
               if (value !== 'custom') set('payment_terms_days', Number(value));
             }}
             options={[
@@ -331,18 +341,21 @@ export function HoursBillingForm({ supabase, projectId, plan, runs, hasRetainer,
         {problem && <p className="mt-1.5 text-xs text-amber-300">{problem}</p>}
       </div>
 
-      <div>
-        <h4 className="text-[11px] font-semibold text-zinc-400 mb-2">
-          {dirty ? 'Next drafts with these settings' : 'Next drafts'}
-        </h4>
-        {previewError ? (
-          <p className="text-sm text-zinc-400">The preview could not load. Saving still works.</p>
-        ) : preview === null ? (
-          <p className="text-sm text-zinc-500">Working out the next drafts…</p>
-        ) : (
-          <BillingForecastList items={preview} currency={plan.currency} emptyText="Nothing scheduled in the next three months." />
-        )}
-      </div>
+      {!problem && (
+        <div>
+          <h4 className="text-[11px] font-semibold text-zinc-400 mb-2">
+            {dirty ? 'Next drafts with these settings' : 'Next drafts'}
+          </h4>
+          {preview === null ? (
+            <EmptyState compact variant="error" title="Could not load the draft preview"
+              onRetry={() => setAttempt(current => current + 1)} />
+          ) : preview === undefined ? (
+            <SkeletonRows label="Loading the draft preview" rows={2} action />
+          ) : (
+            <BillingForecastList items={preview} currency={plan.currency} emptyText="Nothing scheduled in the next three months." />
+          )}
+        </div>
+      )}
 
       {runs.length > 0 && (
         <div>
@@ -368,7 +381,7 @@ export function HoursBillingForm({ supabase, projectId, plan, runs, hasRetainer,
 
       {canManage && (
         <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={() => setDraft(plan)} disabled={!dirty || saving}>Reset</Button>
+          <Button variant="secondary" onClick={reset} disabled={!dirty || saving}>Reset</Button>
           <Button onClick={() => void save()} disabled={!dirty || Boolean(problem) || saving}>
             {saving ? 'Saving…' : 'Save schedule'}
           </Button>

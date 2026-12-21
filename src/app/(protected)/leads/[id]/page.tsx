@@ -8,6 +8,7 @@ import { useApp } from '@/lib/store';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { Header } from '@/components/layout/Header';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { DataReadError } from '@/components/ui/DataReadError';
 import { LeadForm } from '@/components/leads/LeadForm';
 import { LeadInteractionForm } from '@/components/leads/LeadInteractionForm';
 import { LeadProposalForm } from '@/components/leads/LeadProposalForm';
@@ -90,7 +91,7 @@ export default function LeadDetailPage() {
   const params = useParams();
   const router = useRouter();
   const {
-    getLead, getTeamMember, getInteractionsByLead, getProposalsByLead, getUpcomingFollowUps,
+    loadErrors, refreshData, getLead, getTeamMember, getInteractionsByLead, getProposalsByLead, getUpcomingFollowUps,
     updateLead, deleteLead, updateLeadInteraction, deleteLeadInteraction, deleteLeadProposal,
   } = useApp();
   const { access } = useAuth();
@@ -114,17 +115,22 @@ export default function LeadDetailPage() {
   const subtitle = 'Review past conversations, proposals and upcoming follow-ups.';
 
   if (!lead) {
+    const failed = loadErrors.includes('leads');
     return (
       <div className="animate-fadeIn min-h-screen">
-        <Header title="Lead details" subtitle="Check the lead link or ask a teammate for access." />
+        <Header title="Lead details" subtitle={failed ? subtitle : 'Check the lead link or ask a teammate for access.'} />
         <div className="p-4 lg:p-6">
-          <EmptyState
-            framed
-            icon={<Target />}
-            title="Lead not found"
-            description="It may have moved to Trash, or it is not shared with you."
-            action={<Button size="sm" variant="secondary" onClick={() => router.push('/leads')}>Back to leads</Button>}
-          />
+          {failed ? (
+            <DataReadError title="Could not load this lead" onRetry={() => refreshData(['leads'])} />
+          ) : (
+            <EmptyState
+              framed
+              icon={<Target />}
+              title="Lead not found"
+              description="It may have moved to Trash, or it is not shared with you."
+              action={<Button size="sm" variant="secondary" onClick={() => router.push('/leads')}>Back to leads</Button>}
+            />
+          )}
         </div>
       </div>
     );

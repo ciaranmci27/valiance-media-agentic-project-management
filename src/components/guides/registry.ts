@@ -105,18 +105,6 @@ export function canRunCompanyAi(access: AccessContext | null | undefined): boole
   return canUseCompanyAi(access) && (hasPermission(access, 'agents.manage') || hasPermission(access, 'agents.hire'));
 }
 
-/** Where each guide's setup button goes: the wizard opens from this query on Settings > Email. */
-export const GUIDE_SETUP_HREFS = {
-  myInbox: '/settings/email?setup=my-inbox',
-  sharedInbox: '/settings/email?setup=shared-inbox',
-  /** Your assistant: its own page, with what it remembers and its chat apps. */
-  assistant: aiHomeHref('assistant'),
-  /** Where Owners give people assistants and connect the AI server. */
-  aiSetup: aiHomeHref('setup'),
-  /** Company AI: the company agents on the Agents tab. */
-  companyAi: aiHomeHref('agents'),
-} as const;
-
 /** The pages that link a guide, and the guide's way back to them. */
 export const GUIDE_HOMES = {
   email: { href: '/settings/email', label: 'Settings, Email' },
@@ -125,6 +113,18 @@ export const GUIDE_HOMES = {
   teamInboxSetup: { href: '/settings/email/shared/new', label: 'New team inbox' },
   assistant: { href: aiHomeHref('assistant'), label: 'AI Agents, Your assistant' },
   companyAi: { href: aiHomeHref('agents'), label: 'AI Agents' },
+} as const;
+
+/** Open the wizard directly, without loading the email overview on the way. */
+export const GUIDE_SETUP_HREFS = {
+  myInbox: GUIDE_HOMES.myInboxSetup.href,
+  sharedInbox: GUIDE_HOMES.teamInboxSetup.href,
+  /** Your assistant: its own page, with what it remembers and its chat apps. */
+  assistant: aiHomeHref('assistant'),
+  /** Where Owners give people assistants and connect the AI server. */
+  aiSetup: aiHomeHref('setup'),
+  /** Company AI: the company agents on the Agents tab. */
+  companyAi: aiHomeHref('agents'),
 } as const;
 
 export const GUIDES: readonly GuideDefinition[] = [

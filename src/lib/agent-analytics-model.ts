@@ -4,7 +4,7 @@ import { getWorkedHoursByDay } from '@/lib/time-entry-utils';
 import { normalizePullRequestUrl } from '@/lib/agent-analytics';
 import { dateKeyOf, sweep } from '@/lib/agent-telemetry-analytics';
 import { isOpenEventType, isTelemetryEvent } from '@/lib/agent-events';
-import { runDurationMs, runPill } from '@/lib/agents-tab';
+import { runDurationMs, runFilterParams, runPill } from '@/lib/agents-tab';
 import type { AgentRunStatus, AgentRunSummary } from '@/lib/agent-runs';
 
 /**
@@ -689,16 +689,15 @@ export function analyticsRunRows(input: { runsFailed: boolean; serverSummed: boo
   return input.feedRows ?? runsFromTurns(input.activities);
 }
 
-/**
- * Agents > Runs for exactly what the report shows, or null when the Runs list
- * cannot filter to it (more than one agent or project, or a label picked), so
- * a link never promises runs it would not list.
- */
+/** Use the Runs filter format. Omit the link if any selection would be lost. */
 export function runsListHref(range: DateRange, selection: { agentIds: ReadonlySet<string>; projectIds: ReadonlySet<string>; labels: ReadonlySet<string> }): string | null {
-  if (selection.agentIds.size > 1 || selection.projectIds.size > 1 || selection.labels.size > 0) return null;
+  if (selection.labels.size > 0) return null;
+  const { agent, project } = runFilterParams({
+    agentId: [...selection.agentIds], projectId: [...selection.projectIds], status: null,
+  });
+  if ((agent?.split(',').length ?? 0) !== selection.agentIds.size
+    || (project?.split(',').length ?? 0) !== selection.projectIds.size) return null;
   const params = new URLSearchParams({ tab: 'activity', view: 'runs', from: range.startKey, to: range.endKey });
-  const [agent] = selection.agentIds;
-  const [project] = selection.projectIds;
   if (agent) params.set('agent', agent);
   if (project) params.set('project', project);
   return `/ai?${params.toString()}`;
@@ -1310,18 +1309,17 @@ export function successRate(s: Sums): number | null {
   return decided > 0 ? s.runSucceeded / decided : null;
 }
 
-/**
- * How runs ended, in plain words, counting only finished ones: running runs
- * never count as succeeded. The tile reads "1 succeeded, 0 failed · 14
- * running"; a breakdown cell (short) reads "1 of 1 ok · 14 running". Nothing
- * finished yet says so instead of a rate.
- */
-export function runOutcomeLine(s: Pick<Sums, 'runSucceeded' | 'runFailed' | 'runRunning'>, short = false): string {
+/** Account for every run. The feed groups running and waiting together.
+ * Other statuses (including blocked turns) stay outside the success rate. */
+export function runOutcomeLine(s: Pick<Sums, 'run' | 'runSucceeded' | 'runFailed' | 'runRunning'>, short = false): string {
+  if (!s.run) return 'No runs recorded';
   const decided = s.runSucceeded + s.runFailed;
-  const running = s.runRunning > 0 ? `${s.runRunning} running` : null;
-  if (decided === 0) return running ? `${running}, none finished yet` : 'None finished yet';
-  const ended = short ? `${s.runSucceeded} of ${decided} ok` : `${s.runSucceeded} succeeded, ${s.runFailed} failed`;
-  return running ? `${ended} · ${running}` : ended;
+  const other = s.run - decided - s.runRunning;
+  const parts = [];
+  if (decided > 0) parts.push(short ? `${s.runSucceeded} of ${decided} ok` : `${s.runSucceeded} succeeded, ${s.runFailed} failed`);
+  if (s.runRunning > 0) parts.push(`${s.runRunning} in progress`);
+  if (other > 0) parts.push(`${other} other`);
+  return parts.join(' · ');
 }
 
 /** Margin over revenue; null without revenue. */

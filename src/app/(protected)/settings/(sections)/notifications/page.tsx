@@ -4,6 +4,6 @@ import { NotificationPreferencesSection } from '@/components/settings/Notificati
 import { useSettingsAccess } from '@/components/settings/settings-groups';
 
 export default function NotificationSettingsPage() {
-  const { canManageAgents } = useSettingsAccess();
-  return <NotificationPreferencesSection canManageAgents={canManageAgents} />;
+  const { canManageAgents, show } = useSettingsAccess();
+  return <NotificationPreferencesSection canManageAgents={canManageAgents} canSetUpEmail={show.smtp} />;
 }

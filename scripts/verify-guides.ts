@@ -196,8 +196,8 @@ check('the shared-inboxes guide is titled Team inboxes', team?.title === 'Team i
 check('its summary says who sorts it, never who answers', !!team && /sorts/.test(team.summary) && !/answer/i.test(team.summary), team?.summary);
 
 // ── Wizard deep links: the setup buttons open the right wizard ──────────
-check('my-inbox setup link', GUIDE_SETUP_HREFS.myInbox === '/settings/email?setup=my-inbox');
-check('shared inbox setup link', GUIDE_SETUP_HREFS.sharedInbox === '/settings/email?setup=shared-inbox');
+check('my-inbox setup link', GUIDE_SETUP_HREFS.myInbox === GUIDE_HOMES.myInboxSetup.href);
+check('shared inbox setup link', GUIDE_SETUP_HREFS.sharedInbox === GUIDE_HOMES.teamInboxSetup.href);
 
 // ── Files: the routes, and content without em dashes or a hard-coded install ─
 const root = process.cwd();

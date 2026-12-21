@@ -24,6 +24,7 @@ interface HeaderProps {
   actions?: ReactNode;
   /** The last control in the toolbar, in both visual and keyboard order. */
   primaryAction?: ReactNode;
+  /** Accessible search scope. The adjacent title supplies it visually. */
   searchPlaceholder?: string;
   showFilters?: boolean;
   /** Let a long title wrap instead of truncating (a task's title). */
@@ -97,7 +98,7 @@ function HeaderSearch({ placeholder }: { placeholder: string }) {
       <TextInput
         type="search"
         aria-label={placeholder}
-        placeholder={placeholder}
+        placeholder="Search"
         value={filters.search}
         onChange={v => setFilters({ ...filters, search: v })}
         leftIcon={Search}

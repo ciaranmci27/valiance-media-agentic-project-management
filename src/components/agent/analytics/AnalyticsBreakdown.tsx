@@ -54,7 +54,7 @@ function columns(showMoney: boolean): Record<ColumnKey, Column> {
       key: 'runs', label: 'Runs', metric: 'runs', has: (g) => g.sums.run > 0,
       render: (g) => <>{formatNumber(g.sums.run)}<span className="block text-[11px] text-zinc-500">{runOutcomeLine(g.sums, true)}</span></>,
     },
-    busy: { key: 'busy', label: 'Time working', metric: 'busy', has: (g) => g.sums.busyMs > 0, render: (g) => (g.sums.busyMs > 0 ? fmtDuration(g.sums.busyMs) : muted('0')) },
+    busy: { key: 'busy', label: 'Run time', metric: 'busy', has: (g) => g.sums.busyMs > 0, render: (g) => (g.sums.busyMs > 0 ? fmtDuration(g.sums.busyMs) : muted('Unrecorded')) },
     tokens: {
       key: 'tokens', label: 'AI usage', metric: 'tokens', has: (g) => g.sums.tokensIn + g.sums.tokensOut > 0,
       render: (g) => (g.sums.tokensIn + g.sums.tokensOut > 0
@@ -104,6 +104,7 @@ const LAYOUT: Record<Dimension, ColumnKey[]> = {
 
 export interface BreakdownEntity {
   avatar?: string | null;
+  avatarName?: string;
   color?: string | null;
 }
 
@@ -174,7 +175,7 @@ export function AnalyticsBreakdown({
     const look = entity(dimension, row.key);
     return (
       <div className="flex items-center gap-2.5 min-w-0">
-        {dimension === 'agent' && <Avatar name={row.label} src={look.avatar || undefined} size="sm" />}
+        {dimension === 'agent' && <Avatar name={look.avatarName ?? row.label} src={look.avatar || undefined} size="sm" />}
         {dimension === 'project' && <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full flex-shrink-0 bg-white/[0.12]" style={look.color ? { backgroundColor: look.color } : undefined} />}
         <div className="min-w-0">
           <span className={`text-sm font-medium truncate block ${dimension === 'label' && row.key ? 'font-mono text-white' : row.label === NO_LABEL ? 'text-zinc-400' : 'text-white'}`}>{row.label}</span>
@@ -239,7 +240,7 @@ export function AnalyticsBreakdown({
             {search ? (
               <EmptyState compact variant="filtered" title="Nothing matches that search" onClearFilters={() => { setSearch(''); setPages(1); }} />
             ) : (
-              <EmptyState compact title="Nothing measured here yet" description="Rows show here once your agents work in this range." />
+              <EmptyState compact title="No matching records" description="This breakdown uses the dates and filters in Overview." />
             )}
           </div>
         ) : (

@@ -466,7 +466,7 @@ export function DecidedList({ onOpenTask }: { onOpenTask: (taskId: string) => vo
           );
         })}
       </ul>
-      <ShowMore shown={shown.length} total={entries.length} step={DECIDED_PAGE} onMore={() => setPages(pages + 1)} noun="decisions" />
+      <ShowMore divider shown={shown.length} total={entries.length} step={DECIDED_PAGE} onMore={() => setPages(pages + 1)} noun="decisions" />
     </>
   );
 }

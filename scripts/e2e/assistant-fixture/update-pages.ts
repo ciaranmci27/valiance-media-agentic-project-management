@@ -33,13 +33,19 @@ export async function exerciseUpdateRetry(page: Page, screen: (name: string) => 
       await button.scrollIntoViewIfNeeded();
       return button.evaluate(el => {
         const style = getComputedStyle(el.parentElement!);
-        return [style.borderTopWidth, style.paddingBlock, style.justifyContent];
+        return {
+          width: style.borderTopWidth, line: style.borderTopStyle, color: style.borderTopColor,
+          spacing: style.paddingBlock, align: style.justifyContent,
+        };
       });
     };
     const runs = await footer('runs');
     const updates = await footer('agent updates');
     const decisions = await footer('decisions');
     await screen('directory-activity-footers');
+    assert.equal(updates.width, '1px', 'Separate the Show more row from the final activity item');
+    assert.equal(updates.line, 'solid');
+    assert.notEqual(updates.color, 'rgba(0, 0, 0, 0)');
     assert.deepEqual(updates, decisions, 'Activity lists share the same footer divider, spacing and alignment');
     assert.deepEqual(updates, runs, 'Runs use the same footer as both lists');
     await page.getByRole('button', { name: /Show 5 more agent updates/ }).click();
@@ -50,8 +56,10 @@ export async function exerciseUpdateRetry(page: Page, screen: (name: string) => 
     await page.getByText('Agent note 10', { exact: true }).waitFor();
     assert.equal(await failure.count(), 0);
     assert.equal(await page.getByText(/^Agent note /).count(), 10, 'Retry advances only one step');
+    assert.deepEqual(await footer('agent updates'), updates, 'The divider survives a retry and the next page');
     await page.getByRole('button', { name: /Show 5 more agent updates/ }).click();
     assert.equal(await page.getByText(/^Agent note /).count(), 15);
+    assert.equal(await page.getByRole('button', { name: /more agent updates/ }).count(), 0);
     assert.deepEqual(seen, ['next', 'next']);
   } finally {
     await page.unroute(path, reply);

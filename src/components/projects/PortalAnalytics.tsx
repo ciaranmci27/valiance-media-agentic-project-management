@@ -10,8 +10,10 @@
  * the client-facing portal only. Demo mode builds data locally.
  */
 
-import { useCallback, useMemo, useState } from 'react';
-import { useRead } from '@/lib/query-cache';
+import { useMemo, useRef, useState } from 'react';
+import { useRead, type Read } from '@/lib/query-cache';
+import { projectAccessTables } from '@/lib/agent-read-scope';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { portalAnalyticsRead } from '@/lib/reads';
 import {
   Activity as ActivityIcon, Monitor, Smartphone, Tablet, ChevronDown, ChevronRight,
@@ -45,6 +47,25 @@ interface SessionEvent {
   event_type: string;
   metadata: Record<string, unknown> | null;
   created_at: string;
+}
+
+function sessionTimelineRead(projectId: string, portalSettingsId: string, sessionId: string): Read<SessionEvent[]> {
+  return {
+    key: `portal-timeline:${projectId}:${portalSettingsId}:${sessionId}`,
+    discardOn: projectAccessTables,
+    ttlMs: 60_000,
+    load: async () => {
+      const params = new URLSearchParams({ session: sessionId });
+      const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/portal-analytics?${params}`);
+      if (!response.ok) throw new Error('Timeline unavailable');
+      const { events } = await response.json();
+      if (!Array.isArray(events) || !events.every(event =>
+        event?.session_id === sessionId && typeof event.id === 'string' && typeof event.event_type === 'string'
+        && typeof event.created_at === 'string' && Number.isFinite(Date.parse(event.created_at))
+      )) throw new Error('Invalid timeline');
+      return events;
+    },
+  };
 }
 
 function formatDuration(seconds: number): string {
@@ -209,7 +230,12 @@ export function usePortalAnalyticsFilters() {
   return { hideLocal, setHideLocal, hideTeam, setHideTeam };
 }
 
-export function PortalAnalytics({
+export function PortalAnalytics(props: PortalAnalyticsProps) {
+  // Keep the expanded session only within this portal.
+  return <PortalActivity key={`${props.projectId}:${props.portalSettingsId}`} {...props} />;
+}
+
+function PortalActivity({
   projectId,
   portalSettingsId,
   hideLocal,
@@ -218,59 +244,25 @@ export function PortalAnalytics({
 }: PortalAnalyticsProps) {
   const { isDemoMode } = useDemo();
 
-  const [expandedSession, setExpandedSession] = useState<string | null>(null);
-  const [sessionEvents, setSessionEvents] = useState<Map<string, SessionEvent[]>>(new Map());
-
-  // A cached read per filter choice (reads.ts), warmed from the tab: flipping
-  // a filter reads with the matching params, so every aggregation stays
-  // consistent with what is shown, and keeps the last answer up meanwhile.
+  // Only the matching filter's cache can supply sessions and totals while refreshing.
   const read = useRead(isDemoMode ? null : portalAnalyticsRead<PortalAnalyticsResponse>(projectId, hideLocal, hideTeam));
   const demoData = useMemo(
     () => (isDemoMode ? buildDemoPortalAnalytics(portalSettingsId, projectId) : null),
     [isDemoMode, portalSettingsId, projectId],
   );
-  const [lastData, setLastData] = useState<PortalAnalyticsResponse | null>(null);
-  if (read.data && read.data !== lastData) setLastData(read.data);
-  const data = demoData ?? read.data ?? lastData;
-  const loading = read.loading || read.revalidating;
-  const error = read.failed ? 'Failed to load analytics.' : null;
-  const load = read.reload;
-
-  const toggleSession = useCallback(async (sessionId: string) => {
-    if (expandedSession === sessionId) {
-      setExpandedSession(null);
-      return;
-    }
-    setExpandedSession(sessionId);
-    if (sessionEvents.has(sessionId)) return;
-    if (isDemoMode) {
-      const events = (data as PortalAnalyticsResponse | null)?.sessions
-        ? buildDemoSessionEvents(sessionId)
-        : [];
-      setSessionEvents((prev) => new Map(prev).set(sessionId, events));
-      return;
-    }
-    try {
-      const res = await fetch(`/api/projects/${projectId}/portal-analytics?session=${sessionId}`);
-      if (res.ok) {
-        const json = await res.json();
-        setSessionEvents((prev) => new Map(prev).set(sessionId, json.events ?? []));
-      }
-    } catch { /* silent */ }
-  }, [expandedSession, sessionEvents, projectId, isDemoMode, data]);
-
-  if (error && !loading) {
-    return (
-      <div className="glass-card rounded-xl flex flex-col items-center justify-center py-16 gap-3">
-        <p className="text-sm text-zinc-400">{error}</p>
-        <Button variant="secondary" size="sm" onClick={load}>Try again</Button>
-      </div>
-    );
-  }
+  const data = demoData ?? read.data;
+  if (read.failed) return <EmptyState framed variant="error" title="Could not load portal activity" onRetry={read.reload} />;
   if (!data) return <ActivitySkeleton />;
 
   return (
-    <div className={`space-y-6 transition-opacity ${loading ? 'opacity-60' : ''}`}>
+    <div className="space-y-6">
+      {read.refreshFailed && (
+        <div role="alert" className="glass-card flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-sm text-zinc-300">
+          <span>Could not refresh portal activity. Showing the last results for these filters.</span>
+          <Button variant="secondary" size="sm" onClick={read.reload}>Try again</Button>
+        </div>
+      )}
+      {read.revalidating && <span role="status" className="sr-only">Updating portal activity</span>}
       {/* Headline numbers, last 30 days */}
       <StatStrip
         label="Portal activity, last 30 days"
@@ -292,9 +284,8 @@ export function PortalAnalytics({
       <RailLayout rail={<><EngagementCards data={data} /><SecurityCard data={data} /></>}>
         <SessionsTable
           data={data}
-          expandedSession={expandedSession}
-          sessionEvents={sessionEvents}
-          onToggleSession={toggleSession}
+          projectId={projectId}
+          portalSettingsId={portalSettingsId}
           hideLocal={hideLocal}
           hideTeam={hideTeam}
           onClearFilters={onClearFilters}
@@ -340,17 +331,24 @@ function ActivitySkeleton() {
 /* ── Sessions ────────────────────────────────── */
 
 function SessionsTable({
-  data, expandedSession, sessionEvents, onToggleSession,
+  data, projectId, portalSettingsId,
   hideLocal, hideTeam, onClearFilters,
 }: {
   data: PortalAnalyticsResponse;
-  expandedSession: string | null;
-  sessionEvents: Map<string, SessionEvent[]>;
-  onToggleSession: (id: string) => void;
+  projectId: string;
+  portalSettingsId: string;
   hideLocal: boolean;
   hideTeam: boolean;
   onClearFilters: () => void;
 }) {
+  const { isDemoMode } = useDemo();
+  const [expandedSession, setExpandedSession] = useState<string | null>(null);
+  const expandedButton = useRef<HTMLButtonElement>(null);
+  const active = expandedSession && data.sessions.some(s => s.session_id === expandedSession && s.project_id === projectId)
+    ? expandedSession : null;
+  const timeline = useRead(active && !isDemoMode ? sessionTimelineRead(projectId, portalSettingsId, active) : null);
+  const demoEvents = useMemo(() => active && isDemoMode ? buildDemoSessionEvents(active) : null, [active, isDemoMode]);
+  const events = demoEvents ?? timeline.data;
   const filtersActive = hideLocal || hideTeam;
   const empty = data.sessions.length === 0;
   // The table runs edge to edge under the heading; empty states keep the padding.
@@ -383,16 +381,16 @@ function SessionsTable({
           </div>
           <div className="divide-y divide-white/[0.06]">
             {data.sessions.map((s) => {
-              const expanded = expandedSession === s.session_id;
-              // Undefined until the session's events arrive; an empty list is a real answer.
-              const events = sessionEvents.get(s.session_id);
+              const expanded = active === s.session_id;
               const filesTotal = s.files_previewed + s.files_downloaded;
               const invoicesTotal = s.invoices_viewed + s.invoice_pdfs_downloaded;
               const hasEngagement = filesTotal > 0 || invoicesTotal > 0;
               return (
                 <div key={s.session_id}>
                   <button
-                    onClick={() => onToggleSession(s.session_id)}
+                    ref={expanded ? expandedButton : undefined}
+                    aria-expanded={expanded}
+                    onClick={() => setExpandedSession(expanded ? null : s.session_id)}
                     className="w-full grid grid-cols-[1fr_1fr_auto_24px] @xl:grid-cols-[1fr_1.4fr_0.7fr_0.6fr_24px] @3xl:grid-cols-[1fr_1.3fr_1fr_0.7fr_0.6fr_24px] gap-3 px-5 py-3 items-center text-sm hover:bg-white/[0.03] transition-colors text-left focus-visible:outline-none focus-visible:bg-white/[0.03]"
                   >
                     <div className="flex flex-col min-w-0">
@@ -455,7 +453,12 @@ function SessionsTable({
                         <Detail label="User agent" value={s.user_agent || '—'} mono className="sm:col-span-2" />
                       </div>
                       <h4 className="text-[11px] font-semibold text-zinc-400 mb-2">Timeline</h4>
-                      {!events ? (
+                      {timeline.failed || timeline.refreshFailed ? (
+                        <EmptyState compact variant="error" title="Could not load the timeline" onRetry={() => {
+                          expandedButton.current?.focus({ preventScroll: true });
+                          timeline.reload();
+                        }} />
+                      ) : !events ? (
                         <Skeleton label="Loading timeline" className="space-y-2">
                           {[0, 1, 2].map((i) => <Bone key={i} className={`h-3 ${i === 1 ? 'w-1/2' : 'w-2/3'}`} />)}
                         </Skeleton>

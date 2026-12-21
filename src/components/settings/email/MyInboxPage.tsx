@@ -1,12 +1,15 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { UserRound } from 'lucide-react';
+import { Inbox, UserRound } from 'lucide-react';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { MyInboxSetup } from '@/components/settings/email/MyInboxSetup';
 import { receivingState } from '@/components/settings/email/ForwardingGuide';
 import { PersonalInboxSection } from '@/components/settings/email/PersonalInboxSection';
+import { useAuth } from '@/lib/auth-context';
+import type { MyInboxList } from '@/lib/communications/inbox-types';
 import { useDemo } from '@/lib/demo-context';
 import { inboxSettingsClient } from '@/lib/communications/inbox-client';
 
@@ -16,32 +19,47 @@ import { inboxSettingsClient } from '@/lib/communications/inbox-client';
  */
 export function MyInboxPage() {
   const { isDemoMode } = useDemo();
+  const { teamMemberId } = useAuth();
+  return <InboxContent key={`${teamMemberId}/${isDemoMode}`} isDemoMode={isDemoMode} />;
+}
+
+function InboxContent({ isDemoMode }: { isDemoMode: boolean }) {
   const client = useMemo(() => inboxSettingsClient(isDemoMode), [isDemoMode]);
-  const [state, setState] = useState<'loading' | 'failed' | 'setup' | 'connected'>('loading');
+  const [state, setState] = useState<'loading' | 'failed' | 'finished' | MyInboxList>('loading');
 
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     client.myInboxes().then(
-      ({ inboxes }) => {
-        // Still waiting for its first email: the setup resumes at forwarding.
-        if (!cancelled) setState(inboxes.length > 1 || inboxes.some((inbox) => receivingState(inbox) !== 'waiting') ? 'connected' : 'setup');
-      },
+      (list) => { if (!cancelled) setState(list); },
       () => { if (!cancelled) setState('failed'); },
     );
     return () => { cancelled = true; };
   }, [client, attempt]);
   const retry = () => { setState('loading'); setAttempt((n) => n + 1); };
 
-  if (state === 'connected') return <PersonalInboxSection />;
+  // Finishing setup may have changed the address or sorting. Read the saved settings afresh.
+  if (state === 'finished') return <PersonalInboxSection />;
+  if (state === 'loading' || state === 'failed') {
+    return (
+      <section className="glass-card rounded-xl p-4 lg:p-5">
+        <SettingsSectionHeader icon={Inbox} title="Your inbox" />
+        {state === 'loading'
+          ? <SkeletonRows label="Loading your inbox" action />
+          : <EmptyState variant="error" title="Couldn't load your inbox" description="Check your connection and try again." onRetry={retry} />}
+      </section>
+    );
+  }
+  // One inbox still waiting for its first email resumes at forwarding.
+  if (state.inboxes.length > 1 || state.inboxes.some((inbox) => receivingState(inbox) !== 'waiting')) {
+    return <PersonalInboxSection initial={state} />;
+  }
   return (
     <section className="glass-card rounded-xl p-4 lg:p-5" aria-labelledby="my-inbox-heading">
       <SettingsSectionHeader icon={UserRound} title="Connect your inbox" headingId="my-inbox-heading"
         description="About two minutes: enter your address and set up a forwarding rule to send a copy here." />
-      {state === 'loading' && <div aria-busy="true" aria-label="Loading your inbox" className="h-48 rounded-lg bg-white/[0.03] motion-safe:animate-pulse" />}
-      {state === 'failed' && <EmptyState variant="error" title="Couldn't load your inbox" description="Check your connection and try again." onRetry={retry} />}
-      {state === 'setup' && <MyInboxSetup onDone={() => setState('connected')} doneLabel="See my inbox" />}
+      <MyInboxSetup initial={state} onDone={() => setState('finished')} doneLabel="See my inbox" />
     </section>
   );
 }

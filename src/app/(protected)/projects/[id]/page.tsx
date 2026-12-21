@@ -98,7 +98,8 @@ function ProjectDetail({ projectId }: { projectId: string }) {
   const canReadCommunications = hasPermission(access, 'communications.read') || hasPermission(access, 'communications.manage');
   const canReadInbox = canOpenInbox(access);
   const canReadCredentials = hasPermission(access, 'credentials.reveal_shared') || hasPermission(access, 'credentials.manage');
-  const canReadInvoices = hasPermission(access, 'invoices.read') || hasPermission(access, 'invoices.manage');
+  const canReadForecast = hasPermission(access, 'invoices.read');
+  const canReadInvoices = canReadForecast || hasPermission(access, 'invoices.manage');
   const canReadTime = hasPermission(access, 'time.manage_own') || hasPermission(access, 'time.read_all') || hasPermission(access, 'time.manage_all');
 
   const {
@@ -167,8 +168,9 @@ function ProjectDetail({ projectId }: { projectId: string }) {
     communication: canReadInbox ? () => void warmRead(inboxLandingRead(projectId, isDemoMode)) : undefined,
     billing: canReadInvoices && !isDemoMode
       ? () => warmReads([
-        projectForecastRead(projectId, billingToday),
-        projectBillingRunsRead(projectId),
+        // Forecasts and runs require explicit read access, even for invoice managers.
+        ...(canReadForecast
+          ? [projectForecastRead(projectId, billingToday), projectBillingRunsRead(projectId)] : []),
         // Only read when an API payment is shown, as the tab does.
         ...(getInvoicesByProject(projectId).some((invoice) => (invoice.payments ?? []).some((payment) => payment.recorded_via === 'api'))
           ? [projectPaymentsRead(projectId)] : []),
@@ -345,6 +347,7 @@ function ProjectDetail({ projectId }: { projectId: string }) {
               time: timeTrackingOn,
               inbox: canReadInbox,
               invoices: canReadInvoices && !project?.is_home,
+              forecast: canReadForecast && !project?.is_home,
               portal: canReadPortal && !project?.is_home,
               contacts: canReadContacts,
             }}
@@ -389,6 +392,7 @@ function ProjectDetail({ projectId }: { projectId: string }) {
         return (
           <CommunicationTab
             projectId={projectId}
+            visible={activeView === 'communication'}
             view={activeView === 'communication' ? innerView : null}
             onViewChange={setInnerView}
             canReadInbox={canReadInbox}

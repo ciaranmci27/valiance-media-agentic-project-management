@@ -10,6 +10,7 @@ import { ContactForm } from '@/components/contacts/ContactForm';
 import { ExtraEmails } from '@/components/contacts/ContactCard';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { DataReadError } from '@/components/ui/DataReadError';
 import { SHOW_MORE_STEP } from '@/components/ui/ShowMore';
 import { Avatar } from '@/components/ui/Avatar';
 import { DataTable, type Column } from '@/components/ui/DataTable';
@@ -22,7 +23,7 @@ import { formatPhone } from '@/lib/format-phone';
 
 export default function ContactsPage() {
   const router = useRouter();
-  const { contacts, contactEmails, deleteContact, filters, setFilters } = useApp();
+  const { contacts, contactEmails, deleteContact, filters, setFilters, loadErrors, refreshData } = useApp();
   const { access } = useAuth();
   const canManageContacts = hasPermission(access, 'contacts.manage');
   // Converting a lead makes a contact too, so the empty state offers it while Leads is on.
@@ -166,7 +167,9 @@ export default function ContactsPage() {
       />
 
       <div className="p-4 lg:p-6">
-        {contacts.length === 0 ? (
+        {filtered.length === 0 && loadErrors.includes('contacts') ? (
+          <DataReadError title="Could not load contacts" onRetry={() => refreshData(['contacts'])} />
+        ) : contacts.length === 0 ? (
           <EmptyState
             framed
             icon={<UserCircle />}

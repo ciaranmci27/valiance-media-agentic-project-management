@@ -15,14 +15,14 @@ import {
 } from '@/lib/agent-analytics-model';
 import { analyticsScope, allowedPrefs, type AnalyticsPrefs } from '@/lib/agent-analytics-prefs';
 import type { AccessContext } from '@/lib/access-control';
-import { canCompareMetric, periodBuckets, reportMetrics } from '@/lib/agent-analytics-series';
+import { canCompareMetric, periodBuckets, reportMetrics, usageDaysWithoutRuns } from '@/lib/agent-analytics-series';
 import { activitiesFromWindow, runStatsFromAnswer, type AnalyticsWindowPayload } from '@/lib/agent-analytics-window';
 import { keysetPages, type PageCursor } from '@/lib/agent-analytics-paging';
 import { computeFinanceAttribution } from '@/lib/finance/summary';
 import { agentsTabFrom, AGENTS_TAB_LABELS } from '@/lib/agents-tab';
 import type { AgentActivity, Project, TeamMember, TimeEntry } from '@/lib/types';
 import { demoRunFeedPage } from '@/lib/demo-agents-home';
-import { NO_RUN_FILTERS, runFeedQuery } from '@/lib/agents-tab';
+import { NO_RUN_FILTERS, runFeedQuery, runFiltersFrom, reportAgentName } from '@/lib/agents-tab';
 import { PRESET_OPTIONS, recentActivityStart, resolveRange } from '@/lib/agent-range';
 import { toDateKey } from '@/lib/finance/vesting';
 
@@ -306,6 +306,19 @@ for (const kind of SUM_KINDS) {
 // And the chart's days add up to the tile for every metric.
 const days = rangeDays(range);
 const chart = dailyTotals(model.facts, METRIC_KEYS, days);
+{
+  const tagged = { name: 'Taylor', status: 'active' as const };
+  check('leave names alone when the directory withholds the agent type', reportAgentName(tagged) === 'Taylor');
+  check('a suspended agent stays distinguishable from a personal agent without exposing a principal',
+    reportAgentName({ ...tagged, status: 'suspended' }) === 'Taylor (Suspended)'
+    && reportAgentName({ ...tagged, delegate_of: 'member' }) === 'Taylor (Personal)');
+  const activityDays = new Map<MetricKey, number[]>([['tokens', [0, 20, 10, 5]], ['runs', [0, 0, 3, 0]]]);
+  check('two days record usage but no run, excluding both a quiet day and a day with runs',
+    usageDaysWithoutRuns(activityDays) === 2);
+  check('a failed or partial report shows no mismatch claim', usageDaysWithoutRuns(activityDays, true) === 0);
+  activityDays.delete('runs');
+  check('labels and unavailable run data cannot imply absent runs', usageDaysWithoutRuns(activityDays) === 0);
+}
 check('the range has every day', days.length === 7 && days[0] === '2026-11-01' && days[6] === '2026-11-07');
 for (const metric of METRIC_KEYS) {
   const values = chart.get(metric)!;
@@ -342,11 +355,16 @@ check('success rate counts successes over successes and failures (a blocked turn
   }));
   const sums = busy.totals.sums;
   check('running runs: counted in runs and as running, never as succeeded', sums.run === 15 && sums.runRunning === 14 && sums.runSucceeded === 1 && sums.runFailed === 0, sums);
-  check('the runs tile says how many finished and how many still run', runOutcomeLine(sums) === '1 succeeded, 0 failed · 14 running', runOutcomeLine(sums));
+  check('the runs tile separates outcomes from runs still in progress', runOutcomeLine(sums) === '1 succeeded, 0 failed · 14 in progress', runOutcomeLine(sums));
   const reviewer = breakdown(busy.facts, 'agent', labels).find((r) => r.key === REVIEWER)?.group.sums;
-  check('an agent with only running runs shows no rate', !!reviewer && successRate(reviewer) === null && runOutcomeLine(reviewer, true) === '14 running, none finished yet', reviewer && runOutcomeLine(reviewer, true));
-  check('the breakdown cell reads short', runOutcomeLine({ runSucceeded: 3, runFailed: 1, runRunning: 2 }, true) === '3 of 4 ok · 2 running');
-  check('nothing at all reads as none finished', runOutcomeLine({ runSucceeded: 0, runFailed: 0, runRunning: 0 }) === 'None finished yet');
+  check('an agent with only ongoing runs shows no rate', !!reviewer && successRate(reviewer) === null && runOutcomeLine(reviewer, true) === '14 in progress', reviewer && runOutcomeLine(reviewer, true));
+  check('the breakdown reconciles other outcomes outside the success rate', runOutcomeLine({ run: 7, runSucceeded: 3, runFailed: 1, runRunning: 2 }, true) === '3 of 4 ok · 2 in progress · 1 other');
+  check('no recorded runs is distinct from other outcomes', runOutcomeLine({ run: 0, runSucceeded: 0, runFailed: 0, runRunning: 0 }) === 'No runs recorded');
+  const blocked = buildAgentAnalytics(base({ activities: [], runs: [
+    run({ agentId: BUILDER, source: 'turn', status: 'succeeded', outcome: 'blocked', startedAt: '2026-11-03T10:00:00Z' }),
+  ] })).totals.sums;
+  check('a blocked turn appears without a fabricated result or success rate',
+    blocked.run === 1 && successRate(blocked) === null && runOutcomeLine(blocked) === '1 other', blocked);
   const stats = runStatsFromAnswer({ groups: [
     [REVIEWER, null, null, null, '2026-11-07', 15, 1, 0, 0, 0, 0, 0, 0, 0, 14],
     [BUILDER, null, null, null, '2026-11-07', 2, 2, 0, 0, 0, 0, 0, 0, 0],
@@ -354,6 +372,8 @@ check('success rate counts successes over successes and failures (a blocked turn
   check('the server sends running as the 15th group value; an older database sends none', stats.groups[0].running === 14 && stats.groups[1].running === undefined, stats.groups);
   const fromServer = buildAgentAnalytics(base({ activities: [], runs: [], runStats: stats }));
   check('server sums: running counted apart from succeeded', fromServer.totals.sums.runRunning === 14 && fromServer.totals.sums.runSucceeded === 3, fromServer.totals.sums);
+  check('an older server without an open count cannot establish an outcome',
+    runOutcomeLine({ run: 5, runSucceeded: 2, runFailed: 1, runRunning: 0 }) === '2 succeeded, 1 failed · 2 other');
 }
 
 // Busy time: overlaps merged, two ways.
@@ -719,11 +739,20 @@ check('revenue says so without time.read_all', scopeNotes({ projectsReadAll: tru
   // The link to Runs only when Runs can list the same selection.
   const none = new Set<string>();
   const r = { startKey: '2026-11-01', endKey: '2026-11-07' };
+  const a = '00000000-0000-4000-8000-000000000001';
+  const b = '00000000-0000-4000-8000-000000000002';
+  const p = '00000000-0000-4000-8000-000000000003';
+  const q = '00000000-0000-4000-8000-000000000004';
   check('See these runs carries the range, agent and project',
-    runsListHref(r, { agentIds: new Set(['a1']), projectIds: new Set(['p1']), labels: none }) === '/ai?tab=activity&view=runs&from=2026-11-01&to=2026-11-07&agent=a1&project=p1');
-  check('no link to Runs for two agents, two projects or a label',
-    runsListHref(r, { agentIds: new Set(['a1', 'a2']), projectIds: none, labels: none }) === null
-    && runsListHref(r, { agentIds: none, projectIds: new Set(['p1', 'p2']), labels: none }) === null
+    runsListHref(r, { agentIds: new Set([a]), projectIds: new Set([p]), labels: none }) === `/ai?tab=activity&view=runs&from=2026-11-01&to=2026-11-07&agent=${a}&project=${p}`);
+  const multi = runsListHref(r, { agentIds: new Set([b, a]), projectIds: new Set([q, p]), labels: none });
+  const parsed = runFiltersFrom(new URL(multi ?? '/ai', 'https://pm.example').searchParams);
+  check('Runs keeps both agents and projects, in its own canonical order',
+    parsed.from === r.startKey && parsed.to === r.endKey && JSON.stringify(parsed.agentId) === JSON.stringify([a, b])
+      && JSON.stringify(parsed.projectId) === JSON.stringify([p, q]), parsed);
+  check('do not link when Runs would drop part of the selection',
+    runsListHref(r, { agentIds: new Set([a, 'invalid']), projectIds: none, labels: none }) === null
+    && runsListHref(r, { agentIds: none, projectIds: new Set(['invalid']), labels: none }) === null
     && runsListHref(r, { agentIds: none, projectIds: none, labels: new Set(['x']) }) === null);
 }
 

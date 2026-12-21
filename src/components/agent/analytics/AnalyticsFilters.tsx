@@ -49,7 +49,7 @@ function OptionSection({ label, noun, options, selected, onChange }: {
         <div className="flex max-h-48 flex-wrap gap-1.5 overflow-y-auto">
           {visible.map((o) => (
             <FilterOption key={o.id} selected={selected.has(o.id)} onToggle={() => toggle(o.id)}>
-              <span className="truncate">{o.name}</span>
+              <span>{o.name}</span>
             </FilterOption>
           ))}
         </div>

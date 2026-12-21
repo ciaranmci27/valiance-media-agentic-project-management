@@ -12,12 +12,12 @@ import { agentsListRead } from '@/lib/reads';
 import type { AnalyticsScope } from '@/lib/agent-analytics-prefs';
 import { useAnalyticsPrefs } from './warm-analytics';
 import { roleLabel } from '@/lib/agents-ui';
-import { canCompareMetric, periodBuckets, reportMetrics, type Granularity } from '@/lib/agent-analytics-series';
+import { canCompareMetric, periodBuckets, reportMetrics, usageDaysWithoutRuns, type Granularity } from '@/lib/agent-analytics-series';
 import { toLocalDateKey } from '@/lib/date-utils';
 import { formatMoney, formatNumber } from '@/lib/format';
 import { appLocale } from '@/lib/region';
 import { PRESET_OPTIONS, recentActivityStart, resolveRange, type RangePreset } from '@/lib/agent-range';
-import { NO_RUN_FILTERS } from '@/lib/agents-tab';
+import { NO_RUN_FILTERS, reportAgentName } from '@/lib/agents-tab';
 import { demoRunFeedPage } from '@/lib/demo-agents-home';
 import { computePipelineLatency } from '@/lib/agent-analytics';
 import { computeTelemetryAnalytics } from '@/lib/agent-telemetry-analytics';
@@ -60,7 +60,7 @@ const TILE_META: Record<MetricKey, { label: string; unit: string }> = {
   revenue: { label: 'Revenue', unit: '' },
   profit: { label: 'Profit', unit: '' },
   runs: { label: 'Runs', unit: 'runs' },
-  busy: { label: 'Time working', unit: '' },
+  busy: { label: 'Run time', unit: '' },
   tasks: { label: 'Tasks done', unit: 'tasks' },
   prs: { label: 'PRs merged', unit: 'PRs' },
   tokens: { label: 'AI usage', unit: '' },
@@ -119,6 +119,8 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
   const [comparePeriods, setComparePeriods] = useState(false);
 
   const roster = useMemo(() => team.filter((m) => m.role === 'agent').sort((a, b) => a.name.localeCompare(b.name)), [team]);
+  const filterAgents = useMemo(() => roster.map(m => ({ id: m.id, name: reportAgentName(m), avatar: m.avatar || null })), [roster]);
+  const rosterById = useMemo(() => new Map(roster.map(m => [m.id, m])), [roster]);
   const agentList = useRead(agentsListRead(isDemoMode)).data;
   const roleById = useMemo(() => new Map((agentList ?? []).map((a) => [a.id, a.agent_role ? roleLabel(a.agent_role) : null])), [agentList]);
 
@@ -256,7 +258,11 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
         };
       }
       case 'runs': return { value: formatNumber(s.run), context: runOutcomeLine(s) };
-      case 'busy': return { value: s.busyMs > 0 ? fmtDuration(s.busyMs) : '0', context: 'Time spent on runs, overlaps counted once' };
+      case 'busy': return {
+        value: s.busyMs > 0 ? fmtDuration(s.busyMs) : null,
+        empty: 'Unrecorded',
+        context: s.busyMs > 0 ? 'Overlapping runs count once per agent.' : undefined,
+      };
       case 'tasks': return { value: formatNumber(s.taskDone), context: scope.tasks ?? 'Completed by agents' };
       case 'prs': return {
         value: formatNumber(s.prMerged),
@@ -306,6 +312,13 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
   const gran: Granularity = days.length <= 90 ? 'day' : days.length <= 365 ? 'week' : 'month';
   const daily = useMemo(() => measuring ? null : dailyTotals(model.facts, reportTiles.map(t => t.key), days),
     [measuring, model.facts, reportTiles, days]);
+  const partial = coverage.incomplete || truncated;
+  const usageOnlyDays = usageDaysWithoutRuns(daily, partial);
+  const unmatched = useMemo(() => {
+    if (measuring || partial || !hasData || selectedAgentIds.size < 2) return [];
+    const represented = new Set(model.facts.map(fact => fact.agentId));
+    return filterAgents.filter(agent => selectedAgentIds.has(agent.id) && !represented.has(agent.id));
+  }, [measuring, partial, hasData, selectedAgentIds, model.facts, filterAgents]);
   const canCompare = !measuring && selected && canCompareMetric(selected, comparable, s, lastModel?.totals.sums);
   const showPrevious = !!canCompare && comparePeriods;
   const previous = useMemo(() => {
@@ -334,17 +347,25 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
   const chartTitle = selected ? `${TILE_META[selected].label} per ${gran}, ${rangeWords}` : '';
   const chartEmpty = selected === 'cost' && costLabel(s).kind === 'unpriced'
     ? 'The provider sent no price for this usage (often a subscription). Pick AI usage to see it.'
-    : `${selected ? TILE_META[selected].label : 'Figures'} for each ${gran} show here once your agents have some in this range`;
+    : selected === 'busy' ? 'No run time recorded for these dates and filters.'
+    : 'No matching records for this metric in the selected dates.';
 
   // ── Breakdown ─────────────────────────────────────────────
   const labels = useMemo<BreakdownLabels>(() => ({
-    agentName: (id) => roster.find((m) => m.id === id)?.name ?? 'Unknown agent',
+    agentName: (id) => {
+      const agent = rosterById.get(id);
+      return agent ? reportAgentName(agent) : 'Unknown agent';
+    },
     projectName: (id) => projects.find((p) => p.id === id)?.name ?? 'Unknown project',
     roleOf: (id) => roleById.get(id) ?? null,
-  }), [roster, projects, roleById]);
-  const entity = (dimension: Dimension, key: string) => (dimension === 'agent'
-    ? { avatar: roster.find((m) => m.id === key)?.avatar ?? null }
-    : dimension === 'project' ? { color: projects.find((p) => p.id === key)?.color ?? null } : {});
+  }), [rosterById, projects, roleById]);
+  const entity = (dimension: Dimension, key: string) => {
+    if (dimension === 'agent') {
+      const agent = rosterById.get(key);
+      return { avatar: agent?.avatar, avatarName: agent?.name };
+    }
+    return dimension === 'project' ? { color: projects.find((p) => p.id === key)?.color ?? null } : {};
+  };
   const focusedAgentId = selectedAgentIds.size === 1 ? [...selectedAgentIds][0] : null;
   const toggleFocus = (agentId: string) => setSelectedAgentIds((prev) => (prev.size === 1 && prev.has(agentId) ? new Set() : new Set([agentId])));
   const focusedLabel = selectedLabels.size === 1 ? [...selectedLabels][0] : null;
@@ -368,7 +389,6 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
 
   const filterProjects = useMemo(() => projects.filter((p) => p.status !== 'archived' && canAccessProject(access, p.id)).sort((a, b) => a.name.localeCompare(b.name))
     .map((p) => ({ id: p.id, name: p.name, color: p.color })), [projects, access]);
-  const filterAgents = useMemo(() => roster.map((m) => ({ id: m.id, name: m.name, avatar: m.avatar || null })), [roster]);
   const filtered = selectedAgentIds.size > 0 || selectedProjectIds.size > 0 || selectedLabels.size > 0;
   // The same runs in Agents > Runs, when it can list exactly this selection.
   const runsHref = useMemo(() => runsListHref(range, { agentIds: selectedAgentIds, projectIds: selectedProjectIds, labels: selectedLabels }),
@@ -402,15 +422,19 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
   ].filter(Boolean).join(', ');
   const pricing = costLabel(s).kind;
   const summaryLabel = (key: MetricKey) => {
-    if (key === 'busy') return 'Run time';
     if (key === 'cost' && pricing === 'partial') return 'AI cost (partial)';
     if (key === 'cost' && pricing === 'mixed') return 'AI cost (mixed)';
     if (key === 'profit' && (pricing === 'unpriced' || pricing === 'partial')) return 'Profit (partial)';
     return TILE_META[key].label;
   };
-  const summaryNotes = [
+  const coverageNotes = [
+    unmatched.length === 1 && `No matching records for ${unmatched[0].name}.`,
+    unmatched.length > 1 && `${formatNumber(unmatched.length)} selected agents have no matching records.`,
+    usageOnlyDays > 0 && `AI usage was recorded on ${formatNumber(usageOnlyDays)} ${usageOnlyDays === 1 ? 'day' : 'days'} with no runs.`,
     pricing === 'mixed' && arranged.shown.some(key => key === 'cost' || key === 'profit') && 'AI cost may exclude unpriced usage.',
     arranged.shown.includes('profit') && (pricing === 'unpriced' || pricing === 'partial') && 'Profit excludes unpriced usage.',
+  ].filter(Boolean);
+  const summaryNotes = [
     arranged.shown.includes('profit') && caveat,
     (arranged.shown.includes('revenue') || arranged.shown.includes('profit')) && scope.revenue,
     arranged.shown.includes('tasks') && scope.tasks,
@@ -462,11 +486,11 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
               description={`Could not load ${missing}. Try again with the same dates and filters.`} onRetry={coverage.retry} />
           ) : noData ? (
             filtered ? (
-              <EmptyState variant="filtered" title="No agent work for these filters"
-                description="Try a wider date range, or clear the agent and project filters." onClearFilters={clearFilters} />
+              <EmptyState variant="filtered" title="No records match these filters"
+                description="Try a wider date range or clear the filters. Some chat replies have no recorded run." onClearFilters={clearFilters} />
             ) : (
-              <EmptyState title="No agent work in this range"
-                description="Runs, tasks done and AI usage show here once your agents work. Try a wider date range." />
+              <EmptyState title="No records in this date range"
+                description="Try a wider date range. Some chat replies have no recorded run." />
             )
           ) : (
             <>
@@ -477,8 +501,11 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
                   return { id: key, label: summaryLabel(key), value: view.value, empty: view.empty };
                 })}
               />
-              {!measuring && summaryNotes.length > 0 && (
-                <p className="px-4 pb-3 text-xs text-zinc-400 lg:px-5">{summaryNotes.join(' · ')}</p>
+              {!measuring && (coverageNotes.length > 0 || summaryNotes.length > 0) && (
+                <div className="space-y-1 px-4 pb-3 text-xs text-zinc-400 lg:px-5">
+                  {coverageNotes.length > 0 && <p>{coverageNotes.join(' ')}</p>}
+                  {summaryNotes.length > 0 && <p>{summaryNotes.join(' · ')}</p>}
+                </div>
               )}
               {(measuring || selected) && (
                 <AnalyticsChart
@@ -494,9 +521,11 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
                     </Button>
                   )}
                   context={selected && selectedView ? [
-                    !arranged.shown.includes(selected) && (selectedView.value ?? selectedView.empty),
+                    !arranged.shown.includes(selected) && (selectedView.value ?? (selected !== 'busy' && selectedView.empty)),
                     selectedView.context,
                   ].filter(Boolean).join(' · ') : undefined}
+                  coverageNote={selected === 'runs' || selected === 'busy'
+                    ? 'Chat replies can appear in AI usage without a recorded run.' : undefined}
                   comparison={comparison}
                   runsHref={runsAvailable && s.run > 0 && !measuring ? runsHref : null}
                   points={points}

@@ -7,7 +7,7 @@ import { ChevronDown, Loader2 } from 'lucide-react';
  * Never "Load more", "Show all" or page numbers. Renders nothing once
  * everything shows. `step` is how many the next click adds.
  */
-export function ShowMore({ shown, total, step = 24, onMore, noun, busy = false, className = '' }: {
+export function ShowMore({ shown, total, step = 24, onMore, noun, busy = false, divider = false, className = '' }: {
   /** How many rows show now. */
   shown: number;
   /** How many there are in all. */
@@ -19,13 +19,15 @@ export function ShowMore({ shown, total, step = 24, onMore, noun, busy = false, 
   noun?: string;
   /** The next rows are on their way: the button waits, with a spinner. */
   busy?: boolean;
+  /** Add the same separator as the rows of a flush list, only while more rows remain. */
+  divider?: boolean;
   className?: string;
 }) {
   const left = total - shown;
   if (left <= 0) return null;
   const next = Math.min(step, left);
   return (
-    <div className={`flex justify-center px-5 py-3 ${className}`}>
+    <div className={`flex justify-center px-5 py-3 ${divider ? 'border-t border-white/[0.06]' : ''} ${className}`}>
       <button
         type="button"
         onClick={onMore}

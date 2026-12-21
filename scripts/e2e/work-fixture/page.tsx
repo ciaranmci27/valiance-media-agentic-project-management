@@ -1,3 +1,9 @@
+import InvoicesPanel from '@/components/projects/InvoicesPanel';
+import { ProjectOverview } from '@/components/projects/ProjectOverview';
+import { projectOverviewReads, useProjectReadAccess } from '@/lib/reads';
+import { refreshBilling } from '@/lib/reads';
+import { ProjectAgentsTab } from '@/components/agent/ProjectAgentsTab';
+import { QuickSearch } from '@/components/layout/QuickSearch';
 import { EmployeeEarningsDashboard } from '@/components/finances/EmployeeEarningsDashboard';
 import { useState, useSyncExternalStore } from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -7,6 +13,7 @@ import PortalFilePage from '@/app/portal/[token]/page/[fileId]/page';
 import { usePortalData } from '@/components/portal/usePortalData';
 import { createRoot } from 'react-dom/client';
 import Notifications from '@/app/(protected)/notifications/page';
+import { NotificationPreferencesSection } from '@/components/settings/NotificationPreferencesSection';
 import Finances from '@/app/(protected)/finances/page';
 import BillingCalendar from '@/app/(protected)/finances/billing/page';
 import { CredentialsPanel } from '@/components/projects/CredentialsPanel';
@@ -15,6 +22,8 @@ import type { Project } from '@/lib/types';
 import Inbox from '@/app/(protected)/inbox/page';
 import MyTasks from '@/app/(protected)/my-tasks/page';
 import Projects from '@/app/(protected)/projects/page';
+import ContactDetail from '@/app/(protected)/contacts/[id]/page';
+import LeadDetail from '@/app/(protected)/leads/[id]/page';
 import Contacts from '@/app/(protected)/contacts/page';
 import Leads from '@/app/(protected)/leads/page';
 import Team from '@/app/(protected)/team/page';
@@ -26,6 +35,8 @@ import { AuthProvider, useAuth } from '../../../src/lib/auth-context';
 import { isModuleEnabled } from '@/lib/access-control';
 import { agentDetailRead } from '@/lib/reads';
 import { useRead } from '@/lib/query-cache';
+
+if (location.pathname === '/invoices') window.addEventListener('forecast-changed', refreshBilling);
 
 // Exercise the real focus refresh and read subscription independently of navigation.
 function AccessProbe() {
@@ -86,18 +97,32 @@ function PortalProbe() {
   return <p>{portal.data && portal.accessPin === 'test-only' ? 'Portal loaded' : 'Unavailable'}</p>;
 }
 
+function OverviewProbe() {
+  const access = useProjectReadAccess();
+  const reads = projectOverviewReads('sample', access);
+  return <div data-forecast-warm={reads.some(read => read.key.startsWith('project-forecast:'))}>
+    <ProjectOverview projectId="sample" onOpenTask={() => {}} onOpenTab={() => {}} onOpenContacts={() => {}} onEditProject={() => {}}
+      can={{ manageProject: false, time: false, inbox: false, invoices: true, forecast: access.invoices, contacts: false, portal: false }} />
+  </div>;
+}
+
 const pages: Record<string, React.ReactNode> = {
+  '/invoices': location.search.includes('overview') ? <OverviewProbe /> : <InvoicesPanel projectId="sample" projectColor="#4f827b" />,
+  '/project-agents': <ProjectAgentsTab projectId="sample" />,
+  '/search': <QuickSearch open onClose={() => {}} />,
   '/earnings': <EarningsProbe />,
   '/finances': <Finances />,
   '/finances/billing': <BillingCalendar />,
   '/credentials': <CredentialsPanel projectId="one" />,
   '/project-settings': <ProjectSettings project={{ id: 'one', name: 'Sample project', status: 'active', color: '#12918a', member_ids: ['owner'] } as Project} />,
   '/notifications': <Notifications />,
+  '/preferences': <div className="p-4 lg:p-6"><NotificationPreferencesSection canManageAgents={false} canSetUpEmail={new URLSearchParams(location.search).has('owner')} /></div>,
   '/access': <AuthProvider><AccessProbe /></AuthProvider>,
   '/draft-probe': <DraftProbe />,
   '/portal-probe': <PortalProbe />,
   '/portal/demo-portal/page/sample': <PortalFilePage />,
   '/header-back': detail, '/header': detail, '/dashboard': <Dashboard />, '/inbox': <Inbox />, '/projects': <Projects />,
+  '/contacts/missing': <ContactDetail />, '/leads/missing': <LeadDetail />,
   '/contacts': <Contacts />, '/leads': <Leads />, '/team': <Team />, '/team/groups': <Groups />,
 };
 createRoot(document.querySelector('main')!).render(pages[location.pathname] ?? <MyTasks />);

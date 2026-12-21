@@ -70,6 +70,10 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
   const result = demo ?? shown;
   const rows = useMemo(() => flattenQuickSearch(result), [result]);
 
+  // Keep the old rows in place while the next answer loads, but never let
+  // a key or click open a result for a different term, even before the effect.
+  const current = state.kind === 'done' && state.query === q && state.result === result;
+
   // A fresh box each time it opens.
   useEffect(() => {
     if (open) return;
@@ -131,6 +135,7 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
   }, [onClose, router]);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!current) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       setActive((current) => stepQuickSearch(current, rows.length, event.key === 'ArrowDown' ? 1 : -1));
@@ -142,7 +147,7 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
     }
   };
 
-  const nothing = state.kind === 'done' && rows.length === 0;
+  const nothing = current && rows.length === 0;
   const line = !q
       ? isDemoMode ? 'Type to find demo tasks and projects.' : 'Type to find tasks, projects, people, contacts and email.'
       : state.kind === 'error'
@@ -173,7 +178,7 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
             aria-autocomplete="list"
             aria-expanded={rows.length > 0}
             aria-controls={listId}
-            aria-activedescendant={active >= 0 ? optionId(active) : undefined}
+            aria-activedescendant={current && active >= 0 ? optionId(active) : undefined}
             autoComplete="off"
             spellCheck={false}
             enterKeyHint="go"
@@ -189,8 +194,8 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
             id={listId}
             role="listbox"
             aria-label="Results"
-            aria-busy={state.kind === 'loading' || undefined}
-            className={`max-h-[55dvh] space-y-3 overflow-y-auto transition-opacity motion-reduce:transition-none ${state.kind === 'loading' ? 'opacity-70' : ''}`}
+            aria-busy={!current || undefined}
+            className={`max-h-[55dvh] space-y-3 overflow-y-auto transition-opacity motion-reduce:transition-none ${!current ? 'opacity-70' : ''}`}
           >
             {QUICK_SEARCH_GROUPS.filter((group) => result[group].length > 0).map((group) => {
               const Icon = GROUP_ICONS[group];
@@ -201,17 +206,18 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
                   {result[group].map((hit) => {
                     index += 1;
                     const at = index;
-                    const selected = at === active;
+                    const selected = current && at === active;
                     return (
                       <div
                         key={`${group}:${hit.id}`}
                         id={optionId(at)}
                         role="option"
                         aria-selected={selected}
-                        onMouseMove={() => { if (!selected) setActive(at); }}
+                        aria-disabled={!current || undefined}
+                        onMouseMove={() => { if (current && !selected) setActive(at); }}
                         onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => go(hit.href)}
-                        className={`flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 transition-colors ${selected ? 'bg-white/[0.06]' : ''}`}
+                        onClick={current ? () => go(hit.href) : undefined}
+                        className={`flex items-center gap-3 rounded-lg px-2 py-2 transition-colors ${current ? 'cursor-pointer' : 'cursor-wait'} ${selected ? 'bg-white/[0.06]' : ''}`}
                       >
                         <Icon size={16} aria-hidden={true} className={selected ? 'shrink-0 text-brand-300' : 'shrink-0 text-zinc-500'} />
                         <span className="min-w-0 flex-1">

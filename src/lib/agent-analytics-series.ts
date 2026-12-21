@@ -4,6 +4,15 @@ import { startOfWeek } from './region';
 
 export type Granularity = 'day' | 'week' | 'month';
 
+/** Compare the same visible calendar days. Usage has no one-to-one link to a run or a chat. */
+export function usageDaysWithoutRuns(daily: ReadonlyMap<MetricKey, number[]> | null, incomplete = false): number {
+  if (incomplete) return 0;
+  const tokens = daily?.get('tokens');
+  const runs = daily?.get('runs');
+  if (!tokens || !runs || tokens.length !== runs.length) return 0;
+  return tokens.reduce((days, value, i) => days + (value > 0 && runs[i] === 0 ? 1 : 0), 0);
+}
+
 // Only usage and delivery events carry labels. A filter cannot turn an
 // unlabelled run, task, question or time entry into a measured zero.
 const LABELLED: readonly MetricKey[] = ['prs', 'tokens', 'cost', 'incidents', 'blocked'];

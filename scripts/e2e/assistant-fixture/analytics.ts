@@ -27,6 +27,12 @@ export async function exerciseAnalytics(page: Page, screen: (name: string) => Pr
   await checkMetricTitle();
   const compact = await items.allTextContents();
   assert.equal(compact.length, 5, 'The partial-price example has five active measures');
+  // A run can supply the Overview total even when the separate ledger is absent.
+  if (await page.getByRole('heading', { name: 'Tokens', exact: true }).count()) {
+    assert(compact.some(item => item.includes('AI usage')));
+    assert(await page.getByText(/No usage ledger or turn attribution/).isVisible(),
+      'Missing telemetry must not contradict the tokens reported on runs');
+  }
   assert(compact.some(item => item.includes('AI cost (partial)')), 'Partial pricing stays visible without picking the cost chart');
   const checkAlignment = async () => {
     if (page.viewportSize()!.width >= 512) return;
@@ -117,6 +123,8 @@ export async function exerciseAnalytics(page: Page, screen: (name: string) => Pr
   };
 
   await choose('Runs');
+  assert(await page.getByText('3 succeeded, 2 failed · 4 in progress · 1 other', { exact: true }).isVisible(),
+    'The report must account for all ten runs, including the blocked turn and the waiting run');
   await chart.press('End');
   await checkDay(to);
   const box = await chart.boundingBox();
@@ -157,8 +165,11 @@ export async function exerciseAnalytics(page: Page, screen: (name: string) => Pr
   await button('Fewer totals').click();
   assert.match(await metric.getAttribute('aria-label') ?? '', /Tasks done/, 'Hiding zero totals leaves the selected chart alone');
   await more.click();
-  await choose('Time working');
+  await choose('Run time');
+  await page.getByText(/Chat replies can appear in AI usage without a recorded run/).waitFor();
   await checkMetricTitle();
+  await chart.press('Home');
+  assert.match(await chart.getAttribute('aria-valuetext') ?? '', /No run time recorded/);
   await chart.press('End');
   const working = await chart.getAttribute('aria-valuetext');
   assert(working);
@@ -166,18 +177,29 @@ export async function exerciseAnalytics(page: Page, screen: (name: string) => Pr
   await button('Fewer totals').click();
   await more.waitFor();
   assert.deepEqual(await items.allTextContents(), compact);
-  assert.match(await metric.getAttribute('aria-label') ?? '', /Time working/);
+  assert.match(await metric.getAttribute('aria-label') ?? '', /Run time/);
   await chart.press('End');
   assert.equal(await chart.getAttribute('aria-valuetext'), working);
   assert.equal(await link.getAttribute('href'), href);
   await filter.click();
   const panel = page.getByRole('dialog', { name: 'Show only' });
   const agents = panel.getByRole('group', { name: 'Agents' });
-  await agents.getByRole('button', { pressed: false }).first().click();
-  await agents.getByRole('button', { pressed: false }).first().click();
+  const current = agents.getByRole('button', { name: /Atlas P\..*Personal/ });
+  const retired = agents.getByRole('button', { name: /Atlas.*Suspended/ });
+  await retired.click();
+  await page.getByText('No records match these filters', { exact: true }).first().waitFor();
+  await current.click();
   assert.equal(await agents.getByRole('button', { pressed: true }).count(), 2);
   assert(await button('Filter, 2 active').isVisible());
+  await page.getByText('No matching records for Atlas (Suspended).', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('region', { name: 'Breakdown' }).getByRole('button', { name: /Atlas P\..*Personal/ })
+    .getByText('AP', { exact: true }).count(), 1,
+    'The identity hint must not change the personal agent’s avatar initials');
+  const selected = new URL(await link.getAttribute('href') ?? '', 'https://pm.example').searchParams;
+  assert.equal(selected.get('agent'), 'a1a1a1a1-0006-4000-8000-000000000006,a1a1a1a1-0099-4000-8000-000000000099');
+  await screen('analytics-identities');
   await panel.getByRole('button', { name: 'Clear all' }).click();
+  assert.equal(await page.getByText(/No matching records for/).count(), 0);
   await filter.waitFor();
   assert.deepEqual(await items.allTextContents(), compact);
   await dateRange.click();
@@ -190,5 +212,23 @@ export async function exerciseAnalytics(page: Page, screen: (name: string) => Pr
     assert.equal(await picker.innerText(), label);
   }
   await screen('analytics-custom');
+  await dateRange.click();
+  await page.getByRole('option', { name: 'Last 30 days', exact: true }).click();
+  await page.goto('/ai?directory&demo&tab=analytics&with-runs&usage-only');
+  await filter.click();
+  await agents.getByRole('button', { name: 'Sky', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await page.getByText(/AI usage was recorded on 1 day with no runs/).waitFor();
+  assert.equal(await link.count(), 0, 'An independent usage event does not make a run');
+  await choose('Run time');
+  await page.getByText('No run time recorded for these dates and filters.', { exact: true }).waitFor();
+  if (await page.getByRole('heading', { name: 'Time accounting', exact: true }).count()) {
+    assert(await page.getByText('No turn duration was recorded for these dates and filters.').isVisible());
+  }
+  await screen('analytics-usage-only');
+  await button('Filter, 1 active').click();
+  await panel.getByRole('button', { name: 'Clear all' }).click();
+  await filter.waitFor();
+  assert.equal(await page.getByText('No run time recorded for these dates and filters.', { exact: true }).count(), 0);
   console.log('Passed analytics', page.viewportSize()?.width);
 }

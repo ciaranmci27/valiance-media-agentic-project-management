@@ -37,7 +37,7 @@ export function axisScale(format: MetricFormat, max: number, unit: string) {
 
 function tooltip(value: number, format: MetricFormat, unit: string) {
   if (format === 'currency') return formatMoneyExact(value);
-  if (format === 'duration') return fmtDuration(value);
+  if (format === 'duration') return value > 0 ? fmtDuration(value) : 'No run time recorded';
   return [formatNumber(value), format === 'tokens' ? 'tokens' : unit].filter(Boolean).join(' ');
 }
 
@@ -68,13 +68,14 @@ function Compare({ days, change, active, toggle }: Comparison) {
 }
 
 /** The summary stays still while the chosen metric drives both the plot and the breakdown. */
-export function AnalyticsChart({ title, metric, options, onPick, totalsAction, context, points, format, unit, loading, empty, comparison, runsHref }: {
+export function AnalyticsChart({ title, metric, options, onPick, totalsAction, context, coverageNote, points, format, unit, loading, empty, comparison, runsHref }: {
   title: string;
   metric: MetricKey | null;
   options: { value: MetricKey; label: string }[];
   onPick: (value: MetricKey) => void;
   totalsAction?: ReactNode;
   context?: string;
+  coverageNote?: string;
   points: TimePoint[];
   format: MetricFormat;
   unit: string;
@@ -124,9 +125,14 @@ export function AnalyticsChart({ title, metric, options, onPick, totalsAction, c
           {comparison.includesToday && <span>Today is still in progress.</span>}
         </div>
       )}
-      {!loading && (context || runsHref) && (
+      {!loading && (context || coverageNote || runsHref) && (
         <div className="card-toolbar mt-3 flex flex-wrap items-center justify-between gap-2">
-          {context && <p className="min-w-0 flex-1 basis-40 text-xs text-zinc-400">{context}</p>}
+          {(context || coverageNote) && (
+            <div className="min-w-0 flex-1 basis-40 text-balance text-xs text-zinc-400">
+              {context && <p>{context}</p>}
+              {coverageNote && <p>{coverageNote}</p>}
+            </div>
+          )}
           {runsHref && <Button variant="secondary" size="sm" href={runsHref}>See these runs</Button>}
         </div>
       )}

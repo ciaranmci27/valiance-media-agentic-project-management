@@ -24,6 +24,8 @@ export function communicationViews(view: string | null, canReadInbox: boolean, c
 
 interface CommunicationTabProps {
   projectId: string;
+  /** A visited project tab stays mounted after the URL switches to another tab. */
+  visible?: boolean;
   /** The URL's ?view=; anything unknown falls back to the first view. */
   view: string | null;
   onViewChange: (view: CommunicationView) => void;
@@ -39,7 +41,7 @@ interface CommunicationTabProps {
  * Everything said with the client: email that came in (Inbox) and email that
  * went out (Sent), with the sending tools and alert automation beside it.
  */
-export function CommunicationTab({ projectId, view, onViewChange, canReadInbox, canReadSent, onOpenPortal, emailLink }: CommunicationTabProps) {
+export function CommunicationTab({ projectId, visible = true, view, onViewChange, canReadInbox, canReadSent, onOpenPortal, emailLink }: CommunicationTabProps) {
   const { access } = useAuth();
   // Budget alerts are portal settings about a budget, emailed to the client
   // contact, so they need the same modules the send does.
@@ -51,7 +53,8 @@ export function CommunicationTab({ projectId, view, onViewChange, canReadInbox, 
   const [sentQuery, setSentQuery] = useState('');
 
   const { views, active } = communicationViews(view, canReadInbox, canReadSent);
-  const kept = useKeptViews<CommunicationView>(active ?? 'inbox');
+  // Leaving a direct Sent link removes ?view=. Its Inbox fallback is not a visit.
+  const kept = useKeptViews<CommunicationView | 'hidden'>(visible && active ? active : 'hidden');
   if (!active) return null;
 
   return (

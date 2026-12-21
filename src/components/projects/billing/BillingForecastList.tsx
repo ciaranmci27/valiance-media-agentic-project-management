@@ -1,5 +1,6 @@
 'use client';
 
+import { EmptyState } from '@/components/ui/EmptyState';
 import { GroupLabel } from '@/components/ui/GroupLabel';
 import { CalendarClock, Infinity as Endless } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
@@ -68,13 +69,7 @@ export function BillingForecastList({ items, showProject = false, continues = fa
   const format = useMoney();
   const fallback = currency || format.currency;
   if (items.length === 0) {
-    return (
-      <div className="rounded-lg border border-dashed border-white/[0.08] px-4 py-8 text-center">
-        <CalendarClock size={20} className="mx-auto text-zinc-500" aria-hidden="true" />
-        <p className="mt-2 text-sm text-zinc-300">{emptyText ?? 'No invoices scheduled.'}</p>
-        <p className="mt-1 text-xs text-zinc-500">Add a retainer or schedule hourly drafts to see what is coming.</p>
-      </div>
-    );
+    return <EmptyState compact icon={<CalendarClock />} title={emptyText ?? 'No invoices scheduled.'} />;
   }
 
   // By date, then project: the calendar receives each project's items in turn.

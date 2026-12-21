@@ -92,18 +92,18 @@ export function EmailOverview() {
   // The one fix a new install needs before any mail setup: shown once, in place of several load errors.
   const [setupError, setSetupError] = useState<string | null>(null);
 
-  // Old links to a section (/settings/email#email-inboxes) open its page now, and a guide's
-  // "Set it up" link (GUIDE_SETUP_HREFS: ?setup=my-inbox, ?setup=shared-inbox) opens its wizard.
+  // Old wizard and section links skip the overview's reads on their way to the new page.
   useEffect(() => {
     const setup = new URLSearchParams(window.location.search).get('setup');
     const wizard = setup === 'my-inbox' ? EMAIL_PAGES.mine : setup === 'shared-inbox' ? EMAIL_PAGES.newShared : null;
     if (wizard) { router.replace(wizard); return; }
     const id = window.location.hash.slice(1);
     const target = id ? settingsHrefForSection(id) : null;
-    if (target && target !== EMAIL_PAGES.overview) router.replace(`${target}${window.location.hash}`);
-  }, [router]);
+    if (target && target !== EMAIL_PAGES.overview) {
+      router.replace(`${target}${window.location.hash}`);
+      return;
+    }
 
-  useEffect(() => {
     let cancelled = false;
     const settle = <T,>(on: boolean, promise: () => Promise<T>, set: (value: T | null) => void) => {
       if (!on) return;
@@ -126,7 +126,7 @@ export function EmailOverview() {
     settle(show.receiving, () => settings.relayDomain().then((data) => data.relay_domain), setRelay);
     settle(show.smtp, readSmtp, setSmtp);
     return () => { cancelled = true; };
-  }, [show.myInbox, show.sharedYoureIn, show.emailInboxes, show.mailRules, show.receiving, show.smtp, isDemoMode, settings, inbox, attempt]);
+  }, [router, show.myInbox, show.sharedYoureIn, show.emailInboxes, show.mailRules, show.receiving, show.smtp, isDemoMode, settings, inbox, attempt]);
 
   useWaitingInboxes(!isDemoMode && show.myInbox, mine, settings.myInboxes, setMine);
   useWaitingInboxes(!isDemoMode && show.emailInboxes, inboxes, settings.list, setInboxes);

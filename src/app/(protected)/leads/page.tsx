@@ -11,6 +11,7 @@ import { ConvertLeadModal } from '@/components/leads/ConvertLeadModal';
 import { Button } from '@/components/ui/Button';
 import { FilterButton, FilterOption, FilterSection } from '@/components/ui/FilterButton';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { DataReadError } from '@/components/ui/DataReadError';
 import { Badge } from '@/components/ui/Badge';
 import { AvatarGroup } from '@/components/ui/Avatar';
 import { DataTable, type Column } from '@/components/ui/DataTable';
@@ -48,7 +49,7 @@ const BUDGET_OPTIONS = LEAD_FIELD_DEFINITIONS.find(f => f.key === 'budget_range'
 
 export default function LeadsPage() {
   const router = useRouter();
-  const { leads, leadFields, deleteLead, getTeamMember, filters, setFilters } = useApp();
+  const { leads, leadFields, deleteLead, getTeamMember, filters, setFilters, loadErrors, refreshData } = useApp();
   const { access } = useAuth();
   const canManageLeads = hasPermission(access, 'leads.manage');
 
@@ -284,7 +285,9 @@ export default function LeadsPage() {
       />
 
       <div className="p-4 lg:p-6 space-y-6">
-        {leads.length === 0 ? (
+        {filtered.length === 0 && loadErrors.includes('leads') ? (
+          <DataReadError title="Could not load leads" onRetry={() => refreshData(['leads'])} />
+        ) : leads.length === 0 ? (
           <EmptyState
             framed
             icon={<Target />}

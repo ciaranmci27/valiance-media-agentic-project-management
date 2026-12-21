@@ -15,6 +15,7 @@ import { projectTrashedLine } from '@/components/projects/trash-message';
 import { useUndoTrash } from '@/components/projects/useUndoTrash';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { DataReadError } from '@/components/ui/DataReadError';
 import { AvatarGroup } from '@/components/ui/Avatar';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { SectionHeader } from '@/components/ui/SectionHeader';
@@ -32,7 +33,7 @@ import { appLocale } from '@/lib/region';
 function ProjectsContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { visibleProjects: projects, team, deleteProject, getTasksByProject, getPrimaryClient, filters, setFilters, homeOnly, getProject, loading } = useApp();
+  const { visibleProjects: projects, team, deleteProject, getTasksByProject, getPrimaryClient, filters, setFilters, homeOnly, getProject, loading, loadErrors, refreshData } = useApp();
   const { access } = useAuth();
   const unreadByProject = useUnreadByProject();
   const projectIntent = useProjectIntent();
@@ -275,19 +276,22 @@ function ProjectsContent() {
   // Whether someone can open the home project is known only once the data is in.
   if (homeOnlyId || (homeOnly && loading)) return <div className="min-h-screen" aria-busy="true" />;
   // Someone who cannot open the home project (a guest) hears why the list is gone.
-  if (homeOnly) return <HiddenByHomeOnly home={homeOnly} />;
+  const projectsFailed = loadErrors.includes('projects');
+  if (homeOnly && !projectsFailed) return <HiddenByHomeOnly home={homeOnly} />;
 
   return (
     <>
       <Header
         title="Projects"
         subtitle="Find a project and check its progress, team and due date."
-        searchPlaceholder="Search projects"
-        primaryAction={canManageProjects && <HeaderCreate noun="project" href="/projects/new" />}
+        searchPlaceholder={homeOnly ? undefined : 'Search projects'}
+        primaryAction={!homeOnly && canManageProjects && <HeaderCreate noun="project" href="/projects/new" />}
       />
 
       <div className="p-4 lg:p-6 space-y-6">
-        {projects.length === 0 ? (
+        {filtered.length === 0 && projectsFailed ? (
+          <DataReadError title="Could not load projects" onRetry={() => refreshData(['projects'])} />
+        ) : projects.length === 0 ? (
           <EmptyState
             framed
             icon={<FolderKanban />}

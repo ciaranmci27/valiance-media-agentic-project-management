@@ -13,7 +13,7 @@ import { agentRunDetailRead, agentRunFeedRead, agentsPauseDemoRead, agentsPauseR
 import {
   RUN_FILTER_STATUSES, type AgentRunSummary,
 } from '@/lib/agent-runs';
-import { RUNS_PAGE_SIZE, RUN_STATUS_LABELS, mergeRunPages, runSelections, runTitle, type RunCursor, type RunFeedFilters } from '@/lib/agents-tab';
+import { RUNS_PAGE_SIZE, RUN_STATUS_LABELS, mergeRunPages, reportAgentName, runSelections, runTitle, type RunCursor, type RunFeedFilters } from '@/lib/agents-tab';
 import { ShowMore } from '@/components/ui/ShowMore';
 import { toast } from '@/components/ui/Toast';
 import { appLocale } from '@/lib/region';
@@ -232,7 +232,7 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
         <FilterSection label="Agent">
           {scrolling(agents.length, agents.map((m) => (
             <FilterOption key={m.id} selected={agentIds.includes(m.id)} onToggle={() => setFilter({ agentId: toggle(agentIds, m.id) })}>
-              {m.name}
+              {reportAgentName(m)}
             </FilterOption>
           )))}
         </FilterSection>
@@ -284,7 +284,7 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
       )}
 
       {runs.length > 0 && nextCursor && (
-        <ShowMore shown={runs.length} total={total} step={RUNS_PAGE_SIZE} busy={extra?.busy} onMore={() => void showMore()} noun="runs" />
+        <ShowMore divider shown={runs.length} total={total} step={RUNS_PAGE_SIZE} busy={extra?.busy} onMore={() => void showMore()} noun="runs" />
       )}
 
       <RunDetailModal

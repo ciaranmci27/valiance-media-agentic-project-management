@@ -29,11 +29,15 @@ import {
 import { InvoicePreviewModal } from '@/components/projects/InvoicePreviewModal';
 import ClientEmailPreviewModal from '@/components/projects/ClientEmailPreviewModal';
 import BillingModal, { type BillingTab } from '@/components/projects/billing/BillingModal';
+import RetainersModal from '@/components/projects/RetainersModal';
 import { isServiceLine, saveSplit, splitDraft, type PendingSplit } from './invoice-split-save';
 import { InvoiceLineSplit, type LineSplit } from '@/components/projects/InvoiceLineSplit';
 import { InvoicePayments } from '@/components/projects/InvoicePayments';
 import { invoiceOutstanding, invoicePaidTotal, invoiceTotal, isPartiallyPaid } from '@/lib/invoice-payments';
 import { Bone, CardAction, EmptyCard, NoMatches, RailCard, RailLayout, Skeleton, SubNav, TabToolbar, ToolbarButton } from '@/components/projects/TabLayout';
+import { DataReadError } from '@/components/ui/DataReadError';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { Pill, sentenceCase, type PillTone } from '@/components/ui/Pill';
 import { StatStrip } from '@/components/ui/StatStrip';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { useAskAboutProject } from '@/components/chat/useAskAi';
@@ -65,7 +69,7 @@ import { forecastKey } from '@/lib/finance/billing-forecast';
 import { useMoney } from '@/lib/region/context';
 import { invalidateTables, useRead, warmReads } from '@/lib/query-cache';
 import {
-  billingModalReads, projectBillingRunsRead, projectForecastRead, projectPaymentsRead, refreshBilling, useBillingToday,
+  billingModalReads, projectBillingRunsRead, projectForecastRead, projectPaymentsRead, refreshBilling, useBillingToday, useIntent,
 } from '@/lib/reads';
 import {
   INVOICE_STATUSES,
@@ -102,12 +106,12 @@ interface InvoicesPanelProps {
   projectColor?: string;
 }
 
-const statusColors: Record<string, string> = {
-  draft: 'bg-white/[0.06] text-zinc-300',
-  sent: 'bg-blue-500/15 text-blue-300',
-  paid: 'bg-emerald-500/15 text-emerald-300',
-  overdue: 'bg-red-500/15 text-red-300',
-  cancelled: 'bg-white/[0.06] text-zinc-500',
+const statusTones: Record<InvoiceStatus, PillTone> = {
+  draft: 'neutral',
+  sent: 'info',
+  paid: 'good',
+  overdue: 'problem',
+  cancelled: 'neutral',
 };
 
 /**
@@ -209,6 +213,8 @@ function makeLineItem(defaultType: InvoiceLineItemType, position = 0): InvoiceLi
 
 export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanelProps) {
   const {
+    loadErrors,
+    refreshData,
     addInvoice,
     updateInvoice,
     deleteInvoice,
@@ -230,6 +236,7 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
   const todayLocalDate = useBillingToday();
   const money = useMoney();
   const invoices = getInvoicesByProject(projectId);
+  const invoicesFailed = loadErrors.includes('invoices');
   const project = getProject(projectId);
   const askInvoice = useAskAboutProject(project, true);
   const primaryClient = getPrimaryClient(projectId);
@@ -568,16 +575,15 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
   // forecast's next drafts, each auto draft's left-out time, and which API key
   // recorded each API payment (keys are not readable directly).
   const billingReads = canReadInvoices && !isDemoMode;
+  const retainersOnly = !canReadInvoices && canManageInvoices && !isDemoMode;
   const forecastRead = useRead(billingReads ? projectForecastRead(projectId, todayLocalDate) : null);
   const runsRead = useRead(billingReads ? projectBillingRunsRead(projectId) : null);
   const hasApiPayments = invoices.some((invoice) => (invoice.payments ?? []).some((payment) => payment.recorded_via === 'api'));
   const paymentsRead = useRead(!isDemoMode && hasApiPayments ? projectPaymentsRead(projectId) : null);
-  // Before the billing migration is applied the reads fail: show nothing.
   const upcomingDrafts = useMemo(
     () => (forecastRead.data ?? []).filter((item) => item.status === 'upcoming').slice(0, 3),
     [forecastRead.data],
   );
-  const upcomingLoaded = !forecastRead.loading;
   const leftOutByInvoice = useMemo(() => new Map((runsRead.data ?? [])
     .filter((run) => run.invoice_id && run.pending_hours > 0)
     .map((run) => [run.invoice_id as string, run.pending_hours])), [runsRead.data]);
@@ -586,12 +592,14 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
     [paymentsRead.data],
   );
 
-  // The Billing modal's reads, a moment after the tab opens, so it opens full.
-  useEffect(() => {
-    if (!billingReads) return;
-    const timer = window.setTimeout(() => warmReads(billingModalReads(projectId, todayLocalDate)), 600);
-    return () => window.clearTimeout(timer);
-  }, [billingReads, projectId, todayLocalDate]);
+  // Only prepare settings when the person approaches an entry point. An idle
+  // timer could otherwise retry over an open dialog or read an unused year.
+  const billingScope = useMemo(() => ({ access, projectId, todayLocalDate, billingTab, billingReads }),
+    [access, projectId, todayLocalDate, billingTab, billingReads]);
+  const intent = useIntent(billingScope);
+  const prepareBilling = billingReads && billingTab === null
+    ? intent(() => warmReads(billingModalReads(projectId, todayLocalDate)))
+    : undefined;
 
   // Plans and runs are not in live sync: closing the Billing modal (where they
   // are edited) refreshes them.
@@ -1902,22 +1910,22 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
   const INVOICE_COLS =
     '@2xl:grid-cols-[84px_minmax(0,1fr)_64px_64px_64px_104px_60px]';
 
-  const statusControl = (invoice: (typeof invoices)[number]) => (
+  const statusControl = (invoice: (typeof invoices)[number]) => !canManageInvoices ? (
+    <Pill tone={statusTones[invoice.status]} dot>{sentenceCase(invoice.status)}</Pill>
+  ) : (
     // The pill is the status menu: changing it is how an invoice is marked paid.
     <div
       className="relative inline-flex items-center"
       onClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => e.stopPropagation()}
     >
-      <span
-        className={`pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-2 py-0.5 text-xs font-medium rounded-full ${statusColors[invoice.status]}`}
-      >
-        {invoice.status.charAt(0).toUpperCase() + invoice.status.slice(1)}
-      </span>
+      <Pill tone={statusTones[invoice.status]} className="pointer-events-none absolute inset-x-0 z-10 justify-center">
+        {sentenceCase(invoice.status)}
+      </Pill>
       <div className="[&_button]:!bg-transparent [&_button]:!border-transparent [&_button]:!shadow-none [&_button]:!ring-0 [&_button]:!text-transparent [&_button]:!px-2 [&_button]:!py-0.5 [&_button]:!text-xs [&_svg]:!text-transparent [&_span]:!text-transparent">
         <Select
           size="sm"
-          aria-label={`Status of ${invoice.invoice_number}`}
+          ariaLabel={`Status of ${invoice.invoice_number}`}
           value={invoice.status}
           onChange={(v) => {
             void updateInvoice(invoice.id, { status: v as InvoiceStatus });
@@ -1945,8 +1953,8 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
           <span
             className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-medium rounded bg-brand-500/15 text-brand-300"
             title={leftOut
-              ? `Drafted automatically. ${leftOut.toFixed(2)} h awaiting approval was left out and goes on the next draft. Review and send it.`
-              : 'Drafted automatically (retainer or hours schedule). Review and send it.'}
+              ? `Drafted automatically. ${leftOut.toFixed(2)} h awaiting approval was left out and goes on the next draft.`
+              : 'Drafted automatically (retainer or hours schedule).'}
           >
             <Repeat size={10} aria-hidden="true" />
             Auto draft{leftOut ? ` · ${leftOut.toFixed(1)} h waiting` : ''}
@@ -1977,9 +1985,11 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
           ...(canEmailInvoices
             ? [{ label: 'Email to client', icon: <Send size={14} />, onClick: () => openInvoiceEmailPreview(invoice.id) }]
             : []),
-          { label: 'Edit', icon: <Edit2 size={14} />, onClick: () => startEditing(invoice), divider: true },
-          { label: 'Duplicate', icon: <Copy size={14} />, onClick: () => startDuplicating(invoice) },
-          { label: 'Move to Trash', icon: <Trash2 size={14} />, onClick: () => void executeDelete(invoice.id), variant: 'danger' as const, divider: true },
+          ...(canManageInvoices ? [
+            { label: 'Edit', icon: <Edit2 size={14} />, onClick: () => startEditing(invoice), divider: true },
+            { label: 'Duplicate', icon: <Copy size={14} />, onClick: () => startDuplicating(invoice) },
+            { label: 'Move to Trash', icon: <Trash2 size={14} />, onClick: () => void executeDelete(invoice.id), variant: 'danger' as const, divider: true },
+          ] : []),
         ]}
       />
     </div>
@@ -2150,16 +2160,17 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
             />
           )
         }
-        actions={
+        actions={(billingReads || retainersOnly) && (
           <ToolbarButton
             variant="secondary"
             icon={<CalendarClock />}
-            label="Billing settings"
-            onClick={() => setBillingTab('upcoming')}
-            hint="Retainers, scheduled hourly drafts, payment terms and what bills next"
+            label={retainersOnly ? 'Retainers' : 'Billing settings'}
+            {...prepareBilling}
+            onClick={() => setBillingTab(retainersOnly ? 'retainers' : 'upcoming')}
+            hint={retainersOnly ? 'Manage project retainers' : 'Retainers, scheduled hourly drafts, payment terms and what bills next'}
           />
-        }
-        primary={<ToolbarButton icon={<Plus />} label="New invoice" onClick={openAddForm} />}
+        )}
+        primary={canManageInvoices && <ToolbarButton icon={<Plus />} label="New invoice" onClick={openAddForm} />}
       />
 
       <RailLayout
@@ -2168,43 +2179,49 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
             {/* The project's money at a glance, at the top of the rail so the
                 invoices start at the top of the page. Whole-project figures:
                 the status filter picks invoices, not what is owed. */}
-            <RailCard title="Totals" icon={<Wallet size={16} className="text-zinc-400" aria-hidden="true" />} description="Whole project">
-              <StatStrip
-                bare
-                label="Project totals"
-                stats={[
-                  isHourly && { label: 'Billable', value: formatTotal(billableTotal) },
-                  { label: 'Invoiced', value: formatTotal(totalInvoiced) },
-                  { label: 'Paid', value: formatTotal(totalPaid) },
-                  { label: 'Outstanding', value: formatTotal(outstanding), tone: outstanding > 0 ? 'warning' : 'default' },
-                ]}
-              />
-              <p className="mt-3 text-xs text-zinc-500">
-                {[
-                  isHourly ? hoursAtRatesNote(finalizedHourEntries, hourlyRate, (rate) => formatTotal(Math.round(rate)), formatHoursShort) : null,
-                  `${activeInvoiceCount} ${activeInvoiceCount === 1 ? 'invoice' : 'invoices'}`,
-                  totalInvoiced > 0 ? `${paidShare}% of invoiced paid` : 'nothing invoiced yet',
-                ].filter(Boolean).join(' · ')}
-              </p>
-              {outstanding > 0 && (
-                <p className={`mt-1 text-xs ${overdueTotal > 0 ? 'text-amber-300' : 'text-zinc-500'}`}>
-                  {overdueTotal > 0
-                    ? `${formatTotal(overdueTotal)} of it is overdue.`
-                    : isHourly ? 'Outstanding includes hours not invoiced yet.' : 'Outstanding is invoiced and not yet paid.'}
+            {!invoicesFailed && (
+              <RailCard title="Totals" icon={<Wallet size={16} className="text-zinc-400" aria-hidden="true" />} description="Whole project">
+                <StatStrip
+                  bare
+                  label="Project totals"
+                  stats={[
+                    isHourly && { label: 'Billable', value: formatTotal(billableTotal) },
+                    { label: 'Invoiced', value: formatTotal(totalInvoiced) },
+                    { label: 'Paid', value: formatTotal(totalPaid) },
+                    { label: 'Outstanding', value: formatTotal(outstanding), tone: outstanding > 0 ? 'warning' : 'default' },
+                  ]}
+                />
+                <p className="mt-3 text-xs text-zinc-500">
+                  {[
+                    isHourly ? hoursAtRatesNote(finalizedHourEntries, hourlyRate, (rate) => formatTotal(Math.round(rate)), formatHoursShort) : null,
+                    `${activeInvoiceCount} ${activeInvoiceCount === 1 ? 'invoice' : 'invoices'}`,
+                    totalInvoiced > 0 ? `${paidShare}% of invoiced paid` : 'nothing invoiced yet',
+                  ].filter(Boolean).join(' · ')}
                 </p>
-              )}
-              {otherCurrencyInvoices > 0 && (
-                <p className="mt-1 text-xs text-zinc-500">{excludedNote(otherCurrencyInvoices)}</p>
-              )}
-            </RailCard>
+                {outstanding > 0 && (
+                  <p className={`mt-1 text-xs ${overdueTotal > 0 ? 'text-amber-300' : 'text-zinc-500'}`}>
+                    {overdueTotal > 0
+                      ? `${formatTotal(overdueTotal)} of it is overdue.`
+                      : isHourly ? 'Outstanding includes hours not invoiced yet.' : 'Outstanding is invoiced and not yet paid.'}
+                  </p>
+                )}
+                {otherCurrencyInvoices > 0 && (
+                  <p className="mt-1 text-xs text-zinc-500">{excludedNote(otherCurrencyInvoices)}</p>
+                )}
+              </RailCard>
+            )}
             <RailCard
               title="Upcoming drafts"
               icon={<CalendarClock size={16} className="text-zinc-400" aria-hidden="true" />}
-              action={
-                <CardAction onClick={() => setBillingTab('upcoming')}>Manage</CardAction>
-              }
+              action={billingReads && (
+                <CardAction {...prepareBilling} onClick={() => setBillingTab('upcoming')}>{canManageInvoices ? 'Manage' : 'View'}</CardAction>
+              )}
             >
-              {!upcomingLoaded && !isDemoMode ? (
+              {!billingReads ? (
+                <p className="text-sm text-zinc-500">
+                  {isDemoMode ? 'Billing schedules are disabled in demo mode.' : 'You do not have access to billing forecasts.'}
+                </p>
+              ) : forecastRead.loading ? (
                 <Skeleton label="Loading upcoming drafts" className="space-y-3">
                   {[0, 1, 2].map((i) => (
                     <div key={i} className="space-y-1.5">
@@ -2216,8 +2233,18 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
                     </div>
                   ))}
                 </Skeleton>
-              ) : upcomingDrafts.length > 0 ? (
-                <ul className="space-y-3">
+              ) : forecastRead.failed ? (
+                <EmptyState compact variant="error" title="Could not load upcoming drafts" onRetry={forecastRead.reload} />
+              ) : forecastRead.refreshFailed ? (
+                <EmptyState compact variant="error" title="Could not refresh upcoming drafts"
+                  description={upcomingDrafts.length ? 'Showing the last forecast.' : undefined} onRetry={forecastRead.reload} />
+              ) : forecastRead.revalidating && upcomingDrafts.length === 0 ? (
+                <p className="text-sm text-zinc-500" role="status">Checking upcoming drafts</p>
+              ) : upcomingDrafts.length === 0 ? (
+                <p className="text-sm text-zinc-500">No upcoming drafts in the next 62 days.</p>
+              ) : null}
+              {billingReads && upcomingDrafts.length > 0 && (
+                <ul className="space-y-3" aria-busy={forecastRead.revalidating}>
                   {upcomingDrafts.map((draft) => (
                     <li key={forecastKey(draft)} className="min-w-0">
                       <div className="flex items-baseline justify-between gap-3">
@@ -2234,10 +2261,6 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
                     </li>
                   ))}
                 </ul>
-              ) : (
-                <p className="text-sm text-zinc-500">
-                  Nothing drafts itself yet. Set up a retainer or hours schedule in Billing settings.
-                </p>
               )}
             </RailCard>
 
@@ -2268,7 +2291,7 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
               </RailCard>
             )}
 
-            {hasBudget && (
+            {!invoicesFailed && hasBudget && (
               <RailCard title="Budget" icon={<Wallet size={16} className="text-zinc-400" aria-hidden="true" />}>
                 <div className="flex items-baseline justify-between gap-3">
                   <p className="text-2xl font-bold tabular-nums text-white">{Math.round(budgetPct)}%</p>
@@ -2293,6 +2316,9 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
           </>
         }
       >
+        {invoicesFailed && (
+          <DataReadError title="Could not load invoices" onRetry={() => refreshData(['invoices'])} />
+        )}
         {invoices.length > 0 ? (
           <section className="@container glass-card rounded-xl overflow-hidden" aria-label="Invoices">
             <div className={`hidden @2xl:grid ${INVOICE_COLS} gap-3 px-5 py-2.5 border-b border-white/[0.06] text-[11px] font-semibold text-zinc-400`}>
@@ -2310,17 +2336,19 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
               <NoMatches>No invoices in this view.</NoMatches>
             )}
           </section>
-        ) : (
+        ) : !invoicesFailed && (
           <EmptyCard
             icon={<Receipt />}
             title="No invoices yet"
-            description="Invoices you create or that draft themselves show up here. Use New invoice to create one."
+            description={canManageInvoices
+              ? 'Use New invoice to create one.'
+              : 'Invoices appear here when someone creates one for this project.'}
           />
         )}
       </RailLayout>
 
       <Modal
-        isOpen={isAdding || Boolean(editingId)}
+        isOpen={canManageInvoices && formOpen}
         onClose={handleCancel}
         preventDismiss={saving}
         cancelLabel={pendingSplit ? 'Close' : 'Cancel'}
@@ -2358,7 +2386,18 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
 
       <InvoicePreviewModal invoiceId={previewInvoiceId} onClose={() => setPreviewInvoiceId(null)} />
 
-      {billingTab !== null && <BillingModal
+      {retainersOnly && billingTab === 'retainers' && <RetainersModal
+        isOpen
+        onClose={() => setBillingTab(null)}
+        projectId={projectId}
+        invoices={invoices}
+        team={team}
+        today={todayLocalDate}
+        canManage={canManageInvoices}
+        canManageSplits={canManageSplits}
+        isDemoMode={isDemoMode}
+      />}
+      {billingReads && billingTab !== null && <BillingModal
         isOpen
         initialTab={billingTab ?? 'upcoming'}
         onClose={() => setBillingTab(null)}

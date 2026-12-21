@@ -80,7 +80,7 @@ function inputOfInbox(inbox: InboxSettings, enabled = inbox.enabled): MyInboxInp
   };
 }
 
-export function PersonalInboxSection() {
+export function PersonalInboxSection({ initial }: { initial?: MyInboxList }) {
   const { isDemoMode } = useDemo();
   const { show } = useSettingsAccess();
   const turnOnLine = useTurnOnLine();
@@ -90,12 +90,12 @@ export function PersonalInboxSection() {
   const client = useMemo(() => inboxSettingsClient(isDemoMode), [isDemoMode]);
   const connectButtonId = useId();
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initial);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [inboxes, setInboxes] = useState<InboxSettings[]>([]);
-  const [relay, setRelay] = useState('');
-  const [sorting, setSorting] = useState<Pick<MyInboxList, 'inbox_sorting' | 'sorting_agents'>>({});
-  const [ownersRead, setOwnersRead] = useState(false);
+  const [inboxes, setInboxes] = useState<InboxSettings[]>(initial?.inboxes ?? []);
+  const [relay, setRelay] = useState(initial?.relay_domain ?? '');
+  const [sorting, setSorting] = useState<Pick<MyInboxList, 'inbox_sorting' | 'sorting_agents'>>(initial ?? {});
+  const [ownersRead, setOwnersRead] = useState(initial?.owners_read_personal ?? false);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<InboxSettings | null>(null);
@@ -131,6 +131,7 @@ export function PersonalInboxSection() {
   }, [client]);
 
   useEffect(() => {
+    if (initial) return;
     let cancelled = false;
     void load().then(() => {
       if (!cancelled) setLoading(false);
@@ -138,7 +139,7 @@ export function PersonalInboxSection() {
     return () => {
       cancelled = true;
     };
-  }, [load]);
+  }, [initial, load]);
 
   // Live status: refresh quietly when email data changes, and while an inbox waits for its first email.
   const firstSignal = useRef(emailsRefreshSignal);

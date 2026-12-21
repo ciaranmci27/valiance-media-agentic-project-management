@@ -1,9 +1,33 @@
 import assert from 'node:assert/strict';
 import { rememberCreatedInbox, selectedInbox } from '@/components/settings/email/NewSharedInboxWizard';
-import { notificationSaver } from '@/components/settings/NotificationPreferencesSection';
+import type { AccessContext } from '@/lib/access-control';
+import { DEMO_MY_ASSISTANT } from '@/lib/assistant-demo';
+import { notificationHelp, notificationSaver } from '@/components/settings/NotificationPreferencesSection';
 import { demoNotificationPreferences } from '@/lib/demo-notifications';
 import { clearReads, peekRead, setReadData } from '@/lib/query-cache';
 import { notificationPreferencesRead } from '@/lib/reads';
+
+const member: AccessContext = { member_id: 'person', role: 'member', status: 'active', app_permissions: [], api_permissions: [], project_ids: [] };
+const unavailable = { ...demoNotificationPreferences(), email_available: false, chat_available: false };
+const off = { ...member, modules: [] };
+const disabled = notificationHelp(unavailable, off, false, DEMO_MY_ASSISTANT);
+assert.equal(disabled.chat.href, undefined, 'Agents off must not lead to chat accounts');
+assert(!disabled.updates.includes('AI Agents'), 'Agents off must not send people to AI Activity');
+assert.equal(disabled.email.href, undefined, 'Sending setup requires permission');
+assert.equal(notificationHelp(unavailable, { ...off, role: 'owner' }, true, null).chat.href, '/settings/workspace#features', 'Owners can enable AI before setting up chat');
+const guest = notificationHelp(unavailable, { ...member, role: 'guest' }, false, { ...DEMO_MY_ASSISTANT, assistant: null });
+assert(!guest.chat.href && !guest.updates.includes('AI Agents'), 'Guests without assistants have no AI sidebar destination');
+const delegated = notificationHelp(unavailable, member, true, DEMO_MY_ASSISTANT);
+assert.equal(delegated.email.href, '/settings/email/sending', 'Delegated sending managers can open setup');
+assert.equal(delegated.chat.href, '/ai?tab=assistant#chat-accounts', 'An assigned assistant and enabled bot allow linking');
+for (const assistant of [null, { ...DEMO_MY_ASSISTANT, assistant: null }, { ...DEMO_MY_ASSISTANT, enabled: false },
+  { ...DEMO_MY_ASSISTANT, connections: DEMO_MY_ASSISTANT.connections.map(bot => ({ ...bot, enabled: false })) }]) {
+  assert.equal(notificationHelp(unavailable, member, false, assistant).chat.href, undefined, 'Only show an available action');
+}
+const owner = notificationHelp(unavailable, { ...member, role: 'owner' }, true, { ...DEMO_MY_ASSISTANT, connections: [] });
+assert.equal(owner.chat.href, '/ai?tab=setup#chat-connections', 'Owners can open chat app setup');
+const linked = notificationHelp({ ...unavailable, chat_available: true, chat_enabled: true }, off, false, null);
+assert(linked.chatOn && !linked.chat.href, 'Existing delivery still works with Agents off');
 
 async function preferences(clearSession: boolean) {
   const read = notificationPreferencesRead(false);

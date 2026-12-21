@@ -229,6 +229,14 @@ export interface RunFeedFilters {
 
 export const NO_RUN_FILTERS: RunFeedFilters = { agentId: null, status: null, projectId: null, from: null, to: null };
 
+/** Historical agents stay selectable. Only label details this viewer's directory supplies. */
+export function reportAgentName(member: Pick<TeamMember, 'name' | 'status' | 'delegate_of' | 'agent_paused_at'>): string {
+  const kind = member.delegate_of ? 'Personal' : null;
+  const state = member.status === 'suspended' ? 'Suspended' : member.agent_paused_at ? 'Paused' : null;
+  const detail = [kind, state].filter(Boolean).join(', ');
+  return detail ? `${member.name} (${detail})` : member.name;
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 

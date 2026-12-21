@@ -6,10 +6,17 @@ import { MODULE_IDS } from '@/lib/modules/registry';
 const url = new URL(location.href);
 const guest = url.searchParams.has('guest-assistant');
 const member = url.searchParams.has('member') || url.searchParams.get('tab') === 'assistant';
-const modules = MODULE_IDS.filter(id => id !== 'inbox' || url.searchParams.has('mail'));
+const modules = MODULE_IDS.filter(id => (id !== 'inbox' || url.searchParams.has('mail'))
+  && (id !== 'agents' || (url.pathname !== '/invoices' && !url.searchParams.has('no-agents'))));
 const teamMemberId = guest ? 'guest' : member ? 'member' : 'owner';
 const rights = guest ? ['projects.read'] : member ? ['projects.read', 'inbound_email.personal'] : ['*'];
-const access = { member_id: teamMemberId, role: teamMemberId, status: 'active', modules, app_permissions: rights, api_permissions: rights };
+if (member && url.searchParams.has('assign')) rights.push('project_members.manage');
+if (member && url.pathname === '/invoices') {
+  if (url.searchParams.has('read')) rights.push('invoices.read');
+  if (url.searchParams.has('manage')) rights.push('invoices.manage');
+  if (url.searchParams.has('record')) rights.push('invoices.record_payments');
+}
+const access = { member_id: teamMemberId, project_ids: ['sample'], role: teamMemberId, status: 'active', modules, app_permissions: rights, api_permissions: rights };
 export const useAuth = () => ({ user: { id: 'fixture-' + teamMemberId }, teamMemberId, access, refreshAccess: async () => {} });
 export const useDemo = () => ({ isDemoMode: url.searchParams.has('demo') });
 const store = {
@@ -36,8 +43,14 @@ const editStore = {
 };
 const analyticsStore = {
   ...store,
+  agentActivity: url.searchParams.has('usage-only') ? [{
+    id: 'usage-1', agent_id: 'a1a1a1a1-0088-4000-8000-000000000088', activity_type: 'usage.recorded',
+    created_at: new Date(Date.now() - 86_400_000).toISOString(), metadata: { input_tokens: 11, output_tokens: 4 },
+  }] : [],
   team: [...store.team,
-    { id: DEMO_ATLAS, name: 'Atlas', role: 'agent', status: 'active' },
+    { id: 'a1a1a1a1-0088-4000-8000-000000000088', name: 'Sky', role: 'agent', status: 'active' },
+    { id: DEMO_ATLAS, name: 'Atlas P.', role: 'agent', status: 'active', delegate_of: 'owner' },
+    { id: 'a1a1a1a1-0099-4000-8000-000000000099', name: 'Atlas', role: 'agent', status: 'suspended' },
     { id: DEMO_SCOUT, name: 'Scout', role: 'agent', status: 'active' },
   ],
 };

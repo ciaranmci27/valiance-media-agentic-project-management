@@ -3,7 +3,7 @@
 import { Pill } from '@/components/ui/Pill';
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { AlertTriangle, Bot, Pause, Plus, RefreshCw } from 'lucide-react';
+import { Bot, Pause, Plus } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -19,7 +19,8 @@ import {
 import { demoAgentsListRead, demoProjectAgentAccess, demoProjectAgentsRead } from '@/lib/demo-project-agents';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/inputs/Select';
-import { Bone, Skeleton } from '@/components/projects/TabLayout';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { Bone, Skeleton, ToolbarButton } from '@/components/projects/TabLayout';
 import { toast } from '@/components/ui/Toast';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { AssignmentList, saveAssignment, type TemplateChoice } from '@/components/agent/AssignmentList';
@@ -59,7 +60,8 @@ export function ProjectAgentsTab({ projectId }: { projectId: string }) {
   const { isDemoMode } = useDemo();
   const assignments = useRead(isDemoMode ? demoProjectAgentsRead(projectId) : projectAgentsRead(projectId));
   const templates = useRead(agentTemplatesRead(isDemoMode));
-  const agentsList = useRead(isDemoMode ? demoAgentsListRead() : agentsListRead(false));
+  // Guests can read project assignments, but the workspace roster excludes them.
+  const agentsList = useRead(isDemoMode ? demoAgentsListRead() : access?.role === 'guest' ? null : agentsListRead(false));
   const viewer = {
     isOwner: access?.role === 'owner',
     manageMembers: hasPermission(access, 'project_members.manage'),
@@ -93,29 +95,6 @@ export function ProjectAgentsTab({ projectId }: { projectId: string }) {
     : team.filter((m) => m.role === 'agent').map((m) => ({ id: m.id, name: m.name, avatar: m.avatar || null, role: null as string | null, template: null as string | null, status: m.status ?? 'active' })))
     .sort((a, b) => a.name.localeCompare(b.name)), [agentsList.data, team]);
 
-  if (assignments.loading) {
-    return (
-      <Skeleton label="Loading agents" className="space-y-2">
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="flex items-center gap-3 rounded-2xl bg-white/[0.02] px-5 py-4">
-            <Bone className="h-10 w-10 rounded-full" />
-            <div className="min-w-0 flex-1 space-y-2"><Bone className="h-3.5 w-40 max-w-full" /><Bone className="h-3 w-64 max-w-full" /></div>
-          </div>
-        ))}
-      </Skeleton>
-    );
-  }
-
-  if (assignments.failed) {
-    return (
-      <div role="alert" className="flex flex-col items-center gap-3 py-14 text-center">
-        <AlertTriangle size={26} className="text-red-400" aria-hidden="true" />
-        <p className="text-sm text-zinc-300">Could not load this project&apos;s agents.</p>
-        <Button variant="secondary" size="sm" icon={<RefreshCw size={13} aria-hidden="true" />} onClick={assignments.reload}>Try again</Button>
-      </div>
-    );
-  }
-
   const assigned = new Set(rows.map((r) => r.agent_id));
   const members = new Set([...(project?.member_ids ?? []), ...(isDemoMode ? demoProjectAgentAccess(projectId) : [])]);
   const suspendedIds = new Set(everyAgent.filter((a) => a.status === 'suspended').map((a) => a.id));
@@ -126,23 +105,75 @@ export function ProjectAgentsTab({ projectId }: { projectId: string }) {
   const candidates = unassigned
     .filter((a) => !members.has(a.id) && a.status !== 'suspended')
     .filter((a) => (canEditAll || owned.has(a.id)) && canAddAgentToProject(viewer, project ?? {}, a.id));
-  const canAdd = canEditAll || candidates.length > 0;
+  const canAdd = candidates.length > 0;
+  const empty = rows.length === 0 && accessOnly.length === 0;
+  // A setup can render before the roster, but the roster also tells us who
+  // has project access without a setup. Wait for both before declaring it empty.
+  const loading = assignments.loading || agentsList.loading;
+  const assignmentsFailed = assignments.failed || assignments.refreshFailed;
+  const rosterFailed = agentsList.failed || agentsList.refreshFailed;
+  const failed = assignmentsFailed || rosterFailed;
+  const checking = assignments.revalidating || agentsList.revalidating;
+  const retry = () => {
+    if (assignmentsFailed) assignments.reload();
+    if (rosterFailed) agentsList.reload();
+  };
   const paused = rows.filter((r) => r.status === 'paused').length;
   const memberIdsKnown = !!project?.member_ids;
 
+  const header = (
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0 flex-1">
+        <h2 className="text-base font-semibold text-white">Agents on this project</h2>
+        <div className="mt-0.5 flex min-h-5 items-center text-sm text-zinc-400">
+          {failed ? 'Agent count unavailable' : loading || (empty && checking)
+            ? <Bone className="h-3 w-40 max-w-full" />
+            : agentsTabSummary(rows.length, paused, accessOnly.length)}
+        </div>
+      </div>
+      {!adding && !failed && (
+        loading || (!canAdd && checking)
+          ? (canEditAll || canHire) && <Bone className="h-9 w-9 shrink-0 rounded-lg sm:w-44" />
+          : canAdd
+            ? <ToolbarButton icon={<Plus />} label="Add agent to project" onClick={() => setAdding(true)} />
+            : canHire && <ToolbarButton icon={<Plus />} label="New agent" href={`/ai/agents/new?project=${projectId}`} />
+      )}
+    </div>
+  );
+
+  if (assignments.failed || (!adding && failed && empty)) {
+    return (
+      <div className="space-y-5">
+        {header}
+        <EmptyState framed variant="error" title="Could not load this project's agents" onRetry={retry} />
+      </div>
+    );
+  }
+
+  if (assignments.loading || (!adding && empty && (loading || checking))) {
+    return (
+      <div className="space-y-5">
+        {header}
+        <Skeleton label="Loading agents" className="divide-y divide-white/[0.06] overflow-hidden rounded-2xl bg-white/[0.02] ring-1 ring-inset ring-white/[0.06]">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex items-center gap-3 px-4 py-3.5 sm:px-5">
+              <Bone className="h-10 w-10 shrink-0 rounded-full" />
+              <div className="min-w-0 flex-1 space-y-2"><Bone className="h-3.5 w-40 max-w-full" /><Bone className="h-3 w-64 max-w-full" /></div>
+              <Bone className="h-7 w-20 rounded-lg" />
+            </div>
+          ))}
+        </Skeleton>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-base font-semibold text-white">Agents on this project</h2>
-          <p className="mt-0.5 text-sm text-zinc-400">{agentsTabSummary(rows.length, paused, accessOnly.length)}</p>
-        </div>
-        {canAdd && (rows.length > 0 || accessOnly.length > 0) && !adding && (
-          <Button icon={<Plus size={15} aria-hidden="true" />} onClick={() => setAdding(true)}>Add agent to project</Button>
-        )}
-      </div>
-
-      {!canEditAll && owned.size > 0 && (
+      {header}
+      {failed && (
+        <EmptyState compact framed variant="error" title="Could not load the full agent list" onRetry={retry} />
+      )}
+      {!empty && !canEditAll && owned.size > 0 && (
         <p className="text-xs text-zinc-500">You can set up the agents you own here. Putting an agent on a project it is not on yet takes an Owner or someone who assigns project members.</p>
       )}
       {isDemoMode && <p className="text-xs text-zinc-500">Demo: changes here show at once and last until you reload.</p>}
@@ -167,28 +198,19 @@ export function ProjectAgentsTab({ projectId }: { projectId: string }) {
         canOpen={(row) => canOpenAgentProfile(manageAgents, owned.has(row.agent_id))}
         flags={(row) => ({ suspended: suspendedIds.has(row.agent_id), noAccess: memberIdsKnown && !members.has(row.agent_id) })}
         empty={!adding && (
-          <div className="flex flex-col items-center rounded-2xl bg-white/[0.02] px-6 py-14 text-center ring-1 ring-inset ring-white/[0.06]">
-            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-500/[0.12] text-brand-300" aria-hidden="true"><Bot size={22} /></span>
-            {canAdd || canHire ? (
-              <>
-                <p className="mt-4 text-sm font-semibold text-white">Put an agent on this project</p>
-                <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-zinc-400">
-                  An agent here reads this project&apos;s brief and its own settings and instructions, then works the tasks it is given.
-                </p>
-                <div className="mt-5 flex flex-wrap justify-center gap-2">
-                  {canHire && <Button variant={canAdd && candidates.length > 0 ? 'secondary' : 'primary'} href={`/ai/agents/new?project=${projectId}`}>New agent</Button>}
-                  {canAdd && candidates.length > 0 && <Button icon={<Plus size={15} aria-hidden="true" />} onClick={() => setAdding(true)}>Add agent to project</Button>}
-                </div>
-              </>
-            ) : (
-              <>
-                <p className="mt-4 text-sm font-semibold text-white">No agents on this project</p>
-                <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-zinc-400">
-                  An Owner, or someone who assigns project members, puts agents on a project.
-                </p>
-              </>
+          <EmptyState
+            framed
+            icon={<Bot />}
+            title="No agents on this project"
+            description={canAdd || canHire
+              ? 'Agents can read the project brief and work on tasks you assign to them.'
+              : canEditAll
+                ? 'No agents are available to add right now.'
+                : 'A workspace owner or someone who assigns project members can add agents here.'}
+            action={canAdd && canHire && (
+              <Button variant="secondary" href={`/ai/agents/new?project=${projectId}`}>New agent</Button>
             )}
-          </div>
+          />
         )}
       />}
 
@@ -383,7 +405,7 @@ function AddAgentToProject({ projectId, candidates, templates, schemaOf, onDone,
       {candidates.length === 0 ? (
         <>
           <p className="mt-2 text-sm text-zinc-400">
-            Every agent you can add is already here.{canHire && <> <a href={`/ai/agents/new?project=${projectId}`} className="font-medium text-brand-300 hover:text-brand-200">Create a new agent</a>.</>}
+            The available agents have changed.{canHire && <> <a href={`/ai/agents/new?project=${projectId}`} className="font-medium text-brand-300 hover:text-brand-200">Create a new agent</a>.</>}
           </p>
           <div className="mt-3 flex justify-end"><Button variant="ghost" size="sm" onClick={onDone}>Close</Button></div>
         </>

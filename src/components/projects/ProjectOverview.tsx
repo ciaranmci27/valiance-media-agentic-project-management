@@ -50,6 +50,7 @@ interface ProjectOverviewProps {
     time: boolean;
     inbox: boolean;
     invoices: boolean;
+    forecast: boolean;
     portal: boolean;
     contacts: boolean;
   };
@@ -96,7 +97,7 @@ function ProjectActivityCard({ projectId }: { projectId: string }) {
 export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContacts, onEditProject, can }: ProjectOverviewProps) {
   const {
     getProject, getTasksByProject, getTeamMember, getContactsByProject, reminders, addReminder, updateProject,
-    getInvoicesByProject, getTimeEntriesByProject, getPortalSettings, getPortalUpdates,
+    getInvoicesByProject, getTimeEntriesByProject, getPortalSettings, getPortalUpdates, loadErrors, refreshData,
   } = useApp();
   const { isDemoMode } = useDemo();
   const money = useMoney();
@@ -117,7 +118,8 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
       && ['upcoming', 'no_date'].includes(reminderGroup(r)))
     .sort(compareReminders);
 
-  const invoices = can.invoices ? getInvoicesByProject(projectId) : [];
+  const invoicesFailed = can.invoices && loadErrors.includes('invoices');
+  const invoices = can.invoices && !invoicesFailed ? getInvoicesByProject(projectId) : [];
   const taxRate = project?.tax_rate;
   const unpaid = invoices
     .filter(inv => (inv.status === 'sent' || inv.status === 'overdue') && invoiceOutstanding(inv, taxRate) > 0)
@@ -128,7 +130,7 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
   const totalsCurrency = money.currency.toUpperCase();
   const totalsInvoices = invoices.filter(inv => (inv.currency || totalsCurrency).toUpperCase() === totalsCurrency);
   const otherCurrencyInvoices = invoices.length - totalsInvoices.length;
-  const billing = can.invoices
+  const billing = can.invoices && !invoicesFailed
     ? computeInvoiceSummary(project, totalsInvoices, getTimeEntriesByProject(projectId))
     : null;
 
@@ -138,7 +140,7 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
   const emails = emailsRead.data;
   const emailThreads = emails?.threads ?? [];
   const emailError = emailsRead.failed || emailsRead.refreshFailed;
-  const followUpsReady = !can.inbox || (!!emails && !emailError && !emailsRead.revalidating);
+  const followUpsReady = !invoicesFailed && (!can.inbox || (!!emails && !emailError && !emailsRead.revalidating));
   const needsYouCount = dueReminders.length + (emails?.total ?? 0) + unpaid.length;
 
   // ── Details ──
@@ -174,8 +176,8 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
   // ── Next invoice draft (same read the Billing tab's banner uses) ──
   // The Billing tab reads the same forecast, so either one warms the other.
   const today = useBillingToday();
-  const forecast = useRead(can.invoices && !isDemoMode ? projectForecastRead(projectId, today) : null).data;
-  const nextDraft = forecast?.find(item => item.status === 'upcoming') ?? null;
+  const forecast = useRead(can.forecast && !isDemoMode ? projectForecastRead(projectId, today) : null);
+  const nextDraft = forecast.data?.find(item => item.status === 'upcoming') ?? null;
 
   // ── Portal ──
   const portal = can.portal ? getPortalSettings(projectId) : undefined;
@@ -263,6 +265,9 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
                 </div>
               )}
 
+              {invoicesFailed && (
+                <p className="text-sm text-zinc-400">Unpaid invoices are unavailable. Retry in Billing.</p>
+              )}
               {unpaid.length > 0 && (
                 <div>
                   <GroupLabel>Unpaid invoices</GroupLabel>
@@ -500,6 +505,9 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
             title="Billing"
             action={<CardLink onClick={() => onOpenTab('billing')}>Open</CardLink>}
           >
+            {invoicesFailed && (
+              <EmptyState compact variant="error" title="Could not load invoices" onRetry={() => refreshData(['invoices'])} />
+            )}
             {billing && (
               <StatStrip
                 bare
@@ -517,6 +525,11 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
             )}
             {billing && otherCurrencyInvoices > 0 && (
               <p className="mt-2 text-xs text-zinc-500">{excludedNote(otherCurrencyInvoices)}</p>
+            )}
+            {(forecast.failed || forecast.refreshFailed) && (
+              <EmptyState compact variant="error"
+                title={forecast.failed ? 'Could not load upcoming drafts' : 'Could not refresh upcoming drafts'}
+                description={nextDraft ? 'Showing the last forecast.' : undefined} onRetry={forecast.reload} />
             )}
             {nextDraft && (
               <div className="mt-4 pt-4 border-t border-white/[0.06]">

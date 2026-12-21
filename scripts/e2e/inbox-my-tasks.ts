@@ -222,6 +222,48 @@ async function workTabs(page: Page) {
   assert.equal(await tabs.count(), 0, 'Do not add team views for restricted members');
 }
 
+async function leadToolbar(page: Page, theme: string) {
+  await page.goto('/leads?with-leads');
+  const header = page.locator('header').first();
+  const input = header.getByRole('searchbox', { name: 'Search leads' });
+  const button = header.getByRole('button', { name: /^Filter/ });
+  const primary = header.getByRole('button', { name: 'New lead' });
+  await input.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [320, 360, 390, 640, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    await button.click();
+    const filters = page.getByRole('dialog', { name: 'Filters' });
+    await filters.getByRole('button', { name: 'Contacted' }).click();
+    await filters.getByRole('button', { name: 'Referral' }).click();
+    await page.keyboard.press('Escape');
+    await page.getByText('No leads match', { exact: true }).waitFor();
+    for (const active of [true, false]) {
+      const available = await input.evaluate(node => {
+        const el = node as HTMLInputElement;
+        const ctx = document.createElement('canvas').getContext('2d')!;
+        ctx.font = getComputedStyle(el).font;
+        return el.clientWidth - ctx.measureText(el.placeholder).width;
+      });
+      assert(available >= -1, `Search hint clipped by ${Math.ceil(-available)}px at ${width} ${theme}`);
+      const [field, filter, create] = await Promise.all([box(input), box(button), box(primary)]);
+      assert(field.x + field.width <= filter.x && filter.x + filter.width <= create.x && create.x + create.width <= width);
+      assert(Math.abs(field.y + field.height / 2 - create.y - create.height / 2) <= 1);
+      if (active) {
+        await button.click();
+        await filters.getByRole('button', { name: /Clear/ }).click();
+        await page.keyboard.press('Escape');
+        await button.getByText('Filter', { exact: true }).waitFor();
+        assert.equal(await button.getAttribute('aria-label'), 'Filter');
+      }
+    }
+    await input.fill('Taylor');
+    await header.getByRole('button', { name: 'Clear search' }).click();
+    assert.equal(await input.inputValue(), '');
+  }
+  console.log('Passed populated Leads toolbar with active and cleared filters', theme);
+}
+
 async function headers(page: Page, theme: string) {
   await page.setViewportSize({ width: 1024, height: 820 });
   const titleTop = async (url: string) => {
@@ -570,6 +612,311 @@ async function projectRecovery(page: Page) {
   console.log('Passed settings recovery for project history and credentials');
 }
 
+async function projectAgents(page: Page) {
+  const api = '**/api/workspace/**';
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  let listCalls = 0;
+  let fail = false;
+  let available = false;
+  await page.route(api, async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/workspace/projects/sample/agents') {
+      await hold;
+      return route.fulfill({ json: { data: { assignments: [] } } });
+    }
+    if (path === '/api/workspace/agents') {
+      listCalls++;
+      if (fail) return route.fulfill({ status: 503, json: {} });
+      const agents = available ? [{ id: 'writer', status: 'active', name: 'Writer' }] : [];
+      return route.fulfill({ json: { data: { agents } } });
+    }
+    if (path === '/api/workspace/agent-templates') return route.fulfill({ json: { data: { templates: [] } } });
+    if (path === '/api/workspace/groups') return route.fulfill({ json: { data: { groups: [] } } });
+    return route.fallback();
+  });
+  try {
+    const member = '/project-agents?member&assign';
+    const heading = page.getByRole('heading', { name: 'Agents on this project' });
+    const add = page.getByRole('button', { name: 'Add agent to project' });
+    const empty = page.getByText('No agents on this project', { exact: true });
+    await page.goto(member);
+    await page.getByRole('status', { name: 'Loading agents' }).waitFor();
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    const before = await box(heading);
+    assert.equal(await empty.count(), 0);
+    release();
+    await page.getByText('No agents are available to add right now.').waitFor();
+    const after = await box(heading);
+    assert.equal(before.x, after.x);
+    assert.equal(before.y, after.y);
+    assert.equal(await add.count(), 0);
+    assert.equal(await page.getByText('Put an agent on this project').count(), 0);
+    assert.equal(await page.getByText('New agent').count(), 0);
+    fail = true;
+    await page.goto(member);
+    await page.getByText("Could not load this project's agents").waitFor();
+    assert.equal(await empty.count(), 0);
+    available = true;
+    fail = false;
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await add.waitFor();
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const calls = listCalls;
+    await page.goto('/project-agents?guest-assistant');
+    await empty.waitFor();
+    assert.equal(listCalls, calls, 'Guest should not need the workspace roster');
+    assert.equal(await add.count(), 0);
+    available = false;
+    await page.goto('/project-agents');
+    await page.getByRole('link', { name: 'New agent' }).waitFor();
+    assert.equal(await add.count(), 0);
+    console.log('Passed project agent header, empty roster, failure, retry, guest and creator');
+  } finally {
+    release();
+    await page.unroute(api);
+  }
+}
+
+async function recordFailures(page: Page) {
+  for (const [route, missing, title] of [
+    ['projects', 'No projects yet', 'projects'],
+    ['leads', 'No leads yet', 'leads'],
+    ['contacts', 'No contacts yet', 'contacts'],
+    ['contacts/missing', 'Contact not found', 'this contact'],
+    ['leads/missing', 'Lead not found', 'this lead'],
+  ]) {
+    await page.goto('/' + route + '?read-error');
+    await page.getByText('Could not load ' + title, { exact: true }).waitFor();
+    const empty = page.getByText(missing, { exact: true });
+    assert.equal(await empty.count(), 0, 'A failed request is not a confirmed empty list or missing record');
+    const retry = page.getByRole('button', { name: 'Try again' });
+    await retry.click();
+    assert(await page.getByRole('button', { name: 'Trying again' }).isDisabled());
+    const key = route.split('/')[0];
+    assert.equal(await page.evaluate(k => performance.getEntriesByName('retry-' + k).length, key), 1);
+    await page.evaluate(() => window.dispatchEvent(new Event('retry-done')));
+    await empty.waitFor();
+    assert.equal(await retry.count(), 0);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    console.log('Passed failed read and confirmed empty result', route);
+  }
+}
+
+async function quickSearch(page: Page) {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const api = '**/api/workspace/search?*';
+  await page.route(api, async route => {
+    const term = new URL(route.request().url()).searchParams.get('q');
+    if (term === 'second') await held;
+    await route.fulfill({ json: { data: { tasks: [{ id: term, title: term, href: '/tasks/' + term }] } } });
+  });
+  try {
+    await page.goto('/search');
+    const input = page.getByRole('combobox', { name: 'Search' });
+    await input.fill('first');
+    const old = page.getByRole('option', { name: 'first' });
+    await old.waitFor();
+    await input.fill('second');
+    await input.press('Enter');
+    assert.equal(await input.getAttribute('aria-activedescendant'), null, 'A pending result has no active option');
+    assert.equal(await old.getAttribute('aria-disabled'), 'true');
+    // A disabled option must also reject a click dispatched by an assistive device.
+    await old.dispatchEvent('click');
+    await input.press('ArrowDown');
+    assert.equal(await input.getAttribute('aria-activedescendant'), null);
+    assert.equal(new URL(page.url()).pathname, '/search');
+    release();
+    await page.getByRole('option', { name: 'second' }).waitFor();
+    await input.press('Enter');
+    await page.waitForURL('**/tasks/second');
+    await page.goto('/search');
+    await input.fill('third');
+    await page.getByRole('option', { name: 'third' }).click();
+    await page.waitForURL('**/tasks/third');
+    console.log('Passed pending and current search results by keyboard and click');
+  } finally {
+    release();
+    await page.unroute(api);
+  }
+}
+
+async function invoicePanel(page: Page) {
+  const open = async (rights: string) => {
+    await page.goto('/invoices?member&' + rights);
+    await page.getByRole('button', { name: 'Actions for INV-101' }).first().waitFor();
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'No page overflow');
+  };
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const action = button('Actions for INV-101').first();
+  const status = page.getByRole('combobox', { name: 'Status of INV-101' });
+  const record = button('Record payment');
+  const details = button('Show details for INV-101').first();
+
+  await page.goto('/invoices?member&manage&overview');
+  await page.getByText('Paid to date', { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-forecast-warm]').getAttribute('data-forecast-warm'), 'false', 'Do not warm restricted schedules');
+  assert.equal(await page.evaluate(() => performance.getEntriesByName('panel-forecast').length), 0);
+  await page.goto('/invoices?member&read&overview&read-error&empty');
+  await page.getByText('Could not load invoices', { exact: true }).waitFor();
+  assert.equal(await page.getByText(/^(Paid to date|No follow-ups due\.)$/).count(), 0);
+  await button('Try again').click();
+  await page.evaluate(() => dispatchEvent(new Event('retry-done')));
+  await page.getByText('Paid to date', { exact: true }).waitFor();
+  await page.getByText('No follow-ups due.', { exact: true }).waitFor();
+  await page.goto('/invoices?member&read&overview&failed-forecast');
+  await page.getByText('Could not load upcoming drafts').waitFor();
+  await button('Try again').click();
+  await page.getByText('Could not load upcoming drafts').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => performance.getEntriesByName('panel-forecast').length === 2);
+
+  await open('read');
+  const reads = (key: string) => page.evaluate(name => performance.getEntriesByName(name).length, key);
+  // Observe the full idle window that used to prefetch and sometimes retry over an open modal.
+  await page.evaluate(() => new Promise<void>(resolve => setTimeout(resolve, 750)));
+  assert.equal(await reads('modal-forecast'), 0, 'A person reading invoices may never open Billing settings');
+  await button('Billing settings').focus();
+  await page.waitForFunction(() => performance.getEntriesByName('modal-forecast').length === 1);
+  await button('Billing settings').click();
+  await page.getByText('No drafts scheduled in the next 12 months.').waitFor();
+  assert.equal(await reads('modal-forecast'), 1, 'Reuse the prepared billing forecast');
+  await page.keyboard.press('Escape');
+  assert.equal(await button('New invoice').count(), 0);
+  assert.equal(await status.count(), 0);
+  await action.click();
+  await page.getByText('Preview PDF', { exact: true }).waitFor();
+  assert.equal(await page.getByText(/^(Edit|Duplicate|Move to Trash)$/).count(), 0);
+  await page.keyboard.press('Escape');
+  await details.click();
+  assert.equal(await record.count(), 0);
+  await open('read&record');
+  await details.click();
+  await record.waitFor();
+  assert.equal(await button('New invoice').count(), 0);
+  await open('manage');
+  await button('New invoice').waitFor();
+  await status.first().waitFor();
+  assert.equal(await button('Billing settings').count(), 0);
+  await button('Retainers').click();
+  await page.getByRole('dialog', { name: 'Project retainers' }).waitFor();
+  await button('New retainer').waitFor();
+  assert.equal(await page.evaluate(() => ['read-project_billing_plans', 'read-project_billing_runs', 'modal-forecast']
+    .reduce((total, name) => total + performance.getEntriesByName(name).length, 0)), 0);
+  assert.equal(await page.evaluate(() => performance.getEntriesByName('panel-forecast').length), 0);
+  await page.keyboard.press('Escape');
+  await action.click();
+  await page.getByText('Duplicate', { exact: true }).waitFor();
+
+  await page.goto('/invoices?member&read&read-error&empty');
+  await page.getByText('Could not load invoices', { exact: true }).waitFor();
+  assert.equal(await page.getByText('No invoices yet').count(), 0);
+  await button('Try again').click();
+  await page.evaluate(() => {
+    if (performance.getEntriesByName('retry-invoices').length !== 1) throw Error('Expected a single retry');
+    dispatchEvent(new Event('retry-done'));
+  });
+  await page.getByText('No invoices yet').waitFor();
+  assert.equal(await page.getByText(/Use New invoice/).count(), 0);
+
+  await open('read&failed-forecast');
+  await page.getByText('Could not load upcoming drafts').waitFor();
+  assert.equal(await page.getByText(/No upcoming drafts/).count(), 0);
+  await button('Try again').click();
+  await page.getByText('No upcoming drafts in the next 62 days.').waitFor();
+  await open('read&stale-forecast');
+  await page.getByText('Service plan', { exact: true }).waitFor();
+  await page.evaluate(() => dispatchEvent(new Event('forecast-changed')));
+  await page.getByText('Could not refresh upcoming drafts').waitFor();
+  await page.getByText('Service plan', { exact: true }).waitFor();
+  await button('Try again').click();
+  await page.getByText('No upcoming drafts in the next 62 days.').waitFor();
+  assert.equal(await page.getByText('Service plan', { exact: true }).count(), 0);
+  await open('read&failed-modal&failed-retainers');
+  await button('Billing settings').click();
+  const modal = page.getByRole('dialog', { name: 'Project billing' });
+  await modal.getByText('Could not load the billing forecast').waitFor();
+  await modal.getByRole('tab', { name: /Hours/ }).click();
+  assert.equal(await modal.getByText('Could not load the billing forecast').count(), 0);
+  assert.equal(await button('Save schedule').count(), 0);
+  const previousReads = await reads('read-project_retainers');
+  await modal.getByRole('tab', { name: 'Retainers' }).click();
+  await modal.getByText('Could not load retainers').waitFor();
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  assert.equal(await reads('read-project_retainers'), previousReads, 'A tab change should not restart the failed request');
+  assert.equal(await modal.getByText('No retainers on this project').count(), 0);
+  await page.evaluate(() => { performance.mark('recover'); });
+  await modal.getByRole('button', { name: 'Try again' }).click();
+  await modal.getByText('No retainers on this project').waitFor();
+  assert.equal(await reads('read-project_retainers'), previousReads + 1, 'One retry reads retainers once');
+  assert.equal(await button('New retainer').count(), 0);
+  await modal.getByRole('tab', { name: 'Upcoming' }).click();
+  const retry = modal.getByRole('button', { name: 'Try again' });
+  if (await retry.isVisible()) await retry.click();
+  await modal.getByText('No drafts scheduled in the next 12 months.').waitFor();
+  assert.equal(await modal.getByText(/Add a retainer/i).count(), 0);
+  await open('read&manage');
+  await button('Billing settings').click();
+  const hours = modal.getByRole('tab', { name: /Hours/ });
+  const retainers = modal.getByRole('tab', { name: 'Retainers' });
+  await hours.click();
+  const terms = modal.getByRole('combobox', { name: 'Payment terms' });
+  await terms.click();
+  await page.getByRole('option', { name: 'Custom' }).click();
+  const days = modal.getByLabel('Days until due');
+  await days.fill('37');
+  await retainers.click();
+  await button('New retainer').click();
+  const name = modal.getByRole('textbox', { name: 'Name', exact: true });
+  await name.fill('Monthly support');
+  await hours.click();
+  assert.equal(await days.inputValue(), '37', 'Switching tabs must preserve unsaved terms');
+  await retainers.click();
+  assert.equal(await name.inputValue(), 'Monthly support', 'Switching tabs must preserve an unfinished retainer');
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'No overflow with an editor open');
+  console.log('Passed invoice access, retry and stale forecast', page.viewportSize()?.width);
+}
+
+async function chatSetupRecovery(page: Page, role: 'owner' | 'member') {
+  const assistant = '**/api/workspace/assistant';
+  const chat = page.getByRole('switch', { name: 'Chat notifications', exact: true });
+  const missing = page.getByText(/Ask an owner which bot to message|Set up your chat bot/);
+  const link = page.getByRole('link', { name: 'Link a chat account' });
+  await page.route('**/api/workspace/notification-preferences', route => route.fulfill({
+    json: { data: { in_app: {}, email: {}, chat: {}, chat_enabled: false, email_enabled: true, chat_available: false, email_available: true } },
+  }), { times: 1 });
+  await page.route(assistant, route => route.fulfill({ status: 503, json: { error: 'Unavailable' } }), { times: 1 });
+  await page.goto('/preferences?' + role, { waitUntil: 'domcontentloaded' });
+  await chat.waitFor();
+  assert.equal(await missing.count(), 0, 'A failed chat check cannot establish that the bot is missing');
+  assert.equal(await link.count(), 0);
+  assert(await chat.isDisabled());
+  assert(await page.getByRole('switch', { name: 'Email notifications', exact: true }).isEnabled());
+  const error = page.getByText('Could not check chat setup.', { exact: true });
+  await error.waitFor();
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  await capture(page, 'chat-failed-' + role);
+  const ready = Promise.withResolvers<void>();
+  await page.route(assistant, async route => {
+    await ready.promise;
+    await route.fulfill({ json: { data: { agents_on: true, enabled: true, assistant: { id: 'sample' }, connections: [{ enabled: true }] } } });
+  }, { times: 1 });
+  const retry = page.getByRole('button', { name: 'Try again', exact: true });
+  try {
+    await retry.click();
+    await page.getByRole('status', { name: 'Checking chat setup' }).waitFor();
+    assert.equal(await retry.count(), 0);
+    assert.equal(await missing.count(), 0);
+  } finally { ready.resolve(); }
+  await link.waitFor();
+  assert.equal(await link.getAttribute('href'), '/ai?tab=assistant#chat-accounts');
+  assert.equal(await error.count(), 0);
+  assert.equal(await missing.count(), 0);
+  assert(await chat.isDisabled(), 'Linking is still required before enabling chat notifications');
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  await capture(page, 'chat-recovered-' + role);
+}
+
 async function main() {
   const files = await assets();
   const { path } = findBrowser();
@@ -604,6 +951,90 @@ async function main() {
       return route.abort();
     });
     await page.emulateMedia({ reducedMotion: 'reduce' });
+    if (process.argv.includes('--preferences')) {
+      for (theme of ['light', 'dark']) for (const width of [320, 390, 768, 1920]) for (const role of ['member', 'owner'] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        await chatSetupRecovery(page, role);
+        console.log('Passed chat setup failure and retry', width, theme, role);
+      }
+      for (theme of ['light', 'dark']) for (const width of [320, 390, 768, 1440]) for (const state of ['member', 'owner', 'connected']) {
+        await page.setViewportSize({ width, height: 900 });
+        const ready = Promise.withResolvers<void>();
+        const connected = state === 'connected';
+        await page.route('**/api/workspace/notification-preferences', async route => {
+          await ready.promise;
+          await route.fulfill({ json: { data: { in_app: {}, email: {}, chat: {},
+            chat_enabled: connected, email_enabled: connected, chat_available: connected, email_available: connected } } });
+        }, { times: 1 });
+        await page.goto('/preferences?no-agents&' + state, { waitUntil: 'domcontentloaded' });
+        const loading = page.getByRole('status', { name: 'Loading notification settings' });
+        const headings = page.getByRole('heading', { level: 2 });
+        const positions = () => headings.evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().top)));
+        await loading.waitFor();
+        await page.evaluate(() => document.fonts.ready.then(() => true));
+        const waiting = await positions();
+        try {
+          assert.deepEqual(await headings.allInnerTexts(), ['How you hear', 'Questions, approvals and blockers', 'Updates']);
+          assert.equal(await page.getByRole('switch').count(), 0, 'Never show guessed settings');
+        } finally { ready.resolve(); }
+        await loading.waitFor({ state: 'detached' });
+        await page.getByRole('switch').first().waitFor();
+        assert.deepEqual(await positions(), waiting, 'Settings headings should stay in place when channels load');
+        for (const channel of ['Email', 'Chat']) {
+          const control = page.getByRole('switch', { name: channel + ' notifications', exact: true });
+          assert.equal(await control.isEnabled(), connected);
+          assert.equal(await control.isChecked(), connected);
+        }
+        assert.equal(await page.locator('a[href$="#features"]').count(), state === 'owner' ? 1 : 0);
+        assert.equal(await page.locator('a[href="/settings/email/sending"]').count(), state === 'owner' ? 1 : 0);
+        assert.deepEqual(await headings.allInnerTexts(), ['How you hear', 'Questions, approvals and blockers', 'Updates']);
+        assert.equal(await page.locator('a[href^="/ai"]').count(), 0);
+        assert.equal(await page.getByText(/Agent alerts go to Activity/).count(), 0);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Settings fit the viewport');
+        console.log('Passed notification settings cold load, disabled Agents and ready', width, theme, state);
+      }
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (process.argv.includes('--lead-toolbar')) {
+      for (theme of ['light', 'dark']) await leadToolbar(page, theme);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (process.argv.includes('--invoice-panel')) {
+      for (theme of ['light', 'dark']) {
+        await page.setViewportSize({ width: theme === 'dark' ? 320 : 1440, height: 844 });
+        await invoicePanel(page);
+      }
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (process.argv.includes('--project-agents')) {
+      for (theme of ['light', 'dark']) {
+        for (const width of [320, 768, 1440]) {
+          await page.setViewportSize({ width, height: 844 });
+          await projectAgents(page);
+        }
+      }
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (process.argv.includes('--records')) {
+      for (theme of ['light', 'dark']) {
+        await page.setViewportSize({ width: theme === 'dark' ? 320 : 1440, height: 844 });
+        await recordFailures(page);
+      }
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (process.argv.includes('--search')) {
+      for (theme of ['light', 'dark']) {
+        await page.setViewportSize({ width: theme === 'dark' ? 390 : 1440, height: 844 });
+        await quickSearch(page);
+      }
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (process.argv.includes('--work-tabs')) {
       for (theme of ['light', 'dark']) {
         await dashboardLists(page);

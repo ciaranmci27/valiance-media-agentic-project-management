@@ -25,7 +25,7 @@ import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { announceInboxChange, inboxSettingsClient } from '@/lib/communications/inbox-client';
-import { OWNERS_READ_PERSONAL_LINE, type InboxSettings } from '@/lib/communications/inbox-types';
+import { OWNERS_READ_PERSONAL_LINE, type InboxSettings, type MyInboxList } from '@/lib/communications/inbox-types';
 
 /**
  * Connect your own mailbox, guided: your address, forwarding it here (Gmail,
@@ -59,7 +59,13 @@ const PROMISES = [
   'Stop forwarding any time, and nothing new arrives.',
 ];
 
-export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLink = EMAIL_GUIDES.myInboxFromSetup, returnTo = EMAIL_PAGES.mine }: {
+function resumeStep(inbox: InboxSettings) {
+  return receivingState(inbox) === 'receiving' ? 'assistant' : 'forward';
+}
+
+export function MyInboxSetup({ initial, onDone, doneLabel = 'Done', intro = true, guideLink = EMAIL_GUIDES.myInboxFromSetup, returnTo = EMAIL_PAGES.mine }: {
+  /** Settings already read this list. Embedded setup loads its own. */
+  initial?: MyInboxList;
   /** Called from the last step; left out, the last step offers the Inbox instead. */
   onDone?: (inbox: InboxSettings) => void;
   doneLabel?: string;
@@ -81,31 +87,31 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLi
   const assistant = assistantView?.assistant;
   const client = useMemo(() => inboxSettingsClient(isDemoMode), [isDemoMode]);
 
-  const [loaded, setLoaded] = useState(false);
+  const first = initial?.inboxes.length === 1 ? initial.inboxes[0] : null;
+  const [loaded, setLoaded] = useState(!!initial);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [inbox, setInbox] = useState<InboxSettings | null>(null);
-  const [ownersRead, setOwnersRead] = useState(false);
+  const [inbox, setInbox] = useState<InboxSettings | null>(first);
+  const [ownersRead, setOwnersRead] = useState(initial?.owners_read_personal ?? false);
   /** The company's mail address: '' until an Owner sets it up. */
-  const [relay, setRelay] = useState<string | null>(null);
-  const [selected, setStep] = useState<StepKey>(intro ? 'how' : 'address');
+  const [relay, setRelay] = useState<string | null>(initial?.relay_domain ?? null);
+  const [selected, setStep] = useState<StepKey>(() => first ? resumeStep(first) : intro ? 'how' : 'address');
   // When embedded, the next outer step already offers sorting.
   const offerSorting = returnTo !== ASSISTANT_SETUP_RETURN && !!assistant && !!assistantView?.capabilities?.configurable.includes('sort_inbox');
   const steps = STEPS.filter(s => (intro || s.key !== 'how') && (offerSorting || s.key !== 'assistant'));
   const step = selected === 'assistant' && !offerSorting ? 'done' : selected;
-  const [address, setAddress] = useState('');
+  const [address, setAddress] = useState(first?.address ?? '');
   const [addressError, setAddressError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
 
-  const [choices, setChoices] = useState<InboxSettings[]>([]);
+  const [choices, setChoices] = useState<InboxSettings[]>(first ? [] : initial?.inboxes ?? []);
   const generation = useRef<symbol | null>(null);
   const resume = (item: InboxSettings) => {
     setChoices([]);
     setInbox(item);
     setAddress(item.address);
-    const receiving = receivingState(item) === 'receiving';
-    setStep(receiving ? 'assistant' : 'forward');
+    setStep(resumeStep(item));
   };
 
   const load = useCallback(async () => {
@@ -130,9 +136,9 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLi
   }, [client, intro]);
 
   useEffect(() => {
-    void load();
+    if (!initial) void load();
     return () => { generation.current = null; };
-  }, [load]);
+  }, [initial, load]);
   useEffect(() => { if (!address && me?.email) setAddress(me.email); }, [me?.email, address]);
 
   const destination = forwardingAddress(inbox?.routing_address);

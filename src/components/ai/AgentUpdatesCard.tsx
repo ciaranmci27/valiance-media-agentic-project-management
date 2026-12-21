@@ -91,7 +91,7 @@ export function AgentUpdatesCard({ paired }: { paired: boolean }) {
           {updates.moreFailed ? (
             <EmptyState compact variant="error" title="Could not load more updates" onRetry={() => void showMore()} retrying={updates.loadingMore} />
           ) : (
-            <ShowMore shown={Math.min(shown, listed)} total={total} step={STEP} busy={updates.loadingMore} onMore={() => void showMore()} noun="agent updates" />
+            <ShowMore divider shown={Math.min(shown, listed)} total={total} step={STEP} busy={updates.loadingMore} onMore={() => void showMore()} noun="agent updates" />
           )}
         </>
       )}

@@ -1,12 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { invalidateTables, loadRead, peekRead } from '@/lib/query-cache';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { invalidateTables, useRead, warmRead, type ReadState } from '@/lib/query-cache';
 import { projectRetainersRead } from '@/lib/reads';
 import { ArrowLeft, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useUndoTrash } from './useUndoTrash';
 import Modal from '@/components/ui/Modal';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { toast } from '@/components/ui/Toast';
@@ -49,6 +51,8 @@ interface RetainersModalProps {
   isDemoMode: boolean;
   /** Rendered inside another window (the Billing window's Retainers tab), without its own modal. */
   embedded?: boolean;
+  /** Share the host's plain retainer result, including any failed read and its retry. */
+  plainRead?: ReadState<ProjectRetainerBundle>;
   /** Called after any change, so a host can refresh what depends on retainers (the forecast). */
   onChanged?: () => void;
 }
@@ -103,14 +107,18 @@ export default function RetainersModal({
   canManageSplits,
   isDemoMode,
   embedded = false,
+  plainRead,
   onChanged,
 }: RetainersModalProps) {
   const supabase = useMemo(() => createClient(), []);
-  // A cached read (reads.ts), warmed when the Billing tab opens.
-  const [bundle, setBundle] = useState<ProjectRetainerBundle>(
-    () => peekRead(projectRetainersRead(projectId, canManageSplits)) ?? EMPTY_BUNDLE);
-  const [duePeriods, setDuePeriods] = useState<RetainerDuePeriod[]>([]);
-  const [loading, setLoading] = useState(false);
+  const enabled = isOpen && !isDemoMode;
+  const shared = enabled && !canManageSplits ? plainRead : undefined;
+  const ownRead = useRead(enabled && !shared ? projectRetainersRead(projectId, canManageSplits) : null);
+  const read = shared ?? ownRead;
+  const bundle = read.data ?? EMPTY_BUNDLE;
+  const [duePeriods, setDuePeriods] = useState<RetainerDuePeriod[] | null>(null);
+  const [dueFailed, setDueFailed] = useState(false);
+  const dueRequest = useRef<symbol | null>(null);
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<'list' | 'form'>('list');
   const [editing, setEditing] = useState<ProjectRetainer | null>(null);
@@ -141,33 +149,36 @@ export default function RetainersModal({
   );
   const invoiceById = useMemo(() => new Map(invoices.map((invoice) => [invoice.id, invoice])), [invoices]);
 
-  // `fresh` after a change made here; opening uses an answer still fresh.
-  const load = useCallback(async (fresh = false) => {
-    if (isDemoMode) {
-      setBundle(EMPTY_BUNDLE);
-      setDuePeriods([]);
-      return;
-    }
-    setLoading(!peekRead(projectRetainersRead(projectId, canManageSplits)));
+  // Only managers read due periods. A failed check must not hide the retainers themselves.
+  const loadDue = useCallback(async () => {
+    if (!canManage || !enabled) return;
+    const request = Symbol();
+    dueRequest.current = request;
+    setDueFailed(false);
+    setDuePeriods(null);
     try {
-      const [nextBundle, nextDue] = await Promise.all([
-        loadRead(projectRetainersRead(projectId, canManageSplits), { force: fresh }),
-        canManage ? fetchRetainerDuePeriods(supabase, projectId) : Promise.resolve([]),
-      ]);
-      setBundle(nextBundle);
-      setDuePeriods(nextDue);
-    } catch (error) {
-      toast('error', errorMessage(error, 'Failed to load retainers'));
-    } finally {
-      setLoading(false);
+      const periods = await fetchRetainerDuePeriods(supabase, projectId);
+      if (request === dueRequest.current) setDuePeriods(periods);
+    } catch {
+      if (request === dueRequest.current) setDueFailed(true);
     }
-  }, [canManage, canManageSplits, isDemoMode, projectId, supabase]);
+  }, [canManage, enabled, projectId, supabase]);
 
   useEffect(() => {
-    if (!isOpen) return;
-    const timeoutId = window.setTimeout(() => void load(), 0);
-    return () => window.clearTimeout(timeoutId);
-  }, [isOpen, load]);
+    const timeoutId = window.setTimeout(() => void loadDue(), 0);
+    return () => {
+      window.clearTimeout(timeoutId);
+      dueRequest.current = null;
+    };
+  }, [loadDue]);
+
+  const refresh = async () => {
+    if (!enabled) return;
+    await Promise.all([
+      warmRead(projectRetainersRead(projectId, canManageSplits), { force: true }),
+      loadDue(),
+    ]);
+  };
 
   // Fixed and recurring lines no retainer has claimed: candidates for "already invoiced".
   const linkableLines = useMemo(() => {
@@ -308,7 +319,7 @@ export default function RetainersModal({
         toast('success', 'Retainer created');
       }
       setView('list');
-      await load(true);
+      await refresh();
       onChanged?.();
     } catch (error) {
       toast('error', errorMessage(error, 'Failed to save retainer'));
@@ -324,7 +335,7 @@ export default function RetainersModal({
         status: retainer.status === 'active' ? 'paused' : 'active',
       });
       toast('success', retainer.status === 'active' ? 'Retainer paused' : 'Retainer resumed');
-      await load(true);
+      await refresh();
       onChanged?.();
     } catch (error) {
       toast('error', errorMessage(error, 'Failed to update retainer'));
@@ -340,9 +351,9 @@ export default function RetainersModal({
       await removeProjectRetainer(supabase, retainer.id);
       undoTrash('project_retainers', retainer.id, {
         message: `${retainer.name} moved to Trash. Invoices already made stay as they are`,
-        onRestored: () => { void load(true); onChanged?.(); },
+        onRestored: () => { void refresh(); onChanged?.(); },
       });
-      await load(true);
+      await refresh();
       onChanged?.();
     } catch (error) {
       toast('error', errorMessage(error, 'Failed to delete retainer'));
@@ -356,7 +367,7 @@ export default function RetainersModal({
     try {
       const invoice = await generateRetainerPeriod(supabase, retainerId, periodStart);
       toast('success', `Draft ${invoice.invoice_number} created`);
-      await load(true);
+      await refresh();
       onChanged?.();
     } catch (error) {
       toast('error', errorMessage(error, 'Failed to create the draft'));
@@ -372,7 +383,7 @@ export default function RetainersModal({
       await scheduleRetainerAmount(supabase, editing.id, newAmount, newAmountDate);
       toast('success', 'Amount scheduled');
       setNewAmount('');
-      await load(true);
+      await refresh();
       onChanged?.();
     } catch (error) {
       toast('error', errorMessage(error, 'Failed to schedule amount'));
@@ -385,7 +396,7 @@ export default function RetainersModal({
     setBusy(true);
     try {
       await removeRetainerAmount(supabase, amountId);
-      await load(true);
+      await refresh();
       onChanged?.();
     } catch (error) {
       toast('error', errorMessage(error, 'Failed to remove amount'));
@@ -401,9 +412,10 @@ export default function RetainersModal({
 
   const renderPeriods = (retainer: ProjectRetainer) => {
     const handled = bundle.periods.filter((period) => period.retainer_id === retainer.id);
-    const due = duePeriods.filter((period) => period.retainer_id === retainer.id && !period.skipped);
+    const due = canManage ? duePeriods?.filter(period => period.retainer_id === retainer.id && !period.skipped) ?? [] : [];
     if (handled.length === 0 && due.length === 0) {
-      return <p className="px-3 py-2.5 text-xs text-zinc-400">No billing periods yet.</p>;
+      if (canManage && !duePeriods) return dueFailed ? null : <SkeletonRows label="Checking billing periods" rows={1} />;
+      return <p className="px-3 py-2.5 text-xs text-zinc-400">No billing periods to show.</p>;
     }
     return (
       <ul className="divide-y divide-white/[0.08]">
@@ -457,7 +469,7 @@ export default function RetainersModal({
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
         <p className="text-xs text-zinc-400">
-          A draft invoice is created before each bill date. Nothing is sent without you.
+          A draft invoice is created before each bill date. It is never sent automatically.
         </p>
         {canManage ? (
           <Button size="sm" onClick={openCreate} icon={<Plus size={14} />}>
@@ -466,14 +478,20 @@ export default function RetainersModal({
         ) : null}
       </div>
 
-      {loading && bundle.retainers.length === 0 ? (
-        <p className="py-6 text-center text-sm text-zinc-400">Loading retainers</p>
+      {read.failed || read.refreshFailed ? (
+        <EmptyState compact variant="error" title={read.failed ? 'Could not load retainers' : 'Could not refresh retainers'}
+          description={bundle.retainers.length ? 'Showing the last retainers we received.' : undefined}
+          onRetry={read.reload} />
+      ) : read.loading || (read.revalidating && !bundle.retainers.length) ? (
+        <SkeletonRows label="Loading retainers" action={canManage} />
       ) : bundle.retainers.length === 0 ? (
-        <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-8 text-center">
-          <p className="text-sm font-medium text-zinc-300">No retainers on this project</p>
-          <p className="mt-1 text-xs text-zinc-400">Add one and its invoice line is drafted for you every month.</p>
-        </div>
-      ) : (
+        <EmptyState compact title="No retainers on this project"
+          description={canManage ? 'Add a retainer to draft an invoice line each month.' : 'Monthly retainers appear here once they are set up.'} />
+      ) : null}
+      {canManage && dueFailed && bundle.retainers.length > 0 && (
+        <EmptyState compact variant="error" title="Could not check billing periods" onRetry={loadDue} />
+      )}
+      {bundle.retainers.length > 0 && (
         bundle.retainers.map((retainer) => {
           const shares = currentShares(retainer.id);
           const ended = !!retainer.end_date && retainer.end_date < today;
@@ -735,18 +753,21 @@ export default function RetainersModal({
     );
   };
 
-  const content = view === 'form' ? renderForm() : renderList();
+  const editingForm = !isDemoMode && canManage && view === 'form';
+  const content = isDemoMode ? (
+    <p className="text-sm text-zinc-400">Retainers are disabled in demo mode.</p>
+  ) : editingForm ? renderForm() : renderList();
   return (
     <>
       {embedded ? (
         <div>
-          {view === 'form' && (
+          {editingForm && (
             <h3 className="text-sm font-semibold text-white mb-3">{editing ? 'Edit retainer' : 'New retainer'}</h3>
           )}
           {content}
         </div>
       ) : (
-        <Modal isOpen={isOpen} onClose={onClose} title={view === 'form' ? (editing ? 'Edit retainer' : 'New retainer') : 'Project retainers'} size="2xl">
+        <Modal isOpen={isOpen} onClose={onClose} title={editingForm ? (editing ? 'Edit retainer' : 'New retainer') : 'Project retainers'} size="2xl">
           <p className="sr-only">
             Recurring monthly billing for this project. Each retainer drafts its invoice line before the bill date.
           </p>

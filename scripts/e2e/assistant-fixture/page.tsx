@@ -10,6 +10,7 @@ import { createPortal } from 'react-dom';
 import { AiEntryReads } from '@/lib/ai-entry';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import YourInboxPage from '@/app/(protected)/settings/(sections)/email/inbox/page';
 import { MyInboxSetup } from '@/components/settings/email/MyInboxSetup';
 import { ASSISTANT_SETUP_RETURN } from '@/components/settings/email/email-links';
 import { WelcomeWizard } from '@/components/welcome/WelcomeWizard';
@@ -121,6 +122,7 @@ const page = () => {
     if (url.searchParams.has('boot')) return <Boot />;
     return <><WorkspaceNotices /><AiHomePage />{createPortal(<PanelRoot />, document.body)}</>;
   }
+  if (url.pathname === '/settings/email/inbox') return <YourInboxPage />;
   if (url.pathname === '/welcome') {
     localStorage.setItem('welcome-step:owner', url.searchParams.get('step') ?? 'ai');
     return <WelcomeWizard />;

@@ -36,6 +36,45 @@ async function assets() {
   return { dir, css, js: js.outputFiles[0].text };
 }
 
+async function exercisePersonalInbox(page: Page) {
+  const address = 'work@example.test';
+  const waiting = { id: 'work', address, enabled: true, routing_domain: 'relay.test', routing_address: 'work@relay.test',
+    access_member_ids: [], handler_member_id: null, verified_at: null, last_received_at: null, message_count: 0 };
+  const receiving = { ...waiting, last_received_at: '2026-01-01T12:00:00Z', message_count: 1 };
+  const other = { ...waiting, id: 'other', address: 'other@example.test', routing_address: 'other@relay.test' };
+  for (const [inboxes, expected, retry] of [
+    [[receiving], address, false],
+    [[], 'How this works', false],
+    [[waiting], 'Forward your mail here', false],
+    [[waiting, other], other.address, true],
+  ] as const) {
+    const path = '**/api/workspace/my-inbox';
+    let count = 0;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route(path, async route => {
+      assert.equal(route.request().method(), 'GET');
+      count++;
+      await pending;
+      if (retry && count === 1) return route.fulfill({ status: 503, json: { error: 'Try again' } });
+      return route.fulfill({ json: { data: { inboxes, owners_read_personal: false, relay_domain: 'relay.test' } } });
+    });
+    try {
+      await page.goto('/settings/email/inbox?mail&member');
+      await page.locator('[aria-label="Loading your inbox"]').waitFor();
+      const premature = await page.getByRole('heading', { name: 'Connect your inbox' }).count();
+      release();
+      if (retry) await page.getByRole('button', { name: 'Try again' }).click();
+      await page.getByRole('heading', { name: expected, exact: true }).waitFor();
+      assert.equal(count, retry ? 2 : 1, 'Only retry may repeat the initial inbox read');
+      assert.equal(premature, 0, 'Wait for the inbox before offering setup');
+    } finally {
+      release();
+      await page.unroute(path);
+    }
+  }
+}
+
 async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, width: number, theme: string) {
   const height = process.argv.includes('--profile-matrix') && width === 844 ? 390 : width < 640 ? 844 : 1080;
   await page.setViewportSize({ width, height });
@@ -87,6 +126,7 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
           requests: ['pending', 'enable'].includes(stage) ? [{ ...request, state: stage === 'pending' ? 'pending' : 'approved' }] : [] };
       case 'assistant': return DEMO_MY_ASSISTANT;
       case 'my-inbox': return { inboxes: [], owners_read_personal: false, relay_domain: '' };
+      case 'email-inboxes/mx': return { records: [] };
       case 'email-inboxes/setup-request':
         if (body) requested = true;
         return { state: requested ? 'pending' : 'available' };
@@ -160,6 +200,13 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
       console.log('Passed profile views', width, height, theme);
       return;
     }
+    if (process.argv.includes('--personal-inbox')) {
+      await exercisePersonalInbox(page);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(writes, []);
+      console.log('Passed personal inbox', width, theme);
+      return;
+    }
     const profileOnly = process.argv.includes('--profile-check');
     if (!profileOnly) await exerciseDirectory(page, screenshot);
     if (['--stability', '--hire', '--measure', '--entry', '--cache', '--recovery', '--paging', '--toolbars', '--responsive', '--analytics'].some(flag => process.argv.includes(flag))) {
@@ -178,6 +225,7 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
       console.log('Passed agent directory', width, theme);
       return;
     }
+    await exercisePersonalInbox(page);
     await page.goto('/welcome?step=email');
     await page.getByRole('heading', { name: 'Email', exact: true }).waitFor();
     assert(!/separate inbox|receiving mail/i.test(await page.locator('main').innerText()), 'Disabled Inbox in welcome');
@@ -358,6 +406,7 @@ async function main() {
   try {
     const widths = process.argv.includes('--profile-matrix')
       ? [320, 360, 390, 430, 639, 640, 767, 768, 844, 1023, 1024, 1280, 1440, 1920]
+      : process.argv.includes('--analytics') ? [320, 390, 768, 1024, 1440, 1920]
       : process.argv.includes('--responsive') || process.argv.includes('--stability') ? [390] : [390, 1920];
     for (const width of widths) for (const theme of ['light', 'dark']) {
       const page = await session.context.newPage();

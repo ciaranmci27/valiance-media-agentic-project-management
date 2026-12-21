@@ -207,7 +207,7 @@ export function projectPaymentsRead(projectId: string): Read<Awaited<ReturnType<
 
 /**
  * What the Billing modal opens on: its plan, retainers and a year of forecast.
- * Warmed when the Billing tab opens, so the modal paints at once.
+ * Warmed on intent at either entry to Billing settings.
  */
 export function billingModalReads(projectId: string, today: string): Read<unknown>[] {
   const until = new Date(`${today}T12:00:00`);
@@ -259,7 +259,8 @@ export function useProjectReadAccess(): ProjectReadAccess {
     today,
     isDemo: isDemoMode,
     inbox: canOpenInbox(access),
-    invoices: hasPermission(access, 'invoices.read') || hasPermission(access, 'invoices.manage'),
+    // Only the forecast is warmed. Managing invoices does not grant schedule access.
+    invoices: hasPermission(access, 'invoices.read'),
     agents: isModuleEnabled(access, 'agents'),
   };
 }
