@@ -18,7 +18,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 interface TabToolbarProps {
   /** Put a task layout and its scope before the search, including keyboard order. */
   layoutFirst?: boolean;
-  /** A search normally takes 256px from sm up and the free width on phones. */
+  /** Search fills the available space on phones and caps at 16rem from sm up. */
   search?: { value: string; onChange: (value: string) => void; placeholder: string };
   /** The tab's segmented control: views (Board, List) or filters (Unpaid, Images). */
   filters?: ReactNode;
@@ -55,7 +55,7 @@ export function TabToolbar({ layoutFirst = false, search, filters, extra, action
   const viewSwitch = useContext(TabViewSwitchContext);
   const compact = viewSwitch && !search && !filters;
   const searchField = search && (
-    <div className="order-1 min-w-0 flex-1 sm:order-none sm:min-w-32">
+    <div className="order-1 min-w-0 flex-1 sm:order-none sm:min-w-32 sm:max-w-64">
       <TextInput
         type="search"
         aria-label={search.placeholder}
