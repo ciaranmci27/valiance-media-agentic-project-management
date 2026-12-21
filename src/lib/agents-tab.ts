@@ -230,8 +230,9 @@ export interface RunFeedFilters {
 export const NO_RUN_FILTERS: RunFeedFilters = { agentId: null, status: null, projectId: null, from: null, to: null };
 
 /** Historical agents stay selectable. Only label details this viewer's directory supplies. */
-export function reportAgentName(member: Pick<TeamMember, 'name' | 'status' | 'delegate_of' | 'agent_paused_at'>): string {
-  const kind = member.delegate_of ? 'Personal' : null;
+export function reportAgentName(member: Pick<TeamMember, 'name' | 'status' | 'delegate_of' | 'agent_paused_at'>,
+  personal = !!member.delegate_of): string {
+  const kind = personal ? 'Personal' : null;
   const state = member.status === 'suspended' ? 'Suspended' : member.agent_paused_at ? 'Paused' : null;
   const detail = [kind, state].filter(Boolean).join(', ');
   return detail ? `${member.name} (${detail})` : member.name;
@@ -471,6 +472,7 @@ const TRIGGER_LABELS: Record<string, string> = {
 const OUTCOME_WORDS: Record<string, string> = {
   work: 'did work',
   idle: 'nothing to do',
+  silent: 'checked without sending a message',
   blocked: 'blocked',
   failed: 'failed',
   shipped: 'shipped',
@@ -519,7 +521,7 @@ const RUN_PILL_TONES: Record<RunDisplayStatus, RunPillTone> = {
  */
 export function runPill(run: Pick<AgentRunSummary, 'source' | 'status' | 'outcome'> & { display_status?: RunDisplayStatus }): { label: string; tone: RunPillTone; running: boolean; status: RunDisplayStatus } {
   const status = run.display_status ?? runDisplayStatus(run);
-  const label = status === 'other'
+  const label = status === 'other' && run.outcome === 'silent' ? 'Silent check' : status === 'other'
     ? (run.outcome ?? '').replace(/[_.-]+/g, ' ').trim().replace(/^\w/, (c) => c.toUpperCase()) || 'Finished'
     : RUN_STATUS_LABELS[status];
   return { label, tone: RUN_PILL_TONES[status], running: status === 'running', status };

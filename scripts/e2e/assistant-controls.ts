@@ -32,7 +32,9 @@ async function assets() {
   // Hoisted Next components must use the same React instance as the fixture renderer.
   for (const name of ['react', 'react-dom']) alias[name] = resolve(require.resolve(name + '/package.json'), '..');
   const js = await build({ entryPoints: [resolve(__dirname, 'assistant-fixture/page.tsx')], tsconfig: 'tsconfig.json',
-    bundle: true, write: false, alias, minify: false, loader: { '.css': 'empty' }, define: { 'process.env': JSON.stringify({ NODE_ENV: 'production' }) } });
+    bundle: true, write: false, alias, minify: false, loader: { '.css': 'empty' }, define: { 'process.env': JSON.stringify({ NODE_ENV: 'production',
+      ...(process.argv.includes('--analytics') ? { NEXT_PUBLIC_SUPABASE_URL: origin, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture-only' } : {}),
+    }) } });
   return { dir, css, js: js.outputFiles[0].text };
 }
 

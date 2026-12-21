@@ -174,9 +174,9 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       // and the queue of chat files to delete.
       'chat_timelines', 'app_chat_settings', 'chat_file_deletions',
     ],
-    // The question sums for Agents > Analytics, and whether an open question
-    // holds a waiting run (the run feed reads it as the caller).
-    rpcs: ['agent_question_stats', 'agent_run_has_open_question',
+    // The permitted roster, reply and question totals for Agents > Analytics,
+    // and whether an open question holds a waiting run.
+    rpcs: ['agent_report_roster', 'agent_report_chats', 'agent_question_stats', 'agent_run_has_open_question',
       // The runs and agents' blocked comments that wait on the signed-in person (Needs you).
       'my_blocked_runs', 'my_blocked_comments',
       // Whether an agent is the signed-in person's own assistant (the ai_budget_periods row policy).

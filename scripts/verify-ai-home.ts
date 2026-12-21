@@ -714,7 +714,7 @@ void setupChecks.then(() => {
       compact.includes('seg-compact') && compact.includes('aria-selected="true"') && compact.includes('>3</span>')
       && !renderToStaticMarkup(createElement(SubNav, views)).includes('seg-compact'));
     const filters = renderToStaticMarkup(createElement(AnalyticsFilters, {
-      agents: [{ id: 'a', name: 'Agent' }], selectedAgentIds: new Set(['a']), onAgents: () => {},
+      agents: [{ id: 'a', name: 'Agent', avatarName: 'Agent', breakdownName: 'Agent', avatar: null, personal: false }], selectedAgentIds: new Set(['a']), onAgents: () => {},
       projects: [{ id: 'p', name: 'Project' }], selectedProjectIds: new Set(['p']), onProjects: () => {},
       preset: '30d', onPreset: () => {}, todayKey: '2026-03-30',
       customStart: '', customEnd: '', onCustomStart: () => {}, onCustomEnd: () => {},

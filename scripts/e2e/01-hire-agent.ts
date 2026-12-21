@@ -47,7 +47,8 @@ const scenario: Scenario = {
     check(init.serverInfo?.name, 'MCP initialize names the server', init);
     const tools = await hired.key.mcp('tools/list');
     const toolNames: string[] = (tools.body?.result?.tools ?? []).map((tool: { name: string }) => tool.name);
-    check(toolNames.includes('pm_guide') && toolNames.includes('search_tasks'), 'MCP lists pm_guide and search_tasks for the agent', toolNames);
+    check(toolNames.includes('pm_guide') && toolNames.includes('get_task'), 'MCP lists pm_guide and get_task for the builder', toolNames);
+    check(!toolNames.includes('search_tasks'), 'The lean builder profile hides project search', toolNames);
     step(`Agent connected over MCP (${toolNames.length} tools)`);
 
     const guide = await hired.key.tool('pm_guide');
@@ -57,9 +58,17 @@ const scenario: Scenario = {
     check(JSON.stringify(guide.context ?? '').includes(project.name) || JSON.stringify(guide).includes(project.id), 'pm_guide context names the project it was hired onto', guide.context);
     step('Agent read its context with pm_guide: its name, role and project');
 
-    const mcpTasks = await hired.key.tool('search_tasks', { project_id: project.id });
-    check(mcpTasks && mcpTasks.ok !== false, 'search_tasks on its project answers', mcpTasks);
-    step('search_tasks on its project answers over MCP');
+    const task = dataOf(await ownerKey.post('/api/v1/tasks', {
+      project_id: project.id, title: `Builder assignment ${tag}`, assignee_ids: [hired.agent.id],
+    }), 201, 'assign the builder a task');
+    const read = await hired.key.tool('get_task', { task_id: task.id });
+    equal(read.data?.id, task.id, 'The builder can read its assigned task over MCP');
+    const refused = await hired.key.tool('search_tasks', { project_id: project.id });
+    equal(refused.error?.reason, 'unknown_tool', 'The builder cannot call hidden project search by name');
+    await ownerKey.mcpConnect();
+    const found = await ownerKey.tool('search_tasks', { project_id: project.id });
+    check(found.ok && found.data?.some((row: { id: string }) => row.id === task.id), 'The owner can find the assignment over MCP');
+    step('The builder read its assignment by ID and only the owner could search for it');
   },
 };
 

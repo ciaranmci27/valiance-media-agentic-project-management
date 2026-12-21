@@ -1,6 +1,6 @@
 'use client';
 
-import { projectAccessTables } from '@/lib/agent-read-scope';
+import { agentReportTables } from '@/lib/agent-read-scope';
 import { createClient } from '@/lib/supabase/client';
 import { useRead, warmRead, type Read } from '@/lib/query-cache';
 import { effectiveRunStatus } from '@/lib/agent-runs';
@@ -107,7 +107,7 @@ const RUN_COLUMNS = 'id, source, agent_id, project_id, status, outcome, title, m
 export function analyticsRunsRead(range: DateRange): Read<RangeRows<RunRow>> {
   return {
     key: `agent-analytics-runs:${range.startKey}:${range.endKey}`,
-    discardOn: projectAccessTables,
+    discardOn: agentReportTables,
     ttlMs: REPORT_TTL_MS,
     load: async () => {
       const supabase = createClient();
@@ -125,7 +125,7 @@ export function analyticsRunsRead(range: DateRange): Read<RangeRows<RunRow>> {
 export function analyticsQuestionsRead(range: DateRange): Read<RangeRows<QuestionRow>> {
   return {
     key: `agent-analytics-questions:${range.startKey}:${range.endKey}`,
-    discardOn: projectAccessTables,
+    discardOn: agentReportTables,
     ttlMs: REPORT_TTL_MS,
     tables: ['questions'],
     load: async () => {
@@ -168,7 +168,7 @@ export function analyticsRunStatsRead(range: DateRange, timezone: string, projec
   const projects = [...projectIds].sort();
   return {
     key: `agent-analytics-run-stats:${range.startKey}:${range.endKey}:${timezone}:${projects.join(',')}`,
-    discardOn: projectAccessTables,
+    discardOn: agentReportTables,
     ttlMs: REPORT_TTL_MS,
     load: async () => {
       const { data, error } = await createClient().rpc('agent_run_stats', {
@@ -190,7 +190,7 @@ export function analyticsRunStatsRead(range: DateRange, timezone: string, projec
 export function analyticsQuestionStatsRead(range: DateRange, timezone: string): Read<StatsAnswer<QuestionStats>> {
   return {
     key: `agent-analytics-question-stats:${range.startKey}:${range.endKey}:${timezone}`,
-    discardOn: projectAccessTables,
+    discardOn: agentReportTables,
     ttlMs: REPORT_TTL_MS,
     tables: ['questions'],
     load: async () => {

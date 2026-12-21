@@ -60,7 +60,10 @@ async function ownerOnboarding(ctx: Ctx, page: Page) {
     'Email', 'Invite your team', 'Add your first projects'];
   for (const name of steps) {
     const heading = page.getByRole('heading', { name, level: 1, exact: true });
-    await page.locator('form').filter({ has: heading }).locator('button[type="submit"]').click();
+    // The shared step footer submits the active form by ID.
+    const formId = await page.locator('form').filter({ has: heading }).getAttribute('id');
+    check(formId, `The ${name} step has a form for its footer`);
+    await page.locator(`button[type="submit"][form="${formId}"]`).click();
   }
   const agents = state.modules.includes('agents');
   const goals = page.getByRole('group', { name: 'What would you like to set up?' });
@@ -105,10 +108,13 @@ async function answerInMyTasks(ctx: Ctx, page: Page): Promise<void> {
   equal(await nav.getByRole('tab', { name: /Company AI|Your assistant|Needs you/ }).count(), 0, 'one unified Agents home');
   equal(await page.getByText(text, { exact: true }).count(), 0, 'no duplicate question on the agent roster');
   await nav.getByRole('tab', { name: 'Suggestions', exact: true }).click();
-  await page.getByRole('tab', { name: 'Pending', exact: true }).waitFor();
+  await page.getByRole('region', { name: /^Suggestions/ }).getByRole('button', { name: /^Filter/ }).click();
+  const pending = page.getByRole('dialog', { name: 'Filters' }).getByRole('button', { name: 'Pending', exact: true });
+  equal(await pending.getAttribute('aria-pressed'), 'true', 'Suggestions starts on pending items');
+  await page.keyboard.press('Escape');
   await nav.getByRole('tab', { name: 'Activity', exact: true }).click();
-  await page.getByRole('tab', { name: 'Decided', exact: true }).click();
-  await page.waitForURL(url => url.searchParams.get('view') === 'decided');
+  await page.waitForURL(url => url.searchParams.get('tab') === 'activity');
+  await page.getByRole('region', { name: 'Recent decisions' }).waitFor();
   await gotoReady(page, '/ai?tab=company&view=needs');
   await page.waitForURL(url => url.pathname === '/my-tasks');
   const reviews = page.locator('#ready-for-review');
@@ -160,23 +166,23 @@ async function hireStepByStep(ctx: Ctx, page: Page): Promise<void> {
   step(`Browser: the Owner created ${name} step by step, and it is an agent in the team`);
 }
 
-/** Turn on Ask first on an agent's Access tab; it saves at once. */
+/** Switch on manager approval and verify the saved setting. */
 async function editAccess(ctx: Ctx, page: Page): Promise<void> {
   const agent = await hire(ctx, { name: `E2E Access ${tag}`, scopes: ['tasks.read'] });
   await gotoReady(page, `/ai/agents/${agent.agent.id}?tab=access`);
-  const toggle = page.getByRole('switch', { name: 'Ask first' });
+  const toggle = page.getByRole('switch', { name: 'Managers approve work from others', exact: true });
   await toggle.waitFor({ state: 'visible' });
-  check((await toggle.getAttribute('aria-checked')) === 'false', 'Ask first starts off');
+  check((await toggle.getAttribute('aria-checked')) === 'false', 'Manager approval starts off');
   await toggle.click();
-  const saved = await waitFor('Ask first is saved', async () => {
+  const saved = await waitFor('Manager approval is saved', async () => {
     const row = (await ctx.db.query(`SELECT ask_first FROM pm.team_members WHERE id = $1`, [agent.agent.id])).rows[0];
     return row?.ask_first === true ? row : null;
   });
-  check(saved.ask_first === true, 'Ask first is on in the database');
-  step('Browser: the Owner turned on Ask first on an agent\'s Access tab, saved at once');
+  check(saved.ask_first === true, 'Manager approval is on in the database');
+  step('Browser: the Owner turned on manager approval in Access and the change saved at once');
 }
 
-/** Move a task to Trash from its panel, then Undo from the toast. */
+/** Open a saved task link, move the task to Trash, then Undo from the toast. */
 async function trashAndUndo(ctx: Ctx, page: Page): Promise<void> {
   const ownerKey = (await personalKey(ctx, ctx.people.owner, OWNER_SETUP_SCOPES, 'browser setup')).caller;
   const project = await makeProject(ctx, ownerKey, 'Browser trash', [ctx.people.owner.memberId]);
@@ -189,7 +195,7 @@ async function trashAndUndo(ctx: Ctx, page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await waitFor('the task is back', async () =>
     (await ctx.db.query(`SELECT 1 FROM pm.tasks WHERE id = $1 AND deleted_at IS NULL`, [task.id])).rows[0] ?? null);
-  step('Browser: the Owner moved a task to Trash from its panel and brought it back with Undo');
+  step('Browser: the Owner moved a task to Trash from its page and brought it back with Undo');
 }
 
 /**
@@ -224,8 +230,12 @@ export async function panelFocusProblems(page: Page): Promise<string[]> {
 async function panelKeepsFocus(ctx: Ctx, page: Page): Promise<void> {
   const ownerKey = (await personalKey(ctx, ctx.people.owner, OWNER_SETUP_SCOPES, 'browser focus')).caller;
   const project = await makeProject(ctx, ownerKey, 'Browser focus', [ctx.people.owner.memberId]);
-  const task = dataOf(await ownerKey.post('/api/v1/tasks', { project_id: project.id, title: `E2E Focus ${tag}`, assignee_ids: [ctx.people.owner.memberId] }), 201, 'a task to open');
-  await gotoReady(page, `/projects/${project.id}?task=${task.id}`);
+  const title = `E2E Focus ${tag}`;
+  const task = dataOf(await ownerKey.post('/api/v1/tasks', { project_id: project.id, title, assignee_ids: [ctx.people.owner.memberId] }), 201, 'a task to open');
+  // A cold task link opens the full task page. Open the panel in the project.
+  await gotoReady(page, `/projects/${project.id}?tab=tasks&layout=list`);
+  await page.getByRole('button', { name: title, exact: true }).click();
+  await page.waitForURL(url => url.searchParams.get('task') === task.id);
   const problems = await panelFocusProblems(page);
   check(problems.length === 0, 'Tab stays inside an open task panel and the page behind is inert', problems);
   step('Browser: Tab and Shift+Tab stay inside an open task panel; the page behind is inert');

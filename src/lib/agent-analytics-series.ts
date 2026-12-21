@@ -9,8 +9,9 @@ export function usageDaysWithoutRuns(daily: ReadonlyMap<MetricKey, number[]> | n
   if (incomplete) return 0;
   const tokens = daily?.get('tokens');
   const runs = daily?.get('runs');
-  if (!tokens || !runs || tokens.length !== runs.length) return 0;
-  return tokens.reduce((days, value, i) => days + (value > 0 && runs[i] === 0 ? 1 : 0), 0);
+  const replies = daily?.get('replies');
+  if (!tokens || !runs || tokens.length !== runs.length || (replies && replies.length !== runs.length)) return 0;
+  return tokens.reduce((days, value, i) => days + (value > 0 && runs[i] === 0 && !replies?.[i] ? 1 : 0), 0);
 }
 
 // Only usage and delivery events carry labels. A filter cannot turn an

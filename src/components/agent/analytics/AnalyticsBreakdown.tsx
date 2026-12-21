@@ -35,7 +35,7 @@ const DIMENSIONS: { key: Dimension; label: string; noun: string }[] = [
 ];
 const PLURAL: Record<Dimension, string> = { agent: 'agents', project: 'projects', model: 'models', role: 'roles', label: 'labels' };
 
-type ColumnKey = 'runs' | 'busy' | 'tokensIn' | 'tokensOut' | 'tokens' | 'cost' | 'tasks' | 'prs' | 'revenue' | 'profit';
+type ColumnKey = 'runs' | 'replies' | 'busy' | 'tokensIn' | 'tokensOut' | 'tokens' | 'cost' | 'tasks' | 'prs' | 'revenue' | 'profit';
 
 interface Column {
   key: ColumnKey;
@@ -54,7 +54,8 @@ function columns(showMoney: boolean): Record<ColumnKey, Column> {
       key: 'runs', label: 'Runs', metric: 'runs', has: (g) => g.sums.run > 0,
       render: (g) => <>{formatNumber(g.sums.run)}<span className="block text-[11px] text-zinc-500">{runOutcomeLine(g.sums, true)}</span></>,
     },
-    busy: { key: 'busy', label: 'Run time', metric: 'busy', has: (g) => g.sums.busyMs > 0, render: (g) => (g.sums.busyMs > 0 ? fmtDuration(g.sums.busyMs) : muted('Unrecorded')) },
+    replies: { key: 'replies', label: 'Chat replies', metric: 'replies', has: (g) => g.sums.replies > 0, render: (g) => formatNumber(g.sums.replies) },
+    busy: { key: 'busy', label: 'Time working', metric: 'busy', has: (g) => g.sums.busyMs > 0, render: (g) => (g.sums.busyMs > 0 ? fmtDuration(g.sums.busyMs) : muted('Unrecorded')) },
     tokens: {
       key: 'tokens', label: 'AI usage', metric: 'tokens', has: (g) => g.sums.tokensIn + g.sums.tokensOut > 0,
       render: (g) => (g.sums.tokensIn + g.sums.tokensOut > 0
@@ -94,10 +95,10 @@ function columns(showMoney: boolean): Record<ColumnKey, Column> {
 
 /** The columns a dimension offers, in order. Models carry no money or task facts of their own. */
 const LAYOUT: Record<Dimension, ColumnKey[]> = {
-  agent: ['revenue', 'profit', 'runs', 'busy', 'tasks', 'prs', 'tokens', 'cost'],
-  project: ['revenue', 'profit', 'runs', 'busy', 'tasks', 'prs', 'tokens', 'cost'],
-  role: ['revenue', 'profit', 'runs', 'busy', 'tasks', 'prs', 'tokens', 'cost'],
-  model: ['runs', 'busy', 'tokensIn', 'tokensOut', 'cost'],
+  agent: ['revenue', 'profit', 'runs', 'busy', 'replies', 'tasks', 'prs', 'tokens', 'cost'],
+  project: ['revenue', 'profit', 'runs', 'busy', 'replies', 'tasks', 'prs', 'tokens', 'cost'],
+  role: ['revenue', 'profit', 'runs', 'busy', 'replies', 'tasks', 'prs', 'tokens', 'cost'],
+  model: ['runs', 'busy', 'replies', 'tokensIn', 'tokensOut', 'cost'],
   // Labels come from events: runs, tasks and time sit on the No label row.
   label: ['runs', 'tasks', 'prs', 'tokens', 'cost'],
 };

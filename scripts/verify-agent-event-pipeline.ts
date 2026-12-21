@@ -43,6 +43,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PGlite } from '@electric-sql/pglite';
 import { NextRequest } from 'next/server';
+import { verifyAssistantAnalytics } from './verify-assistant-analytics';
 import { actAs, applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
@@ -908,6 +909,7 @@ async function main() {
     await proxy.close();
   }
 
+  await verifyAssistantAnalytics();
   console.log(`agent event pipeline: ${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     for (const failure of failures) console.error(`  FAIL ${failure}`);

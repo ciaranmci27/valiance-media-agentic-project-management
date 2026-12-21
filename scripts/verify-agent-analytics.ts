@@ -6,6 +6,7 @@
  *
  *   npm run -s test:agent-analytics
  */
+import './verify-agent-report-filters';
 import {
   reportCoverage, DEFAULT_TILE_CAP, METRIC_KEYS, MIXED_LABEL, RUN_METRICS, SCOPE_QUESTIONS, SCOPE_TASKS, SCOPE_TIME, SUM_KINDS, UNPRICED_LABEL, UNSPLIT_MODEL,
   arrangeTiles, breakdown, buildAgentAnalytics, clipOverlaps, collapseRepeats, costLabel, costText, dailyByAgent, dailyTotals,
@@ -289,7 +290,14 @@ const rich = base({
   ],
 });
 const model = buildAgentAnalytics(rich);
-check('the fixture exercises every kind', SUM_KINDS.every((k) => model.totals.sums[k] !== 0), SUM_KINDS.filter((k) => model.totals.sums[k] === 0));
+const measured = buildAgentAnalytics(base({ runs: [], activities: [], runStats: {
+  groups: [], failures: [], chats: [{ agentId: BUILDER, dateKey: '2026-11-02', replies: 2, timed: 1, extraMs: 1300 }],
+} }));
+const quiet = buildAgentAnalytics(base({ activities: [], runs: [
+  run({ agentId: REVIEWER, source: 'turn', status: 'succeeded', outcome: 'silent', startedAt: '2026-11-02T14:00:00Z' }),
+] }));
+const missingKinds = SUM_KINDS.filter(k => ![model, measured, quiet].some(m => m.totals.sums[k] > 0));
+check('the fixtures exercise every kind', missingKinds.length === 0, missingKinds);
 const labels = { agentName: (id: string) => id, projectName: (id: string) => id, roleOf: (id: string) => rich.agents.find((a) => a.id === id)?.role ?? null };
 for (const dimension of ['agent', 'project', 'model', 'role'] as Dimension[]) {
   const rows = breakdown(model.facts, dimension, labels);
@@ -376,6 +384,46 @@ check('success rate counts successes over successes and failures (a blocked turn
     runOutcomeLine({ run: 5, runSucceeded: 2, runFailed: 1, runRunning: 0 }) === '2 succeeded, 1 failed · 2 other');
 }
 
+{
+  const stats = runStatsFromAnswer({
+    roster: [[BUILDER, true, 'Morgan'], [REVIEWER, false, null]],
+    groups: [[BUILDER, null, null, null, '2026-11-07', 2, 1, 0, 11000, 12, 13, 0, 0, 0, 0, 1]],
+    chats: [[BUILDER, '2026-11-07', 3, 2, 4000], [REVIEWER, '2026-11-02', 1, 0, null]],
+    spend: [], failures: [],
+  });
+  const report = (extra: Partial<AgentAnalyticsInput> = {}) =>
+    buildAgentAnalytics(base({ runs: [], activities: [], runStats: stats, ...extra }));
+  const solo = report({ selectedAgentIds: new Set([BUILDER]) });
+  const t = solo.totals.sums;
+  for (const dimension of ['agent', 'project', 'model', 'role'] as const) {
+    const rows = breakdown(report().facts, dimension, labels);
+    for (const kind of ['replies', 'untimedReplies', 'silent', 'busyMs'] as const) {
+      check(`${kind}: counts reconcile by ${dimension}`,
+        rows.reduce((sum, row) => sum + row.group.sums[kind], 0) === report().totals.sums[kind]);
+    }
+  }
+  check('show the authorized personal name, withhold it on the company entry',
+    stats.roster?.[0]?.personal === true && stats.roster[0].ownerName === 'Morgan' && stats.roster[1].ownerName === null);
+  check('a silent check counts as a neutral run, never as a sent reply or a business success',
+    t.run === 2 && t.runSucceeded === 1 && t.silent === 1 && runOutcomeLine(t).endsWith('1 silent check'));
+  check('chat adds only its measured net time and no tokens, money or runs',
+    t.replies === 3 && t.untimedReplies === 1 && t.busyMs === 15000 && t.tokensIn === 0 && t.costUsd === 0);
+  const alone = report({ selectedAgentIds: new Set([REVIEWER]) });
+  check('an untimed answer is visible but has no duration fact',
+    alone.totals.sums.replies === 1 && !alone.facts.some(f => f.kind === 'busyMs'));
+  check('direct chats have no project or label',
+    report({ selectedProjectIds: new Set([APP]) }).totals.sums.replies === 0
+    && report({ selectedLabels: new Set(['example']) }).totals.sums.replies === 0);
+  const chart = dailyTotals(report().facts, METRIC_KEYS, days);
+  check('days reconcile to the chat counts and work time', chart.get('replies')?.join() === '0,1,0,0,0,0,3'
+    && chart.get('busy')?.join() === '0,0,0,0,0,0,15000');
+  check('a chat-only day with usage does not imply missing work', usageDaysWithoutRuns(new Map([
+    ['tokens', [5, 4]], ['runs', [0, 0]], ['replies', [1, 0]],
+  ])) === 1);
+  check('old database does not imply zero chats or an empty roster',
+    runStatsFromAnswer({ groups: [] }).chats === undefined && runStatsFromAnswer(null).roster === undefined);
+}
+
 // Busy time: overlaps merged, two ways.
 const builderSpans = [
   { start: Date.parse('2026-11-02T10:00:00Z'), end: Date.parse('2026-11-02T11:00:00Z') },
@@ -452,7 +500,7 @@ check('a project filter total equals that project\'s row', siteOnly.totals.sums.
   check('no tiles, no selection', resolveSelectedMetric([], 'runs') === null);
   const many = METRIC_KEYS.map((key) => ({ key, hasData: true }));
   check('more than the cap with data: the first eight, the rest under More stats',
-    arrangeTiles(many, { expanded: false }).shown.length === 8 && arrangeTiles(many, { expanded: false }).more === 4);
+    arrangeTiles(many, { expanded: false }).shown.length === 8 && arrangeTiles(many, { expanded: false }).more === many.length - 8);
 }
 
 // ── Ranking for a hundred agents ───────────────────────────────────────

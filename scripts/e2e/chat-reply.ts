@@ -1,4 +1,5 @@
 import type { AppChatSendInput } from '../../src/lib/chat/app-chat';
+import { DEMO_MY_ASSISTANT } from '../../src/lib/assistant-demo';
 import type { Locator, Page } from 'playwright-core';
 import { gotoReady } from './browser';
 import { checkActiveControls, checkDictation, installSpeech, lateWords, say } from './chat-dictation';
@@ -8,6 +9,17 @@ import { check, equal, step, waitFor } from './harness';
 export async function chatReply(parent: Page) {
   const page = await parent.context().newPage();
   const agent = { id: crypto.randomUUID(), name: 'Alex A.', kind: 'assistant', state: 'ready' };
+  const unread = { data: { unread: 0, agents: [], available: true } };
+  const errors: string[] = [];
+  const recordError = (error: Error) => { errors.push(error.name); };
+  page.on('pageerror', recordError);
+  // The composer checks the signed-in person's assistant before offering files and project references.
+  const withAssistant = (tab: Page) => tab.route('**/api/workspace/assistant', route =>
+    route.fulfill({ json: { data: {
+      ...DEMO_MY_ASSISTANT,
+      assistant: { ...DEMO_MY_ASSISTANT.assistant, id: agent.id, name: agent.name },
+      capabilities: { ...DEMO_MY_ASSISTANT.capabilities, actions: ['tasks.read', 'projects.read', 'chat.attachments.read'] },
+    } } }));
   const id = crypto.randomUUID();
   const now = Date.now();
   const at = (offset: number) => new Date(now + offset).toISOString();
@@ -40,6 +52,7 @@ export async function chatReply(parent: Page) {
     progress!({ message_id: requestId, kind: 'final', seq: 5, outcome: 'answered', reply_id: reply.id });
   }
   try {
+    await withAssistant(page);
     await installSpeech(page);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     // Supabase's Realtime v2 frames. Only the chat channel receives progress.
@@ -56,6 +69,7 @@ export async function chatReply(parent: Page) {
     });
     await page.route('**/api/workspace/app-chat/**', async route => {
       const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/unread')) return route.fulfill({ json: unread });
       if (path.endsWith('/uploads')) return route.fulfill({ json: { data: {
         upload_id: crypto.randomUUID(), upload_url: new URL('/api/workspace/app-chat/fixture-upload', route.request().url()).href,
       } } });
@@ -306,6 +320,8 @@ export async function chatReply(parent: Page) {
     // Leave a second tab on the last thread it saw, before the first reply.
     // It sees queue changes via storage, but cannot see the first tab's outbox.
     otherTab = await parent.context().newPage();
+    otherTab.on('pageerror', recordError);
+    await withAssistant(otherTab);
     await otherTab.addInitScript(() => {
       Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: undefined });
       Object.defineProperty(window, 'webkitSpeechRecognition', { configurable: true, value: undefined });
@@ -313,7 +329,9 @@ export async function chatReply(parent: Page) {
     const snapshot = structuredClone(messages);
     await otherTab.routeWebSocket(/\/realtime\/v1\/websocket/, () => {});
     await otherTab.route('**/api/workspace/app-chat/**', route => {
-      if (new URL(route.request().url()).pathname.endsWith('/messages')) otherSends++;
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/unread')) return route.fulfill({ json: unread });
+      if (path.endsWith('/messages')) otherSends++;
       return route.fulfill({ json: { data: {
         chats: [{ agent, unread: 0, read_at: at(0), last_message: snapshot.at(-1) }],
         agent, messages: snapshot, read_at: at(0), working_since: null, working_until: null,
@@ -613,6 +631,7 @@ export async function chatReply(parent: Page) {
       await sheet.getByRole('button', { name: 'Actions for queued message 1' }).click();
       await page.getByText('Remove', { exact: true }).last().click();
     }
+    check(errors.length === 0, 'Both chat tabs stayed free of unhandled errors', errors);
   } finally {
     draftUpload?.();
     acknowledge?.();

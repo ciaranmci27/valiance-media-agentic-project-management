@@ -37,7 +37,7 @@ export function axisScale(format: MetricFormat, max: number, unit: string) {
 
 function tooltip(value: number, format: MetricFormat, unit: string) {
   if (format === 'currency') return formatMoneyExact(value);
-  if (format === 'duration') return value > 0 ? fmtDuration(value) : 'No run time recorded';
+  if (format === 'duration') return value > 0 ? fmtDuration(value) : 'No work time recorded';
   return [formatNumber(value), format === 'tokens' ? 'tokens' : unit].filter(Boolean).join(' ');
 }
 

@@ -27,6 +27,8 @@ function migrationNames(): string {
 }
 
 const coreNextConfig: NextConfig = {
+  // The dev badge covers the chat shortcuts button on phone-sized test screens.
+  ...(process.env.NODE_ENV === "development" && process.env.PM_E2E === "1" ? { devIndicators: false as const } : {}),
   // Build-time: read by installRole() in src/lib/updates/connection.ts and by
   // src/lib/updates/database.ts.
   env: { PM_MIGRATIONS: migrationNames(), ...(sourceLayout ? { PM_SOURCE_LAYOUT: "1" } : {}) },

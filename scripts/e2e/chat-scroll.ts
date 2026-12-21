@@ -16,6 +16,9 @@ export async function chatScroll(page: Page) {
   let read = false;
   await page.route(path, route => {
     if (marksRead(route.request())) read = true;
+    if (new URL(route.request().url()).pathname.endsWith('/unread')) {
+      return route.fulfill({ json: { data: { unread: read ? 0 : 24, agents: read ? [] : [agent.id], available: true } } });
+    }
     return route.fulfill({ json: { data: {
       chats: [{ agent, unread: 24, read_at, last_message: messages.at(-1) }],
       agent, read_at, messages, statuses: [], examples: [], ref_items: {}, has_more: false,

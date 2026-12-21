@@ -5,6 +5,7 @@ import { hasPermission, isModuleEnabled, type AccessContext } from '@/lib/access
 // Ordinary data changes refresh in place. A changed access boundary withdraws them.
 export const permissionTables = ['team_member_permissions', 'role_permissions'];
 export const projectAccessTables = ['project_members', 'group_members', ...permissionTables];
+export const agentReportTables = ['team_members', ...projectAccessTables];
 export const agentAccessTables = ['agent_owners', 'agent_owner_groups', ...projectAccessTables];
 
 export type AgentReadScope = { viewer: string; coverage: 'own' | 'all' | readonly string[] } | null;

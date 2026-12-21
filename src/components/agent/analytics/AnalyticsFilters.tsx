@@ -6,6 +6,7 @@ import { FilterButton, FilterOption, FilterSection } from '@/components/ui/Filte
 import { Select } from '@/components/ui/Select';
 import { DateInput } from '@/components/ui/inputs/DateInput';
 import { TextInput } from '@/components/ui/inputs/TextInput';
+import { matchingOptions, reportFilterGroups, sectionSelected, toggleSection, type ReportFilterAgent } from '@/lib/agent-report-filters';
 import { PRESET_OPTIONS, type RangePreset } from '@/lib/agent-range';
 
 /**
@@ -20,7 +21,8 @@ interface Option { id: string; name: string }
 /** Past this many options a section gets a search box. */
 const SEARCH_FROM = 10;
 
-function OptionSection({ label, noun, options, selected, onChange }: {
+function OptionSection({ label, noun, options, selected, onChange, grouped }: {
+  grouped?: boolean;
   label: string;
   noun: string;
   options: Option[];
@@ -28,10 +30,8 @@ function OptionSection({ label, noun, options, selected, onChange }: {
   onChange: (next: Set<string>) => void;
 }) {
   const [q, setQ] = useState('');
-  const visible = useMemo(() => {
-    const term = q.trim().toLowerCase();
-    return term ? options.filter((o) => o.name.toLowerCase().includes(term)) : options;
-  }, [options, q]);
+  const searchable = options.length > SEARCH_FROM;
+  const visible = useMemo(() => matchingOptions(options, searchable ? q : ''), [options, q, searchable]);
   const toggle = (id: string) => {
     const next = new Set(selected);
     if (next.has(id)) next.delete(id); else next.add(id);
@@ -39,7 +39,12 @@ function OptionSection({ label, noun, options, selected, onChange }: {
   };
   return (
     <FilterSection label={label}>
-      {options.length > SEARCH_FROM && (
+      {grouped && options.length > 1 && (
+        <FilterOption selected={sectionSelected(options, selected)} onToggle={() => onChange(toggleSection(options, selected))}>
+          Only {noun} ({options.length})
+        </FilterOption>
+      )}
+      {searchable && (
         <TextInput type="search" size="sm" aria-label={`Search ${noun}`} placeholder={`Search ${noun}`} value={q} onChange={setQ}
           leftIcon={Search} clearable className="w-full" />
       )}
@@ -72,16 +77,24 @@ export function AnalyticsFilters({
   projects: Option[];
   selectedProjectIds: Set<string>;
   onProjects: (next: Set<string>) => void;
-  agents: Option[];
+  agents: ReportFilterAgent[];
   selectedAgentIds: Set<string>;
   onAgents: (next: Set<string>) => void;
 }) {
+  const groups = useMemo(() => reportFilterGroups(agents), [agents]);
+  const unavailable = selectedAgentIds.size > agents.filter(agent => selectedAgentIds.has(agent.id)).length;
   const active = selectedAgentIds.size + selectedProjectIds.size;
   return (
     <>
       <div className="flex max-w-full flex-wrap items-center gap-2">
         <FilterButton size="sm" focusPanel activeCount={active} onClear={() => { onAgents(new Set()); onProjects(new Set()); }} title="Show only">
-          <OptionSection label="Agents" noun="agents" options={agents} selected={selectedAgentIds} onChange={onAgents} />
+          {unavailable && (
+            <p className="text-xs text-zinc-400">Some selected agents are unavailable. Clear all or choose a new group.</p>
+          )}
+          {groups.map(group => (
+            <OptionSection key={group.label} {...group} grouped={groups.length > 1}
+              selected={selectedAgentIds} onChange={onAgents} />
+          ))}
           <OptionSection label="Projects" noun="projects" options={projects} selected={selectedProjectIds} onChange={onProjects} />
         </FilterButton>
         <Select size="sm" ariaLabel="Date range" className="min-w-32" value={preset} onChange={(v) => onPreset(v as RangePreset)}

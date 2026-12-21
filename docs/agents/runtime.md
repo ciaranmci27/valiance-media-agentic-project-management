@@ -507,7 +507,14 @@ A mistake in a schedule (an unknown field, a bad cron or zone, a file outside th
 
 **Telemetry.** Each turn reports its spend (`usage.recorded`) and a `turn.completed` (outcome `work`, or `idle` for a silent reply) or `turn.failed`, so it shows in the agent's runs and analytics. A scheduled turn is `origin: scheduled`, `trigger: schedule`, `job_name` its id; a work wake is `origin: directed`, `trigger: direct`, `job_name: wake`.
 
-The log shows each run: `docker compose logs runtime | grep -E "cron:|work:|schedule"`.
+Use `docker compose logs runtime | grep -E "cron:|work:|schedule"` to inspect the schedule log.
+
+**Reading Analytics.** Under **AI Agents > Analytics**, use **Filter** to choose personal assistants or company agents. Owners can see activity totals for every assistant. Other people with permission to manage agents can see their own assistant and company agents. Suspended agents keep their history.
+
+- **Runs** includes silent scheduled checks when the runtime recorded both AI usage and elapsed time. These checks stay outside the success rate. Skipped polls contribute no runs.
+- **Chat replies** counts one sent answer per direct request. It excludes reminders and other messages the agent started. The report receives daily totals without message content.
+- **Time working** combines recorded runs and timed chat replies. Overlapping time counts once per agent. Replies with no duration still count as replies. Direct replies have no project or label, so filtering on either leaves them out.
+- **AI usage** comes from the separate usage ledger. Changing how time is counted does not change what counts toward a budget.
 
 ### A personal assistant's memory
 

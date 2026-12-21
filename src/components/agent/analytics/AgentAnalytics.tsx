@@ -17,7 +17,7 @@ import { toLocalDateKey } from '@/lib/date-utils';
 import { formatMoney, formatNumber } from '@/lib/format';
 import { appLocale } from '@/lib/region';
 import { PRESET_OPTIONS, recentActivityStart, resolveRange, type RangePreset } from '@/lib/agent-range';
-import { NO_RUN_FILTERS, reportAgentName } from '@/lib/agents-tab';
+import { NO_RUN_FILTERS } from '@/lib/agents-tab';
 import { demoRunFeedPage } from '@/lib/demo-agents-home';
 import { computePipelineLatency } from '@/lib/agent-analytics';
 import { computeTelemetryAnalytics } from '@/lib/agent-telemetry-analytics';
@@ -33,6 +33,7 @@ import { Button } from '@/components/ui/Button';
 import { CardHeader } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Card, fmtCount, fmtDuration, fmtPct } from '@/components/agent/analytics/shared';
+import { reportFilterAgents } from '@/lib/agent-report-filters';
 import { AnalyticsFilters } from '@/components/agent/analytics/AnalyticsFilters';
 import { AnalyticsChart, formatMetric } from '@/components/agent/analytics/AnalyticsChart';
 import { AnalyticsBreakdown } from '@/components/agent/analytics/AnalyticsBreakdown';
@@ -60,7 +61,8 @@ const TILE_META: Record<MetricKey, { label: string; unit: string }> = {
   revenue: { label: 'Revenue', unit: '' },
   profit: { label: 'Profit', unit: '' },
   runs: { label: 'Runs', unit: 'runs' },
-  busy: { label: 'Run time', unit: '' },
+  busy: { label: 'Time working', unit: '' },
+  replies: { label: 'Chat replies', unit: '' },
   tasks: { label: 'Tasks done', unit: 'tasks' },
   prs: { label: 'PRs merged', unit: 'PRs' },
   tokens: { label: 'AI usage', unit: '' },
@@ -118,9 +120,6 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
   const [expanded, setExpanded] = useState(false);
   const [comparePeriods, setComparePeriods] = useState(false);
 
-  const roster = useMemo(() => team.filter((m) => m.role === 'agent').sort((a, b) => a.name.localeCompare(b.name)), [team]);
-  const filterAgents = useMemo(() => roster.map(m => ({ id: m.id, name: reportAgentName(m), avatar: m.avatar || null })), [roster]);
-  const rosterById = useMemo(() => new Map(roster.map(m => [m.id, m])), [roster]);
   const agentList = useRead(agentsListRead(isDemoMode)).data;
   const roleById = useMemo(() => new Map((agentList ?? []).map((a) => [a.id, a.agent_role ? roleLabel(a.agent_role) : null])), [agentList]);
 
@@ -133,6 +132,15 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
   const events = useAgentAnalyticsEvents(range, { enabled: !isDemoMode });
   const projectFilterIds = useMemo(() => [...selectedProjectIds], [selectedProjectIds]);
   const reads = useAnalyticsReads(range, { enabled: !isDemoMode, timezone, projectIds: projectFilterIds });
+  // Use the same authorized agents for the picker, derived task facts and
+  // breakdown. Do not infer ownership from a redacted directory entry.
+  const filterAgents = useMemo(() => {
+    if (isDemoMode) return reportFilterAgents(team, team.filter(m => m.role === 'agent')
+      .map(m => ({ agentId: m.id, personal: !!m.delegate_of, ownerName: null })));
+    return reportFilterAgents(team, reads.runsFailed || (reads.loading && !reads.runStats) ? [] : reads.runStats?.roster);
+  }, [isDemoMode, team, reads.loading, reads.runsFailed, reads.runStats]);
+  const rosterById = useMemo(() => new Map(filterAgents.map(a => [a.id, a])), [filterAgents]);
+  const roster = useMemo(() => team.filter(m => rosterById.has(m.id)), [team, rosterById]);
   const reopenQuery = useTaskReopens({ enabled: !isDemoMode });
   const activities = isDemoMode ? recentActivity : events.rows;
   const measuring = events.loading || reads.loading;
@@ -183,6 +191,7 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
   const lastReads = useAnalyticsReads(lastRange, { enabled: !isDemoMode && compare, statsOnly: true, timezone, projectIds: projectFilterIds });
   const comparable = useMemo(() => (compare ? changeMetrics({
     runStats: !!reads.runStats && !!lastReads.runStats && !reads.runsFailed && !lastReads.runsFailed,
+    chats: !!reads.runStats?.chats && !!lastReads.runStats?.chats,
     spend: !!reads.runStats?.spend && !!lastReads.runStats?.spend,
     questionStats: !!reads.questionStats && reads.questionStats.scope === lastReads.questionStats?.scope
       && !reads.questionsFailed && !lastReads.questionsFailed,
@@ -258,10 +267,14 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
         };
       }
       case 'runs': return { value: formatNumber(s.run), context: runOutcomeLine(s) };
+      case 'replies': return {
+        value: formatNumber(s.replies),
+        context: 'Direct replies sent to people. Scheduled notices are excluded.',
+      };
       case 'busy': return {
         value: s.busyMs > 0 ? fmtDuration(s.busyMs) : null,
         empty: 'Unrecorded',
-        context: s.busyMs > 0 ? 'Overlapping runs count once per agent.' : undefined,
+        context: s.busyMs > 0 ? 'Overlapping time counts once per agent.' : undefined,
       };
       case 'tasks': return { value: formatNumber(s.taskDone), context: scope.tasks ?? 'Completed by agents' };
       case 'prs': return {
@@ -347,22 +360,19 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
   const chartTitle = selected ? `${TILE_META[selected].label} per ${gran}, ${rangeWords}` : '';
   const chartEmpty = selected === 'cost' && costLabel(s).kind === 'unpriced'
     ? 'The provider sent no price for this usage (often a subscription). Pick AI usage to see it.'
-    : selected === 'busy' ? 'No run time recorded for these dates and filters.'
+    : selected === 'busy' ? 'No work time recorded for these dates and filters.'
     : 'No matching records for this metric in the selected dates.';
 
   // ── Breakdown ─────────────────────────────────────────────
   const labels = useMemo<BreakdownLabels>(() => ({
-    agentName: (id) => {
-      const agent = rosterById.get(id);
-      return agent ? reportAgentName(agent) : 'Unknown agent';
-    },
+    agentName: (id) => rosterById.get(id)?.breakdownName ?? 'Unknown agent',
     projectName: (id) => projects.find((p) => p.id === id)?.name ?? 'Unknown project',
     roleOf: (id) => roleById.get(id) ?? null,
   }), [rosterById, projects, roleById]);
   const entity = (dimension: Dimension, key: string) => {
     if (dimension === 'agent') {
       const agent = rosterById.get(key);
-      return { avatar: agent?.avatar, avatarName: agent?.name };
+      return { avatar: agent?.avatar, avatarName: agent?.avatarName };
     }
     return dimension === 'project' ? { color: projects.find((p) => p.id === key)?.color ?? null } : {};
   };
@@ -430,7 +440,9 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
   const coverageNotes = [
     unmatched.length === 1 && `No matching records for ${unmatched[0].name}.`,
     unmatched.length > 1 && `${formatNumber(unmatched.length)} selected agents have no matching records.`,
-    usageOnlyDays > 0 && `AI usage was recorded on ${formatNumber(usageOnlyDays)} ${usageOnlyDays === 1 ? 'day' : 'days'} with no runs.`,
+    s.silent > 0 && `Runs include ${formatNumber(s.silent)} silent ${s.silent === 1 ? 'check' : 'checks'} that used AI without sending a message.`,
+    s.untimedReplies > 0 && `${formatNumber(s.untimedReplies)} ${s.untimedReplies === 1 ? 'reply has' : 'replies have'} no recorded time.`,
+    usageOnlyDays > 0 && `AI usage was recorded on ${formatNumber(usageOnlyDays)} ${usageOnlyDays === 1 ? 'day' : 'days'} with no runs${reads.runStats?.chats && !selectedProjectIds.size ? ' or replies' : ''}.`,
     pricing === 'mixed' && arranged.shown.some(key => key === 'cost' || key === 'profit') && 'AI cost may exclude unpriced usage.',
     arranged.shown.includes('profit') && (pricing === 'unpriced' || pricing === 'partial') && 'Profit excludes unpriced usage.',
   ].filter(Boolean);
@@ -487,10 +499,10 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
           ) : noData ? (
             filtered ? (
               <EmptyState variant="filtered" title="No records match these filters"
-                description="Try a wider date range or clear the filters. Some chat replies have no recorded run." onClearFilters={clearFilters} />
+                description="Try a wider date range or clear the filters." onClearFilters={clearFilters} />
             ) : (
               <EmptyState title="No records in this date range"
-                description="Try a wider date range. Some chat replies have no recorded run." />
+                description="Try a wider date range." />
             )
           ) : (
             <>
@@ -524,8 +536,9 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
                     !arranged.shown.includes(selected) && (selectedView.value ?? (selected !== 'busy' && selectedView.empty)),
                     selectedView.context,
                   ].filter(Boolean).join(' · ') : undefined}
-                  coverageNote={selected === 'runs' || selected === 'busy'
-                    ? 'Chat replies can appear in AI usage without a recorded run.' : undefined}
+                  coverageNote={selected === 'busy' && s.replies > 0
+                    ? 'Includes recorded time for runs and direct chat replies.'
+                    : selected === 'runs' && s.replies > 0 ? 'Chat replies are counted separately.' : undefined}
                   comparison={comparison}
                   runsHref={runsAvailable && s.run > 0 && !measuring ? runsHref : null}
                   points={points}

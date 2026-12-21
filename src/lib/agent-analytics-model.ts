@@ -20,7 +20,7 @@ import type { AgentRunStatus, AgentRunSummary } from '@/lib/agent-runs';
  * - Runs are the run feed's rows (pm.agent_run_feed): stored runs, plus each
  *   turn that names no run. Turns are never counted beside the feed; only when
  *   the feed cannot be read are runs derived from turns, with the feed's rule.
- * - Busy time is the union of an agent's run spans: overlapping runs count
+ * - Busy time is the union of measured runs and chats. Overlapping spans count
  *   once. Each run keeps the part no earlier run already covered, so the
  *   split by project or model adds up to the union.
  * - Tokens and cost come from the server's spend (pm.agent_run_stats's
@@ -60,7 +60,7 @@ import type { AgentRunStatus, AgentRunSummary } from '@/lib/agent-runs';
 export const SUM_KINDS = [
   'run', 'runSucceeded', 'runFailed',
   /** Runs still going (running or waiting): counted in run, never in a success rate. */
-  'runRunning',
+  'runRunning', 'silent', 'replies', 'untimedReplies',
   'busyMs',
   'tokensIn', 'tokensOut', 'tokensCached', 'costUsd', 'unpricedTokens',
   /** Cost from records the server summed per hour: priced, or priced and unpriced merged. Part of costUsd. */
@@ -229,14 +229,14 @@ export function moneyVisibility(input: { billingModuleOn: boolean; canReadRevenu
 // Runs lead (the default chart), money after the work it pays for: an
 // install whose agents do not bill never opens on an empty revenue chart.
 export const METRIC_KEYS = [
-  'runs', 'busy', 'tasks', 'prs', 'tokens', 'revenue', 'profit', 'cost', 'questions', 'incidents', 'reopened', 'blocked',
+  'runs', 'busy', 'replies', 'tasks', 'prs', 'tokens', 'revenue', 'profit', 'cost', 'questions', 'incidents', 'reopened', 'blocked',
 ] as const;
 export type MetricKey = (typeof METRIC_KEYS)[number];
 
 export type MetricFormat = 'currency' | 'count' | 'duration' | 'tokens';
 
 export const METRIC_FORMAT: Record<MetricKey, MetricFormat> = {
-  revenue: 'currency', profit: 'currency', runs: 'count', busy: 'duration', tasks: 'count', prs: 'count',
+  revenue: 'currency', profit: 'currency', runs: 'count', busy: 'duration', replies: 'count', tasks: 'count', prs: 'count',
   tokens: 'tokens', cost: 'currency', questions: 'count', incidents: 'count', reopened: 'count', blocked: 'count',
 };
 
@@ -249,6 +249,7 @@ export function metricValue(key: MetricKey, s: Sums): number {
     case 'profit': return s.revenue - s.costUsd;
     case 'runs': return s.run;
     case 'busy': return s.busyMs;
+    case 'replies': return s.replies;
     case 'tasks': return s.taskDone;
     case 'prs': return s.prMerged;
     case 'tokens': return s.tokensIn + s.tokensOut;
@@ -280,11 +281,12 @@ export interface TileState {
 }
 
 /** Tiles that read the run feed: left out when it failed, never shown short. Profit subtracts run cost, so it goes too. */
-export const RUN_METRICS: readonly MetricKey[] = ['runs', 'busy', 'tokens', 'cost', 'incidents', 'profit'];
+export const RUN_METRICS: readonly MetricKey[] = ['runs', 'busy', 'replies', 'tokens', 'cost', 'incidents', 'profit'];
 
 /** Every tile the view may show, in order. Money tiles only when money shows; run tiles only when runs were read. */
 export function tileStates(totals: Sums, money: MoneyVisibility, runsAvailable = true): TileState[] {
   return METRIC_KEYS
+    .filter((key) => key !== 'replies' || totals.replies > 0)
     .filter((key) => money.show || !MONEY_METRICS.includes(key))
     .filter((key) => runsAvailable || !RUN_METRICS.includes(key))
     .map((key) => ({ key, hasData: metricHasData(key, totals) }));
@@ -357,9 +359,10 @@ export function previousRange(range: DateRange): DateRange {
  * Tokens and cost only with the server's spend; in the demo only what the
  * run feed holds.
  */
-export function changeMetrics(source: { runStats: boolean; spend: boolean; questionStats: boolean; feedRows: boolean }): MetricKey[] {
+export function changeMetrics(source: { runStats: boolean; chats?: boolean; spend: boolean; questionStats: boolean; feedRows: boolean }): MetricKey[] {
   const out: MetricKey[] = [];
   if (source.runStats || source.feedRows) out.push('runs', 'busy');
+  if (source.runStats && source.chats) out.push('replies');
   if (source.runStats && source.spend) out.push('tokens', 'cost');
   if (source.questionStats) out.push('questions');
   return out;
@@ -425,6 +428,7 @@ export interface RunStatGroup {
   failed: number;
   /** Runs still going (running or waiting); undefined from a database before 20261127001500. */
   running?: number;
+  silent?: number;
   busyMs: number;
   tokensIn: number;
   tokensOut: number;
@@ -466,6 +470,10 @@ export interface SpendGroup {
 }
 
 export interface RunStats {
+  /** Only the assistants and company agents this viewer can report on. */
+  roster?: { agentId: string; personal: boolean; ownerName: string | null }[];
+  /** Measured chat time that does not overlap other chat or run time for this agent. */
+  chats?: { agentId: string; dateKey: string; replies: number; timed: number; extraMs: number | null }[];
   groups: RunStatGroup[];
   failures: RunFailure[];
   /** Absent on a database before 20261125000800: tokens and cost then come from usage and runs as before. */
@@ -889,6 +897,7 @@ export function buildAgentAnalytics(input: AgentAnalyticsInput): AgentAnalyticsM
     }
     if (!inRange(dateKey)) continue;
     push('run', run.agentId, run.projectId, dateKey, 1, model, provider);
+    if (run.source === 'turn' && run.outcome === 'silent') push('silent', run.agentId, run.projectId, dateKey, 1, model, provider);
     if (verdict === 'success') push('runSucceeded', run.agentId, run.projectId, dateKey, 1, model, provider);
     if (verdict === 'failure') push('runFailed', run.agentId, run.projectId, dateKey, 1, model, provider);
     if (verdict === 'running' || run.status === 'waiting') push('runRunning', run.agentId, run.projectId, dateKey, 1, model, provider);
@@ -913,11 +922,17 @@ export function buildAgentAnalytics(input: AgentAnalyticsInput): AgentAnalyticsM
   }
   // The server's sums: the same facts, one push per group.
   if (input.runStats) {
+    for (const c of input.runStats.chats ?? []) {
+      push('replies', c.agentId, null, c.dateKey, c.replies);
+      push('untimedReplies', c.agentId, null, c.dateKey, c.replies - c.timed);
+      if (c.extraMs !== null) push('busyMs', c.agentId, null, c.dateKey, c.extraMs);
+    }
     for (const g of input.runStats.groups) {
       const model = cleanModel(g.model);
       const provider = providerOf(model, g.provider);
       const at = (kind: FactKind, value: number) => push(kind, g.agentId, g.projectId, g.dateKey, value, model, provider);
       at('run', g.runs);
+      at('silent', g.silent ?? 0);
       at('runSucceeded', g.succeeded);
       at('runFailed', g.failed);
       if (g.running !== undefined) at('runRunning', g.running);
@@ -1311,13 +1326,15 @@ export function successRate(s: Sums): number | null {
 
 /** Account for every run. The feed groups running and waiting together.
  * Other statuses (including blocked turns) stay outside the success rate. */
-export function runOutcomeLine(s: Pick<Sums, 'run' | 'runSucceeded' | 'runFailed' | 'runRunning'>, short = false): string {
+export function runOutcomeLine(s: Pick<Sums, 'run' | 'runSucceeded' | 'runFailed' | 'runRunning'> & { silent?: number }, short = false): string {
   if (!s.run) return 'No runs recorded';
   const decided = s.runSucceeded + s.runFailed;
-  const other = s.run - decided - s.runRunning;
+  const silent = s.silent ?? 0;
+  const other = s.run - decided - s.runRunning - silent;
   const parts = [];
   if (decided > 0) parts.push(short ? `${s.runSucceeded} of ${decided} ok` : `${s.runSucceeded} succeeded, ${s.runFailed} failed`);
   if (s.runRunning > 0) parts.push(`${s.runRunning} in progress`);
+  if (silent > 0) parts.push(`${silent} silent ${silent === 1 ? 'check' : 'checks'}`);
   if (other > 0) parts.push(`${other} other`);
   return parts.join(' · ');
 }

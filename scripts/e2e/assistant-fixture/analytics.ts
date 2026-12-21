@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright-core';
 import { NO_RUN_FILTERS } from '../../../src/lib/agents-tab';
-import { demoRunFeedPage } from '../../../src/lib/demo-agents-home';
+import { DEMO_ATLAS, demoRunFeedPage } from '../../../src/lib/demo-agents-home';
 
 export async function exerciseAnalytics(page: Page, screen: (name: string) => Promise<void>) {
   // The demo feed is relative to now. Keep the browser report and its source on the same day.
@@ -165,11 +165,11 @@ export async function exerciseAnalytics(page: Page, screen: (name: string) => Pr
   await button('Fewer totals').click();
   assert.match(await metric.getAttribute('aria-label') ?? '', /Tasks done/, 'Hiding zero totals leaves the selected chart alone');
   await more.click();
-  await choose('Run time');
-  await page.getByText(/Chat replies can appear in AI usage without a recorded run/).waitFor();
+  await choose('Time working');
+  assert.equal(await page.getByText(/Includes recorded time for runs and direct chat replies/).count(), 0);
   await checkMetricTitle();
   await chart.press('Home');
-  assert.match(await chart.getAttribute('aria-valuetext') ?? '', /No run time recorded/);
+  assert.match(await chart.getAttribute('aria-valuetext') ?? '', /No work time recorded/);
   await chart.press('End');
   const working = await chart.getAttribute('aria-valuetext');
   assert(working);
@@ -177,19 +177,21 @@ export async function exerciseAnalytics(page: Page, screen: (name: string) => Pr
   await button('Fewer totals').click();
   await more.waitFor();
   assert.deepEqual(await items.allTextContents(), compact);
-  assert.match(await metric.getAttribute('aria-label') ?? '', /Run time/);
+  assert.match(await metric.getAttribute('aria-label') ?? '', /Time working/);
   await chart.press('End');
   assert.equal(await chart.getAttribute('aria-valuetext'), working);
   assert.equal(await link.getAttribute('href'), href);
   await filter.click();
   const panel = page.getByRole('dialog', { name: 'Show only' });
-  const agents = panel.getByRole('group', { name: 'Agents' });
-  const current = agents.getByRole('button', { name: /Atlas P\..*Personal/ });
+  const personal = panel.getByRole('group', { name: 'Personal assistants' });
+  const agents = panel.getByRole('group', { name: 'Company agents' });
+  const current = personal.getByRole('button', { name: 'Atlas P.', exact: true });
   const retired = agents.getByRole('button', { name: /Atlas.*Suspended/ });
   await retired.click();
   await page.getByText('No records match these filters', { exact: true }).first().waitFor();
   await current.click();
-  assert.equal(await agents.getByRole('button', { pressed: true }).count(), 2);
+  assert.equal(await agents.getByRole('button', { pressed: true }).count(), 1);
+  assert.equal(await current.getAttribute('aria-pressed'), 'true');
   assert(await button('Filter, 2 active').isVisible());
   await page.getByText('No matching records for Atlas (Suspended).', { exact: true }).waitFor();
   assert.equal(await page.getByRole('region', { name: 'Breakdown' }).getByRole('button', { name: /Atlas P\..*Personal/ })
@@ -198,6 +200,11 @@ export async function exerciseAnalytics(page: Page, screen: (name: string) => Pr
   const selected = new URL(await link.getAttribute('href') ?? '', 'https://pm.example').searchParams;
   assert.equal(selected.get('agent'), 'a1a1a1a1-0006-4000-8000-000000000006,a1a1a1a1-0099-4000-8000-000000000099');
   await screen('analytics-identities');
+  const companyOnly = agents.getByRole('button', { name: 'Only company agents (3)' });
+  await companyOnly.click();
+  assert.equal(await current.getAttribute('aria-pressed'), 'false');
+  assert.equal(await companyOnly.getAttribute('aria-pressed'), 'true');
+  assert(await button('Filter, 3 active').isVisible());
   await panel.getByRole('button', { name: 'Clear all' }).click();
   assert.equal(await page.getByText(/No matching records for/).count(), 0);
   await filter.waitFor();
@@ -220,15 +227,58 @@ export async function exerciseAnalytics(page: Page, screen: (name: string) => Pr
   await page.keyboard.press('Escape');
   await page.getByText(/AI usage was recorded on 1 day with no runs/).waitFor();
   assert.equal(await link.count(), 0, 'An independent usage event does not make a run');
-  await choose('Run time');
-  await page.getByText('No run time recorded for these dates and filters.', { exact: true }).waitFor();
+  await choose('Time working');
+  await page.getByText('No work time recorded for these dates and filters.', { exact: true }).waitFor();
   if (await page.getByRole('heading', { name: 'Time accounting', exact: true }).count()) {
-    assert(await page.getByText('No turn duration was recorded for these dates and filters.').isVisible());
+    assert(await page.getByText(/No turn duration was recorded for these dates and filters\./).isVisible());
   }
   await screen('analytics-usage-only');
   await button('Filter, 1 active').click();
   await panel.getByRole('button', { name: 'Clear all' }).click();
   await filter.waitFor();
-  assert.equal(await page.getByText('No run time recorded for these dates and filters.', { exact: true }).count(), 0);
+  assert.equal(await page.getByText('No work time recorded for these dates and filters.', { exact: true }).count(), 0);
+  // Use the non-demo reader as well. The browser can reach only these
+  // synthetic routes. No message body or individual chat timestamps.
+  await page.route('**/rest/v1/**', async route => {
+    const resource = new URL(route.request().url()).pathname.split('/').pop();
+    const respond = (json: unknown) => route.fulfill({ json });
+    if (resource === 'agent_run_stats') {
+      const day = route.request().postDataJSON().p_end;
+      return respond({
+        roster: [[DEMO_ATLAS, true, 'Casey'], ['a1a1a1a1-0099-4000-8000-000000000099', false, null]],
+        groups: [[DEMO_ATLAS, null, null, null, day, 2, 0, 0, 90000, 0, 0, 0, 0, 0, 0, 2]],
+        chats: [[DEMO_ATLAS, day, 3, 2, 30000]], spend: [], failures: [],
+      });
+    }
+    if (resource === 'agent_question_stats') return respond({ scope: 'all', groups: [] });
+    if (resource === 'agent_analytics_window_v2') return respond({ version: 2, turns: [], usage_hours: [], session_usage: [], events: [] });
+    if (resource === 'analytics_tracking_starts') return respond([{ started_at: '2026-01-01T00:00:00Z' }]);
+    if (resource === 'task_reopens' || resource === 'provider_plans') return respond([]);
+    return route.fallback();
+  });
+  await page.goto('/ai?directory&tab=analytics&with-runs');
+  await page.getByText(/Runs include 2 silent checks/).waitFor();
+  const measures = await items.allTextContents();
+  assert(measures.some(text => /Time working.*2m/.test(text)), JSON.stringify(measures));
+  assert(measures.some(text => /Chat replies.*3/.test(text)));
+  assert(measures.some(text => /Runs.*2/.test(text)));
+  await page.getByText(/1 reply has no recorded time/).waitFor();
+  await choose('Chat replies');
+  await chart.press('End');
+  assert.match(await chart.getAttribute('aria-valuetext') ?? '', /\b3\b/);
+  await choose('Time working');
+  await page.getByText(/Includes recorded time for runs and direct chat replies/).waitFor();
+  await filter.click();
+  await personal.getByRole('button', { name: 'Atlas P. · Casey', exact: true }).click();
+  assert.equal(await panel.getByText('Sky', { exact: true }).count(), 0, 'Only authorized agents appear');
+  await screen('analytics-recorded');
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await button('Filter, 1 active').waitFor();
+  assert.equal(new URL(await link.getAttribute('href') ?? '', 'https://pm.example').searchParams.get('agent'), DEMO_ATLAS);
+  await button('Filter, 1 active').click();
+  await panel.getByRole('button', { name: 'Clear all' }).click();
+  await filter.waitFor();
+  await page.keyboard.press('Escape');
   console.log('Passed analytics', page.viewportSize()?.width);
 }

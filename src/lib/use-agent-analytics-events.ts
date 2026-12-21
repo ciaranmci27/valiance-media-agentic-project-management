@@ -1,6 +1,6 @@
 'use client';
 
-import { projectAccessTables } from '@/lib/agent-read-scope';
+import { agentReportTables, projectAccessTables } from '@/lib/agent-read-scope';
 import { createClient } from '@/lib/supabase/client';
 import {
   fetchAgentActivityRange,
@@ -61,7 +61,7 @@ const fetchRange = async (range: DateRange): Promise<RangeResult> => {
 };
 
 const rangeRead = (range: DateRange): Read<RangeResult> =>
-  ({ key: keyFor(range), load: () => fetchRange(range), discardOn: projectAccessTables, ttlMs: REPORT_TTL_MS });
+  ({ key: keyFor(range), load: () => fetchRange(range), discardOn: agentReportTables, ttlMs: REPORT_TTL_MS });
 
 /**
  * Warm a range before anyone looks at it, so opening the report is instant.
