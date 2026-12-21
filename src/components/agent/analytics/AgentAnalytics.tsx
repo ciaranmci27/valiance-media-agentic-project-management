@@ -39,6 +39,7 @@ import { AnalyticsChart, formatMetric } from '@/components/agent/analytics/Analy
 import { AnalyticsBreakdown } from '@/components/agent/analytics/AnalyticsBreakdown';
 import { QualityCard } from '@/components/agent/analytics/QualityCard';
 import { ProviderPlans } from '@/components/agent/analytics/ProviderPlans';
+import { useVisibleClock } from '@/lib/use-visible-clock';
 import { profileTimeZone } from '@/lib/time-zone';
 
 /**
@@ -95,8 +96,9 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
   const me = team.find((m) => m.id === teamMemberId);
   const timezone = profileTimeZone(me);
 
-  // A static "now" per mount: analytics is a report, not a live ticker.
-  const [now] = useState(() => Date.now());
+  // A hidden tab can survive midnight. Keep the visible range aligned
+  // with the date used to warm the report when someone comes back.
+  const now = useVisibleClock(60_000);
   const todayKey = toLocalDateKey(new Date(now).toISOString(), timezone);
 
   // The range and filters come back on the next visit (this browser only).
@@ -184,38 +186,6 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
     selectedProjectIds,
     selectedLabels,
   }), [range, timezone, now, agents, projects, runs, activities, reads.questions, reads.runStats, reads.questionStats, reads.providerPlans, tasks, isDemoMode, reopenQuery.rows, timeEntries, billingModuleOn, canReadRevenue, runsAvailable, selectedAgentIds, selectedProjectIds, selectedLabels]);
-  // The last period, for change: only what the server sums (or the demo's
-  // feed) measures as fully as this range; the event window does not reach back.
-  const lastRange = useMemo(() => previousRange(range), [range]);
-  const compare = preset !== 'all';
-  const lastReads = useAnalyticsReads(lastRange, { enabled: !isDemoMode && compare, statsOnly: true, timezone, projectIds: projectFilterIds });
-  const comparable = useMemo(() => (compare ? changeMetrics({
-    runStats: !!reads.runStats && !!lastReads.runStats && !reads.runsFailed && !lastReads.runsFailed,
-    chats: !!reads.runStats?.chats && !!lastReads.runStats?.chats,
-    spend: !!reads.runStats?.spend && !!lastReads.runStats?.spend,
-    questionStats: !!reads.questionStats && reads.questionStats.scope === lastReads.questionStats?.scope
-      && !reads.questionsFailed && !lastReads.questionsFailed,
-    feedRows: !!demoFeed,
-  }).filter(key => !selectedLabels.size || key === 'tokens' || key === 'cost') : []),
-  [compare, reads.runStats, lastReads.runStats, reads.runsFailed, lastReads.runsFailed, reads.questionStats, lastReads.questionStats,
-    reads.questionsFailed, lastReads.questionsFailed, demoFeed, selectedLabels]);
-  const lastModel = useMemo(() => (comparable.length === 0 ? null : buildAgentAnalytics({
-    range: lastRange, timezone, now, agents, projects,
-    runs: demoFeed ?? [],
-    activities: [],
-    questions: [],
-    runStats: lastReads.runStats,
-    questionStats: lastReads.questionStats,
-    tasks: [],
-    reopens: [],
-    timeEntries: [],
-    billingModuleOn,
-    canReadRevenue,
-    runsAvailable,
-    selectedAgentIds,
-    selectedProjectIds,
-    selectedLabels,
-  })), [comparable.length, lastRange, timezone, now, agents, projects, demoFeed, lastReads.runStats, lastReads.questionStats, billingModuleOn, canReadRevenue, runsAvailable, selectedAgentIds, selectedProjectIds, selectedLabels]);
   const caveat = profitCaveat(model.excludedNoProject, formatMoney);
   // Project rows exclude usage with no project too: under a filter it was
   // dropped; unfiltered it sits on the No project row.
@@ -235,6 +205,51 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
     return { arranged, available, selected: resolveSelectedMetric(available, picked, withData), hasData: withData.length > 0 };
   }, [coverage.tiles, expanded, picked]);
   const days = useMemo(() => rangeDays(range), [range]);
+
+  // The last period, for change: only what the server sums (or the demo's
+  // feed) measures as fully as this range; the event window does not reach back.
+  const lastRange = useMemo(() => previousRange(range), [range]);
+  const stale = events.refreshFailed || reads.refreshFailed;
+  const compare = preset !== 'all' && !measuring && !stale && !coverage.incomplete && !truncated;
+  const refreshing = events.revalidating || reads.revalidating;
+  // Give the chosen dates priority. Only one prior aggregate powers the
+  // selected chart. Other metrics can share it without another request.
+  const compareSource = selected === 'questions' ? 'questions' : 'runs';
+  const compareReady = selected && hasData && changeMetrics({
+    runStats: !!reads.runStats, chats: !!reads.runStats?.chats, spend: !!reads.runStats?.spend,
+    questionStats: !!reads.questionStats, feedRows: false,
+  }).includes(selected);
+  const lastReads = useAnalyticsReads(lastRange, {
+    enabled: !isDemoMode && compare && !refreshing && !!compareReady, statsOnly: compareSource, timezone, projectIds: projectFilterIds,
+  });
+  const priorFailed = lastReads.runsFailed || lastReads.questionsFailed || lastReads.refreshFailed;
+  const comparable = useMemo(() => (compare && !priorFailed ? changeMetrics({
+    runStats: !!reads.runStats && !!lastReads.runStats && !reads.runsFailed && !lastReads.runsFailed,
+    chats: !!reads.runStats?.chats && !!lastReads.runStats?.chats,
+    spend: !!reads.runStats?.spend && !!lastReads.runStats?.spend,
+    questionStats: !!reads.questionStats && reads.questionStats.scope === lastReads.questionStats?.scope
+      && !reads.questionsFailed && !lastReads.questionsFailed,
+    feedRows: !!demoFeed,
+  }).filter(key => !selectedLabels.size || key === 'tokens' || key === 'cost') : []),
+  [compare, priorFailed, reads.runStats, lastReads.runStats, reads.runsFailed, lastReads.runsFailed, reads.questionStats, lastReads.questionStats,
+    reads.questionsFailed, lastReads.questionsFailed, demoFeed, selectedLabels]);
+  const lastModel = useMemo(() => (comparable.length === 0 ? null : buildAgentAnalytics({
+    range: lastRange, timezone, now, agents, projects,
+    runs: demoFeed ?? [],
+    activities: [],
+    questions: [],
+    runStats: lastReads.runStats,
+    questionStats: lastReads.questionStats,
+    tasks: [],
+    reopens: [],
+    timeEntries: [],
+    billingModuleOn,
+    canReadRevenue,
+    runsAvailable,
+    selectedAgentIds,
+    selectedProjectIds,
+    selectedLabels,
+  })), [comparable.length, lastRange, timezone, now, agents, projects, demoFeed, lastReads.runStats, lastReads.questionStats, billingModuleOn, canReadRevenue, runsAvailable, selectedAgentIds, selectedProjectIds, selectedLabels]);
 
   // ── Tiles ─────────────────────────────────────────────────
   // A provider plan's cost: an estimate, said as one, never inside model cost.
@@ -459,6 +474,18 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
         <Button variant="ghost" size="sm" onClick={() => setSelectedLabels(new Set())}>Show everything</Button>
       </div>
     ),
+    !measuring && !coverage.incomplete && (stale || priorFailed) && (
+      <div key="refresh" role="status" className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-amber-300">{stale
+          ? 'Could not refresh the report. Some figures are from the last successful load.'
+          : 'Could not load the previous period. The selected dates are still available.'}</p>
+        <Button variant="secondary" size="sm" onClick={() => {
+          if (events.refreshFailed) events.reload();
+          if (reads.refreshFailed) reads.reload();
+          if (priorFailed) lastReads.reload();
+        }}>Try again</Button>
+      </div>
+    ),
     !measuring && truncated && (
       <p key="cut" role="status" className="text-xs text-amber-300">
         This range holds more agent records than one read can take, so figures under-report. Narrow the date range for complete numbers.
@@ -538,7 +565,7 @@ export function AgentAnalytics({ prefsScope }: { prefsScope: AnalyticsScope }) {
                   ].filter(Boolean).join(' · ') : undefined}
                   coverageNote={selected === 'busy' && s.replies > 0
                     ? 'Includes recorded time for runs and direct chat replies.'
-                    : selected === 'runs' && s.replies > 0 ? 'Chat replies are counted separately.' : undefined}
+                    : selected === 'runs' && s.replies > 0 ? 'Chat replies are counted separately. A reply can arrive without a recorded run.' : undefined}
                   comparison={comparison}
                   runsHref={runsAvailable && s.run > 0 && !measuring ? runsHref : null}
                   points={points}

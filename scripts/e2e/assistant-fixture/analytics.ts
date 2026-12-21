@@ -239,19 +239,50 @@ export async function exerciseAnalytics(page: Page, screen: (name: string) => Pr
   assert.equal(await page.getByText('No work time recorded for these dates and filters.', { exact: true }).count(), 0);
   // Use the non-demo reader as well. The browser can reach only these
   // synthetic routes. No message body or individual chat timestamps.
+  let today = '';
+  let runs90 = 0;
+  let questions90 = 0;
+  let windows90 = 0;
+  let prior90 = 0;
+  let refreshFails = false;
+  let priorRacedCurrent = false;
+  const retry = Promise.withResolvers<void>();
+  const windowRefresh = Promise.withResolvers<void>();
+  const days = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
   await page.route('**/rest/v1/**', async route => {
     const resource = new URL(route.request().url()).pathname.split('/').pop();
     const respond = (json: unknown) => route.fulfill({ json });
     if (resource === 'agent_run_stats') {
-      const day = route.request().postDataJSON().p_end;
+      const { p_start: start, p_end: day } = route.request().postDataJSON();
+      if (days(start, day) === 30 && day > today) today = day;
+      if (days(start, day) === 90) {
+        if (day === today) {
+          runs90++;
+          if (runs90 === 1) return route.fulfill({ status: 500, json: { code: '57014', message: 'canceling statement due to statement timeout' } });
+          if (refreshFails) return route.fulfill({ status: 500, json: { code: '57014', message: 'canceling statement due to statement timeout' } });
+          if (runs90 === 5) await retry.promise;
+        } else {
+          prior90++;
+          if (runs90 < 2) priorRacedCurrent = true;
+          if (prior90 === 2) return route.fulfill({ status: 500, json: { message: 'Previous period unavailable' } });
+        }
+      }
       return respond({
         roster: [[DEMO_ATLAS, true, 'Casey'], ['a1a1a1a1-0099-4000-8000-000000000099', false, null]],
         groups: [[DEMO_ATLAS, null, null, null, day, 2, 0, 0, 90000, 0, 0, 0, 0, 0, 0, 2]],
         chats: [[DEMO_ATLAS, day, 3, 2, 30000]], spend: [], failures: [],
       });
     }
-    if (resource === 'agent_question_stats') return respond({ scope: 'all', groups: [] });
-    if (resource === 'agent_analytics_window_v2') return respond({ version: 2, turns: [], usage_hours: [], session_usage: [], events: [] });
+    if (resource === 'agent_question_stats') {
+      const { p_start, p_end } = route.request().postDataJSON();
+      if (days(p_start, p_end) === 90) questions90++;
+      return respond({ scope: 'all', groups: [] });
+    }
+    if (resource === 'agent_analytics_window_v2') {
+      const { p_from, p_to } = route.request().postDataJSON();
+      if (days(p_from.slice(0, 10), p_to.slice(0, 10)) === 92 && ++windows90 === 3) await windowRefresh.promise;
+      return respond({ version: 2, turns: [], usage_hours: [], session_usage: [], events: [] });
+    }
     if (resource === 'analytics_tracking_starts') return respond([{ started_at: '2026-01-01T00:00:00Z' }]);
     if (resource === 'task_reopens' || resource === 'provider_plans') return respond([]);
     return route.fallback();
@@ -280,5 +311,65 @@ export async function exerciseAnalytics(page: Page, screen: (name: string) => Pr
   await panel.getByRole('button', { name: 'Clear all' }).click();
   await filter.waitFor();
   await page.keyboard.press('Escape');
+  const pickRange = async (days: number) => {
+    await dateRange.click();
+    await page.getByRole('option', { name: 'Last ' + days + ' days', exact: true }).click();
+  };
+  const ready = page.getByText(/Runs include 2 silent checks/);
+  await pickRange(90);
+  await ready.waitFor();
+  await compare.waitFor();
+  assert.equal(runs90, 2, 'A statement timeout recovers once without a reload');
+  assert(!priorRacedCurrent, 'Previous-period stats do not compete with the current read');
+  await pickRange(30);
+  await ready.waitFor();
+  await pickRange(90);
+  await ready.waitFor();
+  assert.equal(runs90, 2, 'Switching back reuses the fresh 90-day figures');
+  assert.equal(windows90, 1, 'A slow runs request does not refetch the event window');
+  assert(questions90 > 0 && questions90 <= 2, 'At most one question read per period');
+
+  // Age the cached report, then fail just its refresh. Keep the dated
+  // figures visibly stale and let the person recover without reloading.
+  await pickRange(30);
+  refreshFails = true;
+  await page.clock.setFixedTime(new Date(now.getTime() + 65_000));
+  await pickRange(90);
+  const stale = page.getByText(/Could not refresh/);
+  await stale.waitFor();
+  assert.equal(runs90, 4, 'A persistent timeout stops after one retry');
+  assert.equal(prior90, 1, 'An expired comparison waits while the current report refreshes and after it fails');
+  assert(await ready.isVisible(), 'A failed background refresh keeps the labelled earlier answer');
+  await screen('analytics-refresh');
+  refreshFails = false;
+  const retryStarted = page.waitForRequest('**/rpc/agent_run_stats');
+  await button('Try again').click();
+  await retryStarted;
+  await stale.waitFor({ state: 'hidden' });
+  await ready.waitFor();
+  assert.equal(runs90, 5);
+  assert.equal(prior90, 1, 'The comparison waits for the manual retry to finish');
+  retry.resolve();
+  await page.getByText(/Could not load the previous period/).waitFor();
+  assert(await ready.isVisible(), 'A failed comparison keeps the current report');
+  await screen('analytics-prior');
+  await button('Try again').click();
+  await compare.waitFor();
+  assert.equal(runs90, 5, 'Retrying the comparison leaves the current report alone');
+  assert.equal(prior90, 3);
+
+  await pickRange(30);
+  await page.clock.setFixedTime(new Date(now.getTime() + 130_000));
+  const windowStarted = page.waitForRequest('**/rpc/agent_analytics_window_v2');
+  await pickRange(90);
+  await windowStarted;
+  await ready.waitFor();
+  assert.equal(prior90, 3, 'An aged event window also gets priority over the comparison');
+  windowRefresh.resolve();
+  await page.getByText(/Could not load the previous period/).waitFor({ state: 'hidden' });
+  await compare.waitFor();
+  assert.equal(prior90, 4, 'A fresh comparison follows the selected window');
+  await page.clock.setFixedTime(now);
+  await pickRange(30);
   console.log('Passed analytics', page.viewportSize()?.width);
 }

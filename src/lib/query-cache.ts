@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 
 /**
  * The app's one read cache, for everything a screen fetches outside the
@@ -34,6 +34,8 @@ export interface Read<T> {
   discardOn?: readonly string[];
   /** How long an answer counts as fresh before a mount refreshes it. */
   ttlMs?: number;
+  /** Opt in to one retry for a mounted read, or withdraw an answer refused by the server. */
+  onFailure?: (error: unknown) => 'retry' | 'discard' | undefined;
 }
 
 interface Dependencies {
@@ -53,6 +55,10 @@ interface Entry extends Dependencies {
 }
 
 const DEFAULT_TTL_MS = 30_000;
+
+function freshEntry(entry: Entry, ttlMs = DEFAULT_TTL_MS): boolean {
+  return !entry.stale && Date.now() - entry.at < ttlMs;
+}
 /** Keep at most this many answers, unless more are in use at once. */
 const MAX_ENTRIES = 150;
 
@@ -140,7 +146,7 @@ export function peekRead<T>(read: Read<T>): T | undefined {
  */
 export function loadRead<T>(read: Read<T>, options: { force?: boolean } = {}): Promise<T> {
   const entry = entries.get(read.key);
-  const fresh = entry && !entry.stale && Date.now() - entry.at < (read.ttlMs ?? DEFAULT_TTL_MS);
+  const fresh = entry && freshEntry(entry, read.ttlMs);
   // The server's answer, as a load resolves to: a screen that keeps its own copy lays changes over it (withOptimistic).
   if (fresh && !options.force) return Promise.resolve(entry.base as T);
   const running = inflight.get(read.key)?.request as Promise<T> | undefined;
@@ -150,7 +156,18 @@ export function loadRead<T>(read: Read<T>, options: { force?: boolean } = {}): P
   const id = ++requestCount;
   newestRequest.set(read.key, id);
   const current = () => started === generation && newestRequest.get(read.key) === id;
-  const request: Promise<T> = read.load()
+  const first = read.load();
+  const onFailure = read.onFailure;
+  // Retry within the shared promise. A tab change, forced load or access
+  // change during the delay must not start a second, obsolete request.
+  const wanted = () => current() && listeners.has(read.key) && !inflight.get(read.key)?.stale;
+  const attempt = onFailure ? first.catch(async (error: unknown) => {
+    if (!wanted() || onFailure(error) !== 'retry') throw error;
+    await new Promise(resolve => setTimeout(resolve, 200 + Math.random() * 200));
+    if (!wanted()) throw error;
+    return read.load();
+  }) : first;
+  const request: Promise<T> = attempt
     .then((data) => {
       tagAnswer(data, id);
       // Keep a first answer usable, but never mark it fresh across a change.
@@ -158,7 +175,10 @@ export function loadRead<T>(read: Read<T>, options: { force?: boolean } = {}): P
       if (current()) store(read, data, id, inflight.get(read.key)?.stale);
       return data;
     }, (error: unknown) => {
-      if (current()) failures.add(read.key);
+      if (current()) {
+        if (onFailure?.(error) === 'discard') entries.delete(read.key);
+        failures.add(read.key);
+      }
       throw error;
     })
     .finally(() => {
@@ -276,7 +296,7 @@ export function clearReads() {
 export function readSettled(read: Read<unknown>): boolean {
   const entry = entries.get(read.key);
   if (!entry || inflight.has(read.key)) return false;
-  return (!entry.stale && Date.now() - entry.at < (read.ttlMs ?? DEFAULT_TTL_MS)) || failures.has(read.key);
+  return freshEntry(entry, read.ttlMs) || failures.has(read.key);
 }
 
 export interface ReadState<T> {
@@ -285,6 +305,8 @@ export interface ReadState<T> {
   loading: boolean;
   /** An answer is on screen while a newer one loads behind it. */
   revalidating: boolean;
+  /** Includes the render before an expired answer starts refreshing on mount. */
+  refreshPending: boolean;
   /** The load failed and there is nothing cached to show. */
   failed: boolean;
   /** The last refresh failed. A stale value is available for display only. */
@@ -348,11 +370,17 @@ export function useRead<T>(read: Read<T> | null): ReadState<T> {
   const entry = key ? entries.get(key) : undefined;
   const failed = !!key && !entry && failures.has(key) && !inflight.has(key);
   const settled = !!read && readSettled(read);
+  // Expiry triggers a refresh on open, not when an unrelated render happens
+  // a minute later. Check each newly selected answer before the load effect.
+  const ttlMs = read?.ttlMs;
+  const agedOnOpen = useMemo(() => !!entry && !freshEntry(entry, ttlMs), [entry, ttlMs]);
+  const revalidating = !!entry && inflight.has(key!);
   return {
     data: entry?.data as T | undefined,
     settled,
     loading: !!key && !entry && !failed,
-    revalidating: !!entry && inflight.has(key!),
+    revalidating,
+    refreshPending: revalidating || (agedOnOpen && !failures.has(key!)),
     refreshFailed: !!entry && failures.has(key!) && !inflight.has(key!),
     failed,
     reload,

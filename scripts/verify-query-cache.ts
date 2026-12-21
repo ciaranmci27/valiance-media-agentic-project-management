@@ -12,6 +12,7 @@ import { portalRefreshScope } from '../src/lib/store';
 import { changedAccessTables, createWorkspaceIdentity } from '../src/lib/workspace-identity';
 import type { AccessContext } from '../src/lib/access-control';
 import { analyticsQuestionsRead, analyticsQuestionStatsRead } from '../src/lib/agent-analytics-reads';
+import { isMissingRpc } from '../src/lib/supabase/queries';
 import { defaultAgentAnalyticsRange } from '../src/lib/agent-range';
 import { dailyReads } from '../src/lib/daily-entry';
 import { afterProjectIntent, requiresInvoiceData } from '../src/lib/route-loading';
@@ -101,6 +102,17 @@ async function workspaceAccess() {
   const scoped: Read<string> = { ...profile.read, discardOn: ['membership'] };
   const ordinary = fakeServer('ordinary');
   const range = defaultAgentAnalyticsRange('UTC');
+  const stats = analyticsQuestionStatsRead(range, 'UTC');
+  const denied = { code: '42501', message: 'permission denied for function agent_question_stats' };
+  const timeout = { code: '57014', message: 'canceling statement due to statement timeout' };
+  check('denied analytics functions do not trigger a raw fallback', !isMissingRpc(denied, 'agent_question_stats'));
+  check('a database missing report functions still works', isMissingRpc({ code: 'PGRST202' }, 'agent_question_stats'));
+  for (const [error, keep] of [[timeout, true], [denied, false]] as const) {
+    const failing: Read<string> = { ...stats, load: async () => { throw error; } };
+    setReadData(failing, () => 'earlier');
+    await loadRead(failing, { force: true }).catch(() => undefined);
+    check('only a transient report failure keeps prior data: ' + error.code, peekRead(failing) === (keep ? 'earlier' : undefined));
+  }
   const ref = { scope_type: 'workspace', scope_id: null } as const;
   const privateReads: Read<unknown>[] = [
     analyticsQuestionsRead(range), analyticsQuestionStatsRead(range, 'UTC'),

@@ -23,7 +23,20 @@ import { isMissingRpc } from '@/lib/supabase/queries';
  * screen names.
  */
 
-const REPORT_TTL_MS = 60_000;
+// A report reuses exact ranges. Combining overlapping totals would count
+// late events twice and lose the clipping of overlapping work sessions.
+export const reportReadPolicy = {
+  ttlMs: 60_000,
+  discardOn: agentReportTables,
+  onFailure(error: unknown) {
+    const { code, status, message = '' } = (error ?? {}) as { code?: string; status?: number; message?: string };
+    if (status === 401 || status === 403 || code === '42501' || /^PGRST30[123]$/.test(code ?? '')) return 'discard';
+    if (code === '57014' && /statement timeout/i.test(message)) return 'retry';
+    if (status === 502 || status === 503 || status === 504) return 'retry';
+    if (!code && /failed to fetch|fetch failed|networkerror|load failed/i.test(message)) return 'retry';
+    return undefined;
+  },
+} satisfies Partial<Read<unknown>>;
 const PAGE = 1000;
 /**
  * Only the rows read on a database before the server sums: a range with more
@@ -107,8 +120,7 @@ const RUN_COLUMNS = 'id, source, agent_id, project_id, status, outcome, title, m
 export function analyticsRunsRead(range: DateRange): Read<RangeRows<RunRow>> {
   return {
     key: `agent-analytics-runs:${range.startKey}:${range.endKey}`,
-    discardOn: agentReportTables,
-    ttlMs: REPORT_TTL_MS,
+    ...reportReadPolicy,
     load: async () => {
       const supabase = createClient();
       const { from, to } = bounds(range);
@@ -125,8 +137,7 @@ export function analyticsRunsRead(range: DateRange): Read<RangeRows<RunRow>> {
 export function analyticsQuestionsRead(range: DateRange): Read<RangeRows<QuestionRow>> {
   return {
     key: `agent-analytics-questions:${range.startKey}:${range.endKey}`,
-    discardOn: agentReportTables,
-    ttlMs: REPORT_TTL_MS,
+    ...reportReadPolicy,
     tables: ['questions'],
     load: async () => {
       const supabase = createClient();
@@ -168,10 +179,9 @@ export function analyticsRunStatsRead(range: DateRange, timezone: string, projec
   const projects = [...projectIds].sort();
   return {
     key: `agent-analytics-run-stats:${range.startKey}:${range.endKey}:${timezone}:${projects.join(',')}`,
-    discardOn: agentReportTables,
-    ttlMs: REPORT_TTL_MS,
+    ...reportReadPolicy,
     load: async () => {
-      const { data, error } = await createClient().rpc('agent_run_stats', {
+      const { data, error, status } = await createClient().rpc('agent_run_stats', {
         p_start: range.startKey,
         p_end: range.endKey,
         p_tz: timezone,
@@ -179,7 +189,7 @@ export function analyticsRunStatsRead(range: DateRange, timezone: string, projec
       });
       if (error) {
         if (isMissingRpc(error, 'agent_run_stats')) return { status: 'missing' };
-        throw error;
+        throw { ...error, message: error.message, status };
       }
       return { status: 'ready', stats: runStatsFromAnswer(data) };
     },
@@ -190,18 +200,17 @@ export function analyticsRunStatsRead(range: DateRange, timezone: string, projec
 export function analyticsQuestionStatsRead(range: DateRange, timezone: string): Read<StatsAnswer<QuestionStats>> {
   return {
     key: `agent-analytics-question-stats:${range.startKey}:${range.endKey}:${timezone}`,
-    discardOn: agentReportTables,
-    ttlMs: REPORT_TTL_MS,
+    ...reportReadPolicy,
     tables: ['questions'],
     load: async () => {
-      const { data, error } = await createClient().rpc('agent_question_stats', {
+      const { data, error, status } = await createClient().rpc('agent_question_stats', {
         p_start: range.startKey,
         p_end: range.endKey,
         p_tz: timezone,
       });
       if (error) {
         if (isMissingRpc(error, 'agent_question_stats')) return { status: 'missing' };
-        throw error;
+        throw { ...error, message: error.message, status };
       }
       return { status: 'ready', stats: questionStatsFromAnswer(data) };
     },
@@ -250,10 +259,10 @@ const NO_PLANS: ProviderPlanRow[] = [];
  * Runs and questions for the Analytics tab: the server's sums, else (before
  * their migration) the rows. `truncated` only ever comes from the rows.
  */
-export function useAnalyticsReads(range: DateRange, options: { enabled: boolean; timezone?: string; projectIds?: readonly string[]; statsOnly?: boolean }) {
+export function useAnalyticsReads(range: DateRange, options: { enabled: boolean; timezone?: string; projectIds?: readonly string[]; statsOnly?: 'runs' | 'questions' }) {
   const zone = analyticsZone(options.timezone);
-  const runStats = useRead(options.enabled ? analyticsRunStatsRead(range, zone, options.projectIds) : null);
-  const questionStats = useRead(options.enabled ? analyticsQuestionStatsRead(range, zone) : null);
+  const runStats = useRead(options.enabled && options.statsOnly !== 'questions' ? analyticsRunStatsRead(range, zone, options.projectIds) : null);
+  const questionStats = useRead(options.enabled && options.statsOnly !== 'runs' ? analyticsQuestionStatsRead(range, zone) : null);
   const full = options.enabled && !options.statsOnly;
   const plans = useRead(full ? providerPlansRead : null);
   const runRows = full && runStats.data?.status === 'missing';
@@ -267,13 +276,14 @@ export function useAnalyticsReads(range: DateRange, options: { enabled: boolean;
     questions: questionRows ? questions.data ?? null : null,
     providerPlans: plans.data ?? NO_PLANS,
     loading: options.enabled && (runStats.loading || questionStats.loading || (runRows && runs.loading) || (questionRows && questions.loading)),
+    revalidating: runStats.refreshPending || questionStats.refreshPending || runs.refreshPending || questions.refreshPending,
     runsFailed: options.enabled && (runStats.failed || (runRows && runs.failed)),
     questionsFailed: options.enabled && (questionStats.failed || (questionRows && questions.failed)),
+    refreshFailed: runStats.refreshFailed || questionStats.refreshFailed || runs.refreshFailed || questions.refreshFailed,
     reload: () => {
-      if (runStats.failed) runStats.reload();
-      if (questionStats.failed) questionStats.reload();
-      if (runRows && runs.failed) runs.reload();
-      if (questionRows && questions.failed) questions.reload();
+      for (const read of [runStats, questionStats, runs, questions]) {
+        if (read.failed || read.refreshFailed) read.reload();
+      }
     },
   };
 }

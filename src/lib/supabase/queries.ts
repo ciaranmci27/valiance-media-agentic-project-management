@@ -2550,16 +2550,19 @@ export async function fetchAgentAnalyticsWindow(
   };
   // Version 2 (20261124001200) keeps usage split by model, provider and
   // labels; before that migration the first version answers as it always has.
-  let { data, error } = await supabase.rpc('agent_analytics_window_v2', args);
-  if (error && isMissingRpc(error, 'agent_analytics_window_v2')) ({ data, error } = await supabase.rpc('agent_analytics_window', args));
-  if (error) throw error;
+  let { data, error, status } = await supabase.rpc('agent_analytics_window_v2', args);
+  if (error && isMissingRpc(error, 'agent_analytics_window_v2')) ({ data, error, status } = await supabase.rpc('agent_analytics_window', args));
+  if (error) throw { ...error, message: error.message, status };
   return activitiesFromWindow(data as AnalyticsWindowPayload);
 }
 
 /** PostgREST (PGRST202) or Postgres (42883) for a function the database does not have yet. */
 export function isMissingRpc(error: unknown, name: string): boolean {
   const e = error as { code?: string; message?: string } | null;
-  return e?.code === 'PGRST202' || e?.code === '42883' || new RegExp(`(^|[^a-z0-9_])${name}([^a-z0-9_]|$)`).test(e?.message ?? '');
+  if (e?.code) return e.code === 'PGRST202' || e.code === '42883';
+  const message = e?.message ?? '';
+  return /could not find the function|function .* does not exist/i.test(message)
+    && new RegExp(`(^|[^a-z0-9_])${name}([^a-z0-9_]|$)`).test(message);
 }
 
 /** Billing gap reviews (Reconciled / Dismissed), for the analytics gaps list. */

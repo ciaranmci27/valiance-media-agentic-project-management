@@ -1,11 +1,13 @@
 'use client';
 
-import { agentReportTables, projectAccessTables } from '@/lib/agent-read-scope';
+import { reportReadPolicy } from '@/lib/agent-analytics-reads';
+import { projectAccessTables } from '@/lib/agent-read-scope';
 import { createClient } from '@/lib/supabase/client';
 import {
   fetchAgentActivityRange,
   fetchAgentAnalyticsWindow,
   fetchTaskReopens,
+  isMissingRpc,
 } from '@/lib/supabase/queries';
 import { useRead, warmRead, type Read } from '@/lib/query-cache';
 import type { DateRange } from '@/lib/finance/summary';
@@ -20,10 +22,12 @@ export interface AgentAnalyticsEvents {
   attribution: AttributionDelta[] | undefined;
   /** No answer yet. Callers show their own shape, never stale numbers. */
   loading: boolean;
+  revalidating: boolean;
   /** The range held more rows than the ceiling, so figures under-report. */
   truncated: boolean;
   /** The query failed; the report cannot speak for this range. */
   failed: boolean;
+  refreshFailed: boolean;
   reload: () => void;
 }
 
@@ -37,16 +41,6 @@ interface RangeResult {
 // v4: one database round trip (agent_analytics_window_v2, else the first version).
 const keyFor = (range: DateRange) => `agent-activity:v4:${range.startKey}:${range.endKey}`;
 
-/** PostgREST and Postgres both say "no such function" before its migration. */
-const isMissingFunction = (error: unknown) => {
-  const e = error as { code?: string; message?: string } | null;
-  return e?.code === 'PGRST202' || e?.code === '42883' || /agent_analytics_window/.test(e?.message ?? '');
-};
-
-// Reports are large and read rarely: a minute fresh, and no live refresh on
-// every agent event (the narrative feed does that).
-const REPORT_TTL_MS = 60_000;
-
 const fetchRange = async (range: DateRange): Promise<RangeResult> => {
   const supabase = createClient();
   try {
@@ -55,13 +49,13 @@ const fetchRange = async (range: DateRange): Promise<RangeResult> => {
   } catch (error) {
     // Until 20261011033458_agent_analytics_window.sql is applied, read the raw
     // rows as before: slower, same numbers.
-    if (!isMissingFunction(error)) throw error;
+    if (!isMissingRpc(error, 'agent_analytics_window')) throw error;
     return fetchAgentActivityRange(supabase, range);
   }
 };
 
 const rangeRead = (range: DateRange): Read<RangeResult> =>
-  ({ key: keyFor(range), load: () => fetchRange(range), discardOn: agentReportTables, ttlMs: REPORT_TTL_MS });
+  ({ key: keyFor(range), load: () => fetchRange(range), ...reportReadPolicy });
 
 /**
  * Warm a range before anyone looks at it, so opening the report is instant.
@@ -98,8 +92,10 @@ export function useAgentAnalyticsEvents(
     fleet: query.data?.fleet ?? [],
     attribution: query.data?.attribution,
     loading: enabled && query.loading,
+    revalidating: query.refreshPending,
     truncated: query.data?.truncated ?? false,
     failed: enabled && query.failed,
+    refreshFailed: query.refreshFailed,
     reload: query.reload,
   };
 }
@@ -117,7 +113,7 @@ export function useTaskReopens(options?: { enabled?: boolean }): {
 } {
   const enabled = options?.enabled !== false;
   const query = useRead<ReopenAnswer | null>(enabled
-    ? { key: 'task-reopens:v2', discardOn: projectAccessTables, ttlMs: REPORT_TTL_MS, load: () => fetchTaskReopens(createClient()) }
+    ? { key: 'task-reopens:v2', discardOn: projectAccessTables, ttlMs: reportReadPolicy.ttlMs, load: () => fetchTaskReopens(createClient()) }
     : null);
   const answer = query.failed ? null : query.data ?? null;
   return { rows: answer?.rows ?? null, since: answer?.since ?? null, loading: enabled && query.loading };

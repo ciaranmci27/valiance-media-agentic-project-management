@@ -810,6 +810,8 @@ export function buildAgentAnalytics(input: AgentAnalyticsInput): AgentAnalyticsM
   // decides where their tokens and cost come from. A row the server summed per
   // hour (the analytics window) has no model, and its cost may merge priced
   // and unpriced records.
+  const spend = input.runStats?.spend ?? null;
+  const ledgerAgents = new Set<string>();
   const usageSeen = new Set<string>();
   const usage: { agentId: string; projectId: string | null; dateKey: string; model: string | null; provider: string | null; unsplit: boolean; labels: string[] | null; input: number; output: number; cached: number; cost: number | null }[] = [];
   for (const a of input.activities) {
@@ -818,8 +820,13 @@ export function buildAgentAnalytics(input: AgentAnalyticsInput): AgentAnalyticsM
     const sourceId = str(m.source_usage_id) ?? a.id;
     if (usageSeen.has(sourceId)) continue;
     usageSeen.add(sourceId);
+    // With server spend, only the presence of a ledger in this range
+    // matters for each agent. Its detailed cost is already aggregated.
+    if (spend && ledgerAgents.has(a.agent_id)) continue;
     const dateKey = keyOfIso(str(m.recorded_at) ?? a.created_at);
     if (!dateKey || !inRange(dateKey)) continue;
+    ledgerAgents.add(a.agent_id);
+    if (spend) continue;
     // Summed per hour by the server: the second window keeps the model (split).
     const unsplit = (typeof m.deltas === 'number' || sourceId.startsWith('hour:')) && m.split !== true;
     const model = unsplit ? null : cleanModel(m.model);
@@ -838,13 +845,7 @@ export function buildAgentAnalytics(input: AgentAnalyticsInput): AgentAnalyticsM
       cost: Number.isFinite(rawCost) && rawCost > 0 ? rawCost : null,
     });
   }
-  const ledgerAgents = new Set(usage.map((u) => u.agentId));
-  // The server's spend (pm.agent_spend_facts, the budget's own count): when
-  // it came, it is the only source of tokens and cost, whatever the event
-  // window holds or a row cap cut.
-  const spend = input.runStats?.spend ?? null;
-
-  for (const u of spend ? [] : usage) {
+  for (const u of usage) {
     const at = (kind: FactKind, value: number) => push(kind, u.agentId, u.projectId, u.dateKey, value, u.model, u.provider, u.unsplit, u.labels);
     at('tokensIn', u.input);
     at('tokensOut', u.output);
@@ -869,7 +870,7 @@ export function buildAgentAnalytics(input: AgentAnalyticsInput): AgentAnalyticsM
   // (a turn names its run by run_id; tokens_scope turn only, as the run feed
   // reads a turn). Null where no attached turn reported that side.
   const attached = new Map<string, { input: number | null; output: number | null }>();
-  for (const a of input.activities) {
+  for (const a of input.runStats ? [] : input.activities) {
     if (a.activity_type !== 'turn.completed') continue;
     const m = a.metadata ?? {};
     const runId = str(m.run_id);
@@ -1008,7 +1009,10 @@ export function buildAgentAnalytics(input: AgentAnalyticsInput): AgentAnalyticsM
   const opened = new Set<string>();
   const merged = new Set<string>();
   const reviews = new Set<string>();
-  const ordered = input.activities.slice().sort((a, b) => a.created_at.localeCompare(b.created_at));
+  // Measurements cannot open a review or resume a task. Exclude them
+  // before sorting the much smaller set of work events.
+  const ordered = input.activities.filter(a => !isTelemetryEvent(a.activity_type))
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
   for (const a of ordered) {
     const m = a.metadata ?? {};
     if (a.activity_type === 'work.handoff') {
@@ -1042,7 +1046,7 @@ export function buildAgentAnalytics(input: AgentAnalyticsInput): AgentAnalyticsM
     .filter((a) => a.activity_type === 'blocked' && agentIds.has(a.agent_id))
     .map((a) => ({ a, taskId: str(a.metadata?.task_id) ?? a.reference_id ?? null, at: Date.parse(a.created_at) }))
     .filter((b) => Number.isFinite(b.at));
-  const touches = ordered.filter((a) => a.activity_type !== 'blocked' && !isTelemetryEvent(a.activity_type) && !isOpenEventType(a.activity_type));
+  const touches = ordered.filter((a) => a.activity_type !== 'blocked' && !isOpenEventType(a.activity_type));
   for (const { item, last } of collapseRepeats(blockedEvents, (b) => `${b.a.agent_id}:${b.taskId ?? b.a.id}`, (b) => b.at)) {
     const dateKey = keyOfMs(item.at);
     push('blocked', item.a.agent_id, item.a.project_id, dateKey, 1, null, null, false, labelsOf(item.a));

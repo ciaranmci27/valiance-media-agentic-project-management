@@ -62,7 +62,7 @@ const MEMBER_FUNCTIONS = [
   // Agents > Analytics (20261124001200): the second window and the run sums run
   // as the caller; the question sums check the caller's projects themselves.
   'agent_analytics_window_v2', 'agent_run_stats', 'agent_question_stats',
-  'agent_report_roster', 'agent_report_chats',
+  'agent_report_roster', 'agent_report_chats', 'agent_report_duplicate',
   // Called by agent_run_stats as the caller (20261125000800): the spend facts.
   'agent_spend_facts',
   // Called by the run feed (pm.agent_run_feed, security invoker) as the caller

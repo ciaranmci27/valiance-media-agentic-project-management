@@ -14,7 +14,12 @@ export async function verifyAssistantAnalytics(): Promise<void> {
   const db = await createFullSchemaDatabase();
   try {
     const migration = readFileSync(join(__dirname, '..', 'supabase', 'migrations', '20261221020300_assistant_analytics.sql'), 'utf8');
-    await db.transaction(async tx => { await tx.exec(migration); });
+    const reports = readFileSync(join(__dirname, '..', 'supabase', 'migrations', '20261221051639_agent_report_read_cost.sql'), 'utf8');
+    await db.transaction(async tx => {
+      await tx.exec(migration);
+      await tx.exec(reports);
+      await tx.exec(reports);
+    });
 
     const id = async (sql: string, args: unknown[]) => (await db.query<{ id: string }>(sql + ' RETURNING id', args)).rows[0].id;
     const member = async (name: string, role: string) => {
@@ -90,7 +95,11 @@ export async function verifyAssistantAnalytics(): Promise<void> {
         started_at: at(100), duration_ms: 2000, tokens_scope: 'turn', tokens: { input: 3, output: 0 }, ...changes,
       }), at(102)]);
       await turn(agent === own ? { tokens: { output: 2 } } : {});
-      for (const invalid of [{ outcome: 'skipped' }, { outcome: 'waiting' }, { duration_ms: 0 }, { instance_id: undefined },
+      // Older schedulers identified the session but did not send a worker.
+      const legacy = { instance_id: undefined, session_id: randomUUID(), started_at: at(120) };
+      await turn(legacy);
+      for (const invalid of [{ ...legacy, session_id: ' ' }, { ...legacy, tokens: { input: 0, output: 0 } },
+        { ...legacy, tokens_scope: 'session_usage' }, { ...legacy, run_id: run }, { outcome: 'skipped' }, { outcome: 'waiting' }, { duration_ms: 0 }, { instance_id: undefined },
         { source_turn_id: 'legacy' }, { tokens_scope: 'session' }, { tokens: { input: 0, output: 0 } }, { run_id: run }]) {
         await turn(invalid);
       }
@@ -118,12 +127,23 @@ export async function verifyAssistantAnalytics(): Promise<void> {
       const questions = await db.query<{ result: Pick<Stats, 'groups'> }>('SELECT pm.agent_question_stats($1,$1,$2) AS result', [day, zone]);
       assert.deepEqual(questions.rows[0].result.groups.map(row => row[0]).sort(), expected);
       const turns = await db.query<{ agent_id: string; outcome: string }>("SELECT agent_id,outcome FROM pm.agent_run_feed WHERE source='turn'");
-      assert.deepEqual(turns.rows.map(row => [row.agent_id, row.outcome]).sort(), expected.map(agent => [agent, 'silent']));
-      assert.deepEqual(result.groups.map(row => [row[0], ...row.slice(5, 9), row[15]]).sort(), expected.map(agent => [agent, 2, 1, 0, 10000, 1]));
+      assert.deepEqual(turns.rows.map(row => [row.agent_id, row.outcome]).sort(), expected.flatMap(agent => [[agent, 'silent'], [agent, 'silent']]));
+      assert.deepEqual(result.groups.map(row => [row[0], ...row.slice(5, 9), row[15]]).sort(), expected.map(agent => [agent, 3, 1, 0, 12000, 2]));
       assert.deepEqual((await stats('2026-11-08')).chats, [[company, '2026-11-08', 1, 1, 3000]]);
       assert.deepEqual((await stats(day, [randomUUID()])).chats, []);
     };
     await visible(owner.user, [company, own, other]);
+
+    // The viewer is fixed for each statement. Neither permission lookup
+    // belongs in the row filter of a 90-day scan. Check the real RLS plans
+    // without depending on clock speed or a particular index.
+    for (const table of ['agent_activities', 'agent_runs']) {
+      const plan = await db.query<{ 'QUERY PLAN': string }>(`EXPLAIN SELECT id FROM pm.${table}`);
+      const filter = plan.rows.map(row => row['QUERY PLAN']).filter(line => line.includes('Filter:')).join('\n');
+      assert.match(filter, /agent_id/, `${table} still enforces the roster`);
+      assert.doesNotMatch(filter, /(?:has_permission|current_team_member_id)\(/, `${table} repeated viewer check per row`);
+    }
+
     await visible(manager.user, [company, own]);
     for (const viewer of [staff, guest]) {
       await actAs(db, viewer.user);
@@ -131,6 +151,79 @@ export async function verifyAssistantAnalytics(): Promise<void> {
       assert.deepEqual(result.roster, []);
       assert.deepEqual(result.chats, []);
     }
+
+    // One old publisher matched the following session to an earlier
+    // scheduler tick. Suppress only an unambiguous duplicate, even if
+    // that following session falls outside the dates being displayed.
+    await actAs(db, null);
+    const firstDay = '2026-11-10';
+    const atMidnight = (offset: number) => new Date(Date.parse('2026-11-11T07:00:00Z') + offset * 1000).toISOString();
+    const legacyEvent = async (agent: string, kind: string, offset: number, fields: Record<string, unknown>,
+      project: string | null = null, principal: string | null = null) =>
+      id(`INSERT INTO pm.agent_activities(agent_id,activity_type,title,metadata,created_at,project_id,principal_id)
+        VALUES ($1,$2,'Fixture',$3,$4,$5,$6)`, [agent, kind, JSON.stringify(fields), atMidnight(offset), project, principal]);
+    const cron = () => 'cron:' + randomUUID().replaceAll('-', '');
+    const turnPair = async (change: Record<string, unknown> = {}, secondAgent = company, tokenCount = 30,
+      receiptPrincipal: string | null = null) => {
+      const shared = {
+        session_id: 'cron_' + randomUUID().replaceAll('-', '').slice(0, 12) + '_20261111_070003',
+        origin: 'scheduled', job_name: 'Check', model: 'demo', outcome: 'work', tokens_scope: 'turn',
+        tokens: { input: 30, output: 2 },
+      };
+      const first = await legacyEvent(company, 'turn.completed', -20, {
+        ...shared, source_turn_id: cron(), trigger: 'schedule', tokens: { input: 5, output: 1 },
+        started_at: atMidnight(-22), finished_at: atMidnight(-20), duration_ms: 2000, ...change,
+      });
+      const later = await legacyEvent(secondAgent, 'turn.completed', 10, {
+        ...shared, source_turn_id: cron(), trigger: 'direct',
+        started_at: atMidnight(1), finished_at: atMidnight(10), duration_ms: 9000,
+      });
+      await legacyEvent(secondAgent, 'usage.recorded', 10, {
+        source_usage_id: randomUUID(), session_id: shared.session_id, recorded_at: atMidnight(9),
+        input_tokens: tokenCount, output_tokens: 2,
+      }, null, receiptPrincipal);
+      return { first, later, session: shared.session_id };
+    };
+    const pair = await turnPair();
+    const project = await id("INSERT INTO pm.projects (name) VALUES ('Review')", []);
+    const ambiguous = async (kind: 'usage.recorded' | 'turn.completed' | 'turn.failed', projectId: string | null, principal: string | null) => {
+      const candidate = await turnPair();
+      await legacyEvent(company, kind, 20, {
+        session_id: candidate.session, source_usage_id: randomUUID(), source_turn_id: cron(),
+        started_at: atMidnight(15), finished_at: atMidnight(20), recorded_at: atMidnight(19),
+      }, projectId, principal);
+      return candidate;
+    };
+    const differentProject = await turnPair();
+    await db.query('UPDATE pm.agent_activities SET project_id=$1 WHERE id=$2', [project, differentProject.later]);
+    const distinct = [
+      await ambiguous('usage.recorded', null, null),
+      await ambiguous('turn.completed', project, null),
+      await ambiguous('usage.recorded', null, staff.id),
+      await ambiguous('turn.failed', null, null),
+      differentProject,
+      await turnPair({}, company, 30, staff.id),
+      await turnPair({ instance_id: 'new-worker' }),
+      await turnPair({ origin: 'directed' }),
+      await turnPair({ trigger: 'direct' }),
+      await turnPair({ finished_at: atMidnight(5) }),
+      await turnPair({ model: 'other' }),
+      await turnPair({}, other),
+      await turnPair({}, company, 17),
+    ];
+    await actAs(db, manager.user);
+    const visibleIds = (await db.query<{ id: string }>('SELECT id FROM pm.agent_run_feed')).rows.map(r => r.id);
+    assert(!visibleIds.includes(pair.first) && visibleIds.includes(pair.later), 'only the proven duplicate leaves Runs');
+    for (const row of distinct) assert(visibleIds.includes(row.first), 'keep ambiguous and unrelated work');
+    const earlierStats = await stats(firstDay);
+    assert.equal(earlierStats.groups.filter(r => r[0] === company).reduce((total, row) => total + Number(row[5]), 0), distinct.length);
+    const window = await db.query<{ r: { turns: [string][] } }>('SELECT pm.agent_analytics_window_v2($1,$2,$2) r',
+      [atMidnight(-60), atMidnight(60)]);
+    const windowIds = window.rows[0].r.turns.map(([turnId]) => turnId);
+    assert(!windowIds.includes(pair.first) && windowIds.includes(pair.later), 'time accounting agrees with Runs');
+    for (const row of distinct) assert(windowIds.includes(row.first), 'preserve ambiguous work in time accounting');
+    assert.equal((await db.query('SELECT id FROM pm.agent_activities WHERE id=$1', [pair.first])).rows.length, 1,
+      'original event retained');
 
     // A non-admin with permission sees only their own personal activity.
     await actAs(db, null);
