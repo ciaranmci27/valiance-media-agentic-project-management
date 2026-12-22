@@ -477,6 +477,8 @@ async function main() {
     check('status: an Owner reads the heartbeat, the agents and what was collected', status.status === 200 && status.body.data.heartbeat?.version === '2.0.78'
       && status.body.data.keys.some((k: Loose) => k.id === aiId && k.heartbeat?.chat_workers === 3) && status.body.data.collected >= 2
       && status.body.data.agents.company >= 2 && typeof status.body.data.app_version === 'string', status.body);
+    check('updates: the host gets the live PM version and support for linked updates',
+      sent.body.data.app_version === status.body.data.app_version && sent.body.data.linked_updates === true);
     const statusRoster = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents?limit=100', {}, ai);
     const running = statusRoster.body.data.filter((row: Loose) => !row.retired);
     const counts = status.body.data.agents;
@@ -500,7 +502,14 @@ async function main() {
       ['ai_server', `${aiId}:${kind}`]);
     const capacity = { limit: 4, target: 1, running: 2, queued: 5, oldest_wait_seconds: 17, skipped_late: 7, interrupted: 3, pressure: 'memory' };
     const readCapacity = async () => (await call(statusRoute.GET, 'GET', '/api/v1/ai-server/status', {}, ownerKey)).body.data.heartbeat.capacity;
-    const withCapacity = await beatModel({ capacity });
+    const ownerState = async () => (await call(statusRoute.GET, 'GET', '/api/v1/ai-server/status', {}, ownerKey)).body.data.heartbeat.update_state;
+    for (const update_state of ['linked', 'updating', 'failed', 'waiting']) {
+      const report = await beatModel({ update_state });
+      check('updates: only the Owner reads the current state, even without workload data',
+        report.status === 200 && !('update_state' in report.body.data) && await ownerState() === update_state);
+    }
+    check('updates: refuse arbitrary instructions', [400, 422].includes((await beatModel({ update_state: 'install' })).status));
+    const withCapacity = await beatModel({ capacity, update_state: 'linked' });
     check('capacity: accepted without echoing to the server key', withCapacity.status === 200 && !('capacity' in withCapacity.body.data), withCapacity.body);
     for (const invalid of [null, {}, ...[{ limit: 33 }, { limit: 0 }, { target: 5 }, { running: 5 }, { queued: -1 },
       { oldest_wait_seconds: 1.5 }, { skipped_late: 2147483648 }, { interrupted: '1' }, { pressure: 'unknown' },
@@ -512,10 +521,10 @@ async function main() {
     check('capacity: the Owner sees the last valid sample while running exceeds target',
       !!saved && Object.entries(capacity).every(([key, value]) => saved[key] === value), saved);
     await q("UPDATE pm.ai_server_heartbeats SET reported_at = reported_at + interval '1 second' WHERE api_key_id = $1", [aiId]);
-    check('capacity: a newer heartbeat from an older app invalidates the previous sample', await readCapacity() === null);
+    check('capacity: a newer heartbeat from an older app invalidates the previous sample', await readCapacity() === null && await ownerState() === null);
     await beatModel({ capacity });
     await beatModel({});
-    check('capacity: older runtimes clear the sample', await readCapacity() === null);
+    check('capacity: older runtimes clear the sample', await readCapacity() === null && await ownerState() === null);
     await q('ALTER TABLE pm.ai_server_heartbeats RENAME COLUMN capacity TO capacity_pending');
     try {
       const prior = await beatModel({ capacity });
@@ -603,7 +612,7 @@ async function main() {
     check('move: Undo lets the same server recollect its last scoped key', stop.status === 200 && stopped.status === 404
       && restart.status === 200 && restarted.status === 201 && restarted.body.data.key.scopes.join() === 'tasks.read');
 
-    const recoveryGuidance = (answer: Answer) => ['Access', 'scoped key', 'app', 'back on'].every(word => answer.body?.error?.message?.includes(word));
+    const recoveryGuidance = (answer: Answer) => ['Advanced tab', 'scoped key', 'app', 'back on'].every(word => answer.body?.error?.message?.includes(word));
     check('collect: an unauthorized manual key includes Owner recovery steps', recoveryGuidance(unadopted));
     for (const ending of ['expired', 'revoked']) {
       const ended = await agentRow('Hand' + ending, {});
@@ -806,7 +815,7 @@ async function main() {
     check('runtime: the AI server key cannot move itself', moveByAi.status === 403, moveByAi.body);
     const moved = await call(moveRoute.POST, 'POST', `/api/v1/ai-server/keys/${aiId}/move-runtime`, { id: aiId }, ownerKey);
     const afterMove = (await q<Loose>('SELECT capacity FROM pm.ai_server_heartbeats WHERE api_key_id = $1', [aiId]))[0];
-    check('capacity: moving a key clears the old sample immediately', afterMove.capacity === null && await readCapacity() === null);
+    check('capacity: moving a key clears the old sample immediately', afterMove.capacity === null && await readCapacity() === null && await ownerState() === null);
     const moveTool = PM_TOOLS.find((t) => t.name === 'move_ai_server_runtime')!;
     const noneWaiting = outcomeResult(await moveTool.run(moveTool.input.parse({ key_id: aiId }) as Record<string, unknown>,
       routeCaller({ key: ownerKey, origin: 'http://localhost' }), { memberId: owner }), moveTool.write).structuredContent as Loose;
@@ -843,6 +852,7 @@ async function main() {
     // More agents still need their own overrides, project scopes and keys.
     roleReads = moduleReads = 0;
     const oneBeat = await batch(rows.slice(0, 1));
+    check('updates: batched receipts also include the PM version', oneBeat.body.data.app_version === status.body.data.app_version && oneBeat.body.data.linked_updates === true);
     const single = { roles: roleReads, modules: moduleReads };
     roleReads = moduleReads = 0;
     const beforeBatch = requests;

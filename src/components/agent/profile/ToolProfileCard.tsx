@@ -47,10 +47,10 @@ export function ToolProfileCard({ agentId, name }: { agentId: string; name: stri
 
   return (
     <Card
-      title="Tools it sees"
+      title="Available tools"
       icon={<Wrench />}
       id="access-tools"
-      description={`Which MCP tools ${name} sees. What it may do still decides what each tool can do.`}
+      description={`The tool profile controls which tools ${name} sees. Permissions still limit what it can do.`}
     >
       <div className="space-y-3">
         {isOwner ? (
@@ -67,7 +67,7 @@ export function ToolProfileCard({ agentId, name }: { agentId: string; name: stri
             {current?.description && <span className="text-zinc-400">: {current.description}</span>}
           </p>
         )}
-        {!isOwner && <p className="text-xs text-zinc-500">Only an Owner changes which tools it sees.</p>}
+        {!isOwner && <p className="text-xs text-zinc-500">Only a workspace Owner can change the tool profile.</p>}
         {changed && (
           <UndoLine busy={busy} onUndo={() => void save(changed.from, null)}>
             Now sees the {profiles.find((p) => p.value === changed.to)?.label ?? changed.to} tools.

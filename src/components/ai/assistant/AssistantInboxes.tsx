@@ -90,7 +90,7 @@ function Choices({ assistant, identity, busy, onSaving, onChanged, onReadyChange
   const disabled = busy || !!saving || revalidating;
   return (
     <div ref={container} className="space-y-3">
-      <p className="text-xs leading-relaxed text-zinc-400">
+      <p className="wrap-anywhere text-xs leading-relaxed text-zinc-400">
         PM keeps forwarded copies for you and anyone you share them with.{data.owners_read_personal && ' Workspace owners can also read them.'}
         {' '}Choose which inboxes {assistant.name} can use. Sorting reads incoming mail. With sorting off, only the replies you request can be drafted. Sharing never sends mail.
       </p>
@@ -103,7 +103,7 @@ function Choices({ assistant, identity, busy, onSaving, onChanged, onReadyChange
       {!data.can_share && <p className="text-xs text-zinc-400">New sharing is unavailable. You can still remove access.</p>}
       <div className="divide-y divide-white/[0.06]">
         {data.inboxes.slice(0, shown).map(row => (
-          <Toggle key={row.id} className="py-2" label={<span className="[overflow-wrap:anywhere]">{row.name && row.name !== row.address ? row.name + ' · ' : ''}{row.address}</span>}
+          <Toggle key={row.id} className="py-3 last:pb-0" label={<span className="wrap-anywhere">{row.name && row.name !== row.address ? row.name + ' · ' : ''}{row.address}</span>}
             checked={row.shared} disabled={disabled || (!row.shared && (!data.can_share || !row.enabled))}
             onChange={on => void save(row.id, on)}
             description={saving === row.id ? 'Saving' : row.state === 'off' ? 'Forwarding is off.' : row.state === 'problem' ? 'Check forwarding in inbox settings.'

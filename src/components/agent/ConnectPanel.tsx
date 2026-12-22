@@ -22,11 +22,15 @@ const TABS = [
   { key: 'env', label: 'Env file', hint: 'For a host that reads its settings from the environment.', yourHint: 'For a tool that reads its settings from the environment.' },
 ] as const;
 
-export function copyText(text: string, what: string) {
-  void navigator.clipboard?.writeText(text).then(
-    () => toast('success', `${what} copied`),
-    () => toast('error', 'Could not copy. Select the text and copy it instead.'),
-  );
+export async function copyText(text: string, what: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('success', `${what} copied`);
+    return true;
+  } catch {
+    toast('error', 'Could not copy. Select the text and copy it instead.');
+    return false;
+  }
 }
 
 export function CopyButton({ text, what, label = 'Copy' }: { text: string; what: string; label?: string }) {
@@ -36,7 +40,12 @@ export function CopyButton({ text, what, label = 'Copy' }: { text: string; what:
       variant="secondary"
       size="sm"
       icon={done ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-      onClick={() => { copyText(text, what); setDone(true); window.setTimeout(() => setDone(false), 1600); }}
+      onClick={async () => {
+        if (await copyText(text, what)) {
+          setDone(true);
+          window.setTimeout(() => setDone(false), 1600);
+        }
+      }}
     >
       {done ? 'Copied' : label}
     </Button>

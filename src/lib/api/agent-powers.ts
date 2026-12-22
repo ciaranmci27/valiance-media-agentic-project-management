@@ -117,8 +117,8 @@ export async function setAgentPowers(
   const plan = powersPlan(liveKeys(keys, now), own, body.scopes, now);
   if (plan.reason) {
     const message = plan.reason === 'no_live_key' ? `${agent.name} has no working key. Make one first.`
-      : plan.reason === 'multiple_live_keys' ? 'This agent has multiple keys. Edit the specific key on its Access tab.'
-        : 'This agent has separate Team permissions. Edit its key directly on the Access tab.';
+      : plan.reason === 'multiple_live_keys' ? 'This agent has multiple keys. Edit the specific key on its Advanced tab.'
+        : 'This agent has separate Team permissions. Edit its key directly on the Advanced tab.';
     throw new ApiError(409, 'CONFLICT', message, { reason: plan.reason, hint: 'For an existing key, use update_api_key with its ID and its own scopes.' });
   }
   const [keyId] = plan.keysToChange;

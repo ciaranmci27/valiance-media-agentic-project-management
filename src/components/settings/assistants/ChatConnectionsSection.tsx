@@ -77,7 +77,7 @@ function statusLine(connection: ChatConnectionView, health: ChatConnectionHealth
   if (health === 'waiting') {
     if (connection.provider === 'slack') return 'Next: paste the Request URL into Event Subscriptions. If Slack says it did not respond, the signing secret is wrong.';
     if (connection.provider === 'discord') return 'Run the relay with the current secret to start hearing Discord.';
-    return `Send ${connection.bot_handle || 'the bot'} a message in Telegram to finish. Then tap the link it sends you to link your account.`;
+    return `Message ${connection.bot_handle || 'the bot'} in Telegram, then open the link it sends you.`;
   }
   if (health === 'quiet') return `No messages in ${CHAT_CONNECTED_DAYS} days${heard ? `: the last was ${heard}` : ''}.`;
   if (connection.provider === 'discord') return heard ? `Relay last heard ${heard}` : 'Run the relay to start hearing Discord';
@@ -117,6 +117,7 @@ export function ChatConnectionsSection() {
   /** A relay secret just renewed, shown in its row until Done. */
   const [renewed, setRenewed] = useState<{ connection: ChatConnectionView; secret: string } | null>(null);
   const [replacing, setReplacing] = useState<ChatConnectionView | null>(null);
+  const [details, setDetails] = useState<string | null>(null);
   /** Off connections whose setup someone opened from the row menu. */
   const [opened, setOpened] = useState<Set<string>>(() => new Set());
   // A long list shows the first few, then Show more (Rule 4).
@@ -188,23 +189,23 @@ export function ChatConnectionsSection() {
     CHAT_PROVIDERS.some((provider) => chatAppConnectable(provider) && free[provider].length > 0);
 
   return (
-    <section className="glass-card rounded-xl p-4 lg:p-5" aria-labelledby="chat-connections-heading">
+    <section className="@container glass-card rounded-xl p-4 lg:p-5" aria-labelledby="chat-connections-heading">
       <SettingsSectionHeader
         icon={MessagesSquare}
         headingId="chat-connections-heading"
         title="Chat apps (optional)"
-        description="Chat works in PM without a bot. Connect another app for private assistant messages or a company agent in a shared channel."
+        description="Chat here or connect an app for personal messages and shared channels."
         action={showAdd ? <Button size="sm" variant="secondary" onClick={() => startAdding(null)}>Add chat app</Button> : null}
       />
 
       {made?.provider === 'slack' && (
         <div className="mb-5 space-y-3 rounded-lg bg-emerald-500/[0.08] p-4">
-          <p className="text-sm text-zinc-100">Last step: in your Slack app, open Event Subscriptions, turn it on, and paste this Request URL. Subscribe to the bot events {SLACK_EVENTS[made.kind]}. If Slack says the URL didn&apos;t respond, the signing secret is wrong: use Replace token or secret in the row’s menu below.</p>
+          <p className="text-sm text-zinc-100">In Slack, turn on Event Subscriptions and paste this Request URL. Subscribe to {SLACK_EVENTS[made.kind]}. If Slack can’t verify the URL, choose Replace token or secret from the app menu below.</p>
           <CopyField label="Request URL" value={made.inbound_url} />
         </div>
       )}
       {made?.kind === 'company' && connections && !connections.find((c) => c.id === made.id)?.agents.some((agent) => agent.is_default) && (
-        <p className="mb-5 rounded-lg bg-white/[0.04] px-4 py-3 text-sm text-zinc-300">Next: pick the agent that answers, on its row below.</p>
+        <p className="mb-5 rounded-lg bg-white/[0.04] px-4 py-3 text-sm text-zinc-300">Choose who answers in the chat app below.</p>
       )}
 
       {read.failed ? (
@@ -214,7 +215,7 @@ export function ChatConnectionsSection() {
         <SkeletonRows label="Loading chat apps" leading="icon" detail action rows={2} />
       ) : connections.length === 0 ? (
         <>
-          <ul className="grid gap-3 sm:grid-cols-3" aria-label="Chat apps to connect">
+          <ul className="grid gap-3 @[34rem]:grid-cols-3" aria-label="Chat apps to connect">
             {CHAT_APPS.map((app) => {
               const available = chatAppConnectable(app.provider);
               return (
@@ -255,7 +256,10 @@ export function ChatConnectionsSection() {
             const status = connectionStatus(connection);
             const name = `${connection.provider_label} ${connection.kind === 'company' ? 'Company' : 'Personal'}`;
             // An off connection is one compact row; its setup shows when it is on, or opened from its menu.
-            const open = connection.enabled || opened.has(connection.id);
+            const renewedHere = renewed?.connection.id === connection.id;
+            const open = connection.enabled || opened.has(connection.id) || renewedHere;
+            const settled = status.health === 'connected' || status.health === 'quiet';
+            const technical = !settled || renewedHere || details === connection.id;
             const blocked = () => demoBlocked(isDemoMode);
             const actions: RowAction[] = [
               ...(!connection.enabled ? [{
@@ -286,7 +290,7 @@ export function ChatConnectionsSection() {
               },
             ];
             return (
-              <li key={connection.id} className="bg-surface-raised px-3 py-3 sm:px-4">
+              <li key={connection.id} className="bg-surface-raised p-3 @[34rem]:p-4">
                 <div className={`flex flex-wrap gap-3 ${open ? 'items-start' : 'items-center'}`}>
                   <LogoTile provider={connection.provider} badge={connectionHealthBadge(status.health)} />
                   <div className="min-w-0 flex-1 basis-36 wrap-anywhere">
@@ -295,18 +299,18 @@ export function ChatConnectionsSection() {
                       <Badge variant={connection.kind === 'company' ? 'info' : 'default'}>{connection.kind === 'company' ? 'Company' : 'Personal'}</Badge>
                       <Badge variant={status.variant} className="whitespace-nowrap">{status.label}</Badge>
                     </p>
-                    <p className="mt-0.5 truncate text-xs text-zinc-400">
+                    <p className="mt-1 text-xs text-zinc-400">
                       {connection.display_name}{connection.bot_handle ? ` · ${connection.bot_handle}` : ''}
                     </p>
                     {open && (
-                      <p className={`text-[11px] ${status.health === 'not_receiving' ? 'text-red-300' : status.health === 'waiting' ? 'text-amber-300' : 'text-zinc-500'}`}>
+                      <p className={`mt-1 max-w-prose text-xs ${status.health === 'not_receiving' ? 'text-red-300' : status.health === 'waiting' ? 'text-amber-300' : 'text-zinc-400'}`}>
                         {statusLine(connection, status.health)}
                       </p>
                     )}
                     {open && status.health === 'waiting' && connection.provider === 'telegram' && telegramLink(connection.bot_handle) && (
                       <Button size="sm" variant="secondary" className="mt-2 max-w-full" href={telegramLink(connection.bot_handle)!} target="_blank" rel="noopener noreferrer"
                         icon={<ProviderLogo provider="telegram" size="xs" badge="waiting" decorative />}>
-                        Open {connection.bot_handle} in Telegram
+                        Open in Telegram
                       </Button>
                     )}
                   </div>
@@ -316,25 +320,31 @@ export function ChatConnectionsSection() {
                   </div>
                 </div>
                 {open && (
-                  <div className="sm:pl-12">
-                    {connection.provider === 'slack' && (
+                  <div className="@[34rem]:pl-11">
+                    {settled && connection.provider !== 'telegram' && !renewedHere && (
+                      <Button size="sm" variant="secondary" className="mt-3" aria-expanded={technical}
+                        onClick={() => setDetails(technical ? null : connection.id)}>
+                        {technical ? 'Hide settings' : connection.provider_label + ' settings'}
+                      </Button>
+                    )}
+                    {technical && connection.provider === 'slack' && (
                       <div className="mt-3 space-y-3">
                         <CopyField label={`Request URL for Slack (events: ${SLACK_EVENTS[connection.kind]})`} value={connection.inbound_url} />
                         {/* Optional: answer questions and approvals with buttons in Slack. */}
-                        {connection.actions_url && <CopyField label="Optional: Interactivity Request URL (answer questions and approvals from Slack)" value={connection.actions_url} />}
+                        {connection.actions_url && <CopyField label="Interactivity Request URL (optional)" value={connection.actions_url} />}
                         {connection.actions_url && (
                           <Toggle
                             checked={connection.answer_buttons === true}
                             onChange={(on) => void setAnswerButtons(connection, on)}
                             disabled={busy === connection.id}
                             label="Answer buttons in Slack"
-                            description="Turn on after pasting the URL above under Interactivity in your Slack app. Until then, questions and approvals arrive with a link only."
+                            description="Paste the URL under Interactivity in Slack, then turn this on to answer questions and approvals with buttons."
                             size="sm"
                           />
                         )}
                       </div>
                     )}
-                    {connection.provider === 'discord' && (renewed?.connection.id === connection.id ? (
+                    {technical && connection.provider === 'discord' && (renewedHere && renewed ? (
                       <div className="mt-3 space-y-3">
                         <DiscordRelaySecret connection={connection} secret={renewed.secret} />
                         <div className="flex justify-end"><Button size="sm" onClick={() => setRenewed(null)}>Done</Button></div>

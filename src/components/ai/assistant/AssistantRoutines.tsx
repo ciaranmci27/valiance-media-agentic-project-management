@@ -86,12 +86,12 @@ function Routines({ assistant, identity, onChanged, triageOnly }: Props & { iden
   const disabled = !!saving || revalidating;
   const working = assistant.state === 'working';
   return (
-    <div ref={container} className="scroll-mt-24 space-y-3">
+    <div ref={container} className="@container scroll-mt-24 space-y-3">
       {refreshFailed && <EmptyState compact variant="error" title="Could not refresh routines" description="Showing the last known schedules." onRetry={reload} />}
       {!triageOnly && <p className="wrap-anywhere text-xs text-zinc-400">
-        {data.manual ? 'A saved schedule replaces the local schedule for that routine. Pausing stops both.' : 'Choose a schedule to start a routine.'}
+        {data.manual ? 'Saving a schedule here replaces the local one. Pausing stops both.' : 'Choose when each routine runs.'}
         {rows.some(row => row.id !== 'triage') && ` Updates go to your private chat with ${assistant.name}.`}
-        {' '}Asking once in chat leaves schedules unchanged.
+        {' '}One-time requests in chat leave schedules unchanged.
       </p>}
       <ul className="divide-y divide-white/[0.06]">
         {rows.map(row => {
@@ -108,20 +108,25 @@ function Routines({ assistant, identity, onChanged, triageOnly }: Props & { iden
             : pause ? { id, enabled: false }
             : setting && 'time' in setting ? { ...setting, enabled: true } : null;
           return (
-            <li key={id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-              <div className="min-w-0 flex-1 basis-56 space-y-1">
+            <li key={id} className="grid grid-cols-1 items-center gap-x-6 gap-y-2 py-3 last:pb-0 @4xl:grid-cols-[1fr_1fr_16rem]">
+              <div className="min-w-0 space-y-1">
                 <p className="text-sm font-medium text-zinc-200">{words[id][0]}</p>
                 <p className="text-xs text-zinc-400">{row.draftOnly ? 'Check every five minutes for replies you asked me to draft. Other mail stays private.'
                   : row.local && id === 'open-asks' ? 'Track questions you’re waiting for others to answer.' : words[id][1]}</p>
-                {setting && 'time' in setting && <p className="wrap-anywhere text-xs text-zinc-300">
+              </div>
+              <div className="min-w-0 space-y-1 wrap-anywhere text-xs tabular-nums">
+                {setting && 'time' in setting && <p className="text-zinc-300">
                   {setting.weekdays.map(day => WEEKDAY_SHORT[day]).join(', ')} · {setting.time} · {zone}
                 </p>}
-                <p className="text-xs text-zinc-400" role="status">
-                  {saving === id ? 'Saving' : status}
-                  {outcome && ' Last reported result ' + formatDateTime(outcome.finished_at, new Date(), zone) + ' (' + outcome.status + ').'}
-                </p>
+                <p className="text-zinc-300" role="status">{saving === id ? 'Saving' : status}</p>
+                {outcome && (
+                  <p className="text-zinc-400">
+                    Last run {outcome.status === 'success' ? 'completed' : outcome.status === 'failed' ? 'failed' : 'skipped'}
+                    {' · '}{formatDateTime(outcome.finished_at, new Date(), zone)}
+                  </p>
+                )}
               </div>
-              <div className="flex flex-wrap items-center gap-2 empty:hidden max-sm:w-full max-sm:[&>button]:grow">
+              <div className="flex flex-wrap items-center gap-2 empty:hidden @4xl:justify-end max-sm:[&>button]:grow">
                 {id !== 'triage' && canStart && <Button size="sm" variant="secondary" disabled={disabled}
                   onClick={() => { setError(''); setEditing({ row, version: data.version }); }}>{setting && 'time' in setting ? 'Edit schedule' : 'Set schedule'}</Button>}
                 {toggle && (canStart || pause) && (

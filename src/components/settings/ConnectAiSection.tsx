@@ -2,12 +2,15 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Bot, KeyRound, Loader2, Unplug } from 'lucide-react';
+import { Bot, KeyRound, Unplug } from 'lucide-react';
 import { connectionBlock } from '@/components/ai/assistant/assistant-view';
 import { ICONS } from '@/lib/icons';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { NewApiKeyDialog } from '@/components/settings/NewApiKeyDialog';
 import { CopyButton } from '@/components/agent/ConnectPanel';
+import { Bone, SkeletonRows } from '@/components/ui/Skeleton';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { Button } from '@/components/ui/Button';
 import { Tabs, tabId, tabPanelId } from '@/components/ui/Tabs';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -23,6 +26,20 @@ import { CONNECT_MEMORY_SCOPE, connectAbilities, connectKeyPreset, connectToolGu
 import type { AiSetupSessionView } from '@/lib/ai-setup';
 import { formatAgo, formatTime } from '@/lib/time-format';
 
+const toolDescription = (
+  <>Let <ProviderLogo provider="claude" size="xs" className="align-middle" decorative /> Claude, <ProviderLogo provider="chatgpt" size="xs" className="align-middle" decorative /> ChatGPT or another MCP tool work on your behalf.</>
+);
+
+export function ConnectAiSkeleton() {
+  return (
+    <section id="connect-ai" className="glass-card card-fill scroll-mt-6 rounded-xl p-4 lg:p-5">
+      <SettingsSectionHeader icon={ICONS.ai} title="Connect AI" description={toolDescription}
+        action={<Bone className="h-8 w-28 rounded-lg" />} />
+      <SkeletonRows label="Loading AI tools" rows={2} leading="icon" />
+    </section>
+  );
+}
+
 const LINK = 'rounded font-medium text-brand-300 underline underline-offset-2 hover:decoration-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500';
 
 const timeOf = (iso: string) => formatTime(iso);
@@ -37,9 +54,8 @@ const connectedOn = (iso: string) => new Date(iso).toLocaleDateString(appLocale(
  * a personal key instead, with the same access ticked. Plain words only:
  * no scopes, headers or tokens unless the person opens the key fallback.
  */
-export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false, showGuide, onToggleGuide }: {
-  showGuide: boolean;
-  onToggleGuide: () => void;
+export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false, anchor }: {
+  anchor: string;
   canMakeKeys: boolean;
   /** Show nothing unless this person can connect a tool now (a guest never sees a path they cannot use). */
   onlyWhenUsable?: boolean;
@@ -48,6 +64,13 @@ export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false, showGuid
   const { isDemoMode } = useDemo();
   const read = useRead(myConnectionsRead(isDemoMode));
   const view = read.data;
+  // A link from another view should reopen instructions even after a previous visit.
+  const [previousAnchor, setPreviousAnchor] = useState(anchor);
+  const [showGuide, setShowGuide] = useState(anchor === 'connect-ai');
+  if (previousAnchor !== anchor) {
+    setPreviousAnchor(anchor);
+    if (anchor === 'connect-ai' || anchor === 'my-keys') setShowGuide(anchor === 'connect-ai');
+  }
   const [tool, setTool] = useState<ConnectToolGuide['id']>('claude');
   const [removing, setRemoving] = useState<ConnectionView | null>(null);
   const [busy, setBusy] = useState(false);
@@ -96,32 +119,26 @@ export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false, showGuid
   const blocked = view ? connectionBlock(view) : null;
 
   if (onlyWhenUsable && (!view || blocked)) return null;
+  if (read.loading && !view) return <ConnectAiSkeleton />;
 
   return (
-    <section id="connect-ai" className="glass-card scroll-mt-6 rounded-xl p-4 lg:p-5" aria-labelledby="connect-ai-heading">
+    <section id="connect-ai" className="glass-card card-fill scroll-mt-6 rounded-xl p-4 wrap-anywhere lg:p-5" aria-labelledby="connect-ai-heading">
       <SettingsSectionHeader
         icon={ICONS.ai}
         headingId="connect-ai-heading"
         title="Connect AI"
-        description="Give Claude, ChatGPT or another AI tool access to your work with your permissions."
+        description={toolDescription}
         action={view && !blocked && (
-          <Button variant="secondary" size="sm" aria-expanded={showGuide} aria-controls="connect-ai-steps" onClick={onToggleGuide}>
+          <Button variant="secondary" size="sm" aria-expanded={showGuide} aria-controls={showGuide ? 'connect-ai-steps' : undefined} onClick={() => setShowGuide(!showGuide)}>
             {showGuide ? 'Hide instructions' : 'Connect a tool'}
           </Button>
         )}
       />
 
-      {read.loading && !view ? (
-        <div className="flex items-center gap-2 text-sm text-zinc-400" role="status">
-          <Loader2 size={14} className="animate-spin" aria-hidden="true" />Loading
-        </div>
-      ) : read.failed && !view ? (
-        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-zinc-300">
-          Could not load Connect AI.
-          <Button variant="secondary" size="sm" onClick={read.reload}>Try again</Button>
-        </div>
+      {read.failed && !view ? (
+        <EmptyState compact variant="error" title="Could not load AI tools" onRetry={read.reload} />
       ) : view ? (
-        <div className="space-y-6">
+        <div className="card-fill-grow flex flex-col gap-4">
           {blocked && (
             <p role="status" className="rounded-lg bg-amber-500/[0.14] px-3.5 py-3 text-sm text-zinc-200">
               {blocked === 'not_ready' && (isOwner
@@ -137,14 +154,14 @@ export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false, showGuid
             </p>
           )}
 
-          {!blocked && (
-            <div id="connect-ai-steps" hidden={!showGuide} className="space-y-4">
+          {!blocked && showGuide && (
+            <div id="connect-ai-steps" className="space-y-4">
               {isDemoMode ? (
                 <p className="text-sm text-zinc-400">This is a preview. Use the address in your own workspace to connect a tool.</p>
               ) : <div>
-                <p className="mb-2 text-xs font-medium text-zinc-400">Your address for AI tools</p>
-                <div className="flex flex-col gap-2 rounded-lg border border-white/[0.08] px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
-                  <code className="min-w-0 flex-1 break-all font-mono text-xs text-zinc-200">{view.mcp_url}</code>
+                <p className="mb-2 text-xs font-medium text-zinc-400">Your workspace address (MCP)</p>
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-white/[0.08] px-4 py-3">
+                  <code className="min-w-0 grow basis-36 break-all font-mono text-xs text-zinc-200">{view.mcp_url}</code>
                   <div className="flex-shrink-0">
                     <CopyButton text={view.mcp_url} what="Address" label="Copy address" />
                   </div>
@@ -183,17 +200,21 @@ export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false, showGuid
             </div>
           )}
 
-          <div>
-            <p className="mb-2 text-xs font-medium text-zinc-400">Connected apps</p>
-            {view.connections.length === 0 ? (
-              <p className="rounded-lg bg-white/[0.03] px-4 py-3 text-sm text-zinc-400">No AI tools connected yet.</p>
-            ) : (
+          {view.connections.length === 0 ? (
+            !showGuide && !blocked && (
+              <EmptyState compact icon={<ICONS.ai />} title="No AI tools connected yet"
+                description="Connect a tool to use it with your projects and tasks." />
+            )
+          ) : (
+            <div className="card-scroll">
+              <p className="mb-2 text-xs font-medium text-zinc-400">Connected apps</p>
               <ul className="divide-y divide-white/[0.06] overflow-hidden rounded-lg border border-white/[0.08]" aria-label="Connected apps">
                 {view.connections.map((connection) => (
-                  <li key={connection.id} className="flex items-center justify-between gap-3 bg-surface-raised px-3 py-2.5">
-                    <div className="min-w-0 flex-1">
+                  <li key={connection.id} className="flex flex-wrap items-center justify-between gap-3 bg-surface-raised px-3 py-2.5">
+                    <ProviderLogo provider={connection.client_name} size="sm" badge="done" decorative />
+                    <div className="min-w-0 grow basis-40">
                       <p className="truncate text-sm font-medium text-zinc-100">{connection.client_name}</p>
-                      <p className="mt-0.5 truncate text-xs text-zinc-400">
+                      <p className="mt-0.5 text-xs text-zinc-400">
                         Connected {connectedOn(connection.connected_at)}
                         <span aria-hidden="true"> · </span>
                         {connection.last_used_at ? `Last used ${formatAgo(connection.last_used_at, { midSentence: true })}` : 'Not used yet'}
@@ -222,8 +243,8 @@ export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false, showGuid
                   </li>
                 ))}
               </ul>
-            )}
-          </div>
+            </div>
+          )}
 
           {keySessions.length > 0 && (
             <div>
@@ -240,7 +261,7 @@ export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false, showGuid
           )}
 
           {showGuide && canMakeKeys && !blocked && (
-            <div className="flex flex-col gap-3 border-t border-white/[0.06] pt-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
               <p className="text-sm text-zinc-400">Tool cannot sign in? Give it a personal key with the same access.</p>
               <Button variant="secondary" size="sm" icon={<KeyRound size={13} aria-hidden="true" />} onClick={() => setKeyOpen(true)} disabled={isDemoMode}>
                 Use a personal key instead

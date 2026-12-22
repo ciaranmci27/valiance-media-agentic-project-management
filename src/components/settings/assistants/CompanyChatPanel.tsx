@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown, Trash2 } from 'lucide-react';
 import Modal from '@/components/ui/Modal';
+import { IconButton } from '@/components/ui/IconButton';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/inputs/Checkbox';
 import { Select, type SelectOption } from '@/components/ui/inputs/Select';
@@ -21,19 +22,12 @@ const LISTEN_OPTIONS: SelectOption[] = [
 
 /** Where a private chat's id comes from, per provider, when it cannot be found by name. */
 const FIND_ID_HINT: Record<string, string> = {
-  telegram: 'A private group has no name to look up: mention the bot there once, then pick the group from the ones it saw recently.',
+  telegram: 'For a private group, mention the bot there first. Then choose the group from Seen recently.',
   discord: 'Mention the bot in the channel once, then pick it from the ones it saw recently.',
-  slack: 'A private channel: invite the bot first, then type the channel name.',
+  slack: 'For a private channel, invite the bot first, then enter the channel name.',
 };
 
-/**
- * A company connection's settings, inside its row (owner critique C10): one
- * plain line first ("You're set: messages to @Bot go to Alexa", or what to
- * pick), then everything optional folded under "Optional: add the bot to a
- * group": which agents answer there and channels mapped to an agent. A group
- * the bot saw recently can be picked instead of typing its name. Each change
- * saves at once (none in the demo).
- */
+/** Choose who replies by default, with optional group or channel overrides. */
 export function CompanyChatPanel({ connection, isDemo = false }: { connection: ChatConnectionView; isDemo?: boolean }) {
   const { team } = useApp();
   const [choosing, setChoosing] = useState(false);
@@ -42,7 +36,9 @@ export function CompanyChatPanel({ connection, isDemo = false }: { connection: C
   const [channelAgent, setChannelAgent] = useState('');
   const [listen, setListen] = useState<ChatListenMode>('mentions');
   const [channelError, setChannelError] = useState<string | null>(null);
-  const [groupsOpen, setGroupsOpen] = useState(connection.channels.length > 0);
+  const [groupsOpen, setGroupsOpen] = useState(false);
+  const groupsId = `chat-routes-${connection.id}`;
+  const routesLabel = connection.provider === 'telegram' ? 'Groups' : 'Channels';
   const handle = connection.bot_handle || `the ${connection.provider_label} bot`;
 
   const base = `/api/workspace/chat-connections/${connection.id}`;
@@ -80,81 +76,74 @@ export function CompanyChatPanel({ connection, isDemo = false }: { connection: C
   };
 
   return (
-    <div className="mt-3 space-y-4 border-t border-white/[0.06] pt-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="@container mt-4 space-y-4 border-t border-white/[0.06] pt-4 wrap-anywhere">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         {fallback ? (
-          <p className="flex min-w-0 items-start gap-2 text-sm text-zinc-200">
+          <p className="flex min-w-0 grow basis-60 items-start gap-2 text-sm text-zinc-200">
             <CheckCircle2 size={15} className="mt-0.5 flex-shrink-0 text-emerald-300" aria-hidden="true" />
-            <span>You&apos;re set: messages to {handle} go to <span className="font-medium">{fallback.name}</span>.{connection.agents.length > 1 ? ` Mention another agent by name to reach it.` : ''}</span>
+            <span><span className="font-medium">{fallback.name}</span> answers messages to {handle}.{connection.agents.length > 1 ? ` Mention another agent to reach it.` : ''}</span>
           </p>
         ) : (
-          <p className="text-sm text-zinc-300">Pick the agent that answers messages to {handle}.</p>
+          <p className="grow basis-60 text-sm text-zinc-300">Pick the agent that answers messages to {handle}.</p>
         )}
-        <Button size="sm" variant={fallback ? 'ghost' : 'secondary'} onClick={() => { if (!demoBlocked(isDemo)) setChoosing(true); }}>{connection.agents.length ? 'Change' : 'Pick the agent'}</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="secondary" onClick={() => { if (!demoBlocked(isDemo)) setChoosing(true); }}>
+            {connection.agents.length ? 'Change agents' : 'Pick the agent'}
+          </Button>
+          <Button size="sm" variant="secondary" aria-expanded={groupsOpen} aria-controls={groupsOpen ? groupsId : undefined}
+            onClick={() => setGroupsOpen((open) => !open)}>
+            {routesLabel}{connection.channels.length ? ` (${connection.channels.length})` : ' (optional)'}
+            <ChevronDown size={14} aria-hidden="true" className={`motion-safe:transition-transform ${groupsOpen ? 'rotate-180' : ''}`} />
+          </Button>
+        </div>
       </div>
 
-      <div>
-        <button
-          type="button"
-          aria-expanded={groupsOpen}
-          onClick={() => setGroupsOpen((open) => !open)}
-          className="inline-flex items-center gap-1.5 rounded text-xs font-medium text-zinc-400 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-        >
-          <ChevronDown size={13} aria-hidden="true" className={`transition-transform ${groupsOpen ? 'rotate-180' : ''}`} />
-          Optional: add the bot to a {connection.provider === 'telegram' ? 'group' : 'channel'}{connection.channels.length ? ` (${connection.channels.length})` : ''}
-        </button>
-        {groupsOpen && <div className="mt-2">
-        <p className="text-[11px] text-zinc-500">Add the bot to a {connection.provider === 'telegram' ? 'group' : 'channel'}, then choose which agent answers there.</p>
-        {connection.channels.length > 0 && (
-          <ul className="mt-1.5 divide-y divide-white/[0.06]">
-            {connection.channels.map((route) => (
-              <li key={route.id} className="flex flex-col gap-2 py-2 sm:flex-row sm:items-center">
-                <div className="min-w-0 sm:w-40">
-                  <p className="truncate text-sm text-zinc-100">{route.channel_name ?? route.channel_id}</p>
-                </div>
-                <div className="grid flex-1 grid-cols-[1fr_1fr_auto] items-center gap-2">
-                  <div className="min-w-0"><Select size="sm" ariaLabel={`Agent for ${route.channel_name ?? route.channel_id}`} value={route.agent_id} options={agentOptions}
-                    disabled={busy === route.id} onChange={(value) => { if (value !== route.agent_id) void save(route.id, `/channels/${route.id}`, 'PATCH', { agent_id: value }); }} /></div>
-                  <div className="min-w-0"><Select size="sm" ariaLabel={`What ${agentName(route.agent_id)} hears in ${route.channel_name ?? route.channel_id}`} value={route.listen} options={LISTEN_OPTIONS}
-                    disabled={busy === route.id} onChange={(value) => { if (value !== route.listen) void save(route.id, `/channels/${route.id}`, 'PATCH', { listen: value }); }} /></div>
-                  <button
-                    type="button"
-                    disabled={busy === route.id}
-                    onClick={() => void save(route.id, `/channels/${route.id}`, 'DELETE', undefined, 'Channel unmapped')}
-                    className="rounded-md p-1.5 text-zinc-500 transition-colors hover:bg-rose-500/15 hover:text-rose-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-500"
-                    aria-label={`Unmap ${route.channel_name ?? route.channel_id}`}
-                  >
-                    <Trash2 size={14} aria-hidden="true" />
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-        <form className="mt-2 grid gap-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-start" onSubmit={(event) => { event.preventDefault(); void addChannel(); }}>
-          <TextInput size="sm" aria-label="Group or channel" placeholder={connection.provider === 'telegram' ? 'Group name' : 'Channel name, like #general'} value={channel}
-            onChange={(value) => { setChannel(value); setChannelError(null); }} />
-          <Select size="sm" ariaLabel="Agent for the new channel" value={channelAgent || fallback?.id || ''} options={agentOptions} placeholder="Agent"
-            disabled={connection.agents.length === 0} onChange={setChannelAgent} />
-          <Select size="sm" ariaLabel="What it hears in the new channel" value={listen} options={LISTEN_OPTIONS} onChange={(value) => setListen(value as ChatListenMode)} />
-          <Button size="sm" type="submit" variant="secondary" disabled={busy === 'add-channel'}>{busy === 'add-channel' ? 'Adding' : 'Add'}</Button>
-        </form>
-        {channelError && <p className="mt-2 text-sm text-red-300" role="alert">{channelError}</p>}
-        {(connection.recent_channels ?? []).length > 0 && (
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] text-zinc-500">Seen recently:</span>
-            {(connection.recent_channels ?? []).map((recent) => (
-              <button key={recent.id} type="button" onClick={() => { setChannel(recent.id); setChannelError(null); }}
-                className="rounded-full bg-white/[0.05] px-2.5 py-1 text-[11px] text-zinc-300 hover:bg-white/[0.09] hover:text-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-                aria-label={`Use ${recent.name ?? recent.id}`}>
-                {recent.name ?? recent.id}
-              </button>
-            ))}
-          </div>
-        )}
-        {FIND_ID_HINT[connection.provider] && <p className="mt-1.5 text-[11px] text-zinc-500">{FIND_ID_HINT[connection.provider]}</p>}
-        </div>}
-      </div>
+      {groupsOpen && (
+        <div id={groupsId} className="space-y-3 border-t border-white/[0.06] pt-4">
+          <p className="text-sm text-zinc-300">Add the bot to a {connection.provider === 'telegram' ? 'group' : 'channel'}, then choose which agent answers there.</p>
+          {connection.channels.length > 0 && (
+            <ul className="divide-y divide-white/[0.06]">
+              {connection.channels.map((route) => (
+                <li key={route.id} className="flex flex-col gap-2 py-2 @[36rem]:flex-row @[36rem]:items-center">
+                  <div className="min-w-0 @[36rem]:w-40">
+                    <p className="truncate text-sm text-zinc-100">{route.channel_name ?? route.channel_id}</p>
+                  </div>
+                  <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2">
+                    <div className="min-w-0"><Select size="sm" ariaLabel={`Agent for ${route.channel_name ?? route.channel_id}`} value={route.agent_id} options={agentOptions}
+                      disabled={busy === route.id} onChange={(value) => { if (value !== route.agent_id) void save(route.id, `/channels/${route.id}`, 'PATCH', { agent_id: value }); }} /></div>
+                    <div className="min-w-0"><Select size="sm" ariaLabel={`What ${agentName(route.agent_id)} hears in ${route.channel_name ?? route.channel_id}`} value={route.listen} options={LISTEN_OPTIONS}
+                      disabled={busy === route.id} onChange={(value) => { if (value !== route.listen) void save(route.id, `/channels/${route.id}`, 'PATCH', { listen: value }); }} /></div>
+                    <IconButton size="sm" tone="danger" icon={<Trash2 />} disabled={busy === route.id}
+                      label={`Unmap ${route.channel_name ?? route.channel_id}`}
+                      onClick={() => void save(route.id, `/channels/${route.id}`, 'DELETE', undefined, 'Channel unmapped')} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          <form className="grid grid-cols-1 items-start gap-3 @[24rem]:grid-cols-2 @[40rem]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_auto]" onSubmit={(event) => { event.preventDefault(); void addChannel(); }}>
+            <TextInput size="sm" aria-label="Group or channel" placeholder={connection.provider === 'telegram' ? 'Group name' : 'Channel name, like #general'} value={channel}
+              onChange={(value) => { setChannel(value); setChannelError(null); }} />
+            <Select size="sm" ariaLabel="Agent for the new channel" value={channelAgent || fallback?.id || ''} options={agentOptions} placeholder="Agent"
+              disabled={connection.agents.length === 0} onChange={setChannelAgent} />
+            <Select size="sm" ariaLabel="What it hears in the new channel" value={listen} options={LISTEN_OPTIONS} onChange={(value) => setListen(value as ChatListenMode)} />
+            <Button size="sm" type="submit" variant="secondary" disabled={busy === 'add-channel'}>{busy === 'add-channel' ? 'Adding' : 'Add'}</Button>
+          </form>
+          {channelError && <p className="text-sm text-red-300" role="alert">{channelError}</p>}
+          {(connection.recent_channels ?? []).length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-zinc-400">Seen recently</span>
+              {(connection.recent_channels ?? []).map((recent) => (
+                <Button key={recent.id} type="button" size="sm" variant="secondary" className="max-w-full"
+                  onClick={() => { setChannel(recent.id); setChannelError(null); }} aria-label={`Use ${recent.name ?? recent.id}`}>
+                  <span className="truncate">{recent.name ?? recent.id}</span>
+                </Button>
+              ))}
+            </div>
+          )}
+          {FIND_ID_HINT[connection.provider] && <p className="text-xs text-zinc-400">{FIND_ID_HINT[connection.provider]}</p>}
+        </div>
+      )}
 
       <ChooseAgentsDialog
         isOpen={choosing}
@@ -231,10 +220,10 @@ function ChooseAgents({ connection, candidates, onClose }: { connection: ChatCon
                   disabled={blocked}
                   onChange={(checked) => setPicked((prev) => (checked ? [...prev, agent.id] : prev.filter((id) => id !== agent.id)))}
                   label={agent.name}
-                  description={agent.can_act_for ? undefined : 'Needs "Act for a person" on its Access tab'}
+                  description={agent.can_act_for ? undefined : 'Needs "Act for a person" on its Advanced tab'}
                 />
                 {!agent.can_act_for && (
-                  <Button size="sm" variant="ghost" href={`/ai/agents/${agent.id}?tab=access`}>Open Access</Button>
+                  <Button size="sm" variant="ghost" href={`/ai/agents/${agent.id}?tab=access`}>Open Advanced</Button>
                 )}
               </li>
             );

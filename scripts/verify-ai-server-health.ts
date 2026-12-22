@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ServerHealth } from '@/components/ai/ServerHealth';
-import { liveChecks, type AiServerCapacity, type AiServerHeartbeat } from '@/lib/ai-server';
+import { serverUpdateStatus, liveChecks, type AiServerCapacity, type AiServerHeartbeat } from '@/lib/ai-server';
 
 const heartbeat: AiServerHeartbeat = {
   version: null, provider: null, provider_ready: true, feed_connected: true,
@@ -47,4 +47,22 @@ const checks = liveChecks({
   app_version: 'test', assistants_on: true, backup: { state: 'unknown', last_at: null, size_bytes: null, kept: 0 },
 }, 'codex');
 assert.doesNotMatch(checks.find(row => row.key === 'listening')!.line, /workers? ready/);
+const update = (version: string | null, state?: AiServerHeartbeat['update_state'], extra?: Partial<AiServerHeartbeat>) =>
+  serverUpdateStatus({ heartbeat: { ...heartbeat, version, update_state: state, ...extra }, paused_at: null }, '2.1.10');
+assert.equal(update('2.1.9', 'linked').label, 'Update pending');
+assert.equal(update('2.1.10', 'linked').label, 'Linked');
+assert.equal(update('2.1.11', 'linked').label, 'Ahead of PM');
+assert.equal(update('2.1.11', 'linked').guide, 'manage');
+assert.equal(update('2.1.11').guide, 'link', 'A manual server has no link to manage, even when ahead of PM');
+assert.equal(update('2.1.9').label, 'Update available');
+assert.equal(update('2.1.10').label, 'Manual');
+assert.equal(update('2.1.9', 'updating').label, 'Updating');
+assert.equal(update('2.1.9', 'waiting').label, 'Waiting');
+assert.equal(update('2.1.9', 'failed').label, 'Update failed');
+for (const old of ['0.2.0', 'development', null]) assert.equal(update(old).label, 'Version unknown');
+for (const extra of [{ down_since: heartbeat.reported_at }, { reported_at: new Date(0).toISOString() }]) {
+  assert.equal(update('2.1.10', 'linked', extra).label, 'Offline');
+}
+assert.equal(serverUpdateStatus({ heartbeat, paused_at: heartbeat.reported_at }, '2.1.10').label, 'Paused');
+assert.equal(serverUpdateStatus({ heartbeat: null, paused_at: null }, '2.1.10').label, 'Awaiting connection');
 console.log('AI server health passed');

@@ -4,6 +4,7 @@ import { Activity, useCallback, useEffect, useMemo, useRef, useState, useSyncExt
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Card, CardRow } from '@/components/ui/Card';
 import { Clock } from 'lucide-react';
+import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -65,7 +66,13 @@ const ASSISTANT_SUBTITLES: Record<AssistantView, string> = {
   profile: 'Choose how your assistant communicates and works with you.',
   activity: 'Review the work your assistant has done for you.',
   memory: 'Review what your assistant remembers about your preferences.',
-  connections: 'Choose where you can chat with your assistant.',
+  connections: 'Link a chat account or connect an AI tool to your work.',
+  history: 'Review changes and actions recorded for this agent.',
+  'agent-runs': 'Review each run and see how it ended.',
+  rules: 'Set limits and decide when this agent asks for help.',
+  billing: 'Review how this agent’s work is billed.',
+  projects: 'See which projects this agent works on and how.',
+  access: 'Manage agent permissions, keys and server settings.',
   settings: 'Choose what your assistant can access and do for you.',
 };
 
@@ -104,7 +111,8 @@ export function AiHomePage() {
   }, [redirect, router]);
   const active = aiTabFrom(tab, hub.access, requestedView, anchor);
   const assistantPending = useRead(active === 'assistant' ? myAssistantRead(isDemoMode) : null).loading;
-  const section = availableAssistantView(assistantViewFrom(requestedView, anchor), hub, access?.role === 'guest', assistantPending);
+  const billing = isModuleEnabled(access, 'billing') && hasPermission(access, 'billing.manage');
+  const section = availableAssistantView(assistantViewFrom(requestedView, anchor), hub, access?.role === 'guest', { pending: assistantPending, billing, demo: isDemoMode });
   const activityViews = activityViewsFor(hub.access);
   const view = activityViewFrom(anchor === 'agent-updates' || tab === 'updates' ? null : requestedView, hub.access);
   const manageCompany = hub.access.companyAgents;
@@ -322,7 +330,7 @@ export function AiHomePage() {
         {panel('budgets', <BudgetsTab />)}
         {panel('setup', <SetupTab active={active === 'setup'} />)}
         {panel('assistant', (
-          <YourAssistantTab hub={hub} anchor={anchor} section={section} visible={active === 'assistant'} onChange={openAssistant} onOpenSetup={onOpenSetup} />
+          <YourAssistantTab hub={hub} anchor={anchor} section={section} billing={billing} visible={active === 'assistant'} onChange={openAssistant} onOpenSetup={onOpenSetup} />
         ))}
       </div>
     </div>

@@ -17,6 +17,7 @@ import { AvailableCard } from './AvailableCard';
 import { UpdateProgress } from './UpdateProgress';
 import { WhatsNew } from './WhatsNew';
 import { ConnectionCard } from './ConnectionCard';
+import { AiServerUpdateCard, useServerUpdates } from './AiServerUpdateCard';
 import { DatabaseCard } from './DatabaseCard';
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : 'Something went wrong. Try again.');
@@ -52,6 +53,7 @@ function writeApplied(version: string | null) {
 export function UpdatesSection() {
   const { isDemoMode } = useDemo();
   const fixtureName = useFixtureName();
+  const server = useServerUpdates(!isDemoMode && !fixtureName);
   const read = useRead(isDemoMode || fixtureName ? null : updatesRead);
 
   const [checking, setChecking] = useState(false);
@@ -143,7 +145,12 @@ export function UpdatesSection() {
   // A sample state (development only) wins over demo mode, so the demo server can show every state.
   if ((isDemoMode && !fixtureName) || fixtureName === 'demo') return <DemoPanel />;
   if (fixtureName === 'loading' || (!fixtureName && read.loading)) return <UpdatesSkeleton />;
-  if (fixtureName === 'error' || !state || !phase) return <LoadError onRetry={read.reload} />;
+  if (fixtureName === 'error' || !state || !phase) return (
+    <div className="space-y-6">
+      <LoadError onRetry={read.reload} />
+      <AiServerUpdateCard server={server} />
+    </div>
+  );
 
   const connection = state.role === 'install' ? state.connection : null;
   const justUpdated = phase.kind === 'current' && (fixtureName === 'updated' || (!!appliedVersion && appliedVersion === state.current));
@@ -180,6 +187,7 @@ export function UpdatesSection() {
           <UpdateProgress
             run={phase.run}
             progress={phase.progress}
+            serverNotice={!!server && (server.loading || server.failed || server.refreshFailed || !!server.data?.keys.length)}
             breaking={phase.releases.some((release) => release.breaking)}
             database={state.database}
             connection={connection}
@@ -224,6 +232,7 @@ export function UpdatesSection() {
   return (
     <div id="updates" className="scroll-mt-6 space-y-6">
       {hero}
+      <AiServerUpdateCard server={server} />
       {connectionFirst && connectionCard}
       {whatsNew}
       {!connectionFirst && connectionCard}

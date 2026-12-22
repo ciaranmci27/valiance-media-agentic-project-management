@@ -5,7 +5,7 @@ import { DEFAULT_BRAND } from '@/lib/brand';
 import { MODULE_IDS } from '@/lib/modules/registry';
 const url = new URL(location.href);
 const guest = url.searchParams.has('guest-assistant');
-const member = url.searchParams.has('member') || url.searchParams.get('tab') === 'assistant';
+const member = url.searchParams.has('member') || (url.searchParams.get('tab') === 'assistant' && !url.searchParams.has('manager'));
 const modules = MODULE_IDS.filter(id => (id !== 'inbox' || url.searchParams.has('mail'))
   && (id !== 'agents' || (url.pathname !== '/invoices' && !url.searchParams.has('no-agents'))));
 const teamMemberId = guest ? 'guest' : member ? 'member' : 'owner';
@@ -22,7 +22,10 @@ export const useDemo = () => ({ isDemoMode: url.searchParams.has('demo') });
 const store = {
   rotateApiKey: async () => ({ secret: 'example-only' }),
   team: [{ id: 'owner', name: 'Casey', role: 'owner', status: 'active' }],
-  apiKeys: member || !url.searchParams.has('directory') ? [] : [{ name: 'Test server', team_member_id: 'owner', scopes: ['agents.host'], last_used_at: new Date().toISOString() }],
+  apiKeys: member || !url.searchParams.has('directory') ? [] : [
+    ...url.searchParams.has('manager') ? [{ id: 'mine', name: 'My automation', key_prefix: 'example_personal', created_by: 'owner',
+      created_at: '2026-01-01T00:00:00Z', team_member_id: 'owner', scopes: ['projects.read'] }] : [],
+    { id: 'fixture-key', name: 'Test server', key_prefix: 'example', created_by: 'owner', created_at: '2026-01-01T00:00:00Z', team_member_id: 'owner', scopes: ['agents.host'], last_used_at: new Date().toISOString() }],
   projects: [], visibleProjects: [], tasks: [], agentActivity: [], businessSettings: {}, loadErrors: [],
   projectGoals: [], taskSuggestions: [], timeEntries: [], allTasks: [],
   filters: { status: [], priority: [], assigneeIds: [], tags: [], search: '' },
@@ -59,7 +62,8 @@ export const useApp = () => url.searchParams.has('edit') ? editStore
 export const useBrand = () => DEFAULT_BRAND;
 export const useAppTimeZone = () => 'America/Phoenix';
 export const useRouter = () => ({
-  replace: (s: string) => location.replace(s), push: (s: string) => location.assign(s),
+  replace: (s: string) => location.replace(url.searchParams.has('manager') && s.startsWith('/ai?')
+    ? s.replace('/ai?', '/ai?directory&manager&mail&') : s), push: (s: string) => location.assign(s),
   prefetch: (s: string) => window.dispatchEvent(new CustomEvent('route-prefetch', { detail: s })),
 });
 // Next publishes native history changes to useSearchParams without a reload.
@@ -86,7 +90,7 @@ export const usePathname = () => location.pathname;
 export function useParams() {
   const parts = location.pathname.split('/');
   if (parts[1] === 'portal') return { token: parts[2], fileId: parts[4] };
-  return { slug: parts.at(-1) };
+  return { slug: parts.at(-1), id: parts.at(-1) };
 }
 export function notFound(): never { throw new Error('Unexpected missing guide'); }
 export default function Link({ href, children, className, onFocus, 'aria-label': label }: ComponentProps<'a'>) {

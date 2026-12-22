@@ -6,33 +6,33 @@ For admins. Give every person their own AI assistant: it keeps their tasks and r
 
 - Each assistant is a **personal agent** bound to one person. It sees and does only what that person may, and everything it does records them. Details: [Identity and access](identity-and-access.md#personal-agents).
 - The app holds the assistant's identity, settings, switches, chat and audit trail.
-- **Your AI server runs the AI.** The AI server is the server that runs your agents and assistants. For assistants it is the harness that runs personal agents: it collects each assistant's key, receives its chat messages and work events, calls your model and answers. The app does not run a model itself. Until the AI server connects an assistant, it reads "Getting ready". AI > Setup has one **AI server** card with a status line for company agents and one for assistants, each showing whether it is connected.
+- **Your AI server runs the AI.** The AI server is the server that runs your agents and assistants. For assistants it is the harness that runs personal agents: it collects each assistant's key, receives its chat messages and work events, calls your model and answers. The app does not run a model itself. Until the AI server connects an assistant, it reads "Getting ready". Check the connection in **AI Agents > Setup > AI server**.
 
 ## Set up
 
 ### 1. Turn it on
 
 1. Settings > Workspace > Features: turn on **AI agents**. Turn on **Webhooks** too, so chat messages reach the assistant at once.
-2. AI > Setup: switch on **Turn on assistants**.
-3. Optional: **What you call them**, such as "Helper". The sidebar and each person's page use this name.
+2. In **AI Agents > Setup**, turn on **Allow personal assistants**.
+3. Choose **Edit name** to set an optional name such as "Helper". The sidebar and each person's page use this name.
 
 Turning assistants off puts every assistant on hold: its writes answer `423 assistants_off` (reads, heartbeats and telemetry still work), nobody new gets one, and chat gets "Assistants are off in this workspace right now." People still see theirs on their page, on hold, with Pause, Undo and the switches.
 
 ### 2. Choose who gets one
 
-1. Under **Who gets one**, add a role or a group. Members is the common choice.
-2. Press **Give everyone their assistant**. You see who gets one first, then confirm.
+1. Under **Who gets an assistant**, add a role or a group. Members is the common choice.
+2. Choose **Preview recipients**, check the list, then select **Assign assistants**.
 3. People who join later with that role, are added to that group, or move into that role, get theirs then (while assistants are on).
 
-Removing a role or group later leaves the assistants it gave with their people. A setup whose template is gone, or whose feature is off, says so on its row and in the preview. **Give everyone** reports how many people got one and how many could not.
+Removing a role or group later leaves the assistants it gave with their people. A setup whose template is gone, or whose feature is off, says so on its row and in the preview. **Assign assistants** reports how many people got one and how many could not.
 
 ### 3. Connect your AI server
 
-AI > Setup > **AI server** > Assistants > **Make the assistants key** makes it for you and shows it once: `assistants.provision`, `webhooks.manage` and the scopes your assistants' templates carry (each key the service collects is narrowed to what this key carries). The line reads **Waiting for your AI server** until the server collects its first assistant's key, then **Connected**. Status rows that need the service link here.
+The [AI server setup guide](runtime.md) covers new and existing installations. One standard AI server handles both personal assistants and company agents. If it is already connected, keep its key.
 
-Today the assistants connection is its own key (`assistants.provision`), beside the company agents' key (`agents.host`); one server can hold both. A server that already runs company agents on an `agents.host` key can also serve every assistant's events and leases on that key: tick **Every assistant, including new ones** in its agent picker ([Events](events-and-webhooks.md#pools-of-workers-and-host-keys)). It still needs the assistants key to collect each assistant's own key.
+#### Custom hosts using the separate assistants API
 
-The server needs that API key, made by an Owner, carrying `assistants.provision`. With it, it:
+For the separate API, an Owner supplies a key with `assistants.provision`, the relevant assistant template scopes and `webhooks.manage` for webhooks. The service follows these steps.
 
 1. Lists assistants without a key: `GET /api/v1/assistants?needs_key=true` (MCP `list_assistants`).
 2. Collects each key once: `POST /api/v1/assistants/{id}/key`. No person ever handles these keys.
@@ -40,8 +40,6 @@ The server needs that API key, made by an Owner, carrying `assistants.provision`
 4. Sends a heartbeat for each assistant (`POST /api/v1/agents/heartbeat` with that assistant's key), so Status can tell when the service stops.
 
 Each assistant then works the normal [work loop](work-loop.md) with its own key, and answers chat as below.
-
-The setup wizard on the AI server card makes the key and the two files the standard runtime needs (`compose.yml` and `.env`). What an AI server does, step by step, and how to build your own: [The agent runtime contract](runtime.md).
 
 A setup with an endpoint cannot be deleted until the endpoint goes: turn the setup off instead, so its assistants keep hearing their chat. An endpoint filtered to one assistant (`member_id`) still works, for a host that runs only some of them.
 
@@ -133,14 +131,15 @@ When the person's assistant will not answer right now, the app says so itself, u
 
 ## What employees see
 
-In **AI Agents**, the **Your assistant** card shows the name, status and inbox sorting. Choose **Chat** to talk, or **Manage** to open the personal page. During setup, Home opens the next step. After setup there are six views.
+In **AI Agents**, the **Your assistant** card shows the name, status and inbox sorting. Choose **Chat** to talk, or **Manage** to open the personal page. The tabs depend on the person’s access and enabled features.
 
-- **Home** shows the assistant’s status, inbox sorting controls and examples to try in chat.
+- **Overview** shows the assistant’s status and examples to try in chat.
 - **Profile** holds the photo, initials color, name, title, purpose and writing preferences. The assistant follows the person's time zone.
 - **Activity** links each reply draft to its original message in Inbox. It also lists recent actions, with Undo for tasks the assistant created or finished and for inbox sorts.
 - **Memory** lets people review and remove what their assistant remembers.
 - **Connections** groups chat accounts, connected AI tools and personal keys. Keys are available to team members only.
-- **Settings** controls approvals, inbox sorting and the other switches. People can pause or resume their assistant here.
+- **Settings** controls inbox access, capabilities, approvals and routines. People can pause or resume their assistant here.
+- Managers can also see project assignments and, with billing access, billing settings. **Advanced** is the last tab for agent keys, permissions and server configuration. Personal keys stay under Connections.
 
 In **Profile**, choose a preset or set the chat tone and reply length separately. Under **External email**, choose how to address people, sign off and write replies. The person's own draft review flags phrases they asked the assistant to avoid. Presets leave permissions, approvals and inbox access alone.
 

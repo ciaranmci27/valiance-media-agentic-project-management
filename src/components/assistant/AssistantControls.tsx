@@ -1,9 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Briefcase, Clock, Contact, FolderKanban, Globe, Inbox, MessageCircle, Receipt, SlidersHorizontal, User } from 'lucide-react';
+import { Card, CardHeader } from '@/components/ui/Card';
 import { useSearchParams } from 'next/navigation';
 import { AssistantInboxes } from '@/components/ai/assistant/AssistantInboxes';
 import { ExamplePrompts } from '@/components/ai/HowToUseMe';
+import { hasPermission, isModuleEnabled } from '@/lib/access-control';
+import { useAuth } from '@/lib/auth-context';
 import { actionRules } from '@/lib/assistant-actions';
 import { assistantExamples } from '@/lib/assistant-setup';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -16,14 +20,21 @@ import { toast } from '@/components/ui/Toast';
 import { SWITCH_GROUPS, SWITCH_WORDS, type AssistantSwitch, type AssistantSwitches, type MyAssistantView } from '@/lib/assistant';
 import { saveMyAssistant } from './assistant-api';
 
+const groupIcons: Record<string, typeof User> = {
+  'Projects and tasks': FolderKanban, 'Personal assistance': User, Inbox, 'Client updates': MessageCircle,
+  'Client portal': Globe, Contacts: Contact, Sales: Briefcase, Time: Clock, Billing: Receipt,
+};
+
 /** Both setup and settings use the same list. Saved preferences are never evidence of access. */
-export function AssistantControls({ assistant, capabilities, isDemo, busy, onSaving, setup = false }: {
+export function AssistantControls({ assistant, capabilities, isDemo, busy, onSaving, setup = false, extras, refresh }: {
   assistant: NonNullable<MyAssistantView['assistant']>;
   capabilities: MyAssistantView['capabilities'];
   isDemo: boolean;
   busy: boolean;
   onSaving: (saving: boolean) => void;
   setup?: boolean;
+  extras?: ReadonlyMap<AssistantSwitch, ReactNode>;
+  refresh?: ReactNode;
 }) {
   const params = useSearchParams();
   const [example, setExample] = useState<AssistantSwitch>();
@@ -36,9 +47,12 @@ export function AssistantControls({ assistant, capabilities, isDemo, busy, onSav
     el?.focus({ preventScroll: true });
     el?.scrollIntoView({ block: 'center' });
   }, [target, id]);
-  if (!capabilities) return null;
-  const { configurable, revocable, inboxSetup } = capabilities;
-  const choices = !setup && !isDemo && assistant.has_personal_inbox;
+  const { configurable = [], revocable = [], inboxSetup } = capabilities ?? {};
+
+  const { access } = useAuth();
+  const mail = !setup && !isDemo && isModuleEnabled(access, 'inbox') && hasPermission(access, 'inbound_email.personal');
+  const choices = mail && !!capabilities && assistant.has_personal_inbox;
+  const connect = mail && inboxSetup && !choices;
   const save = async (switches: Partial<AssistantSwitches>) => {
     if (isDemo || busy) return;
     onSaving(true);
@@ -52,63 +66,85 @@ export function AssistantControls({ assistant, capabilities, isDemo, busy, onSav
     }
   };
 
-  return (
-    <div className="space-y-4">
-      {choices && (
-        <div id="sort-inbox" tabIndex={-1} className="scroll-mt-24">
-          <AssistantInboxes assistant={assistant} busy={busy} onSaving={onSaving} />
-        </div>
-      )}
-      {!!configurable.length && <div className="grid gap-6 lg:grid-cols-2">
-        {SWITCH_GROUPS.map((group) => {
-          const available = group.switches.filter(key => configurable.includes(key));
-          if (!available.length) return null;
-          return (
-            <div className="min-w-0 only:col-span-full" key={group.label}>
-              <GroupLabel as="h4">{group.label}</GroupLabel>
-              <ul className="divide-y divide-white/[0.06]">
-                {available.map(key => (
-                  <li key={key} id={setup ? undefined : 'assistant-switch-' + key} tabIndex={setup ? undefined : -1}
-                    className="scroll-mt-24 space-y-2 py-3 last:pb-0 focus:outline-none focus:ring-2 focus:ring-brand-500">
-                    {key === 'sort_inbox' ? (
-                      <>
-                        <InboxSorting anchored assistant={assistant} isDemo={isDemo} busy={busy} onSaving={onSaving}
-                          onSaved={enabled => setExample(enabled ? key : undefined)} />
-                        {!setup && !isDemo && assistant.preferences.switches.sort_inbox && (
-                          <Button size="sm" variant="secondary" href="#assistant-routines">Check sorting schedule</Button>
-                        )}
-                      </>
-                    ) : (
-                      <div id={!setup && key === 'draft_replies' ? 'draft-replies' : undefined} className="scroll-mt-24">
-                        <Toggle
-                          checked={assistant.preferences.switches[key]}
-                          onChange={(value) => void save({ [key]: value })}
-                          disabled={isDemo || busy}
-                          label={SWITCH_WORDS[key].label}
-                          description={SWITCH_WORDS[key].help}
-                        />
-                      </div>
-                    )}
-                    {example === key && assistant.state === 'working' &&
-                      <ExamplePrompts agentId={assistant.id} examples={assistantExamples(capabilities, key)} chatWorks={!isDemo && !busy} />}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          );
-        })}
-      </div>}
-      {!setup && inboxSetup && !isDemo && !choices && (
+  const groups = SWITCH_GROUPS.flatMap(group => {
+    const available = group.switches.filter(key => configurable.includes(key) || extras?.has(key));
+    const inbox = group.switches.includes('sort_inbox') && (choices || connect);
+    if (!available.length && !inbox) return [];
+    const Icon = groupIcons[group.label] ?? SlidersHorizontal;
+    const switches = (
+      <ul className="divide-y divide-white/[0.06]">
+        {available.map(key => (
+          <li key={key} id={setup ? undefined : 'assistant-switch-' + key} tabIndex={setup ? undefined : -1}
+            className="scroll-mt-24 space-y-2 py-3 last:pb-0 focus:outline-none focus:ring-2 focus:ring-brand-500">
+            {configurable.includes(key) && (key === 'sort_inbox' ? (
+              <>
+                <InboxSorting anchored assistant={assistant} isDemo={isDemo} busy={busy} onSaving={onSaving}
+                  onSaved={enabled => setExample(enabled ? key : undefined)} />
+                {!setup && !isDemo && assistant.preferences.switches.sort_inbox && (
+                  <Button size="sm" variant="secondary" href="#assistant-routines">Check sorting schedule</Button>
+                )}
+              </>
+            ) : (
+              <div id={!setup && key === 'draft_replies' ? 'draft-replies' : undefined} className="scroll-mt-24">
+                <Toggle
+                  checked={assistant.preferences.switches[key]}
+                  onChange={(value) => void save({ [key]: value })}
+                  disabled={isDemo || busy}
+                  label={SWITCH_WORDS[key].label}
+                  description={SWITCH_WORDS[key].help}
+                />
+              </div>
+            ))}
+            {extras?.get(key)}
+            {capabilities && example === key && assistant.state === 'working' &&
+              <ExamplePrompts agentId={assistant.id} examples={assistantExamples(capabilities, key)} chatWorks={!isDemo && !busy} />}
+          </li>
+        ))}
+      </ul>
+    );
+    if (setup) return [(
+      <div className="min-w-0 only:col-span-full" key={group.label}>
+        <GroupLabel as="h4">{group.label}</GroupLabel>
+        {switches}
+      </div>
+    )];
+    return [(
+      <Card className="break-inside-avoid" key={group.label} title={group.label} as="h3" icon={<Icon />} action={inbox && connect && (
         <Button id="sort-inbox" size="sm" variant="secondary" href={EMAIL_PAGES.mine}>Connect your inbox</Button>
+      )}>
+        {inbox && choices && (
+          <div id="sort-inbox" tabIndex={-1} className="scroll-mt-24 border-b border-white/[0.06] pb-3 last:border-0 last:pb-0">
+            <AssistantInboxes assistant={assistant} busy={busy} onSaving={onSaving} />
+          </div>
+        )}
+        {inbox && connect && <p className="text-xs text-zinc-400">Connect a personal inbox, then choose what to share.</p>}
+        {!!available.length && switches}
+      </Card>
+    )];
+  });
+  const remove = !!revocable.length && (
+    <RemoveSavedAccess
+      key={[assistant.id, ...revocable].join('/')}
+      count={revocable.length}
+      disabled={isDemo || busy}
+      onRemove={() => void save(Object.fromEntries(revocable.map(key => [key, false])))}
+    />
+  );
+  if (setup) return (
+    <div className="space-y-4">
+      {!!groups.length && <div className="grid gap-6 lg:grid-cols-2">{groups}</div>}
+      {remove}
+    </div>
+  );
+  if (!groups.length && !revocable.length && !refresh) return null;
+
+  return (
+    <div className="@container space-y-3">
+      <CardHeader title="What it does for you" icon={<SlidersHorizontal />} action={refresh} className="-mx-4 lg:-mx-5 py-0!" />
+      {!!groups.length && (
+        <div className={groups.length > 1 ? 'space-y-6 gap-6 @3xl:columns-2' : undefined}>{groups}</div>
       )}
-      {!!revocable.length && (
-        <RemoveSavedAccess
-          key={[assistant.id, ...revocable].join('/')}
-          count={revocable.length}
-          disabled={isDemo || busy}
-          onRemove={() => void save(Object.fromEntries(revocable.map(key => [key, false])))}
-        />
-      )}
+      {remove && <Card>{remove}</Card>}
     </div>
   );
 }

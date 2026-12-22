@@ -8,13 +8,13 @@ import { Markdown } from '@/components/ui/Markdown';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { OutcomeLine } from '@/components/settings/workspace/OutcomeLine';
 import { digestNotes, estimateWords } from './update-phase';
-import { CheckButton, CopyCode, Mono, TechDetails, checkedLabel } from './parts';
+import { UpdateActions, CheckButton, CopyCode, Mono, TechDetails, checkedLabel } from './parts';
 import { ConnectionBlocker } from './ConnectionBlocker';
 
 /**
  * Settings > Updates when a newer release is out: one call to action.
  * "2.0.43 is ready", how far behind this app is, a short summary, anything
- * marked Breaking or Database called out plainly, and Update now. When the
+ * marked Breaking or Database called out plainly, and Prepare update. When the
  * GitHub connection stops it, the reason sits right where the button is,
  * with the one thing to do.
  */
@@ -114,20 +114,20 @@ export function AvailableCard({
 
         {!allowed && <ConnectionBlocker connection={connection} finishing={finishing} onFinish={onFinish} />}
 
-        <div className="flex flex-col gap-3 border-t border-white/[0.06] pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-3">
-            <Button onClick={onUpdate} disabled={!allowed || busy}
-              icon={busy ? <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <CircleArrowUp size={14} aria-hidden="true" />}>
-              {busy ? 'Starting' : 'Update now'}
-            </Button>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
+          <div className="min-w-0 flex-auto basis-60 space-y-1">
             <p className="text-xs text-zinc-400">
-              {allowed ? `${estimateWords(state.history)} Your live app changes only when you apply it.` : 'Unlocks once GitHub is connected.'}
+              {allowed ? `${estimateWords(state.history)} Nothing goes live until you apply the update.` : 'Connect GitHub to prepare this update.'}
             </p>
+            <p className="text-[11px] text-zinc-400" aria-live="polite">{checking ? 'Asking GitHub' : checkedLabel(state.checkedAt)}</p>
           </div>
-          <div className="flex items-center gap-2 sm:justify-end">
-            <span className="text-[11px] text-zinc-400" aria-live="polite">{checking ? 'Asking GitHub' : checkedLabel(state.checkedAt)}</span>
-            <CheckButton checking={checking} onCheck={onCheck} variant="ghost" />
-          </div>
+          <UpdateActions>
+            <CheckButton checking={checking} onCheck={onCheck} />
+            <Button size="sm" onClick={onUpdate} disabled={!allowed || busy}
+              icon={busy ? <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <CircleArrowUp size={14} aria-hidden="true" />}>
+              {busy ? 'Preparing' : 'Prepare update'}
+            </Button>
+          </UpdateActions>
         </div>
 
         {connection?.status === 'permissions_unconfirmed' && connection.unconfirmed.length > 0 && (

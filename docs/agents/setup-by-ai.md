@@ -100,6 +100,12 @@ A profile names which MCP tools an agent sees. Core ships `generic`: every tool 
 
 A profile only narrows. The key still decides what each call may do.
 
+## AI server installation
+
+For a new company, use the [AI server setup guide](runtime.md#new-company). Check whether a server is already connected before making a key. A standard AI server collects agent keys itself. Keep existing connections and data when [upgrading an older installation](runtime.md#existing-ai-server).
+
+With the owner's approval, [link the server to PM updates](runtime.md#link-updates) once on the host. Use the production PM address. Check the schedule and confirm **Linked** in **Settings > Updates**. If the host is custom or the owner chooses manual updates, report that explicitly. Never arrange an independent schedule that installs the newest published image.
+
 ## Assistant setups
 
 To give every person their own assistant ([Assistants](assistants.md)):
@@ -107,7 +113,7 @@ To give every person their own assistant ([Assistants](assistants.md)):
 1. `create_assistant_setup`: a role (`match_role`) or a group (`match_group_id`), and a template (default `personal-assistant`).
 2. `provision_assistants` with `dry_run: true`. Read the plan back to the person.
 3. `provision_assistants` again without `dry_run`, until `remaining` is 0.
-4. The host that runs them collects each key once (`list_assistants` with `needs_key: true`, then `POST /api/v1/assistants/{id}/key`, REST only).
+4. The standard AI server collects the keys automatically. Only a separate assistant host needs to collect each key itself (`list_assistants` with `needs_key: true`, then `POST /api/v1/assistants/{id}/key`, REST only).
 
 Also: `list_assistant_setups`, and `PATCH` or `DELETE /api/v1/assistant-setups/{id}`.
 

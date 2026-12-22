@@ -209,10 +209,14 @@ async function serverOwners() {
   check('one worker or none says nothing', instancesLine({ count: 1, working: 1 }) === null && instancesLine({ count: 0, working: 0 }) === null && instancesLine(null) === null);
   check('three working is "3 working now"', instancesLine({ count: 3, working: 3 }) === '3 working now', instancesLine({ count: 3, working: 3 }));
   check('some idle are counted apart', instancesLine({ count: 3, working: 1 }) === '3 running, 1 working now', instancesLine({ count: 3, working: 1 }));
-  check('Profile and Activity come before project setup', PROFILE_TABS.join() === 'overview,profile,activity,projects,rules,access,billing', PROFILE_TABS);
-  check('leave out gated tabs for viewers without either permission', profileTabs(false, false).join() === 'overview,profile,projects,rules,access');
+  check('Profile and Activity come before project setup', PROFILE_TABS.join() === 'overview,profile,activity,projects,connections,rules,billing,access', PROFILE_TABS);
+  check('leave out gated tabs for viewers without either permission', profileTabs(false, false).join() === 'overview,profile,projects,connections,rules,access');
   check('billing and runs have separate permissions', profileTabs(false, true).includes('billing') && !profileTabs(false, true).includes('activity')
     && profileTabs(true, false).includes('activity') && !profileTabs(true, false).includes('billing'));
+  check('never offer someone else’s personal connections', !profileTabs(true, true, true).includes('connections'));
+  check('technical anchors and new tab names resolve to their existing sections',
+    profileTabOf('advanced').tab === 'access' && profileTabOf('settings').tab === 'rules'
+    && profileTabOf('access', '#cn-pack').anchor === 'cn-pack' && profileTabOf(null, '#cn-host').tab === 'access');
   check('activity has its own tab', profileTabOf('activity').tab === 'activity');
   check('old Activity anchor opens Activity', profileTabOf(null, '#ov-activity').tab === 'activity');
   check('old Identity anchor opens Profile', profileTabOf('rules', '#rp-identity').tab === 'profile' && profileTabOf(null, '#rp-identity').tab === 'profile');

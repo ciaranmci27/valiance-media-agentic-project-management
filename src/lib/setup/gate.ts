@@ -50,7 +50,7 @@ export function setupPending({ role, setupCompleted, demo }: Omit<SetupGateInput
   return !demo && role === 'owner' && setupCompleted === undefined;
 }
 
-export type WizardStepId = 'account' | 'workspace' | 'usage' | 'billing' | 'email' | 'team' | 'projects' | 'ai' | 'done';
+export type WizardStepId = 'account' | 'workspace' | 'usage' | 'billing' | 'email' | 'team' | 'projects' | 'done';
 
 /**
  * The wizard's steps for the switched-on modules: Billing details only with
@@ -66,7 +66,6 @@ export function wizardSteps(modules: readonly ModuleId[] = MODULE_IDS): WizardSt
     'email',
     'team',
     'projects',
-    ...(modules.includes('agents') ? ['ai' as const] : []),
     'done',
   ];
 }
@@ -90,4 +89,9 @@ export function gettingStartedLeft(input: GettingStartedInput): GettingStartedIt
   if (!input.hasProject) left.push('project');
   if (input.billingOn && !input.billingDetailsSet) left.push('billing');
   return left;
+}
+
+/** Optional Dashboard prompt, separate from the required onboarding checklist. */
+export function offerAiSetup(enabled: readonly ModuleId[], team: readonly { role: string }[] | null): boolean {
+  return enabled.includes('agents') && team !== null && !team.some((member) => member.role === 'agent');
 }

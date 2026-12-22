@@ -1,52 +1,10 @@
 import type { ProvisionPreview } from '@/lib/assistant';
 
-export const AI_GOALS = ['mine', 'team', 'company'] as const;
-export type AiGoal = (typeof AI_GOALS)[number];
-
-export function parseGoals(saved: string | null): AiGoal[] {
-  const selected = saved?.split(',');
-  return AI_GOALS.filter((goal) => selected?.includes(goal));
-}
-
-// A device-local preference only. Access, the server, assignments and the pilot
-// are read from PM, never inferred from a saved choice.
-const storageKey = (memberId: string) => `ai-setup-goals:${memberId}`;
-
-export function readGoals(memberId: string | null): AiGoal[] {
-  try {
-    return memberId ? parseGoals(window.localStorage.getItem(storageKey(memberId))) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveGoals(memberId: string | null, goals: AiGoal[]) {
-  if (!memberId) return;
-  try {
-    window.localStorage.setItem(storageKey(memberId), goals.join(','));
-  } catch {
-    // With storage blocked the guide still works for this visit.
-  }
-}
-
-export function guideFor(input: {
-  goals: AiGoal[];
-  assistantsOn: boolean;
-  existingTeam: boolean;
-  serverReady: boolean;
-  pilotReady: boolean;
-  skipPilot: boolean;
-}) {
-  const wantsTeam = input.goals.includes('team');
-  const wantsPersonal = wantsTeam || input.goals.includes('mine');
-  const showCompany = input.goals.includes('company');
-  const showTeam = input.assistantsOn && (input.existingTeam || (wantsTeam && (input.pilotReady || input.skipPilot)));
-  const next = !input.serverReady ? 'server'
-    : wantsPersonal && !input.assistantsOn ? 'enable'
-    : wantsTeam && showTeam ? 'team'
-    : wantsPersonal && !input.pilotReady ? 'pilot'
-    : showCompany ? 'company' : 'personal';
-  return { wantsTeam, wantsPersonal, showCompany, showTeam, next } as const;
+/** Either read can prove that assistants are in use. Both must answer before suggesting a first test. */
+export function assistantSetupState(enabled: boolean, rules: number | undefined, assigned: number | undefined) {
+  if (!enabled) return 'off';
+  if (rules || assigned) return 'existing';
+  return rules === undefined || assigned === undefined ? 'checking' : 'first';
 }
 
 /** Provisioning returns one row per template, but its total_missing counts people. */

@@ -82,8 +82,8 @@ export function ProjectsSkeleton({ canAdd }: { canAdd: boolean }) {
 
 export function GuideSkeleton({ name }: { name: string }) {
   return (
-    <Card title={`How to use ${name}`} icon={<ICONS.agent />}>
-      <Skeleton label="Loading agent guide" className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+    <Card className="@container" title={`How to use ${name}`} icon={<ICONS.agent />}>
+      <Skeleton label="Loading agent guide" className="grid grid-cols-1 gap-6 @[38rem]:grid-cols-2">
         <div className="space-y-4">
           {['What it does', 'What it won’t do'].map(label => (
             <div key={label}>
@@ -148,19 +148,19 @@ export function AccessFieldsSkeleton() {
   );
 }
 
-export function AccessSkeleton({ personal }: { personal: boolean }) {
+export function AccessSkeleton({ personal, own = false }: { personal: boolean; own?: boolean }) {
   return (
     <AccessColumns
       main={<>
         {personal ? (
-          <Card title="Who it works for" icon={<Users />}>
+          <Card title={own ? 'Admin controls' : 'Who it works for'} icon={<Users />}>
             <Skeleton label="Loading access"><Bone className="h-5 w-2/3" /></Skeleton>
           </Card>
         ) : <AccessFieldsSkeleton />}
         <Card title="Where it runs" icon={<Server />}><FieldPlaceholder /></Card>
         {!personal && <Card title="Managed by" icon={<ShieldCheck />}><Bone className="h-6 w-32" /></Card>}
       </>}
-      side={<Card title="Keys" icon={<KeyRound />}>
+      side={<Card title="Agent keys" icon={<KeyRound />}>
         <div className="space-y-2">
           <Bone className="h-4 w-2/3" />
           <Bone className="h-4 w-1/2" />

@@ -1,8 +1,8 @@
 'use client';
 
-import { Activity, useRef, useState, type ReactNode } from 'react';
+import { Activity, lazy, Suspense, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { AlertTriangle, ChevronRight, Clock, Mail, Loader2, PauseCircle, RotateCcw } from 'lucide-react';
+import { AlertTriangle, ChevronRight, Mail, Loader2, PauseCircle, RotateCcw } from 'lucide-react';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { AssistantActivityBand } from '@/components/assistant/AssistantActivityBand';
 import { AssistantSettingsCard } from '@/components/assistant/AssistantSettingsCard';
@@ -11,7 +11,10 @@ import { ShowMore } from '@/components/ui/ShowMore';
 import { Button } from '@/components/ui/Button';
 import { Pill } from '@/components/ui/Pill';
 import { toast } from '@/components/ui/Toast';
-import { Card } from '@/components/ui/Card';
+import { Card, CardRow } from '@/components/ui/Card';
+import { SkeletonRows } from '@/components/ui/Skeleton';
+import { assistantTab, managementView, type ManagementView } from '@/lib/agent-sections';
+import { ManagementSkeleton } from '@/components/agent/profile/ManagementSkeleton';
 import { Tabs, tabId, tabPanelId } from '@/components/ui/Tabs';
 import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
 import { AgentProfilePanel } from '@/components/ai/AgentProfilePanel';
@@ -20,9 +23,8 @@ import { ICONS } from '@/lib/icons';
 import { useApp } from '@/lib/store';
 import { openAsk } from '@/lib/chat/app-chat-client';
 import { ExamplePrompts } from '@/components/ai/HowToUseMe';
-import { canEditOwnAssistantKey } from '@/lib/developers-settings';
 import { hasPermission } from '@/lib/access-control';
-import { ASSISTANT_VIEWS, ASSISTANT_VIEW_LABELS, aiHomeHref, type AssistantView } from '@/lib/ai-home';
+import { ASSISTANT_VIEWS, ASSISTANT_VIEW_LABELS, aiHomeHref, assistantViewFrom, type AssistantView } from '@/lib/ai-home';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { peekRead, useRead, warmReads } from '@/lib/query-cache';
@@ -30,25 +32,28 @@ import { agentAutonomyRead, myAssistantRead, personalizationRead, myAiBudgetRead
 import { extendStepOf, myBudgetLine, myBudgetPill } from '@/lib/ai-budgets-ui';
 import { ExtendBudget } from '@/components/ai/budgets/ExtendBudget';
 import {
-  BROKEN_WORDS, fixerWords, linkedFor, HOLD_WORDS, HOST_DOWN_WORDS, PERSON_STATE_WORDS, type BrokenReason, type HoldReason, type MyAssistantView,
+  BROKEN_WORDS, fixerWords, linkedFor, HOLD_WORDS, HOST_DOWN_WORDS, PERSON_STATE_WORDS, type AssistantDraft, type BrokenReason, type HoldReason, type MyAssistantView,
 } from '@/lib/assistant';
 import { EMPTY_SETUP, assistantExamples, setupProgress } from '@/lib/assistant-setup';
 import { assistantMemoryRead } from './assistant-setup-client';
-import { AssistantAccessCard, assistantAccessRead } from './AssistantAccessCard';
-import { AssistantRoutines } from './AssistantRoutines';
+import { assistantAccessRead } from './AssistantAccessCard';
 import { AssistantMemoryCard } from './AssistantMemoryCard';
 import { AssistantSetupWizard } from './AssistantSetupWizard';
+
+const ManagedAssistant = lazy(() => import('@/components/agent/profile/ManagedAssistant'));
 
 type Assistant = NonNullable<MyAssistantView['assistant']>;
 
 export type AssistantNavigation = {
   section: AssistantView;
+  billing?: boolean;
   visible?: boolean;
   onChange: (view: AssistantView) => void;
 };
 
 /** Settings edits and setup steps survive a switch. Unopened views do no work. */
-export function AssistantSections({ section: active, visible = true, checking, onChange, warm, keepProfileActive, ...panels }: AssistantNavigation & {
+export function AssistantSections({ section: active, visible = true, checking, onChange, warm, keepProfileActive, agentId, billing, ...panels }: AssistantNavigation & {
+  agentId?: string;
   warm?: (section: AssistantView) => void;
   keepProfileActive?: boolean;
   checking?: boolean;
@@ -59,24 +64,44 @@ export function AssistantSections({ section: active, visible = true, checking, o
   settings?: ReactNode;
   connections: ReactNode;
 }) {
-  const available = ASSISTANT_VIEWS.filter((key) => panels[key] != null);
+  const parent = assistantTab(active);
+  const managed = managementView(active);
+  const [lastManaged, setLastManaged] = useState<ManagementView>();
+  if (managed && managed !== lastManaged) setLastManaged(managed);
   const [visited, setVisited] = useState<AssistantView[]>([]);
   if (!visited.includes(active)) setVisited([...visited, active]);
-
+  const local = { ...panels, access: null, projects: null, billing: null };
+  const available = ASSISTANT_VIEWS.filter(key => local[key] != null || (agentId && (key === 'projects' || key === 'access' || (key === 'billing' && billing))));
+  const views = (key: AssistantView) => {
+    if (!agentId) return;
+    if (key === 'activity') return [
+      { key, label: 'Recent activity' }, { key: 'history', label: ASSISTANT_VIEW_LABELS.history }, { key: 'agent-runs', label: 'Runs' },
+    ];
+    if (key === 'settings') return [{ key, label: 'Capabilities and routines' }, { key: 'rules', label: 'Rules and limits' }];
+  };
   return (
     <div className="space-y-6" hidden={checking}>
       <Tabs label="Assistant views" idPrefix="assistant" scrollable
-        tabs={available.map((key) => ({ key, label: ASSISTANT_VIEW_LABELS[key], warm: warm && (() => warm(key)) }))}
-        active={active} onChange={onChange} />
-      {available.map((key) => (
-        <div key={key} role="tabpanel" id={tabPanelId('assistant', key)} aria-labelledby={tabId('assistant', key)} hidden={key !== active}>
-          {(!checking || key === 'profile') && (key === active || visited.includes(key)) && (
+        tabs={available.map(key => ({ key, label: ASSISTANT_VIEW_LABELS[key], views: views(key), warm: warm && (() => warm(key)) }))}
+        active={parent} onChange={onChange} activeView={active} onViewChange={key => onChange(assistantViewFrom(key))} />
+      {available.map(key => (
+        <div key={key} role="tabpanel" id={managed && key === parent ? undefined : tabPanelId('assistant', key)}
+          aria-labelledby={tabId('assistant', key)} hidden={key !== active || !!managed}>
+          {local[key] && (!checking || key === 'profile') && (key === active || visited.includes(key)) && (
             <Activity mode={(visible && key === active) || (key === 'profile' && keepProfileActive) ? 'visible' : 'hidden'}>
-              {panels[key]}
+              {local[key]}
             </Activity>
           )}
         </div>
       ))}
+      {agentId && lastManaged && (lastManaged !== 'billing' || billing) && (
+        <div role="tabpanel" id={managed ? tabPanelId('assistant', parent) : undefined}
+          aria-labelledby={tabId('assistant', assistantTab(lastManaged))} hidden={!managed}>
+          <Suspense fallback={<ManagementSkeleton view={lastManaged} />}>
+            <ManagedAssistant agentId={agentId} view={lastManaged} visible={visible && !!managed && !checking} onChange={onChange} />
+          </Suspense>
+        </div>
+      )}
     </div>
   );
 }
@@ -103,10 +128,11 @@ export function AssistantOverviewCard({ identity, status, actions, prompts }: {
   );
 }
 
-export function AssistantHome({ view, assistant, tools, checking, ...navigation }: AssistantNavigation & {
+export function AssistantHome({ view, assistant, tools, checking, management, ...navigation }: AssistantNavigation & {
   view: MyAssistantView;
   assistant: Assistant;
   tools: ReactNode;
+  management: boolean;
   checking?: boolean;
 }) {
   const { isDemoMode } = useDemo();
@@ -238,42 +264,24 @@ export function AssistantHome({ view, assistant, tools, checking, ...navigation 
     preview: { available: false, reason: null, delivery: '' },
   } : undefined;
   const settings = (
-    <div className="space-y-6">
-      <AssistantSettingsCard assistant={assistant} capabilities={capabilities} isDemo={isDemoMode} savingSort={savingSort} onSavingSort={setSavingSort}
+    <AssistantSettingsCard assistant={assistant} capabilities={capabilities} isDemo={isDemoMode} savingSort={savingSort} onSavingSort={setSavingSort}
         action={!isDemoMode && (deferred || progress.finished) && (
-          <Button size="sm" variant="ghost" onClick={restart} disabled={restarting} icon={<RotateCcw size={13} aria-hidden="true" />}>
+          <Button size="sm" variant="secondary" onClick={restart} disabled={restarting} icon={<RotateCcw size={13} aria-hidden="true" />}>
             {deferred ? 'Continue setup' : 'Run setup again'}
           </Button>
         )} />
-      {!isDemoMode && !guest && (
-        <Card id="assistant-routines" title="Routines" icon={<Clock />}>
-          <AssistantRoutines assistant={assistant} />
-        </Card>
-      )}
-      {!isDemoMode && <AssistantAccessCard assistant={assistant} />}
-      {!isDemoMode && member?.status === 'active' && canEditOwnAssistantKey(access, member.delegate_of) && (
-        <details className="space-y-3">
-          <summary className="cursor-pointer text-sm font-medium text-zinc-300">Advanced</summary>
-          <Button size="sm" variant="secondary" href={`/ai/agents/${assistant.id}?tab=access`}>Permissions and keys</Button>
-        </details>
-      )}
-    </div>
   );
   return (
     <>
-      <AssistantSections checking={checking} section={navigation.section} visible={navigation.visible} onChange={change} warm={warm} keepProfileActive={dirty}
+      <AssistantSections agentId={management ? assistant.id : undefined} billing={navigation.billing} checking={checking} section={navigation.section} visible={navigation.visible} onChange={change} warm={warm} keepProfileActive={dirty}
         overview={setup ?? overview} settings={settings} connections={tools}
         profile={guest ? null : (
           <div id="assistant-profile" className="scroll-mt-24">
             <AgentProfilePanel personal checking={checking} key={profileKey} agentId={assistant.id} allowEmail={capabilities?.configurable.includes('draft_replies')} onDirtyChange={setDirty} demo={demo} />
           </div>
         )}
-        activity={(
-          <div className="space-y-6">
-            <AssistantActivityBand showInbox={sorting} assistantName={assistant.name} isDemo={isDemoMode} />
-            {capabilities?.configurable.includes('draft_replies') && <DraftReviews isDemo={isDemoMode} />}
-          </div>
-        )}
+        activity={<PersonalActivity showInbox={sorting} assistantName={assistant.name} isDemo={isDemoMode}
+          canDraft={!!capabilities?.configurable.includes('draft_replies')} />}
         memory={capabilities?.configurable.includes('remember') ? (
           <AssistantMemoryCard assistantName={assistant.name} canWrite={capabilities.actions.includes('memory.write')}
             isDemo={isDemoMode} onOpenSettings={() => change('settings')} />
@@ -283,13 +291,30 @@ export function AssistantHome({ view, assistant, tools, checking, ...navigation 
   );
 }
 
-// Share Activity's read and its loading, retry and refresh cycle.
-function DraftReviews({ isDemo }: { isDemo: boolean }) {
-  const drafts = useRead(myAssistantActivityRead(isDemo)).data?.drafts;
-  const [shown, setShown] = useState(10);
-  if (!drafts?.length) return null;
+// Both lists use the same cached response, including undo and refresh.
+function PersonalActivity({ showInbox, assistantName, isDemo, canDraft }: {
+  showInbox: boolean; assistantName: string; isDemo: boolean; canDraft: boolean;
+}) {
+  const read = useRead(myAssistantActivityRead(isDemo));
+  const drafts = canDraft ? read.data?.drafts : null;
+  const paired = !!drafts?.length || (canDraft && read.loading && !read.data);
   return (
-    <Card title="Reply drafts" icon={<Mail />} bodyClassName="">
+    <div className="@container">
+      <CardRow className={paired ? '@[52rem]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : ''}>
+        <AssistantActivityBand showInbox={showInbox} assistantName={assistantName} isDemo={isDemo} paired={paired} />
+        {paired && <DraftReviews drafts={drafts} />}
+      </CardRow>
+    </div>
+  );
+}
+
+function DraftReviews({ drafts }: { drafts?: readonly AssistantDraft[] | null }) {
+  const [shown, setShown] = useState(10);
+  if (!drafts) return <Card title="Reply drafts" icon={<Mail />} bodyClassName="">
+    <SkeletonRows label="Loading reply drafts" action className="border-t border-white/[0.06]" />
+  </Card>;
+  return (
+    <Card id="assistant-reply-drafts" title="Reply drafts" icon={<Mail />} scrollBody bodyClassName="@[52rem]:max-h-[clamp(20rem,55dvh,40rem)] @[52rem]:overflow-y-auto">
       <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
         {drafts.slice(0, shown).map((draft) => {
           const target = new URLSearchParams({ thread: draft.thread_id });
@@ -298,7 +323,7 @@ function DraftReviews({ isDemo }: { isDemo: boolean }) {
             <li key={draft.id}>
               <Link href={`/inbox?${target}`} prefetch={false}
                 className="flex items-center gap-3 px-4 py-3 hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 lg:px-5">
-                <span className="min-w-0 flex-1 truncate text-sm text-zinc-200">{draft.subject || 'No subject'}</span>
+                <span className="min-w-0 flex-1 line-clamp-2 wrap-anywhere text-sm text-zinc-200">{draft.subject || 'No subject'}</span>
                 <span className="inline-flex items-center gap-1 text-xs font-medium text-zinc-400">
                   Review <ChevronRight size={15} aria-hidden="true" />
                 </span>

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Activity } from 'lucide-react';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { SkeletonRows } from '@/components/ui/Skeleton';
-import { Button } from '@/components/ui/Button';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill, type PillTone } from '@/components/ui/Pill';
 import { ShowMore, SHOW_MORE_STEP } from '@/components/ui/ShowMore';
 import { TextInput } from '@/components/ui/inputs/TextInput';
@@ -56,7 +56,7 @@ export function AssistantStatusSection() {
   const broken = rows.filter((row) => row.state === 'broken' || row.host_down).length;
 
   return (
-    <section className="glass-card rounded-xl p-4 lg:p-5" aria-labelledby="assistant-status-heading">
+    <section className="glass-card card-fill rounded-xl p-4 lg:p-5" aria-labelledby="assistant-status-heading">
       <SettingsSectionHeader
         icon={Activity}
         headingId="assistant-status-heading"
@@ -68,12 +68,9 @@ export function AssistantStatusSection() {
       {read.loading && !read.data ? (
         <SkeletonRows label="Loading assistant status" action className="rounded-lg border border-white/[0.08]" />
       ) : read.failed && !read.data ? (
-        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-zinc-300">
-          Could not load assistants.
-          <Button variant="secondary" size="sm" onClick={read.reload}>Try again</Button>
-        </div>
+        <EmptyState compact variant="error" title="Could not load assistants" onRetry={read.reload} />
       ) : rows.length === 0 ? (
-        <p className="rounded-lg bg-white/[0.03] px-4 py-3 text-sm text-zinc-400">No assistants assigned yet. Try your own or review recipients above.</p>
+        <EmptyState compact title="No assistants assigned" description="Once you assign assistants, you can check each one here." />
       ) : (
         <>
           {rows.length > 10 && (
@@ -81,17 +78,17 @@ export function AssistantStatusSection() {
               <TextInput type="search" size="sm" placeholder="Search people" value={search} onChange={(value) => { setSearch(value); setShown(SHOW_MORE_STEP); }} aria-label="Search people" />
             </div>
           )}
-          <ul className="divide-y divide-white/[0.06] overflow-hidden rounded-lg border border-white/[0.08]">
+          <ul className="card-scroll divide-y divide-white/[0.06]">
             {filtered.slice(0, shown).map((row) => (
-              <li key={row.id} className="flex items-center justify-between gap-3 bg-surface-raised px-3 py-2.5">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-zinc-100">{row.person.name}</p>
-                  <p className="text-xs text-zinc-500 sm:truncate">
+              <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <div className="min-w-0 grow basis-36 wrap-anywhere">
+                  <p className="text-sm font-medium text-zinc-100">{row.person.name}</p>
+                  <p className="text-xs text-zinc-400">
                     {row.name}{row.host_down ? ` · ${HOST_DOWN_WORDS}` : row.reason ? ` · ${reasonWords(row.reason)}` : ''}
                   </p>
                 </div>
                 <div className="flex flex-shrink-0 items-center gap-2">
-                  <Pill tone={STATE_PILL[row.state].tone}>{STATE_PILL[row.state].label}</Pill>
+                  <Pill dot tone={STATE_PILL[row.state].tone}>{STATE_PILL[row.state].label}</Pill>
                   {(() => {
                     const fix = fixFor(row);
                     if (!fix) return null;
@@ -103,7 +100,8 @@ export function AssistantStatusSection() {
                 </div>
               </li>
             ))}
-            {filtered.length === 0 && <li className="bg-surface-raised px-3 py-3 text-sm text-zinc-400">Nobody matches.</li>}
+            {filtered.length === 0 && <li><EmptyState compact variant="filtered" title="No matching assistants"
+              onClearFilters={() => setSearch('')} /></li>}
           </ul>
           <ShowMore shown={shown} total={filtered.length} onMore={() => setShown((count) => count + SHOW_MORE_STEP)} noun="assistants" />
         </>

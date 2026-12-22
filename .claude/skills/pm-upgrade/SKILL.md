@@ -45,6 +45,8 @@ That repo may be private. If a fetch says GitHub asked for access, it is: set `P
    Skip this where production deploys apply database updates on their own (Settings > Updates says "automatic": the host has `SUPABASE_DB_URL` and an Owner has not turned it off); say so in the report, and check that page lists nothing pending after the deploy.
 7. **Push** (or open the pull request for the branch) when the owner's ship rules allow.
 
+8. **Check AI servers after deployment** when the workspace uses them. **Settings > Updates** shows each connection. A linked server follows the live PM version when idle. Do not restart it during preparation. If the version is unknown, updates are manual or an update failed, follow the [AI server guide](../../../docs/agents/runtime.md#existing-ai-server). Confirm the running version before reporting the server updated.
+
 ## Resolve a conflict (exit 2)
 
 A conflict means this install changed a core file that the release also changed. For each listed file:

@@ -82,7 +82,7 @@ export async function exerciseSetupRecovery(page: Page) {
     assert.equal(await page.getByRole('heading', { name: 'Ask IT to prepare the server' }).count(), 0);
     releaseSettings();
     await loading('Checking existing assignments').waitFor();
-    await page.locator('#ai-server').getByRole('button', { name: 'Check', exact: true }).waitFor();
+    await page.locator('#ai-server').getByRole('button', { name: 'Check connection', exact: true }).waitFor();
     assert(await loading('Checking the next step').isVisible());
     assert.equal(await page.getByRole('link', { name: 'Try your assistant' }).count(), 0);
     assert.equal(await page.getByRole('button', { name: 'Set up for my team' }).count(), 0);

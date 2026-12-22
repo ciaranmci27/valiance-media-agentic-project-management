@@ -1,3 +1,4 @@
+import { AGENT_SECTIONS } from './agent-sections';
 import { profileDraftOf, type ProfileView } from '@/lib/agent-personalization';
 import { agentRulesOf, ESCALATE_DEFAULT_LABEL, type AgentRulesDraft } from '@/lib/agent-rules';
 import type { BudgetPeriod } from '@/lib/agent-limits';
@@ -229,17 +230,22 @@ export function instancesLine(pool: { count: number; working: number } | null | 
 }
 
 /** An agent page's sections, in order. */
-export const PROFILE_TABS = ['overview', 'profile', 'activity', 'projects', 'rules', 'access', 'billing'] as const;
+export const PROFILE_TABS = AGENT_SECTIONS.filter(key => key !== 'memory').map(key => key === 'settings' ? 'rules' : key);
 export type ProfileTab = (typeof PROFILE_TABS)[number];
 
-export function profileTabs(manageAgents: boolean, manageBilling: boolean): ProfileTab[] {
-  return PROFILE_TABS.filter((key) => (key !== 'activity' || manageAgents) && (key !== 'billing' || manageBilling));
+export function profileTabs(manageAgents: boolean, manageBilling: boolean, personal = false): ProfileTab[] {
+  return PROFILE_TABS.filter(key => (key !== 'activity' || manageAgents) && (key !== 'billing' || manageBilling)
+    && (key !== 'connections' || !personal));
 }
 
 /** Keep old deep links, including anchors that were once part of Overview or Rules. */
 export function profileTabOf(requested: string | null | undefined, hash = ''): { tab: ProfileTab; anchor: string | null } {
   if (hash === '#rp-identity') return { tab: 'profile', anchor: 'rp-identity' };
   if (hash === '#ov-activity') return { tab: 'activity', anchor: 'ov-activity' };
+  if (hash === '#cn-host' || hash === '#cn-pack') return { tab: 'access', anchor: hash.slice(1) };
+  if (hash === '#rp-notes' || hash === '#rp-limits') return { tab: 'rules', anchor: hash.slice(1) };
+  if (requested === 'advanced') return { tab: 'access', anchor: null };
+  if (requested === 'settings') return { tab: 'rules', anchor: null };
   if (requested === 'runs') return { tab: 'activity', anchor: null };
   if (requested === 'notes') return { tab: 'rules', anchor: 'rp-notes' };
   if (requested === 'connect') return { tab: 'access', anchor: 'cn-host' };

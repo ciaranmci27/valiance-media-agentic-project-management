@@ -5,6 +5,8 @@ import { AlertTriangle, Trash2, UsersRound } from 'lucide-react';
 import { ICONS } from '@/lib/icons';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { SkeletonRows } from '@/components/ui/Skeleton';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { IconButton } from '@/components/ui/IconButton';
 import { Button } from '@/components/ui/Button';
 import { ShowMore, SHOW_MORE_STEP } from '@/components/ui/ShowMore';
 import { recipients, sameAssignments } from '@/lib/setup/assistant-onboarding';
@@ -55,7 +57,8 @@ async function previewAssignments() {
 export function AssistantSetupsSection() {
   const { isDemoMode } = useDemo();
   const read = useRead(assistantSetupsReadFor(isDemoMode));
-  const groups = useRead(allGroupsRead(isDemoMode)).data ?? [];
+  const groupRead = useRead(allGroupsRead(isDemoMode));
+  const groups = groupRead.data ?? [];
   const setups = useMemo(() => read.data ?? [], [read.data]);
   const [adding, setAdding] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
@@ -85,6 +88,7 @@ export function AssistantSetupsSection() {
     }
   };
 
+  const selected = options.some(option => option.value === adding);
   const add = () => run('add', async () => {
     const [kind, id] = adding.split(':');
     await workspaceApi('/api/workspace/assistants/setups', { method: 'POST', body: kind === 'role' ? { match_role: id } : { match_group_id: id } });
@@ -144,62 +148,48 @@ export function AssistantSetupsSection() {
   const enabledCount = setups.filter((setup) => setup.enabled).length;
 
   return (
-    <section className="glass-card rounded-xl p-4 lg:p-5" aria-labelledby="assistant-setups-heading">
+    <section className="glass-card h-full rounded-xl p-4 lg:p-5" aria-labelledby="assistant-setups-heading">
       <SettingsSectionHeader
         icon={UsersRound}
         headingId="assistant-setups-heading"
         title="Who gets an assistant"
-        description="Adding an enabled role or group automatically includes future joiners. Preview current people separately. Turning off or removing a rule leaves existing assistants in place."
+        description="New members of enabled roles and groups get an assistant automatically. Preview current members before assigning theirs. Removing a rule leaves existing assistants in place."
       />
 
       {setups.length > 0 && (
-        <ul className="mb-4 divide-y divide-white/[0.06] overflow-hidden rounded-lg border border-white/[0.08]">
+        <ul className="mb-4 max-h-96 divide-y divide-white/[0.06] overflow-y-auto">
           {setups.map((setup) => (
-            <li key={setup.id} className="flex items-center justify-between gap-3 bg-surface-raised px-3 py-2.5">
+            <li key={setup.id} className="flex items-center justify-between gap-3 py-3">
               <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-zinc-100">{label(setup)}</p>
+                <p className="wrap-anywhere text-sm font-medium text-zinc-100">{label(setup)}</p>
                 {setup.skipped_reason ? (
                   <p className="flex items-start gap-1.5 text-xs text-amber-300">
                     <AlertTriangle size={12} className="mt-0.5 flex-shrink-0" aria-hidden="true" />{skippedSetupWords(setup.skipped_reason)}
                   </p>
                 ) : (
-                  <p className="truncate text-xs text-zinc-500">{setup.match_role ? 'Everyone with this role' : 'Everyone in this group'}</p>
+                  <p className="text-xs text-zinc-400">{setup.match_role ? 'Everyone with this role' : 'Everyone in this group'}</p>
                 )}
               </div>
               <div className="flex flex-shrink-0 items-center gap-2">
                 <Toggle size="sm" checked={setup.enabled} disabled={!!busy} onChange={(value) => void toggle(setup, value)} aria-label={`${label(setup)} get an assistant`} />
-                <button
-                  type="button"
-                  onClick={() => void remove(setup)}
-                  disabled={!!busy}
-                  className="rounded-md p-1.5 text-zinc-500 transition-colors hover:bg-rose-500/15 hover:text-rose-400 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-500"
-                  aria-label={`Stop giving ${label(setup)} an assistant`}
-                >
-                  <Trash2 size={14} aria-hidden="true" />
-                </button>
+                <IconButton size="sm" tone="danger" icon={<Trash2 />} disabled={!!busy}
+                  label={`Stop giving ${label(setup)} an assistant`} onClick={() => void remove(setup)} />
               </div>
             </li>
           ))}
         </ul>
       )}
-      {read.failed && !read.data && (
-        <div className="mb-4 flex flex-wrap items-center gap-3 text-sm text-zinc-300" role="alert">
-          Could not load assignment rules. <Button size="sm" variant="secondary" onClick={read.reload}>Try again</Button>
+      {read.failed && <EmptyState compact variant="error" title="Could not load assignment rules" onRetry={read.reload} />}
+      {read.loading && <SkeletonRows label="Checking existing assignments" rows={2} action className="-mx-4 lg:-mx-5" />}
+      {groupRead.failed && <EmptyState compact variant="error" title="Could not load groups" onRetry={groupRead.reload} />}
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="min-w-0 grow basis-48">
+          <Select label="Add a role or group" value={selected ? adding : ''} onChange={setAdding} disabled={!!busy || !read.data} options={options} placeholder="Choose" searchable={options.length > 8} emptyText="Every role and group is listed" />
         </div>
-      )}
-      {read.loading && !read.data && <SkeletonRows label="Loading assignment rules" rows={2} action className="mb-4 rounded-lg border border-white/[0.08]" />}
-      {read.data && setups.length === 0 && (
-        <p className="mb-4 rounded-lg bg-white/[0.03] px-4 py-3 text-sm text-zinc-400">No automatic assignments yet. Choose a role or group to include people who join it later.</p>
-      )}
-
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="min-w-[220px] flex-1 sm:max-w-xs">
-          <Select label="Add a role or group" value={adding} onChange={setAdding} disabled={!!busy} options={options} placeholder="Choose" searchable={options.length > 8} emptyText="Every role and group is listed" />
-        </div>
-        <Button variant="secondary" disabled={!adding || !!busy || !read.data} onClick={() => void add()}>Add rule</Button>
+        <Button variant="secondary" disabled={!selected || !!busy || !read.data} onClick={() => void add()}>Add rule</Button>
       </div>
 
-      <div className="mt-5 border-t border-white/[0.06] pt-5">
+      {(enabledCount > 0 || preview || result) && <div className="mt-4 border-t border-white/[0.06] pt-4">
         {result && <p className="mb-3 text-sm text-zinc-300" role="status">{result}</p>}
         {preview ? (
           <div className="rounded-lg bg-white/[0.04] px-4 py-3">
@@ -244,12 +234,12 @@ export function AssistantSetupsSection() {
               </>
             )}
             <div className="mt-3 flex flex-wrap gap-2">
+              <Button variant="ghost" disabled={!!busy} onClick={() => setPreview(null)}>Cancel</Button>
               {preview.total_missing > 0 && (
                 <Button disabled={!!busy} onClick={() => void giveEveryone()}>
                   {busy === 'give' ? 'Assigning' : 'Assign assistants'}
                 </Button>
               )}
-              <Button variant="ghost" disabled={!!busy} onClick={() => setPreview(null)}>Cancel</Button>
             </div>
           </div>
         ) : (
@@ -257,7 +247,7 @@ export function AssistantSetupsSection() {
             {busy === 'preview' ? 'Checking recipients' : busy === 'give' ? 'Assigning' : 'Preview recipients'}
           </Button>
         )}
-      </div>
+      </div>}
     </section>
   );
 }

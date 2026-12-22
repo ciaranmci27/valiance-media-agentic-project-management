@@ -43,7 +43,7 @@ export async function runBrowserFlows(ctx: Ctx, found: BrowserFound = findBrowse
   return 'ran';
 }
 
-/** Preview never saves. Only the signed-in Owner’s own device remembers Setup goals. */
+/** Preview never saves. AI setup is available without a goal selection. */
 async function ownerOnboarding(ctx: Ctx, page: Page) {
   const { owner, requester } = ctx.people;
   const state = dataOf(await owner.get('/api/workspace/modules'), 200, 'Owner reads the workspace setup state');
@@ -67,32 +67,22 @@ async function ownerOnboarding(ctx: Ctx, page: Page) {
   }
   const agents = state.modules.includes('agents');
   const goals = page.getByRole('group', { name: 'What would you like to set up?' });
-  const company = goals.getByText('Company agents', { exact: true });
-  if (agents) {
-    await company.click();
-    await page.getByRole('button', { name: 'Skip for now' }).click();
-  }
   await page.getByRole('heading', { name: "Review setup", exact: true }).waitFor();
-  equal(await page.getByText('AI setup (optional)', { exact: true }).count(), agents ? 1 : 0, 'Welcome follows the Agents module');
+  equal(await goals.count(), 0, 'Welcome needs no AI goal');
+  equal(await page.getByRole('button', { name: 'Finish and open AI setup' }).count(), 0, 'Preview cannot complete setup');
   await close.click();
   await page.waitForURL(url => url.pathname === '/settings/workspace');
   if (agents) {
     await gotoReady(page, '/ai?tab=setup');
-    await company.waitFor();
-    const choice = goals.getByRole('checkbox', { name: /^Company agents/ });
-    check(!await choice.isChecked(), 'Skipping in preview did not persist the company goal');
-    await company.click();
     const panel = page.locator('#setup-company-agents');
     await panel.waitFor();
+    equal(await goals.count(), 0, 'Company setup is available without a saved goal');
     await gotoReady(page, '/dashboard');
     await gotoReady(page, '/ai?tab=setup');
     await panel.waitFor();
-    check(await choice.isChecked(), 'The Owner can leave and resume Setup with the same goal');
-    await company.click();
-    await panel.waitFor({ state: 'hidden' });
   }
   await gotoReady(page, '/dashboard');
-  step(agents ? 'Owner skipped AI in welcome preview and resumed Setup' : 'Welcome omitted AI while Agents was off');
+  step(agents ? 'Owner opened Setup directly after the welcome preview' : 'Welcome omitted AI while Agents was off');
 }
 
 /** A routine question goes to review. The same question must never badge the agent roster or the urgent list. */
@@ -179,7 +169,7 @@ async function editAccess(ctx: Ctx, page: Page): Promise<void> {
     return row?.ask_first === true ? row : null;
   });
   check(saved.ask_first === true, 'Manager approval is on in the database');
-  step('Browser: the Owner turned on manager approval in Access and the change saved at once');
+  step('Browser: the Owner turned on manager approval in Advanced and the change saved at once');
 }
 
 /** Open a saved task link, move the task to Trash, then Undo from the toast. */

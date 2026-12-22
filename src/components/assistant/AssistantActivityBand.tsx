@@ -40,7 +40,7 @@ const WINDOW = 10;
  * finished goes back to the status it had, an email it sorted is put back
  * through the Inbox's own undo.
  */
-export function AssistantActivityBand({ assistantName, showInbox, isDemo = false }: { assistantName: string; showInbox: boolean; isDemo?: boolean }) {
+export function AssistantActivityBand({ assistantName, showInbox, isDemo = false, paired = false }: { paired?: boolean; assistantName: string; showInbox: boolean; isDemo?: boolean }) {
   const read = useRead(myAssistantActivityRead(isDemo));
   const [shown, setShown] = useState(WINDOW);
   const [undoing, setUndoing] = useState<string | null>(null);
@@ -93,7 +93,7 @@ export function AssistantActivityBand({ assistantName, showInbox, isDemo = false
     return <EmptyState framed variant="error" title="Could not load activity" description="Check your connection and try again." onRetry={read.reload} />;
   }
   return (
-    <Card id="assistant-did-heading" title="Recent activity" icon={<History />} description={`The latest actions by ${assistantName} in the last 30 days.`} bodyClassName="">
+    <Card id="assistant-did-heading" title="Recent activity" icon={<History />} description={`The latest actions by ${assistantName} in the last 30 days.`} scrollBody={paired} bodyClassName={paired ? '@[52rem]:max-h-[clamp(20rem,55dvh,40rem)] @[52rem]:overflow-y-auto' : ''}>
       {!items.length && <EmptyState compact icon={<History />} title="No recent activity"
         description={`Work ${assistantName} does for you in the last 30 days will appear here.`} />}
       <ul hidden={!items.length} className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
@@ -105,7 +105,7 @@ export function AssistantActivityBand({ assistantName, showInbox, isDemo = false
           return (
             <li key={item.id} className="flex items-start gap-3 px-4 py-3 lg:px-5">
               <Icon size={15} className="mt-0.5 flex-shrink-0 text-zinc-500" aria-hidden="true" />
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 wrap-anywhere">
                 {item.href && !doneWords ? (
                   <Link href={item.href} className="rounded hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">{line}</Link>
                 ) : line}

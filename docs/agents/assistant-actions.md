@@ -107,7 +107,7 @@ The person must be able to manage invoices. Billing and its dependencies must be
 4. Choose **Enable** after approval. If the assistant already has the necessary access, use its existing switch instead.
 5. Ask for a draft in private chat. Check project, currency, lines and pre-tax amounts in **My Tasks**. Approval saves an unsent draft. It cannot send the invoice, collect money or edit a paid invoice.
 
-For advanced manual configuration, an owner can still use **Settings → Advanced → Permissions and keys** for their own assistant. Explicit scope changes close additional guided grants. A replacement manual connection needs a new choice. Automatic renewal on the same server can retain a choice with identical permissions and a new support report.
+For advanced manual configuration, an owner can open **Advanced** on their own assistant’s profile to manage agent keys and permissions. Explicit scope changes close additional guided grants. A replacement manual connection needs a new choice. Automatic renewal on the same server can retain a choice with identical permissions and a new support report.
 
 ## Choose mail and schedules
 

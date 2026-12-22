@@ -8,6 +8,7 @@ import { DEFAULT_BRAND } from '@/lib/brand';
 import { useRead } from '@/lib/query-cache';
 import { MODULE_IDS, PRESETS, presetFor } from '@/lib/modules/registry';
 import { useModuleSwitch } from '@/components/settings/workspace/workspace-modules';
+import { offerAiSetup } from '@/lib/setup/gate';
 import { setupChecksRead } from '../setup-checks';
 import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { OutcomeLine } from '@/components/settings/workspace/OutcomeLine';
@@ -39,15 +40,16 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
  * itself (so it is right after a resume too). Anything left shows on the
  * Dashboard's Getting started list.
  */
-export function DoneStep({ openAi, onFinish, onBack, finishing, error }: {
+export function DoneStep({ openAi, onFinishWithAi, onFinish, onBack, finishing, error }: {
   openAi: boolean;
+  onFinishWithAi?: () => void;
   onFinish: () => void;
   onBack: () => void;
   finishing: boolean;
   error: string | null;
 }) {
   const brand = useBrand();
-  const { team, projects, businessSettings } = useApp();
+  const { team, projects, businessSettings, loading, loadErrors } = useApp();
   const { teamMemberId } = useAuth();
   const { enabled } = useModuleSwitch();
   const checks = useRead(setupChecksRead);
@@ -103,8 +105,15 @@ export function DoneStep({ openAi, onFinish, onBack, finishing, error }: {
         )}
         <SummaryRow done={people > 0} title="Team" detail={people > 0 ? `${plural(people, 'person', 'people')} besides you.` : 'Just you for now.'} />
         <SummaryRow done={liveProjects > 0} title="Projects" detail={liveProjects > 0 ? `${plural(liveProjects, 'project')} ready.` : 'None yet.'} />
-        {enabled.includes('agents') && <SummaryRow done={false} title="AI setup (optional)"
-          detail={openAi ? 'Next, connect your server in AI setup.' : 'Start any time in AI Agents under Setup.'} />}
+        {offerAiSetup(enabled, loading || loadErrors.includes('team') ? null : team) && (
+          <li className="flex flex-wrap items-center justify-between gap-3 py-3.5">
+            <div>
+              <p className="text-sm font-medium text-zinc-100">AI setup (optional)</p>
+              <p className="mt-1 text-xs text-zinc-400">{openAi ? 'Next, connect your server in AI setup.' : 'Start any time in AI Agents under Setup.'}</p>
+            </div>
+            {onFinishWithAi && <Button type="button" variant="secondary" size="sm" disabled={finishing} onClick={onFinishWithAi}>Finish and open AI setup</Button>}
+          </li>
+        )}
       </ul>
     </StepFrame>
   );

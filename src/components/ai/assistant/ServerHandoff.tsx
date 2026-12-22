@@ -19,7 +19,8 @@ import { formatDateTime } from '@/lib/time-format';
 const path = '/api/workspace/ai-server/handoff';
 const checklist = [
   'Prepare an always-on computer with persistent storage and a private folder for the owner.',
-  'Check that Docker and Docker Compose run and can pull the runtime image.',
+  'Check that Docker and Compose v2 can pull the AI server image.',
+  'For linked updates, provide Linux, Python 3.9 or newer and cron for the same Docker user.',
   'Allow outbound HTTPS to PM, the container registry and the chosen AI provider.',
   'Give the owner private access to the machine. The owner installs and connects the software.',
   'Never request or share setup files, API keys, login codes or backup passphrases.',
@@ -87,6 +88,7 @@ export function ServerHandoff({ connected }: { connected: boolean | null }) {
   const { team } = useApp();
   const { teamMemberId } = useAuth();
   const [chosen, setChosen] = useState('');
+  const [showChecklist, setShowChecklist] = useState(false);
   const { allowed, data, failed, reload, busy, error, act } = useHandoff();
   // An existing invitation can be managed even before the server check finishes.
   if (!allowed || (connected !== false && data?.state !== 'pending')) return null;
@@ -99,7 +101,12 @@ export function ServerHandoff({ connected }: { connected: boolean | null }) {
   return (
     <Card title="Ask IT to prepare the server" icon={<UserRoundCog />}
       description="Optional. A teammate can prepare the computer and report when it’s ready. Only you connect it to this workspace."
-      action={open && <Button size="sm" variant="secondary" disabled={busy} onClick={reload}>Check status</Button>}>
+      action={<>
+        {open && <Button size="sm" variant="secondary" disabled={busy} onClick={reload}>Check status</Button>}
+        <Button size="sm" variant="secondary" aria-expanded={showChecklist} aria-controls="external-it-checklist" onClick={() => setShowChecklist(!showChecklist)}>
+          {showChecklist ? 'Hide IT checklist' : 'View IT checklist'}
+        </Button>
+      </>}>
       {failed ? (
         <EmptyState variant="error" title="Couldn’t check the invitation" description="Refresh before making another invitation." onRetry={reload} />
       ) : !data ? <Skeleton label="Checking invitations"><Bone className="h-5 w-40 max-w-full" /></Skeleton>
@@ -114,8 +121,7 @@ export function ServerHandoff({ connected }: { connected: boolean | null }) {
           <>
             {ready && <p role="status" className="mb-3 text-sm text-zinc-200">{recipient} reported the host is ready. Check your private access, then choose “I have a server” above to connect it.</p>}
             {(data.state === 'expired' || data.state === 'revoked') && <p role="status" className="mb-3 text-sm text-zinc-300">Invitation {data.state}. A new invitation lasts 24 hours.</p>}
-            <details className="text-sm text-zinc-300">
-              <summary className="cursor-pointer font-medium">{ready ? 'Ask another teammate' : 'Send setup to IT'}</summary>
+            <div className="text-sm text-zinc-300">
               {options.length > 0 ? (
                 <div className="mt-3 flex flex-wrap items-end gap-3">
                   <Select className="min-w-0 flex-auto sm:max-w-sm" visibleLabel="Teammate" value={chosen} onChange={setChosen}
@@ -125,17 +131,14 @@ export function ServerHandoff({ connected }: { connected: boolean | null }) {
                     onClick={() => void act({ action: 'invite', technician: chosen })}>{busy ? 'Inviting' : 'Invite teammate'}</Button>
                 </div>
               ) : <p className="mt-3">No other active staff yet. Use the checklist for external IT.</p>}
-            </details>
+            </div>
           </>
         )}
       {error && <p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
-      <details className="mt-3 text-sm text-zinc-300">
-        <summary className="cursor-pointer font-medium">Checklist for external IT</summary>
-        <div className="mt-3 space-y-3">
-          <Checklist />
-          <CopyButton text={checklist.map((line, i) => `${i + 1}. ${line}`).join('\n')} what="Checklist" label="Copy checklist" />
-        </div>
-      </details>
+      <div id="external-it-checklist" hidden={!showChecklist} className="mt-3 space-y-3 text-sm text-zinc-300">
+        <Checklist />
+        <CopyButton text={checklist.map((line, i) => `${i + 1}. ${line}`).join('\n')} what="Checklist" label="Copy checklist" />
+      </div>
     </Card>
   );
 }

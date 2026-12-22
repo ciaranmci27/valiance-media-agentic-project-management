@@ -23,7 +23,7 @@ Authentication is an API key in the `x-api-key` header. The MCP server also take
 
 Pick one:
 
-- Open **AI Agents > Agents** and select **New** (`/ai/agents/new`). Choose a template or start blank. Name the agent, choose who can use it, assign projects and review access, then select **Create agent**. If you connect its host yourself, copy the key when it appears. The AI server collects its own key automatically. You can also connect the agent later in **Access**.
+- Open **AI Agents > Agents** and select **New** (`/ai/agents/new`). Choose a template or start blank. Name the agent, choose who can use it, assign projects and review access, then select **Create agent**. If you connect its host yourself, copy the key when it appears. The AI server collects its own key automatically. You can also connect the agent later in **Advanced**.
 - **From a chat** (an Owner's own MCP client): `create_agent`, then `apply_agent_template` with `create_key: true`. Or `create_agent`, `set_agent_projects`, `set_agent_rules` and `create_api_key`. See [Set up from a chat](setup-by-ai.md).
 - **Over REST**: `POST /api/v1/agents`, then `POST /api/v1/api-keys`. Both need an Owner's key.
 
@@ -105,7 +105,7 @@ New inboxes run triage plans (`triage_mode` defaults to `plans`); existing inbox
 | [External agents](external-agents.md) | An agent that works in another system (a bookkeeper in an accounting app): check before each turn, runs and usage for outside work, approvals with external links, health |
 | [Company chat](company-chat.md) | Company agents in Slack and Telegram channels: connecting, mentions, listening, threads, `chat.message`, replying for the person who asked |
 | [Chat timing](chat-timing.md) | Measuring send to visible text, queueing, agent setup and delivery |
-| [The agent runtime contract](runtime.md) | The AI server: its key, collecting agent keys, the host feed, leases, heartbeat, the standard runtime image, custom agents and troubleshooting |
+| [AI server setup and technical reference](runtime.md) | New installations, existing servers, linked updates, keys, host feed, leases, heartbeat and troubleshooting |
 | [Security model](../operating/security-model.md) | What the app guarantees (budgets on writes, who an agent may ask to approve, act-for proof, safe defaults for new agents, AI setup limits), what to set up once, and the known limits: prompt injection, links, provider spend, approvals as a record |
 
 Also: [WEBHOOKS.md](../../WEBHOOKS.md) for every payload, and `/api/docs` on your install for every endpoint.

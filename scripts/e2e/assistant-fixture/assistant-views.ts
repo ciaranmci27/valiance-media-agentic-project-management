@@ -14,7 +14,7 @@ const sections = [
   ['connections', 'Connections', 'me/identities', 'Loading chat accounts', 'Chat accounts'],
   ['memory', 'Memory', 'assistant/memory', 'Loading what it remembers', 'What Sage knows about you'],
   ['settings', 'Settings', autonomy, 'Loading assistant settings', 'Assistant settings'],
-  ['overview', 'Home', 'ai-budgets/mine', 'Loading overview', 'Sage'],
+  ['overview', 'Overview', 'ai-budgets/mine', 'Loading overview', 'Sage'],
 ] as const;
 
 function hold() {
@@ -113,7 +113,7 @@ export async function exerciseAssistantViews(page: Page) {
       await tab(label).focus();
       await warmed;
       await tab(label).click();
-      await tab('Home').click();
+      await tab('Overview').click();
       await tab(label).click();
       assert.equal(await tab(label).getAttribute('aria-selected'), 'true');
       assert(!await page.getByRole('status', { name: loading }).isVisible());
@@ -121,8 +121,8 @@ export async function exerciseAssistantViews(page: Page) {
     }
     counts.clear();
     await page.goto('/ai?directory&tab=assistant&view=profile&guest-assistant');
-    await tab('Home').waitFor();
-    assert.equal(await tab('Home').getAttribute('aria-selected'), 'true');
+    await tab('Overview').waitFor();
+    assert.equal(await tab('Overview').getAttribute('aria-selected'), 'true');
     assert.equal(await tab('Profile').count(), 0);
     await tab('Settings').focus();
     await tab('Settings').click();
@@ -135,8 +135,8 @@ export async function exerciseAssistantViews(page: Page) {
     memory = false;
     counts.clear();
     await page.goto('/ai?directory&tab=assistant&view=memory');
-    await tab('Home').waitFor();
-    assert.equal(await tab('Home').getAttribute('aria-selected'), 'true');
+    await tab('Overview').waitFor();
+    assert.equal(await tab('Overview').getAttribute('aria-selected'), 'true');
     assert(!await tab('Memory').count() && !counts.has('assistant/memory'));
     console.log('Passed assistant views', page.viewportSize()?.width, await page.locator('html').getAttribute('data-theme'));
   } finally {

@@ -1,3 +1,5 @@
+import { aiHomeHref } from '@/lib/ai-home';
+import { AGENT_LABELS, assistantSection } from '@/lib/agent-sections';
 import type { Project } from '@/lib/types';
 import type { AgentDetail } from '@/lib/agent-workspace';
 import { profileTabOf, type ProfileTab } from '@/lib/agent-profile';
@@ -6,7 +8,7 @@ import { unavailableWords } from '@/components/chat/chat-ui';
 import type { AppChatAgent } from '@/lib/chat/app-chat';
 
 export const TAB_LABELS: Record<ProfileTab, string> = {
-  overview: 'Overview', profile: 'Profile', activity: 'Activity', projects: 'Projects', rules: 'Rules', access: 'Access', billing: 'Billing',
+  ...AGENT_LABELS, rules: AGENT_LABELS.settings,
 };
 export const TAB_SUBTITLES: Record<ProfileTab | 'runs', string> = {
   overview: 'See what this agent does and who it works for.',
@@ -15,7 +17,8 @@ export const TAB_SUBTITLES: Record<ProfileTab | 'runs', string> = {
   runs: 'Inspect individual runs and see how each one ended.',
   projects: 'See which projects this agent works on and how.',
   rules: 'Review how this agent picks up work and asks for help.',
-  access: 'Check this agent’s permissions and connections.',
+  connections: 'See where you can chat with this agent.',
+  access: 'Manage agent permissions, keys and server settings.',
   billing: 'Review how this agent’s work is billed.',
 };
 
@@ -29,6 +32,13 @@ export function profileDestination(requested: string | null, hash: string, tabs:
   if (!tabs.includes(tab)) return { active: 'overview', view: 'overview', anchor: null } as const;
   const view = tab === 'activity' && requested === 'runs' && !anchor ? 'runs' : tab;
   return { active: tab, view, anchor } as const;
+}
+
+export function personalProfileHref(tab: string | null, hash: string, task: string | null) {
+  const target = profileTabOf(tab, hash);
+  const view = tab === 'runs' && !target.anchor ? 'agent-runs' : assistantSection(target.tab);
+  const anchor = target.anchor === 'rp-identity' ? 'assistant-profile' : target.anchor;
+  return aiHomeHref('assistant', { view: view === 'overview' ? null : view, task }, anchor ?? undefined);
 }
 
 /** A later edit belongs to the next save, even when it clears the field. */

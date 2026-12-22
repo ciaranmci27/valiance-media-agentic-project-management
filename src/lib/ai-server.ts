@@ -1,3 +1,4 @@
+import { compareVersions, parseVersion } from '@/lib/updates/types';
 import { ASSISTANTS_DOCS_URL } from '@/lib/assistant';
 import { formatAgo, formatDateTime, formatDay, formatElapsed, formatTime } from '@/lib/time-format';
 
@@ -203,6 +204,8 @@ export interface AiServerCapacity {
 export interface AiServerHeartbeat {
   /** Aggregate workload from this heartbeat, available to Owners only. */
   capacity?: AiServerCapacity | null;
+  /** Only a recent check by the host can confirm linked updates. */
+  update_state?: 'linked' | 'waiting' | 'updating' | 'failed' | null;
   version: string | null;
   provider: string | null;
   provider_ready: boolean;
@@ -374,6 +377,47 @@ export function heartbeatFresh(heartbeat: AiServerHeartbeat | null, now: Date = 
   return !!heartbeat && now.getTime() - new Date(heartbeat.reported_at).getTime() <= HEARTBEAT_STALE_SECONDS * 1000;
 }
 
+/** Early images reported an internal package version, unrelated to their PM release. */
+export function serverRelease(version: string | null) {
+  const release = parseVersion(version);
+  return release === '0.2.0' ? null : release;
+}
+
+export type ServerUpdate = {
+  label: string;
+  tone: 'neutral' | 'good' | 'waiting' | 'problem' | 'info';
+  line: string;
+  guide: 'link' | 'manage' | 'recover' | 'existing' | 'connection';
+};
+
+/** Per connection. Only the host can confirm that it checks for installed PM releases. */
+export function serverUpdateStatus(key: Pick<AiServerView['keys'][number], 'heartbeat' | 'paused_at'>,
+  appVersion: string, now = new Date()): ServerUpdate {
+  const beat = key.heartbeat;
+  if (key.paused_at) return { label: 'Paused', tone: 'neutral', line: 'Resume this connection to check for updates.', guide: 'connection' };
+  if (!beat) return { label: 'Awaiting connection', tone: 'neutral', line: 'Finish connecting this server to check its version.', guide: 'connection' };
+  if (beat.down_since || !heartbeatFresh(beat, now)) {
+    return { label: 'Offline', tone: 'waiting', line: 'Waiting for a new report from this server.', guide: 'connection' };
+  }
+  const version = serverRelease(beat.version);
+  const installed = parseVersion(appVersion);
+  if (!version || !installed) {
+    return { label: 'Version unknown', tone: 'neutral', line: 'Check the installed image before linking an older or custom server.', guide: 'existing' };
+  }
+  const state = beat.update_state;
+  const comparison = compareVersions(version, installed);
+  const versions = comparison ? `AI server ${version}, PM ${installed}.` : `AI server and PM are on ${version}.`;
+  if (state === 'failed') return { label: 'Update failed', tone: 'problem', line: `${versions} Check the server before retrying.`, guide: 'recover' };
+  if (comparison > 0) return { label: 'Ahead of PM', tone: 'neutral', line: `${versions} The AI server keeps its newer version.`, guide: state ? 'manage' : 'link' };
+  if (state === 'updating') return { label: 'Updating', tone: 'info', line: `${versions} The server is checking the new release.`, guide: 'manage' };
+  if (state === 'waiting') return { label: 'Waiting', tone: 'waiting', line: `${versions} The server needs a healthy connection and a break between jobs.`, guide: 'manage' };
+  if (state === 'linked') return comparison < 0
+    ? { label: 'Update pending', tone: 'info', line: `${versions} The server will update when idle.`, guide: 'manage' }
+    : { label: 'Linked', tone: 'good', line: `${versions} Future updates follow PM.`, guide: 'manage' };
+  return { label: comparison < 0 ? 'Update available' : 'Manual', tone: comparison < 0 ? 'waiting' : 'neutral',
+    line: `${versions} No recent check from the updater.`, guide: 'link' };
+}
+
 export type LiveCheckState = 'done' | 'waiting' | 'problem';
 
 export interface LiveCheck {
@@ -393,10 +437,10 @@ export function liveChecks(view: AiServerView | null, provider: RuntimeProvider 
   const beat = view?.heartbeat ?? null;
   const fresh = heartbeatFresh(beat, now);
   const reached: LiveCheck = !beat
-    ? { key: 'reached', title: 'Runtime reached the app', state: 'waiting', line: 'Start the server with docker compose up -d. If it stays offline, run docker compose logs runtime and check that MODEL is set in .env.' }
+    ? { key: 'reached', title: 'AI server reached PM', state: 'waiting', line: 'Start the server with docker compose up -d. If it stays offline, run docker compose logs runtime and check that MODEL is set in .env.' }
     : fresh
-      ? { key: 'reached', title: 'Runtime reached the app', state: 'done', line: `Version ${beat.version ?? 'unknown'}, ${beat.agents_hosted} ${beat.agents_hosted === 1 ? 'agent' : 'agents'} running.` }
-      : { key: 'reached', title: 'Runtime reached the app', state: 'problem', line: 'It stopped reporting. Check the server is on and run docker compose logs runtime.' };
+      ? { key: 'reached', title: 'AI server reached PM', state: 'done', line: `${serverRelease(beat.version) ? 'Version ' + serverRelease(beat.version) + ', ' : ''}${beat.agents_hosted} ${beat.agents_hosted === 1 ? 'agent' : 'agents'} running.` }
+      : { key: 'reached', title: 'AI server reached PM', state: 'problem', line: 'It stopped reporting. Check the server is on and run docker compose logs runtime.' };
   const loginFix = (provider ?? beat?.provider) === 'codex'
     ? 'Run docker compose exec runtime runtime login and finish the sign-in.'
     : 'Check the API key in .env, then run docker compose up -d again.';

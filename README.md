@@ -196,6 +196,8 @@ How each plug-in point works: [`src/custom/README.md`](src/custom/README.md). Wr
 
 Valiance Media publishes each release as a `vX.Y.Z` tag with notes. **Settings > Updates** shows your version, any newer release and its notes. There are two ways to take it.
 
+[Link your AI server](docs/agents/runtime.md#existing-ai-server) once so it follows each PM release after deployment.
+
 ### In the app
 
 Set this up once:
@@ -268,6 +270,8 @@ Agents only ever narrow what a person can do, new agents start with rate limits 
 ---
 
 ## Agents
+
+[Set up an AI server](docs/agents/runtime.md) for personal assistants and company agents. The guide covers first installation, existing servers and automatic updates after you apply a PM release.
 
 Plug your own AI agents into the app, on any harness (Claude Code, Codex, LangGraph, a custom loop), over REST, MCP and webhooks: claims, questions, approvals, runs, events and identity are built in, and every person can have their own assistant in Slack or Telegram. Start with [Bring your own agent](docs/agents/README.md).
 

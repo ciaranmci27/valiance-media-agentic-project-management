@@ -206,8 +206,8 @@ export async function makeAiServerKey(service: SupabaseClient, access: AccessCon
   return { key: made.key as unknown as Row, secret: made.secret, scopes, ...(revoked ? { revoked_key_ids: revoked } : {}) };
 }
 
-const multipleKeys = () => new ApiError(409, 'CONFLICT', 'This agent has more than one current key. Review the connections on its Access tab.', { reason: 'multiple_live_keys' });
-const recoverCompanyKey = 'On the Access tab, an Owner can turn hosting off if needed, keep or create one active scoped key directly in the app, then turn hosting back on.';
+const multipleKeys = () => new ApiError(409, 'CONFLICT', 'This agent has more than one current key. Review the connections on its Advanced tab.', { reason: 'multiple_live_keys' });
+const recoverCompanyKey = 'On the Advanced tab, an Owner can turn hosting off if needed, keep or create one active scoped key directly in the app, then turn hosting back on.';
 const manualConnection = () => new ApiError(409, 'CONFLICT', `This server cannot take over that connection. ${recoverCompanyKey}`, { reason: 'manual_connection' });
 
 /** Bind an Owner's move to a specific key before changing any settings. */
@@ -233,7 +233,7 @@ export async function planAiServerMove(service: SupabaseClient, agent: Row) {
     throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Update the database before moving a manual connection.', { reason: 'migration_pending' });
   }
   if (key.permissions !== 'scoped' || key.paused_at || key.disabled_at) {
-    throw new ApiError(409, 'CONFLICT', 'An Owner can move an active scoped key. Check its status on the Access tab.', { reason: 'key_not_transferable' });
+    throw new ApiError(409, 'CONFLICT', 'An Owner can move an active scoped key. Check its status on the Advanced tab.', { reason: 'key_not_transferable' });
   }
   return {
     runtime_key_scopes: [...new Set(key.scopes)].sort(),
@@ -656,7 +656,7 @@ async function collectOnce(service: SupabaseClient, caller: AiServerCaller, gran
     const grantable = grantableScopes(granter);
     const scopes = wanted.filter((scope) => (!limit || limit.has(scope)) && held.has(scope) && grantable.has(scope));
     if (scopes.length === 0) {
-      throw new ApiError(422, 'VALIDATION_ERROR', 'None of this agent\'s scopes can be granted: an Owner gives it powers on its Access tab', { reason: 'scopes_required', template_scopes: wanted });
+      throw new ApiError(422, 'VALIDATION_ERROR', 'None of this agent\'s scopes can be granted: an Owner gives it powers on its Advanced tab', { reason: 'scopes_required', template_scopes: wanted });
     }
     const granted = await checkKeyGrant(service, granter, { memberId: agentId, scopes });
     const key = await insertApiKey(service, {
@@ -697,16 +697,24 @@ const capacitySchema = z.object({
   pressure: z.enum(['none', 'memory', 'cpu', 'provider']),
 }).strict().refine(({ limit, target, running }) => target <= limit && running <= limit);
 
+const updateStateSchema = z.enum(['linked', 'waiting', 'updating', 'failed']);
+
 // Older app versions leave this column untouched on upsert. Never attach
 // their latest heartbeat or a moved key to an earlier runtime's sample.
-function capacityOf(row: Row) {
+function hostSample(row: Row) {
   const sample = row.capacity;
-  if (!sample || sample.instance_id !== row.instance_id || Date.parse(sample.reported_at) !== Date.parse(row.reported_at)) return null;
-  return capacitySchema.safeParse(sample.values).data ?? null;
+  if (!sample || sample.instance_id !== row.instance_id || Date.parse(sample.reported_at) !== Date.parse(row.reported_at)) {
+    return { capacity: null, update_state: null };
+  }
+  return {
+    capacity: capacitySchema.safeParse(sample.values).data ?? null,
+    update_state: updateStateSchema.safeParse(sample.update_state).data ?? null,
+  };
 }
 
 export const aiServerHeartbeatSchema = z.object({
   capacity: capacitySchema.optional(),
+  update_state: updateStateSchema.optional(),
   agent_beats: z.array(batchedBeat).min(1).max(64).refine((rows) =>
     new Set(rows.map((row) => row.member_id.toLowerCase())).size === rows.length).optional(),
   version: z.string().trim().max(50).optional(),
@@ -815,7 +823,9 @@ export async function recordAiServerHeartbeat(service: SupabaseClient, caller: A
     chat_workers: input.chat_workers,
     errors: input.errors ?? [],
     reported_at: now,
-    capacity: input.capacity ? { values: input.capacity, reported_at: now, instance_id: acceptedInstance } : null,
+    capacity: input.capacity || input.update_state ? {
+      values: input.capacity ?? null, update_state: input.update_state ?? null, reported_at: now, instance_id: acceptedInstance,
+    } : null,
     // null when the runtime does not say (an older runtime).
     backups_enabled: input.backups?.enabled ?? null,
     model: input.model || null,
@@ -955,7 +965,7 @@ export async function aiServerView(service: SupabaseClient, access: AccessContex
     beats.map((row) => ({ api_key_id: row.api_key_id as string, reported_at: row.reported_at as string, watched: !pausedKeys.has(row.api_key_id) })),
     new Map(((marks ?? []) as Row[]).map((row) => [row.subject_id as string, row.since as string])),
   );
-  const beatBy = new Map(beats.map((row) => [row.api_key_id as string, { ...presentHeartbeat(row), capacity: capacityOf(row), down_since: downBy.get(row.api_key_id) ?? null }]));
+  const beatBy = new Map(beats.map((row) => [row.api_key_id as string, { ...presentHeartbeat(row), ...hostSample(row), down_since: downBy.get(row.api_key_id) ?? null }]));
   const latest = latestId ? beatBy.get(latestId) ?? null : null;
   return {
     app_version: currentVersion(),

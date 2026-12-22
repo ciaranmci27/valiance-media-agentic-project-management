@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { SkeletonRows } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
-import { Card } from '@/components/ui/Card';
+import { Card, CardActions } from '@/components/ui/Card';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { GroupLabel } from '@/components/ui/GroupLabel';
@@ -46,6 +46,7 @@ export function DelegationDefaults() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState('');
+  const [reviewing, setReviewing] = useState(false);
   const [example, setExample] = useState<'member' | 'limited'>('member');
   const [shown, setShown] = useState(SHOW_MORE_STEP);
 
@@ -53,8 +54,14 @@ export function DelegationDefaults() {
   if (failed) return <EmptyState framed variant="error" title="Couldn’t check assistant access" description="Refresh before reviewing access." onRetry={reload} />;
   const header = {
     id: 'assistant-access', title: 'Assistant access', icon: <ShieldCheck />,
-    description: 'Choose how people can add features within their own access. Manually connected assistants need owner approval and a separate choice by their person.',
-    action: <Button size="sm" variant="secondary" disabled={busy || !data} onClick={reload}>Refresh access</Button>,
+    mobileActionRow: true,
+    action: <CardActions>
+      <Button size="sm" variant="secondary" disabled={busy || !data} onClick={reload}>Refresh</Button>
+      <Button size="sm" variant="secondary" aria-expanded={reviewing} aria-controls="assistant-defaults"
+        disabled={!data} onClick={() => setReviewing(!reviewing)}>
+        {reviewing ? 'Hide defaults' : 'View defaults'}
+      </Button>
+    </CardActions>,
   };
   if (!data) return (
     <Card {...header} bodyClassName="">
@@ -128,7 +135,7 @@ export function DelegationDefaults() {
                   <div className="min-w-0 flex-auto sm:flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="break-words text-sm font-medium text-white">{row.person} · {row.agent}</span>
-                      <Pill tone={row.state === 'pending' ? 'waiting' : 'neutral'}>{stateLabel[row.state]}</Pill>
+                      <Pill dot tone={row.state === 'pending' ? 'waiting' : 'neutral'}>{stateLabel[row.state]}</Pill>
                     </div>
                     <p className="mt-1 text-xs text-zinc-400">{accessImpact(row.setting, row.includes)}</p>
                   </div>
@@ -144,9 +151,8 @@ export function DelegationDefaults() {
             <ShowMore shown={shown} total={rows.length} onMore={() => setShown((n) => n + SHOW_MORE_STEP)} noun="decisions" />
           </div>
         )}
-        <details className="text-sm text-zinc-300">
-          <summary className="cursor-pointer font-medium">Review workspace defaults</summary>
-          <p className="mt-3 text-xs text-zinc-400">These defaults only cover missing access. Choose “Ask an owner” for case-by-case review, “Person can enable” for self-service on managed servers or “No extra access” to stop these additions. Tightening a limit can stop a feature that relies on it.</p>
+        <div id="assistant-defaults" hidden={!reviewing} className="@container border-t border-white/[0.06] text-sm text-zinc-300">
+          <p className="mt-3 text-xs text-zinc-400">Choose which extra features people can enable, which need approval and which stay off. Manually connected assistants always need approval. A stricter default can stop features that depend on it.</p>
           {data.preview && !!data.defaults.length && (
             <div className="mt-4 flex flex-wrap items-end gap-3">
               <Select className="w-full sm:w-72" size="sm" visibleLabel="Preview for" value={example}
@@ -156,17 +162,17 @@ export function DelegationDefaults() {
             </div>
           )}
           {!data.defaults.length && <p className="mt-3 text-sm">No additional features are available for this workspace.</p>}
-          <div className="mt-4 grid gap-6 lg:grid-cols-2">
+          <div className="mt-4 space-y-6 gap-6 @4xl:columns-2">
             {SWITCH_GROUPS.map((group) => {
               const rules = data.defaults.filter((row) => group.switches.includes(row.setting));
               if (!rules.length) return null;
               return (
-                <section key={group.label} className="min-w-0">
+                <section key={group.label} className="min-w-0 break-inside-avoid">
                   <GroupLabel as="h3">{group.label}</GroupLabel>
                   <ul className="divide-y divide-white/[0.06]">
                     {rules.map((row) => (
                       <li className="flex flex-wrap items-center justify-between gap-3 py-3" key={row.setting}>
-                        <div className="min-w-0 sm:flex-1">
+                        <div className="min-w-0 grow basis-44">
                           <p className="text-sm font-medium text-white">{SWITCH_WORDS[row.setting].label}</p>
                           <p className="mt-1 text-xs text-zinc-400">{SWITCH_WORDS[row.setting].help}</p>
                           {data.preview && <p className="mt-1 text-xs text-zinc-300">
@@ -183,7 +189,7 @@ export function DelegationDefaults() {
               );
             })}
           </div>
-        </details>
+        </div>
       </div>
       {confirm && <ConfirmDialog isOpen title={confirm.title} message={confirm.message} confirmLabel={confirm.label}
         variant={confirm.danger ? 'danger' : 'default'} onClose={() => setConfirm(null)}

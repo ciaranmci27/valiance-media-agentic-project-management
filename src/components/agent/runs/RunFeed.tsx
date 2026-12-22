@@ -268,8 +268,8 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
             description={agentsPaused
               ? 'No run starts while they are paused. Resume from the banner and runs show here again.'
               : lockAgent
-              ? 'A run shows here each time this agent works. If none come, check AI > Setup > AI server, or Advanced on its Access tab for a host you connect by hand.'
-              : 'A run shows here each time an agent works. If none come, check AI > Setup > AI server, or Advanced on an agent\'s Access tab for a host you connect by hand.'}
+              ? 'A run shows here each time this agent works. If none come, check AI > Setup > AI server, or its Advanced tab for a host you connect by hand.'
+              : 'A run shows here each time an agent works. If none come, check AI > Setup > AI server, or an agent\'s Advanced tab for a host you connect by hand.'}
           />
         )
       ) : (

@@ -9,11 +9,13 @@ import { ChoiceCard, ChoiceGroup, StepFooter, StepPanel, Stepper, type FlowStep 
 import { Checkbox } from '@/components/ui/inputs/Checkbox';
 import { Select } from '@/components/ui/inputs/Select';
 import { TextInput } from '@/components/ui/inputs/TextInput';
+import { currentVersion } from '@/lib/updates/config';
+import { ServerUpdateGuide } from './AiServerUpdates';
 import { toast } from '@/components/ui/Toast';
 import { workspaceApi } from '@/lib/agent-workspace';
 import {
   agentRuntimeImage, AI_SERVER_SECRET_PATTERN, AI_SERVER_DOCS_URL, BACKUP_PASSPHRASE_NOTE, makeBackupPassphrase, AI_SERVER_KEY_CAN, AI_SERVER_KEY_CANNOT, aiServerDownLine, aiServerDownSince, aiServerWorking, liveChecks, pmUrlFrom, RUNTIME_PROVIDERS,
-  runtimeCommands, runtimeComposeFile, runtimeEnvFile, type AiServerView, type LiveCheck, type RuntimeProvider,
+  serverRelease, runtimeCommands, runtimeComposeFile, runtimeEnvFile, type AiServerView, type LiveCheck, type RuntimeProvider,
 } from '@/lib/ai-server';
 import { useDemo } from '@/lib/demo-context';
 import { invalidateTables, warmRead } from '@/lib/query-cache';
@@ -55,6 +57,7 @@ export function AiServerSetup({ active, view, reload, onDone, onHostKey, initial
 }) {
   const { isDemoMode } = useDemo();
   const [kind, setKind] = useState<Kind>('standard');
+  const [showKeyDetails, setShowKeyDetails] = useState(false);
   const steps = kind === 'standard' ? STANDARD_STEPS : OWN_STEPS;
   const [index, setIndex] = useState(startAt);
   const [reached, setReached] = useState(startAt);
@@ -126,7 +129,8 @@ export function AiServerSetup({ active, view, reload, onDone, onHostKey, initial
 
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
   const timeZone = typeof Intl === 'undefined' ? 'UTC' : Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const compose = useMemo(() => runtimeComposeFile({ image: agentRuntimeImage(), version: view?.app_version ?? 'latest' }), [view?.app_version]);
+  const version = view?.app_version || currentVersion();
+  const compose = useMemo(() => runtimeComposeFile({ image: agentRuntimeImage(), version }), [version]);
   const { env, error } = useMemo(() => {
     if (!hasKey || kind !== 'standard') return {};
     try {
@@ -150,14 +154,11 @@ export function AiServerSetup({ active, view, reload, onDone, onHostKey, initial
         <StepPanel stepKey="ai-runtime" title="Connect one server for your team"
           description="Use a computer you control that stays on and has Docker Compose. One connection runs your personal assistants and company agents.">
           <p className="text-sm text-zinc-300">You’ll choose an AI provider, save two private files and start the server. Only an owner should handle these files. Never send them to IT or paste them into chat.</p>
-          <details className="mt-4 text-sm text-zinc-300" open={kind === 'own' || undefined}>
-            <summary className="cursor-pointer font-medium">Advanced</summary>
-            <div className="mt-3 space-y-3">
-              <Checkbox label="Use my own software instead of the standard server" checked={kind === 'own'}
-                onChange={(own) => { setKind(own ? 'own' : 'standard'); setReached(0); }} />
-              <a href={AI_SERVER_DOCS_URL} target="_blank" rel="noreferrer" className="font-medium text-brand-300 underline-offset-2 hover:underline">Read the requirements for custom software</a>
-            </div>
-          </details>
+          <div className="mt-4 space-y-3">
+            <Checkbox label="Use my own software instead of the standard server" checked={kind === 'own'}
+              onChange={(own) => { setKind(own ? 'own' : 'standard'); setReached(0); }} />
+            {kind === 'own' && <Button size="sm" variant="secondary" href={AI_SERVER_DOCS_URL} target="_blank" rel="noreferrer">Custom software requirements</Button>}
+          </div>
           <StepFooter onNext={() => go(1)} nextLabel={kind === 'own' ? 'Use custom software' : 'Use this server'}
             extra={!secret && <Button variant="secondary" onClick={onDone}>Finish later</Button>} />
         </StepPanel>
@@ -166,8 +167,10 @@ export function AiServerSetup({ active, view, reload, onDone, onHostKey, initial
       {step === 'key' && (
         <StepPanel stepKey="ai-key" title="Connect to this workspace"
           description="One private key lets the server pick up work and collect each agent’s credentials. Keep it on a trusted server.">
-          <details className="text-sm text-zinc-300">
-            <summary className="mb-3 cursor-pointer font-medium">Advanced connection details</summary>
+          <Button size="sm" variant="secondary" aria-expanded={showKeyDetails} aria-controls="server-key-details" onClick={() => setShowKeyDetails(!showKeyDetails)}>
+            {showKeyDetails ? 'Hide key details' : 'Show key details'}
+          </Button>
+          <div id="server-key-details" hidden={!showKeyDetails} className="mt-3 text-sm text-zinc-300">
             <div className="grid gap-4 lg:grid-cols-2">
               <div className="rounded-2xl bg-white/[0.025] p-4 ring-1 ring-inset ring-white/[0.06]">
                 <p className="text-sm font-medium text-white">What it can do</p>
@@ -189,7 +192,7 @@ export function AiServerSetup({ active, view, reload, onDone, onHostKey, initial
             {secret && kind === 'standard' && (
               <div className="mt-4"><CopyButton text={secret} what="AI server key" label="Copy server key" /></div>
             )}
-          </details>
+          </div>
           <div className="mt-4">
             {secret ? kind === 'standard' ? (
               <p className="text-sm text-zinc-300">Your connection is ready to install. The private file will include your key automatically. Save it before leaving setup.</p>
@@ -208,11 +211,10 @@ export function AiServerSetup({ active, view, reload, onDone, onHostKey, initial
             )}
           </div>
           {kind === 'own' && onHostKey && (
-            <p className="mt-4 text-xs text-zinc-400">
-              Your program runs only some company agents, each connected by hand?{' '}
-              <button type="button" onClick={onHostKey}
-                className="rounded font-medium text-brand-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Make a host key for those agents instead</button>.
-            </p>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-zinc-400">Use a host key to run only selected company agents.</p>
+              <Button size="sm" variant="secondary" onClick={onHostKey}>Create host key</Button>
+            </div>
           )}
           {hasKey || existing.length ? (
             <StepFooter onBack={() => go(0)} onNext={() => go(2)} nextDisabled={!hasKey} busy={making}
@@ -263,12 +265,19 @@ export function AiServerSetup({ active, view, reload, onDone, onHostKey, initial
             <ol className="mt-2 space-y-2">
               {runtimeCommands(provider, keyOnServer).map((command, i) => (
                 <li key={command} className="flex flex-wrap items-center gap-2">
-                  <code className="min-w-0 flex-1 break-all rounded-lg bg-black/30 px-3 py-2 font-mono text-xs text-white">{command}</code>
+                  <code className="min-w-0 flex-auto basis-56 select-all rounded-lg bg-white/[0.06] px-3 py-2 font-mono text-xs wrap-anywhere text-white">{command}</code>
                   <CopyButton text={command} what="Command" />
                   {i === 1 && <span className="w-full text-xs text-zinc-500">Once: it shows a code to sign in with your ChatGPT account.</span>}
                 </li>
               ))}
             </ol>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-auto basis-56">
+              <h3 className="text-sm font-medium text-white">Update with PM</h3>
+              <p className="mt-1 text-xs text-zinc-400">Optional. Link once after connecting. When a PM update goes live, the AI server follows between jobs.</p>
+            </div>
+            <ServerUpdateGuide guide="link" version={version} />
           </div>
           <StepFooter onBack={() => go(2)} onNext={() => go(4)} nextLabel="I ran it" />
         </StepPanel>
@@ -278,7 +287,7 @@ export function AiServerSetup({ active, view, reload, onDone, onHostKey, initial
         <StepPanel stepKey="ai-check" title={working ? 'Server connected' : 'Checking your AI server'}
           description={working ? 'The server is ready. Send a message to your own assistant next to check that it replies.' : 'This updates on its own every few seconds. Each step says what to do if it is stuck.'}>
           <ul className="divide-y divide-white/[0.06] rounded-2xl bg-white/[0.025] ring-1 ring-inset ring-white/[0.06]" aria-live="polite">
-            {checks.map((check) => <CheckRow key={check.key} check={check} />)}
+            {checks.map((check) => <CheckRow key={check.key} check={check} heartbeat={serverKey ? target?.heartbeat : view?.heartbeat} />)}
           </ul>
           <StepFooter onBack={() => go(kind === 'standard' && env ? 3 : 1)} onNext={onDone} nextLabel={working ? 'Done' : 'Finish later'}
             extra={<Button variant="secondary" icon={<RefreshCw size={14} aria-hidden="true" />} onClick={reload}>Retry</Button>} />
@@ -289,22 +298,21 @@ export function AiServerSetup({ active, view, reload, onDone, onHostKey, initial
 }
 
 function FileBlock({ name, text, note }: { name: string; text: string; note?: string }) {
+  const [preview, setPreview] = useState(false);
   return (
     <div className="flex min-w-0 flex-col rounded-2xl bg-white/[0.025] p-4 ring-1 ring-inset ring-white/[0.06]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-mono text-sm text-white">{name}</p>
-        <div className="flex items-center gap-2">
-          {name !== '.env' && <CopyButton text={text} what={name} />}
-          <Button size="sm" variant="secondary" aria-label={`Download ${name}`} icon={<Download size={14} aria-hidden="true" />} onClick={() => saveFile(name, text)}>Download</Button>
-        </div>
+        <Button size="sm" variant="secondary" aria-label={`Download ${name}`} icon={<Download size={14} aria-hidden="true" />} onClick={() => saveFile(name, text)}>Download</Button>
       </div>
-      {note && <p className="mt-1 text-xs text-zinc-500">{note}</p>}
       {name !== '.env' && (
-        <details className="mt-3 text-xs text-zinc-300">
-          <summary className="cursor-pointer">Advanced file details</summary>
-          <pre className="mt-3 max-h-72 overflow-auto font-mono text-xs">{text}</pre>
-        </details>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="secondary" aria-expanded={preview} onClick={() => setPreview(!preview)}>{preview ? 'Hide' : 'Preview'}</Button>
+          <CopyButton text={text} what={name} />
+        </div>
       )}
+      {note && <p className="mt-1 text-xs text-zinc-500">{note}</p>}
+      {name !== '.env' && preview && <pre className="mt-3 max-h-72 overflow-auto font-mono text-xs text-zinc-300">{text}</pre>}
     </div>
   );
 }
@@ -315,7 +323,11 @@ const CHECK_ICON = {
   problem: { icon: AlertTriangle, className: 'bg-amber-500/[0.14] text-amber-300', label: 'Needs a fix' },
 } as const;
 
-function CheckRow({ check }: { check: LiveCheck }) {
+function CheckRow({ check, heartbeat }: { check: LiveCheck; heartbeat?: AiServerView['heartbeat'] }) {
+  const title = check.key === 'reached' ? 'Workspace connection' : check.key === 'keys' ? 'Agent keys' : check.title;
+  const line = check.key === 'reached' && check.state === 'done' && heartbeat
+    ? `The server can reach this workspace.${serverRelease(heartbeat.version) ? ` Version ${heartbeat.version}.` : ''}${heartbeat.model ? ` Model ${heartbeat.model}.` : ''} Hosting ${heartbeat.agents_hosted} ${heartbeat.agents_hosted === 1 ? 'agent' : 'agents'}.`
+    : check.line;
   const state = CHECK_ICON[check.state];
   const Icon = state.icon;
   return (
@@ -325,8 +337,8 @@ function CheckRow({ check }: { check: LiveCheck }) {
         <span className="sr-only">{state.label}</span>
       </span>
       <div className="min-w-0">
-        <p className="text-sm font-medium text-zinc-100">{check.title}{check.optional && <span className="ml-1.5 text-xs font-normal text-zinc-500">Optional</span>}</p>
-        <p className="text-xs text-zinc-400">{check.line}</p>
+        <p className="text-sm font-medium text-zinc-100">{title}{check.optional && <span className="ml-1.5 text-xs font-normal text-zinc-500">Optional</span>}</p>
+        <p className="break-words text-xs text-zinc-400">{line}</p>
       </div>
     </li>
   );
@@ -336,17 +348,27 @@ function CheckRow({ check }: { check: LiveCheck }) {
 export function aiServerHealth(view: AiServerView | null): { status: 'connected' | 'waiting' | 'problem'; line: string } {
   // Down (the alert people were told about): said plainly, before any check.
   const downSince = aiServerDownSince(view);
-  if (downSince) return { status: 'problem', line: aiServerDownLine(downSince) };
+  if (downSince) return { status: 'problem', line: `${aiServerDownLine(downSince)} Make sure the server is on.` };
   const checks = liveChecks(view, null);
   if (aiServerWorking(checks)) {
     const beat = view?.heartbeat;
     return {
       status: 'connected',
-      line: `Running ${beat?.agents_hosted ?? 0} ${beat?.agents_hosted === 1 ? 'agent' : 'agents'}${beat?.version ? `, version ${beat.version}` : ''}.${beat?.model ? ` Model: ${beat.model}.` : ''}`,
+      line: `Your AI provider is ready. The server is listening for messages and hosts ${beat?.agents_hosted ?? 0} ${beat?.agents_hosted === 1 ? 'agent' : 'agents'}.`,
     };
   }
   const problem = checks.find((check) => check.state === 'problem');
-  if (problem) return { status: 'problem', line: `${problem.title}: ${problem.line}` };
+  if (problem) {
+    const issue = {
+      reached: 'The server stopped reporting. Make sure it is still running.',
+      provider: 'Your AI provider needs a working sign-in or API key.',
+      listening: 'The server cannot receive new messages.',
+      keys: 'Some agents are missing keys. Allow a minute for the server to collect them.',
+      typing: problem.line,
+    }[problem.key];
+    return { status: 'problem', line: `${issue} Check the connection for troubleshooting steps.` };
+  }
+  if (!view?.heartbeat) return { status: 'waiting', line: 'Start the server, then check the connection to see when it reaches this workspace.' };
   return { status: 'waiting', line: checks.find((check) => check.state === 'waiting' && !check.optional)?.line ?? 'Waiting for your AI server.' };
 }
 

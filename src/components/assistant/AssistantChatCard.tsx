@@ -34,7 +34,7 @@ export function AssistantChatCard({ connections, assistantName, isDemo, setup = 
 
   if (!read.data && read.loading) return <ChatAccountsSkeleton id={heading} assistantName={assistantName} rows={connections.length} />;
   return (
-    <Card id={heading} title="Chat accounts" icon={<MessagesSquare />} description={`Talk to ${assistantName} in a connected chat app.`}
+    <Card fill={!setup} id={heading} title="Chat accounts" icon={<MessagesSquare />} description={`Talk to ${assistantName} in a connected chat app.`}
       className="scroll-mt-6 overflow-hidden wrap-anywhere" bodyClassName="">
       {!setup && linkedAccountsAnchor}
       {read.failed && !read.data ? (
@@ -42,7 +42,7 @@ export function AssistantChatCard({ connections, assistantName, isDemo, setup = 
       ) : !available.length && !accounts.length ? (
         <EmptyState compact icon={<MessagesSquare />} title="No chat apps set up" description="You can chat in the app. An owner can connect a chat app in Setup." />
       ) : (
-        <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
+        <ul className={`${setup ? '' : 'card-scroll'} divide-y divide-white/[0.06] border-t border-white/[0.06]`}>
           {accounts.map(({ identity, connections: bots }) => (
             <li key={identity.id} className="px-4 py-3 lg:px-5">
               <ChatAccountRow identity={identity} connections={bots} onUnlink={() => ask(identity)} disabled={isDemo || busy} isDemo={isDemo} />

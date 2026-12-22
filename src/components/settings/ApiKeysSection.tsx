@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Ban, Bot, ChevronLeft, KeyRound, PauseCircle, Pencil, PlayCircle, Plus, RefreshCw, Server, ShieldOff, Users } from 'lucide-react';
 import { SubNav } from '@/components/ui/Tabs';
+import { Bone, SkeletonRows } from '@/components/ui/Skeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Avatar } from '@/components/ui/Avatar';
 import { RevokeUnusedKeysDialog } from '@/components/settings/RevokeUnusedKeysDialog';
@@ -27,7 +28,7 @@ import { EndedKeyList, KeyHolderList, KeyList, KeyRow, holderSummary } from '@/c
 import { canEditApiKey, hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { AGENT_KEYS_WHO, agentKeyRow, canEditOwnAssistantKey, browseKeys, keyEnded, keyPauseAction, keysInScope, replacedKeyIds, type KeyGroup, type KeyHolder, type KeyListScope } from '@/lib/developers-settings';
 import { useRead } from '@/lib/query-cache';
-import { connectAiSettingRead } from '@/lib/reads';
+import { connectAiSettingRead, myConnectionsRead } from '@/lib/reads';
 import { useDemo } from '@/lib/demo-context';
 import type { ApiKey } from '@/lib/types';
 
@@ -51,7 +52,7 @@ function stateCounts(keys: readonly ApiKey[], now: number): Record<KeyTab, numbe
  * of working keys. People and Agents list only those who have keys (avatar,
  * name, key count, last use); picking one shows their keys beside the list on
  * desktop, or in its place on phones with a way back. An agent's keys link to
- * its Access tab, where agent keys are made and replaced (what it may do is
+ * its Advanced tab, where agent keys are made and replaced (what it may do is
  * one list for company agents). Owners edit their own assistant's keys individually.
  *
  * Your own keys: New key is a short guided dialog, and each key can be
@@ -64,25 +65,28 @@ function stateCounts(keys: readonly ApiKey[], now: number): Record<KeyTab, numbe
  * revoking them. While workspace API access is off, a banner says every key
  * is refused.
  */
-export function ApiKeysSection({ scope, expanded = true, onToggle }: {
-  scope: KeyListScope;
-  expanded?: boolean;
-  onToggle?: () => void;
-}) {
-  const { team, apiKeys: allKeys, revokeApiKey, setApiKeyPaused } = useApp();
+export function ApiKeysSection({ scope }: { scope: KeyListScope }) {
+  const { team, loading, loadErrors, retryFailedLoads, apiKeys: allKeys, revokeApiKey, setApiKeyPaused } = useApp();
   const { teamMemberId, access } = useAuth();
   const { isDemoMode } = useDemo();
   const agentsOn = isModuleEnabled(access, 'agents');
   const isOwner = access?.role === 'owner';
-  const apiSwitch = useRead(isDemoMode ? null : connectAiSettingRead).data;
+  // Connections already reads the switch alongside the person's connected apps.
+  const mineScope = scope === 'mine';
+  const connections = useRead(mineScope && !isDemoMode ? myConnectionsRead(false) : null);
+  const setting = useRead(!isDemoMode && (!mineScope || connections.failed) ? connectAiSettingRead : null);
+  const apiSwitch = connections.data ?? setting.data;
   const canManageAllKeys = hasPermission(access, 'api_keys.manage_all');
   const seesEveryone = scope === 'workspace' && (isOwner || canManageAllKeys);
   // This list's keys only: yours on the AI page, every key you may see in Developers.
-  const apiKeys = useMemo(() => keysInScope(allKeys, scope, teamMemberId), [allKeys, scope, teamMemberId]);
+  const apiKeys = useMemo(() => {
+    const keys = keysInScope(allKeys, scope, teamMemberId);
+    // An owner's AI server keys have a dedicated home in workspace Setup.
+    return mineScope && isOwner && agentsOn ? keys.filter(key => !isHostKeyRow(key)) : keys;
+  }, [allKeys, scope, teamMemberId, mineScope, isOwner, agentsOn]);
   // Revoke unused covers every key this person manages, so it sits where all of them are listed:
   // Developers for anyone, and your own list on the AI page for someone who manages only their own.
   const showRevokeUnused = scope === 'workspace' || !(isOwner || canManageAllKeys);
-  const mineScope = scope === 'mine';
   const agentIds = useMemo(() => new Set(team.filter((m) => m.role === 'agent').map((m) => m.id)), [team]);
 
   const [creating, setCreating] = useState(false);
@@ -213,6 +217,7 @@ export function ApiKeysSection({ scope, expanded = true, onToggle }: {
     return {
       tabs: (
         <SubNav
+          size={mineScope ? 'sm' : undefined}
           label="Keys by state"
           items={KEY_TABS.map((item) => ({ key: item.key, label: item.label, count: here[item.key] }))}
           active={tab}
@@ -234,10 +239,14 @@ export function ApiKeysSection({ scope, expanded = true, onToggle }: {
         />
       ) : tab === 'paused' ? (
         <EmptyState compact icon={<PauseCircle />} title="No paused keys" description="Pause a key from its menu to stop it for a while without losing it." />
+      ) : mineScope && keys.length > 0 ? (
+        <EmptyState compact icon={<KeyRound />} title="No active keys" description="Check paused or revoked keys, or create a new one." />
+      ) : mineScope ? (
+        <EmptyState compact icon={<KeyRound />} title="No personal keys yet" description="Create a key if a tool or script asks for one." />
       ) : who.own ? (
         <EmptyState compact icon={<KeyRound />} title="No keys yet" description="Make one to connect a script, a tool or an AI client." />
       ) : (
-        <EmptyState compact icon={<KeyRound />} title="No working keys" description={who.agent ? 'Make a new key on the agent\'s Access tab.' : 'Keys they make show here.'} />
+        <EmptyState compact icon={<KeyRound />} title="No working keys" description={who.agent ? 'Make a new key on the agent\'s Advanced tab.' : 'Keys they make show here.'} />
       ),
     };
   };
@@ -261,7 +270,7 @@ export function ApiKeysSection({ scope, expanded = true, onToggle }: {
       <p className="min-w-0 flex-1 text-sm text-zinc-300">
         {agentsOn ? (
           agentRow.openConnect
-            ? <>Agent keys are made and replaced on each agent&apos;s page, under Access, beside what it may do.</>
+            ? <>Agent keys are made and replaced on each agent&apos;s page, under Advanced, beside what it may do.</>
             : AGENT_KEYS_WHO
         ) : (
           <>
@@ -277,108 +286,113 @@ export function ApiKeysSection({ scope, expanded = true, onToggle }: {
   const holderView = detail ? keysByState(detail.keys, { own: false, agent: shownGroup === 'agents', listKey: `${shownGroup}-${detail.memberId}` }) : null;
   const groupNoun = shownGroup === 'agents' ? 'Agents' : 'People';
 
+  if (mineScope && loading) return <PersonalKeysSkeleton />;
+  const failed = mineScope && loadErrors.includes('apiKeys');
   return (
     <>
-      <section id={mineScope ? 'my-keys' : 'api-keys'} className="glass-card rounded-xl p-4 lg:p-5 scroll-mt-6" aria-labelledby={`${scope}-keys-heading`}>
+      <section id={mineScope ? 'my-keys' : 'api-keys'} className={`glass-card rounded-xl p-4 lg:p-5 scroll-mt-6 ${mineScope ? 'card-fill' : ''}`} aria-labelledby={`${scope}-keys-heading`}>
         {/* Old links to #my-keys land here too. */}
         {!mineScope && <span id="my-keys" className="block scroll-mt-6" aria-hidden="true" />}
         <SettingsSectionHeader
           icon={KeyRound}
           title={mineScope ? 'Your keys' : 'API keys'}
           headingId={`${scope}-keys-heading`}
-          description={seesEveryone ? (
+          description={mineScope ? (
+            <>Tools using these keys act as you. Agents have separate keys. <Link href="/api/docs" className={LINK}>API docs</Link></>
+          ) : seesEveryone ? (
             <>Yours, other people&apos;s and agents&apos;. Pick a person or agent to see and manage their keys. The <Link href="/api/docs" className={LINK}>API docs</Link> say how to use one.</>
           ) : (
             <>For a script or tool that cannot sign in with Connect AI. It works as you, and does only what you tick. The <Link href="/api/docs" className={LINK}>API docs</Link> say how to use one.</>
           )}
           action={(
             <div className="flex flex-wrap items-center gap-2">
-              {onToggle && (
-                <Button size="sm" variant="secondary" onClick={onToggle} aria-expanded={expanded} aria-controls="personal-key-list">
-                  {expanded ? 'Hide keys' : 'Show keys'}
-                </Button>
-              )}
-              {expanded && showRevokeUnused && counts.active + counts.paused > 0 && (
+              {!failed && showRevokeUnused && counts.active + counts.paused > 0 && (
                 <Button size="sm" variant="secondary" onClick={() => setRevokingUnused(true)} icon={<Ban size={14} aria-hidden="true" />}>
                   Revoke unused
                 </Button>
               )}
-              {expanded && <Button size="sm" onClick={() => setCreating(true)} icon={<Plus size={14} aria-hidden="true" />}>
+              <Button size="sm" onClick={() => setCreating(true)} icon={<Plus size={14} aria-hidden="true" />}>
                 New key
-              </Button>}
+              </Button>
             </div>
           )}
         />
 
         {apiOffBanner}
 
-        <div id={onToggle ? 'personal-key-list' : undefined} hidden={!expanded}>
-          {/* Mine, People, Agents for whoever sees everyone's keys; the state tabs sit beside them on Mine. */}
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            {browse.groups.length > 1 && (
-              <SubNav
-                label="Whose keys"
-                items={browse.groups.map((key) => ({ key, label: GROUP_LABELS[key], count: browse.counts[key], icon: key === 'mine' ? KeyRound : key === 'people' ? Users : Bot }))}
-                active={shownGroup}
-                onChange={pickGroup}
-              />
-            )}
-            {shownGroup === 'mine' && mineView.tabs}
-          </div>
-
-          {shownGroup === 'mine' && mineView.list}
-
-          {shownGroup !== 'mine' && (
-            <>
-              {shownGroup === 'agents' && agentNote}
-              {holders.length === 0 ? (
-                shownGroup === 'agents'
-                  ? <EmptyState compact icon={<Bot />} title="No agent keys" description="Keys made for agents show here." />
-                  : <EmptyState compact icon={<Users />} title="No one else has a key" description="Keys other people make show here, grouped by person." />
-              ) : (
-                <div className="grid gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
-                  <div className={pickedHere ? 'hidden lg:block' : undefined}>
-                    <KeyHolderList
-                      label={shownGroup === 'agents' ? 'Agents with keys' : 'People with keys'}
-                      holders={holders}
-                      selectedId={detail?.memberId}
-                      avatarOf={(id) => memberOf(id)?.avatar}
-                      onSelect={pickHolder}
-                    />
-                  </div>
-                  {detail && holderView && (
-                    <div className={`min-w-0 ${pickedHere ? '' : 'hidden lg:block'}`}>
-                      <nav aria-label="Breadcrumb" className="mb-3 lg:hidden">
-                        <button
-                          type="button"
-                          onClick={() => setPicked(null)}
-                          className="inline-flex items-center gap-1 rounded-md py-0.5 pr-1 text-sm text-zinc-400 transition-colors hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-                        >
-                          <ChevronLeft size={16} aria-hidden="true" />
-                          {groupNoun}
-                        </button>
-                      </nav>
-                      <div className="mb-3 flex flex-wrap items-center gap-3">
-                        <Avatar name={detail.name} src={memberOf(detail.memberId)?.avatar} id={detail.memberId ?? undefined} size="md" />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-semibold text-white">{detail.name}</p>
-                          <p className="truncate text-xs text-zinc-400">{holderSummary(detail)}</p>
-                        </div>
-                        {shownGroup === 'agents' && agentRow.openConnect && detail.memberId && (
-                          <Button size="sm" variant="secondary" href={`/ai/agents/${detail.memberId}?tab=access`}>
-                            Open Access
-                          </Button>
-                        )}
-                      </div>
-                      <div className="mb-3">{holderView.tabs}</div>
-                      {holderView.list}
-                    </div>
-                  )}
-                </div>
+        {failed ? (
+          <EmptyState compact variant="error" title="Could not load your keys" onRetry={retryFailedLoads} />
+        ) : (
+          <div className={mineScope ? 'card-fill-grow flex flex-col' : undefined}>
+            {/* Mine, People, Agents for whoever sees everyone's keys; the state tabs sit beside them on Mine. */}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              {browse.groups.length > 1 && (
+                <SubNav
+                  label="Whose keys"
+                  items={browse.groups.map((key) => ({ key, label: GROUP_LABELS[key], count: browse.counts[key], icon: key === 'mine' ? KeyRound : key === 'people' ? Users : Bot }))}
+                  active={shownGroup}
+                  onChange={pickGroup}
+                />
               )}
-            </>
-          )}
-        </div>
+              {shownGroup === 'mine' && mineView.tabs}
+            </div>
+
+            {shownGroup === 'mine' && (mineScope && browse.mine.length
+              ? <div className="card-scroll">{mineView.list}</div>
+              : mineView.list)}
+
+            {shownGroup !== 'mine' && (
+              <>
+                {shownGroup === 'agents' && agentNote}
+                {holders.length === 0 ? (
+                  shownGroup === 'agents'
+                    ? <EmptyState compact icon={<Bot />} title="No agent keys" description="Keys made for agents show here." />
+                    : <EmptyState compact icon={<Users />} title="No one else has a key" description="Keys other people make show here, grouped by person." />
+                ) : (
+                  <div className="grid gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
+                    <div className={pickedHere ? 'hidden lg:block' : undefined}>
+                      <KeyHolderList
+                        label={shownGroup === 'agents' ? 'Agents with keys' : 'People with keys'}
+                        holders={holders}
+                        selectedId={detail?.memberId}
+                        avatarOf={(id) => memberOf(id)?.avatar}
+                        onSelect={pickHolder}
+                      />
+                    </div>
+                    {detail && holderView && (
+                      <div className={`min-w-0 ${pickedHere ? '' : 'hidden lg:block'}`}>
+                        <nav aria-label="Breadcrumb" className="mb-3 lg:hidden">
+                          <button
+                            type="button"
+                            onClick={() => setPicked(null)}
+                            className="inline-flex items-center gap-1 rounded-md py-0.5 pr-1 text-sm text-zinc-400 transition-colors hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                          >
+                            <ChevronLeft size={16} aria-hidden="true" />
+                            {groupNoun}
+                          </button>
+                        </nav>
+                        <div className="mb-3 flex flex-wrap items-center gap-3">
+                          <Avatar name={detail.name} src={memberOf(detail.memberId)?.avatar} id={detail.memberId ?? undefined} size="md" />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-semibold text-white">{detail.name}</p>
+                            <p className="truncate text-xs text-zinc-400">{holderSummary(detail)}</p>
+                          </div>
+                          {shownGroup === 'agents' && agentRow.openConnect && detail.memberId && (
+                            <Button size="sm" variant="secondary" href={`/ai/agents/${detail.memberId}?tab=access`}>
+                              Open Advanced
+                            </Button>
+                          )}
+                        </div>
+                        <div className="mb-3">{holderView.tabs}</div>
+                        {holderView.list}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
       </section>
 
       <NewApiKeyDialog isOpen={creating} onClose={() => setCreating(false)} />
@@ -421,3 +435,14 @@ export function ApiKeysSection({ scope, expanded = true, onToggle }: {
 }
 
 const endedAt = (key: ApiKey) => new Date(key.revoked_at ?? key.disabled_at ?? key.expires_at ?? key.updated_at).getTime();
+
+export function PersonalKeysSkeleton() {
+  return (
+    <section id="my-keys" className="glass-card card-fill scroll-mt-6 rounded-xl p-4 lg:p-5">
+      <SettingsSectionHeader icon={KeyRound} title="Your keys" description={<Bone className="h-4 w-56 max-w-full" />}
+        action={<Bone className="h-8 w-24 rounded-lg" />} />
+      <Bone className="mb-4 h-9 w-56 max-w-full rounded-lg" />
+      <SkeletonRows label="Loading key list" rows={2} action />
+    </section>
+  );
+}

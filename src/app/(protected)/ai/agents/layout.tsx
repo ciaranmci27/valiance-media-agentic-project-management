@@ -1,11 +1,9 @@
 'use client';
 
-import { Activity, useEffect, useState } from 'react';
-import { ProfileRead, type ProfileAnswer } from '@/components/agent/profile/ProfileRead';
-import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
+import { useEffect } from 'react';
+import { ProfileSession } from '@/components/agent/profile/ProfileSession';
 import { useFormSnapshot } from '@/lib/use-form-snapshot';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { OverlayScope } from '@/components/ui/OverlayScope';
 import { Bone, Skeleton } from '@/components/ui/Skeleton';
 import { Header } from '@/components/layout/Header';
 import {
@@ -118,23 +116,4 @@ function CheckingProfile() {
       </div>
     </Skeleton>
   );
-}
-
-/** Pausing the editor disconnects its effects. Protect its last reported
- * edits even while it is hidden. Losing access unmounts this guard too. */
-function ProfileSession({ current, checking, children }: {
-  current: ProfileAnswer; checking: boolean; children: React.ReactNode;
-}) {
-  const [dirty, setDirty] = useState(false);
-  const router = useRouter();
-  const guard = useDiscardGuard(dirty, () => router.push('/ai?tab=agents'),
-    'Leaving this agent discards your unsaved edits.', { links: true });
-  return <>
-    <Activity mode={checking ? 'hidden' : 'visible'}>
-      <OverlayScope>
-        <ProfileRead.Provider value={{ ...current, onDirtyChange: setDirty }}>{children}</ProfileRead.Provider>
-      </OverlayScope>
-    </Activity>
-    {guard.dialog}
-  </>;
 }

@@ -1,3 +1,4 @@
+import { AGENT_LABELS, AGENT_SECTIONS, MANAGEMENT_VIEWS, type AssistantSection } from './agent-sections';
 import type { AssistantReason, AssistantState } from '@/lib/assistant';
 import type { Presence } from '@/lib/agents-ui';
 import type { PillTone } from '@/components/ui/Pill';
@@ -340,10 +341,10 @@ export function legacyNeedsHref(tab: string | null, view: string | null, anchor:
     ? myTasksHref(task) : null;
 }
 
-export const ASSISTANT_VIEWS = ['overview', 'profile', 'activity', 'memory', 'connections', 'settings'] as const;
-export type AssistantView = (typeof ASSISTANT_VIEWS)[number];
+export const ASSISTANT_VIEWS = AGENT_SECTIONS;
+export type AssistantView = AssistantSection;
 export const ASSISTANT_VIEW_LABELS: Record<AssistantView, string> = {
-  overview: 'Home', profile: 'Profile', activity: 'Activity', memory: 'Memory', connections: 'Connections', settings: 'Settings',
+  ...AGENT_LABELS, history: 'Workspace activity', 'agent-runs': 'Runs', rules: 'Rules and limits',
 };
 
 /** Existing Inbox, Settings and guide links name the destination control by its anchor. */
@@ -351,8 +352,9 @@ export function assistantViewFrom(view: string | null, anchor = ''): AssistantVi
   if (['connect-ai', 'chat-accounts', 'linked-accounts', 'my-keys'].includes(anchor)) return 'connections';
   if (anchor === 'assistant-memory') return 'memory';
   if (anchor === 'assistant-profile') return 'profile';
-  if (['sort-inbox', 'draft-replies'].includes(anchor)) return 'settings';
-  return ASSISTANT_VIEWS.find((key) => key === view) ?? 'overview';
+  if (['sort-inbox', 'draft-replies', 'assistant-routines'].includes(anchor)) return 'settings';
+  if (view === 'advanced') return 'access';
+  return ASSISTANT_VIEWS.find((key) => key === view) ?? MANAGEMENT_VIEWS.find(key => key === view) ?? 'overview';
 }
 
 // ── Old addresses ───────────────────────────────────────────────────────

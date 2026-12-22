@@ -8,7 +8,7 @@ import { useAuth } from '@/lib/auth-context';
 import { useBrand } from '@/lib/brand/context';
 import { DEFAULT_BRAND } from '@/lib/brand';
 import { Button } from '@/components/ui/Button';
-import { AI_SETUP_PATH, gettingStartedLeft, type GettingStartedItem } from '@/lib/setup/gate';
+import { AI_SETUP_PATH, gettingStartedLeft, offerAiSetup, type GettingStartedItem } from '@/lib/setup/gate';
 import { useModuleSwitch } from '@/components/settings/workspace/workspace-modules';
 
 const ITEMS: Record<GettingStartedItem, { label: string; line: string; href: string }> = {
@@ -27,12 +27,12 @@ const dismissKey = (memberId: string | null) => `getting-started-dismissed:${mem
  * After the setup wizard: what the Owner skipped, as a short checklist at
  * the top of the Dashboard. Each item checks itself off from the workspace
  * (a brand, someone besides the Owners, a project, billing details with
- * Client invoicing on), an optional AI setup link while agents are enabled, and Hide puts
+ * Client invoicing on), an optional AI setup link before the first agent, and Hide puts
  * it away for good on this device.
  */
 export function GettingStartedCard() {
   const { enabled, read, isOwner, isDemoMode } = useModuleSwitch();
-  const { team, projects, businessSettings } = useApp();
+  const { team, projects, businessSettings, loading, loadErrors } = useApp();
   const { teamMemberId } = useAuth();
   const brand = useBrand();
   // Read in the browser after mount: the hidden flag lives in this device's storage, and the clock is now.
@@ -63,8 +63,8 @@ export function GettingStartedCard() {
     billingDetailsSet: !!businessSettings?.business_name?.trim(),
   };
   const left = new Set(gettingStartedLeft(input));
-  const aiOn = enabled.includes('agents');
-  if (left.size === 0 && !aiOn) return null;
+  const showAiSetup = offerAiSetup(enabled, loading || loadErrors.includes('team') ? null : team);
+  if (left.size === 0 && !showAiSetup) return null;
   const all: GettingStartedItem[] = ['brand', 'team', 'project', ...(billingOn ? ['billing' as const] : [])];
   const doneCount = all.length - left.size;
 
@@ -83,7 +83,7 @@ export function GettingStartedCard() {
         <div className="min-w-0">
           <h2 id="getting-started-title" className="font-semibold text-white">Getting started</h2>
           <p className="mt-0.5 text-sm text-zinc-400">{left.size ? `${doneCount} of ${all.length} done. Finish setting up your workspace.` : 'Workspace setup complete. AI setup is optional.'}</p>
-          {aiOn && <Button className="mt-3" size="sm" variant="secondary" href={AI_SETUP_PATH}>Open AI setup</Button>}
+          {showAiSetup && <Button className="mt-3" size="sm" variant="secondary" href={AI_SETUP_PATH}>Open AI setup</Button>}
         </div>
         <button
           type="button"

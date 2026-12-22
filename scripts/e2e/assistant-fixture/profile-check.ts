@@ -193,7 +193,7 @@ async function exerciseProfileResume(page: Page) {
     await once.waitFor();
     includeKeys = false;
     await resume();
-    await page.getByText(/Ask one of them to make, replace or pause/).waitFor({ state: 'attached' });
+    await page.getByText(/someone who manages every API key, makes and rotates agent keys/).waitFor({ state: 'attached' });
     assert.equal(await page.getByText('Key replaced', { exact: true }).count(), 0, 'A restricted answer clears the old one-time dialog');
     code = 403;
     await resume();
@@ -317,7 +317,7 @@ async function exerciseProfileSections(page: Page) {
       }
       if (tab === 'access') {
         assert(await heading('Who can use it').isVisible());
-        assert(await heading('Keys').isVisible());
+        assert(await heading('Agent keys').isVisible());
         assert(await page.getByRole('button', { name: 'New key', exact: true }).isVisible());
       }
       releaseSection();

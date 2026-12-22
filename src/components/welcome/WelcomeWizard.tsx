@@ -7,9 +7,6 @@ import { useAuth } from '@/lib/auth-context';
 import { Button } from '@/components/ui/Button';
 import { OutcomeLine } from '@/components/settings/workspace/OutcomeLine';
 import { useModuleSwitch } from '@/components/settings/workspace/workspace-modules';
-import { AssistantGoals } from '@/components/ai/AssistantGoals';
-import { readGoals, saveGoals, type AiGoal } from '@/lib/setup/assistant-onboarding';
-import { StepFrame } from './StepFrame';
 import { AI_SETUP_PATH, AFTER_SETUP_PATH, wizardSteps, type WizardStepId } from '@/lib/setup/gate';
 import { WizardChrome } from './WizardChrome';
 import { WizardPreviewContext } from './wizard-preview';
@@ -32,6 +29,7 @@ const storageKey = (memberId: string | null) => `welcome-step:${memberId ?? 'me'
 function readStep(memberId: string | null): WizardStepId | null {
   try {
     const value = window.localStorage.getItem(storageKey(memberId));
+    if (value === 'ai') return 'done'; // The retired goals step was immediately before review.
     return value && value !== 'account' && (ALL_STEPS as string[]).includes(value) ? (value as WizardStepId) : null;
   } catch {
     return null;
@@ -66,7 +64,6 @@ export function WelcomeWizard() {
   const preview = params.get('preview') === '1' && setupDone;
   const steps = wizardSteps(enabled);
   const openAi = !preview && enabled.includes('agents') && params.get('next') === 'ai';
-  const [goals, setGoals] = useState<AiGoal[]>(['mine']);
   // Null until the Owner moves: the first step (Your account in a preview).
   const [step, setStep] = useState<WizardStepId | null>(null);
   const [finishing, setFinishing] = useState(false);
@@ -75,10 +72,8 @@ export function WelcomeWizard() {
   // Resume after mount (localStorage is the browser's), never during the server render.
   useEffect(() => {
     if (preview) return;
-    const selected = readGoals(teamMemberId);
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (selected.length) setGoals(selected);
     const saved = readStep(teamMemberId);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (saved) setStep(saved);
   }, [teamMemberId, preview]);
 
@@ -109,29 +104,25 @@ export function WelcomeWizard() {
   // In a preview StepFrame moves on through this; Done closes the preview.
   const previewValue = preview ? { next: () => (current === 'done' ? closePreview() : onNext()) } : null;
 
-  const chooseAi = (open: boolean) => {
-    if (!preview) {
-      if (open) saveGoals(teamMemberId, goals);
-      const url = new URL(window.location.href);
-      if (open) url.searchParams.set('next', 'ai');
-      else url.searchParams.delete('next');
-      window.history.replaceState(null, '', url);
-    }
-    onNext();
-  };
-
-  const complete = async () => {
+  const complete = async (goToSetup = openAi) => {
     if (finishing) return;
     setFinishing(true);
     setError(null);
+    // The shell can redirect as soon as the completion save publishes.
+    const previous = window.location.href;
+    const url = new URL(previous);
+    if (goToSetup) url.searchParams.set('next', 'ai');
+    else url.searchParams.delete('next');
+    window.history.replaceState(null, '', url);
     const result = await save(enabled, { completeSetup: true });
     if (!result.ok) {
+      if (window.location.href === url.href) window.history.replaceState(null, '', previous);
       setFinishing(false);
       setError(`Could not finish setup. ${result.message}`);
       return;
     }
     writeStep(teamMemberId, null);
-    router.replace(openAi ? AI_SETUP_PATH : AFTER_SETUP_PATH);
+    router.replace(goToSetup ? AI_SETUP_PATH : AFTER_SETUP_PATH);
   };
 
   const props = { onNext, onSkip: onNext, onBack };
@@ -164,14 +155,8 @@ export function WelcomeWizard() {
           {current === 'email' && <EmailStep {...props} />}
           {current === 'team' && <TeamStep {...props} />}
           {current === 'projects' && <ProjectsStep {...props} />}
-          {current === 'ai' && (
-            <StepFrame title="What would you like to set up?" description="Optional. Choose one or more. After you finish, AI setup will help you connect a server. Nothing turns on yet."
-              onSubmit={() => chooseAi(true)} onSkip={() => chooseAi(false)} onBack={onBack} primaryDisabled={!goals.length}>
-              <AssistantGoals value={goals} onChange={setGoals} />
-            </StepFrame>
-          )}
           {current === 'done' && (
-            <DoneStep openAi={openAi}
+            <DoneStep openAi={openAi} onFinishWithAi={!preview && !openAi && enabled.includes('agents') ? () => void complete(true) : undefined}
               onFinish={() => { if (preview) closePreview(); else void complete(); }}
               onBack={() => go(steps[index - 1])}
               finishing={finishing}

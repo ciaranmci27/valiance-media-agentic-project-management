@@ -275,7 +275,7 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   check('old agent updates anchors open Updates', aiTabFrom('company', manager, null, 'agent-updates') === 'activity' && aiTabFrom('assistant', member, null, 'agent-updates') === 'activity');
   const pending = { access: memberOff, assistant: null };
   check('assistant links keep their intended view only while checking access',
-    ASSISTANT_VIEWS.every(key => availableAssistantView(key, pending, false, true) === key)
+    ASSISTANT_VIEWS.every(key => availableAssistantView(key, pending, false, { pending: true }) === key)
     && availableAssistantView('profile', pending, false) === 'overview'
     && availableAssistantView('connections', pending, true) === 'overview'
     && availableAssistantView('connections', pending, false) === 'connections');
@@ -283,7 +283,18 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   check('a settled assistant without memory never opens a memory bookmark',
     availableAssistantView('memory', assigned, false) === 'overview');
   check('personal tabs put profile beside home and separate memory from settings',
-    ASSISTANT_VIEWS.map((key) => ASSISTANT_VIEW_LABELS[key]).join() === 'Home,Profile,Activity,Memory,Connections,Settings');
+    ASSISTANT_VIEWS.map((key) => ASSISTANT_VIEW_LABELS[key]).join() === 'Overview,Profile,Activity,Memory,Projects,Connections,Settings,Billing,Advanced');
+  const managed = { ...assigned, access: manager };
+  check('management bookmarks never grant management to members, guests or disabled assistants',
+    (['projects', 'access', 'history', 'agent-runs', 'rules'] as const).every(key =>
+      assistantViewFrom(key) === key && availableAssistantView(key, managed, false) === key
+      && availableAssistantView(key, assigned, false) === 'overview'
+      && availableAssistantView(key, managed, true) === 'overview'
+      && availableAssistantView(key, { ...managed, access: { ...manager, assistantContent: false } }, false) === 'overview'));
+  check('billing also needs its own permission',
+    availableAssistantView('billing', managed, false) === 'overview'
+    && availableAssistantView('billing', managed, false, { billing: true }) === 'billing'
+    && availableAssistantView('billing', assigned, false, { billing: true }) === 'overview');
   check('profile and memory open from links', assistantViewFrom('profile') === 'profile' && assistantViewFrom('memory') === 'memory'
     && assistantViewFrom('settings', 'assistant-memory') === 'memory' && assistantViewFrom('activity', 'assistant-profile') === 'profile');
   check('old assistant links open the control they point to', ['sort-inbox', 'draft-replies'].every((id) => assistantViewFrom(null, id) === 'settings')

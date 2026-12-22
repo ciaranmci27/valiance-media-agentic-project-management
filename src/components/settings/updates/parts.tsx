@@ -7,6 +7,15 @@ import { Button } from '@/components/ui/Button';
 
 /** Small shared pieces of Settings > Updates. */
 
+/** Keep secondary actions before the primary one. On narrow screens a wrapped button fills its row. */
+export function UpdateActions({ children }: { children: ReactNode }) {
+  return (
+    <div className="card-toolbar flex flex-wrap items-center justify-end gap-2 max-sm:w-full max-sm:[&>*]:grow">
+      {children}
+    </div>
+  );
+}
+
 /** A button-styled link to GitHub or the preview, opening in a new tab. */
 export function ExternalButton({
   href,

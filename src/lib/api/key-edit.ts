@@ -374,10 +374,10 @@ export async function editApiKeyOverApi(service: SupabaseClient, caller: ApiKeyE
           throw new ApiError(422, 'VALIDATION_ERROR', `An agent key never carries: ${never.join(', ')}`, { reason: 'scope_never_for_agents', not_held: never });
         }
       }
-      // give_beyond_role: what the company agent lacks is given to it first, as its Access tab does (an Owner's key only).
+      // give_beyond_role: what the company agent lacks is given to it first, as its Advanced tab does (an Owner's key only).
       if (parsed.data.give_beyond_role) {
         if (currentAiSetup()) {
-          throw forbidden("An AI setup session never gives an agent a power beyond its role: the Owner gives it on the agent's Access tab", { reason: 'ai_setup_beyond_role' });
+          throw forbidden("An AI setup session never gives an agent a power beyond its role: the Owner gives it on the agent's Advanced tab", { reason: 'ai_setup_beyond_role' });
         }
         beyondRole = await apiScopesBeyondRole(service, granter, target, added);
       }

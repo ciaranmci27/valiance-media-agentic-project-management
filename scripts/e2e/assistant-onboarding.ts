@@ -34,13 +34,14 @@ async function demo(page: Page, width: number, theme: 'light' | 'dark') {
   await page.emulateMedia({ colorScheme: theme });
   await gotoReady(page, '/ai?tab=setup');
   await page.getByText('Sample assistants: changes are off in the demo.', { exact: true }).first().waitFor();
+  await page.getByRole('button', { name: 'Try your assistant', exact: true }).click();
   const pilot = page.locator('#assistant-pilot');
   await pilot.getByText(/The demo cannot verify a reply/).waitFor();
   assert.equal(await pilot.getByText('Verified', { exact: true }).count(), 0);
   await page.locator('#assistant-setups').getByText('Who gets an assistant', { exact: true }).waitFor();
   await screen(page, 'setup', width, theme);
 
-  const advanced = page.getByText('Advanced connections and recovery', { exact: true });
+  const advanced = page.locator('#ai-server-options-toggle');
   const keys = page.locator('#ai-server').getByRole('link', { name: 'Manage keys' });
   assert(!await keys.isVisible(), 'Key management starts collapsed');
   await advanced.click();
@@ -48,13 +49,13 @@ async function demo(page: Page, width: number, theme: 'light' | 'dark') {
   await advanced.click();
   await keys.waitFor({ state: 'hidden' });
   const choices = page.getByRole('group', { name: 'What would you like to set up?' });
-  await choices.getByText('Company agents', { exact: true }).click();
+  assert.equal(await choices.count(), 0);
   await page.getByRole('link', { name: 'View agents' }).click();
   await page.getByRole('tablist', { name: 'AI', exact: true }).getByRole('tab', { name: 'Agents', exact: true, selected: true }).waitFor();
 
   await gotoReady(page, '/ai?tab=assistant');
   const views = page.getByRole('tablist', { name: 'Assistant views' });
-  await views.getByRole('tab', { name: 'Home', selected: true }).waitFor();
+  await views.getByRole('tab', { name: 'Overview', selected: true }).waitFor();
   await screen(page, 'home', width, theme);
   await views.getByRole('tab', { name: 'Settings' }).click();
   await page.getByRole('heading', { name: 'What it does for you' }).waitFor();

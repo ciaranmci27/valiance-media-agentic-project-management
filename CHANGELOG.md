@@ -9,6 +9,18 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.145 (2026-12-22)
+
+### Added
+
+- Settings > Updates shows each AI server’s version and update status. On a standard Linux installation, you can link the server once. It follows the PM release you put live and waits for work to finish before switching. Existing installations keep their current update method until you link them.
+
+### Changed
+
+- Settings > Updates separates **Prepare update**, which checks a copy, from **Apply update**, which puts it live.
+- Personal assistants and company agents share a profile layout. You see the sections you can use. Connections shows chat accounts, AI tools and your own keys. Managers can open Advanced for agent keys and permissions.
+- AI Agents > Setup shows the server connection, workload and team assignments. Returning teams can manage an existing setup without repeating the getting started guide.
+
 ## 2.0.144 (2026-12-20)
 
 ### Changed

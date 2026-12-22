@@ -1,16 +1,87 @@
-# The agent runtime contract
+# AI server setup and technical reference
 
-For admins and harness builders. How an AI server connects to this app, what it may do, and how to run the standard one.
+PM keeps your team's settings, chats and work. One AI server runs your personal assistants and the company agents you choose to host there. Agents you connect yourself stay on their own hosts.
 
-## What an AI server is
+**One update after setup.** An Owner reviews and applies the PM release in **Settings > Updates**. Once that version is live, a linked AI server follows it automatically when work is quiet. Publishing a release alone changes nothing on your server.
 
-The app keeps your agents' work, settings and chat. It does not run a model. The **AI server** (an agent runtime) runs the AI: it hears each agent's messages and work, calls your model, and answers with that agent's own key.
+- [New company](#new-company) for your first installation
+- [Existing AI server](#existing-ai-server) to keep your connection and data
+- [Link updates](#link-updates) once on each standard server
 
-One AI server runs every assistant (personal agent) and every company agent set to **Run it on the AI server** when it was created. A company agent set to **I'll connect its host myself** runs on a host you connect by hand ([Bring your own agent](README.md)), and the AI server never sees it.
+## New company
+
+1. As an Owner, open **AI Agents > Setup > AI server** in your live PM workspace.
+2. Follow the wizard to create the connection and choose your AI provider.
+3. Save the backup passphrase in a password manager.
+4. Download `compose.yml` and `.env` into one private folder on the server. Keep the exact names.
+5. If you chose to add a provider key on the server, fill in its empty field in `.env` before starting.
+
+### Start the server
+
+Run commands on the Linux host in that folder. Keep `.env` private. Never paste it, expanded Compose settings or login codes into chat, tickets or source control. An AI installer should leave sign-in and secret entry to the account holder.
+
+1. Restrict access with `chmod 600 .env`.
+2. Run `docker compose up -d`.
+3. For ChatGPT login only, run `docker compose exec runtime runtime login` and complete the sign-in once.
+4. [Check the connection](#check-the-connection).
+5. [Link updates](#link-updates).
+
+## Existing AI server
+
+Keep the original directory, Docker account, Compose project, mounts and `/data` volume. Leave `.env`, the server key and backup passphrase unchanged. Never create another connection or remove volumes for an update.
+
+1. Confirm the live PM version in **Settings > Updates** after deployment.
+2. Run `docker compose ps runtime` in the original folder. Check the running image against the `image:` line in `compose.yml`. Stop if the service is missing or the images differ.
+3. Run `docker compose exec runtime runtime update-status`. If the command works, [check the connection](#check-the-connection) and go straight to [Link updates](#link-updates). Older images can lack this command. An old report of `0.2.0` was an internal version and cannot identify the installed image.
+
+### First upgrade from an older image
+
+Use this manual procedure only for a standard install with a known older numbered image. Confirm that the live PM release includes linked updates. If the image is custom, unversioned or newer than PM, keep the existing deployment process and verify its version with your installer.
+
+1. Check the latest successful backup and keep a private copy of `compose.yml` with its old image tag. Retain the old image locally.
+2. Change only the `runtime` image tag to the live PM version in `ghcr.io/ciaranmci27/agent-runtime:X.Y.Z`. Replace `X.Y.Z` with the numbers shown in PM, without a leading `v`.
+3. Run `docker compose pull runtime`. If the image is unavailable, restore the saved file and wait for that exact release.
+4. When Workload shows no running or waiting jobs, run `docker compose up -d --no-deps --pull never runtime`.
+5. [Check the connection](#check-the-connection) before linking. If startup fails, restore the saved file, repeat step 4 with the previous image and verify recovery.
+
+## Check the connection
+
+1. Run `docker compose ps runtime` and wait for a healthy container with the expected image.
+2. Run `docker compose exec runtime runtime check` to confirm the key reaches the right PM workspace.
+3. In **AI Agents > Setup**, confirm a fresh report, a ready provider and a connected message feed.
+4. On a supported release, run `docker compose exec runtime runtime update-status`. Expect `ready` to be true and `version` to match `app_version` once both are current. Allow a minute for a heartbeat.
+
+## Link updates
+
+Use the standard wizard files in a writable private folder on Linux. The path should contain only letters A to Z, digits, slashes, dots, hyphens and underscores. Use Python 3.9 or newer, local Docker with Compose v2 and a running cron service. The same user must have access to Docker and a personal crontab.
+
+Keep the default Docker context, default project name, service `runtime` and official numbered image. Custom images, Compose overrides and other deployment systems need their own update process. The updater runs on the host. Never mount the Docker socket inside the AI server.
+
+Run these commands once in the same folder after the server is healthy. Use only a trusted installation of the official image. The copied script will run with your Docker access. Keep it in that private folder.
+
+```sh
+docker compose cp runtime:/opt/runtime/ai-server-updates.py ./ai-server-updates.py
+python3 -IB ai-server-updates.py install
+python3 -IB ai-server-updates.py check
+```
+
+After installation, confirm the schedule is present with the read-only check above. The installer schedules a check every five minutes in this user's crontab. On the next PM update, the script waits for a healthy, quiet server and pulls only the matching newer release. It checks again before restarting. It never downgrades to follow an older PM deployment.
+
+### If versions stay different
+
+If the release is still building or the download fails, the current server keeps working. The updater tries again at the next eligible five-minute check, up to six download attempts per release. A failed image check or startup stops automatic attempts for that release.
+
+1. Run `python3 -IB ai-server-updates.py check` for a read-only report. Check cron and [the connection](#check-the-connection). Busy servers wait for a quiet interval.
+2. If activation fails, the updater tries to restore the previous image. If recovery is interrupted, inspect Docker on the host. An offline server cannot send a failure notice to PM.
+3. Once the cause is fixed, run `python3 -IB ai-server-updates.py retry` to retry a blocked release. A newer PM version can proceed on its own.
+
+To stop automatic updates, run `python3 -IB ai-server-updates.py uninstall` as the installing user. This removes the schedule and leaves the running server in place.
+
+## Technical reference
 
 ## The AI server key
 
-An Owner makes it in AI > Setup > **AI server**, with one click. The secret is shown once: put it straight into the server's `.env`.
+The wizard creates one key for the server and places it in `.env`. A custom host must store the key securely when it is shown.
 
 What it can do:
 
@@ -27,7 +98,7 @@ What it never does:
 - It never replies in chat or does an agent's work. Each agent does that with its own key.
 - It must be an Owner's key.
 
-What it runs: every assistant (`host_all_assistants`) and every company agent set to run on the AI server (`host_all_runtime_agents`), both on when it is made. For a server that runs company agents only, while assistants run somewhere else, an Owner turns assistants off on it before the runtime starts: `PUT /api/v1/api-keys/{id}/agents` with `{"agent_ids": [], "all_assistants": false}` (MCP `set_host_key_agents`). Then the agent list leaves assistants out, and collecting or rotating an assistant's key is `404`, so the runtime never takes over a key another host holds. The same goes for company agents with `all_runtime_agents: false`. An assistant ticked by name in `agent_ids` is still run. Replace key keeps these settings. Turning assistants off on a key that already collected their keys does not revoke those keys: revoke each on the assistant's Access tab, or let the host that runs it take it over.
+What it runs: every assistant (`host_all_assistants`) and every company agent set to run on the AI server (`host_all_runtime_agents`), both on when it is made. For a server that runs company agents only, while assistants run somewhere else, an Owner turns assistants off on it before the runtime starts: `PUT /api/v1/api-keys/{id}/agents` with `{"agent_ids": [], "all_assistants": false}` (MCP `set_host_key_agents`). Then the agent list leaves assistants out, and collecting or rotating an assistant's key is `404`, so the runtime never takes over a key another host holds. The same goes for company agents with `all_runtime_agents: false`. An assistant ticked by name in `agent_ids` is still run. Replace key keeps these settings. Turning assistants off on a key that already collected their keys does not revoke those keys: revoke each on the assistant's Advanced tab, or let the host that runs it take it over.
 
 An Owner can move a company agent with one active, scoped key onto the AI server. PM records the specific connection and its scopes. PM may add missing permissions to the server connections configured to run company agents, bounded by the Owner’s API permissions and the exclusions above. A key issued by a separate API connection cannot be transferred this way. For `409 external_key_issuer`, retire that key and use one active scoped key created directly in PM before moving the agent. A paused, disabled or older full key needs review first.
 
@@ -58,7 +129,7 @@ Each item:
 
 A hand-hosted company agent is never listed, and its routes here answer `404`. While assistants are off, no assistant is listed or counted, and collecting an assistant's key answers `423 assistants_off`.
 
-An Owner moves a company agent on its Access tab under **Where it runs** or with `PATCH /api/v1/agents/{id}` and `{"runtime_hosted": true}`. A new move with multiple current keys stops with `409 multiple_live_keys`. Moving off the server revokes the keys the server collected, removes the agent from the roster and closes collection. Reapplying a hosted setting cannot take over a separate manual connection.
+An Owner moves a company agent on its Advanced tab under **Where it runs** or with `PATCH /api/v1/agents/{id}` and `{"runtime_hosted": true}`. A new move with multiple current keys stops with `409 multiple_live_keys`. Moving off the server revokes the keys the server collected, removes the agent from the roster and closes collection. Reapplying a hosted setting cannot take over a separate manual connection.
 
 ### 2. Collect keys
 
@@ -80,9 +151,9 @@ A `409 key_exists` means a connection already exists. A server can renew its own
 
 For `409 manual_connection`, the server lacks approval for that connection. For `409 key_not_transferable`, the last connection was paused, switched off or used an unsupported permission label. A move with only a revoked or expired manual key stops before hosting changes. An Owner can recover it in PM.
 
-1. Open the agent’s **Access** tab.
+1. Open the agent’s **Advanced** tab.
 2. Under **Where it runs**, turn AI server hosting off if it is on. This ends all keys the server collected.
-3. Under **Keys**, review the remaining connections. If another host still needs its key, leave hosting off.
+3. Under **Agent keys**, review the remaining connections. If another host still needs its key, leave hosting off.
 4. For an ended key, choose **New key** and create one scoped key in the app with the permissions the agent needs.
 5. With only that active key in place, turn hosting back on and confirm the handover.
 
@@ -163,7 +234,7 @@ The standard runtime keeps the original response on disk. On the standard PM pro
 
 #### Writing preferences and samples
 
-The roster includes `profile_revision`. Reload the context pack when it changes. The standard runtime checks the roster every minute. Starting with runtime 0.2.0, it uses `profile.says` as communication guidance in `RULES.md` for chat, work and scheduled runs. The guidance can shape wording only. Rules and permission checks still apply. Older versions receive the preferences as context data.
+The roster includes `profile_revision`. Reload the context pack when it changes. The standard runtime checks the roster every minute. Current images use `profile.says` as communication guidance in `RULES.md` for chat, work and scheduled runs. The guidance can shape wording only. Rules and permission checks still apply. Older images without this feature receive the preferences as context data.
 
 Profile samples use an independent request. Each sample uses the configured provider and counts toward the agent's usage. The app checks the current host, version, connection, pause state, remaining budget and editor access. Save and Show guidance work without a live sample.
 
@@ -193,6 +264,10 @@ Profile samples use an independent request. Each sample uses the configured prov
   "instance_id": "runtime-7f3a"
 }
 ```
+
+The example shows a legacy heartbeat. Current standard images report their release in `version`. A successful authorized heartbeat can return `app_version` and `linked_updates: true`. Only a supported host with the local updater installed follows that version. Missing support leaves the image unchanged.
+
+A linked host can include `update_state` with one of `linked`, `waiting`, `updating` or `failed`. Each report replaces the old status. The owner sees it under **Settings > Updates**. PM never sends commands or credentials to the updater.
 
 The optional `capacity` report is described under [Server health](#server-health).
 
@@ -254,7 +329,7 @@ The AI server moves to the provider's newest model on its own, and says which on
 - **`MODEL=auto`** follows the model the provider recommends (Codex: the top visible model in its catalog), checked every `MODEL_FOLLOW_MINUTES` (default 60). Before it moves, one plain reply and one tool call must pass through the runtime's own login; the move reaches each agent from its next turn, never mid-turn. **`MODEL=<id>`** runs that one model; the runtime never moves off it. `MODEL=auto` with a provider that has no catalog stops the runtime at start with a message.
 - **`MODEL_PRICE_CEILING`** (USD per million output tokens, default 40) caps what `auto` moves to: a model priced above it is held. A model with no public price yet is followed, and the move says so.
 - **Rollback.** `runtime model pin <id>` on the server runs every agent on that model, with no price check or test (a person's decision); `runtime model unpin` resumes following. `runtime model` shows the model, mode, pin and hold; `runtime model check --dry-run` runs the next check (catalog, price and the smoke test) in any mode and changes nothing: run it before setting `MODEL=auto`.
-- **One agent's own model.** An Owner sets it on the agent's Access tab ("Where it runs", Model), or with `PATCH /api/v1/agents/{id}` `{ "runtime_model": "<id>" }` (MCP `update_agent`), for a company agent that runs on the AI server or an assistant (`422 runtime_model_runtime_only` otherwise). `null` clears it. The runtime reads it as `model` on [its agents list](#1-list-its-agents): `null` runs the agent on the server's model.
+- **One agent's own model.** An Owner sets it on the agent's Advanced tab ("Where it runs", Model), or with `PATCH /api/v1/agents/{id}` `{ "runtime_model": "<id>" }` (MCP `update_agent`), for a company agent that runs on the AI server or an assistant (`422 runtime_model_runtime_only` otherwise). `null` clears it. The runtime reads it as `model` on [its agents list](#1-list-its-agents): `null` runs the agent on the server's model.
 - **The heartbeat says what it runs.** `model` is the model in use now (at most 100 characters). `model_hold` is a newer model it holds back from, or `null`:
 
 ```json
@@ -275,18 +350,18 @@ The AI server moves to the provider's newest model on its own, and says which on
 
 `GET /api/v1/ai-server/status` (an Owner's key with `api_keys.manage_all`; MCP `get_ai_server_status`) lists the AI server keys, each with its last heartbeat, how many agents it runs and how many still need a key.
 
-## The standard runtime
+## Standard AI server files
 
-A ready-made runtime ships as a Docker image: `<registry>/agent-runtime:<app version>`. The default is `ghcr.io/ciaranmci27/agent-runtime`, on the release repo's GitHub Container Registry. Use the tag that matches your app's version. An install can point the app at its own image with `NEXT_PUBLIC_AGENT_RUNTIME_IMAGE`.
+The wizard pins the AI server image to the live PM release. The default is `ghcr.io/ciaranmci27/agent-runtime`, on the release repo's GitHub Container Registry. Use the tag that matches your app's version. An install can point the app at its own image with `NEXT_PUBLIC_AGENT_RUNTIME_IMAGE` and manage its own updates.
 
 The setup wizard on the AI server card makes the key and both files below in your browser.
 
-`compose.yml`:
+The downloaded `compose.yml` already has the version in place of `X.Y.Z`.
 
 ```yaml
 services:
   runtime:
-    image: ghcr.io/ciaranmci27/agent-runtime:2.0.143
+    image: ghcr.io/ciaranmci27/agent-runtime:X.Y.Z
     env_file: .env
     volumes:
       - runtime-data:/data
@@ -315,17 +390,17 @@ volumes:
   runtime-data:
 ```
 
-`.env`:
+The following `.env` example contains placeholders. Use the private file generated by the wizard.
 
 ```bash
 PM_URL=https://pm.example.com
-AI_SERVER_KEY=pm_...
+AI_SERVER_KEY=<generated-key>
 MODEL_PROVIDER=codex
 MODEL=auto
 REASONING_EFFORT=medium
 CHAT_WORKERS=3
 CONTEXT_REFRESH_MINUTES=15
-BACKUP_PASSPHRASE=a-long-random-passphrase
+BACKUP_PASSPHRASE=<generated-passphrase>
 TZ=UTC
 ```
 
@@ -347,13 +422,6 @@ TZ=UTC
 | `LOG_LEVEL` | No | How much it logs |
 
 Model API keys are never sent to or stored by the app. They live only in the server's `.env`.
-
-### Deploy
-
-1. On a server with Docker, put `compose.yml` and `.env` in one folder.
-2. Run `docker compose up -d`.
-3. With `codex`, run `docker compose exec runtime runtime login` once and follow the device code.
-4. Watch the AI server card: its checks turn green as the runtime connects.
 
 ### Voice notes
 
@@ -528,7 +596,7 @@ The contract is additive: v1 routes only ever gain fields. Ignore fields you do 
 
 ## Server health
 
-Open **AI Agents > Setup > Server health** as an Owner. A fresh report shows running and waiting jobs, the oldest local wait and the current capacity. Late skips and interruptions count from startup. The report is a snapshot, generally refreshed once a minute. It excludes queued messages still on a user's device or waiting to reach the runtime. An older runtime can keep working without these figures.
+Open **AI Agents > Setup > Workload** as an Owner. A fresh report shows running and waiting jobs, the oldest local wait and the current capacity. Late skips and interruptions count from startup. The report is a snapshot, generally refreshed once a minute. It excludes queued messages still on a user's device or waiting to reach the runtime. An older runtime can keep working without these figures.
 
 The runtime adjusts how much work it starts within the operator's limit. A high CPU or low memory signal means it is protecting the server. A provider rate limit means the model service needs time to accept more work. Check the next reports before increasing capacity.
 

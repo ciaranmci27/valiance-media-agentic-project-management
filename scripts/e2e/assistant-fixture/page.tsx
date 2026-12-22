@@ -22,6 +22,8 @@ import { AssistantRoutines } from '@/components/ai/assistant/AssistantRoutines';
 import { DEMO_MY_ASSISTANT } from '@/lib/assistant-demo';
 import { setupProgress, EMPTY_SETUP } from '@/lib/assistant-setup';
 import { AgentProfilePanel } from '@/components/ai/AgentProfilePanel';
+import { UpdatesSection } from '@/components/settings/updates/UpdatesSection';
+import AgentProfilePage from '@/app/(protected)/ai/agents/[id]/page';
 import AgentLayout from '@/app/(protected)/ai/agents/layout';
 import { AgentProfile } from '@/components/agent/profile/AgentProfile';
 import { ActivityTimeline } from '@/components/agent/ActivityTimeline';
@@ -52,8 +54,12 @@ function Boot() {
       }
     };
     const observer = new MutationObserver(() => {
+      // Activity can finish a request before the click or stay mounted offscreen.
+      // Only count skeletons a person sees while opening the directory.
+      const tab = document.querySelector('[role="tab"][aria-selected="true"]');
+      if (tab && tab.textContent?.trim() !== 'Agents') return;
       const states = document.querySelectorAll('section [aria-busy="true"], [aria-busy="true"] section');
-      if (states.length) document.body.dataset.loaders = 'visible';
+      if (Array.from(states).some(state => state.checkVisibility())) document.body.dataset.loaders = 'visible';
     });
     observer.observe(document.body, { childList: true, subtree: true });
     const timer = window.setInterval(check, 10);
@@ -79,6 +85,9 @@ const page = () => {
   if (url.pathname === '/ai/agents/new') return <HireAgentPage />;
   if (url.pathname === '/ai/chat') return <ChatsPage />;
   if (url.pathname === '/ai/server-preparation') return <ServerPreparation id={url.searchParams.get('id') ?? ''} />;
+  if (url.searchParams.has('manager') && url.pathname.startsWith('/ai/agents/')) {
+    return <AgentLayout><AgentProfilePage /></AgentLayout>;
+  }
   if (url.pathname === '/ai/agents/dev') return <AgentLayout><AgentProfile agentId="dev" /></AgentLayout>;
   if (url.pathname === '/ai/agents/test') {
     // Join a pending cache read in place of a network call to Supabase.
@@ -122,6 +131,7 @@ const page = () => {
     if (url.searchParams.has('boot')) return <Boot />;
     return <><WorkspaceNotices /><AiHomePage />{createPortal(<PanelRoot />, document.body)}</>;
   }
+  if (url.pathname === '/settings/updates') return <UpdatesSection />;
   if (url.pathname === '/settings/email/inbox') return <YourInboxPage />;
   if (url.pathname === '/welcome') {
     localStorage.setItem('welcome-step:owner', url.searchParams.get('step') ?? 'ai');

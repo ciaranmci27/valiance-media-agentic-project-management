@@ -2,13 +2,15 @@
 
 import { aiHomeHref, NO_AI_SERVER_LABEL, companyAgentHowTo, orgPresence, runsOnItsOwn } from '@/lib/ai-home';
 import { AgentProfilePanel, ProfileSkeleton } from '@/components/ai/AgentProfilePanel';
+import { CompanyConnections } from './CompanyConnections';
+import { assistantSection, managementTab, type AssistantSection, type ManagementView } from '@/lib/agent-sections';
 import { HowToUseMe } from '@/components/ai/HowToUseMe';
 import { useCompanyServerConnected } from '@/lib/use-ai-hub';
 import { Activity, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
-  AlertTriangle, Archive, ArchiveRestore, FileText, FolderKanban, ListChecks, LogOut, PauseCircle, Pencil, PlayCircle, Plug, Plus, RefreshCw, StickyNote, Trash2, UserCheck, Users, UserX,
+  AlertTriangle, Archive, ArchiveRestore, FolderKanban, ListChecks, LogOut, PauseCircle, PlayCircle, Plus, RefreshCw, StickyNote, Trash2, UserCheck, Users, UserX,
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -112,7 +114,11 @@ const ACTIVITY_VIEWS = [
   { key: 'runs' as const, label: 'Runs' },
 ];
 
-export function AgentProfile({ agentId }: { agentId: string }) {
+export function AgentProfile({ agentId, embedded }: {
+  agentId: string;
+  /** A manager viewing their own assistant already has a header, tabs and history. */
+  embedded?: { view: ManagementView; onChange: (view: AssistantSection) => void };
+}) {
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -141,9 +147,10 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const ownerGroups = data?.owner_groups ?? [];
   // Runs and the timeline are row-secured to agents.manage. Billing has its own permission.
   const manageBilling = isModuleEnabled(access, 'billing') && hasPermission(access, 'billing.manage');
-  const requested = searchParams.get('tab');
+  const requested = embedded ? managementTab(embedded.view) : searchParams.get('tab');
   const hash = useProfileHash();
-  const permitted = profileTabs(manageAgents, manageBilling);
+  const personal = !!(data ? data.agent.delegate_of : member?.delegate_of);
+  const permitted = profileTabs(manageAgents, manageBilling, personal);
   const destination = profileDestination(requested, hash, permitted);
   // A legacy answer without ownership flags still needs membership to decide access.
   const needGroups = ['overview', 'access', 'rules'].includes(destination.active)
@@ -152,7 +159,6 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const myGroups = useMemo(() => new Set((allGroups.data ?? []).filter((g) => g.is_member).map((g) => g.id)), [allGroups.data]);
   const isOwnerOfIt = !!teamMemberId && (owners.some((o) => o.id === teamMemberId) || ownerGroups.some((g) => myGroups.has(g.id)));
   const canManage = isDemoMode ? !!data : (data?.can_manage ?? (isOwnerOfIt || hasPermission(access, 'team.manage')));
-  const person = data?.agent.delegate_of ? data.person ?? null : null;
   const suspended = (data?.agent.status ?? member?.status) === 'suspended';
   const retiredAt = data?.agent.retired_at ?? null;
   const projectAccess = useMemo(() => profileProjects(agentId, data?.project_access, data ? projects : []),
@@ -167,7 +173,6 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const ownAssistant = !!teamMemberId && data?.agent.delegate_of === teamMemberId;
   const canOpenProfile = isDemoMode || (access?.status === 'active' && access.role !== 'guest' && access.role !== 'agent'
     && (manageAgents || canManage || ownAssistant));
-  const canEditProfile = canOpenProfile && (canManage || ownAssistant);
   const canReadContext = isDemoMode || canManage || hasPermission(access, 'team.read') || hasPermission(access, 'team.manage');
   const demoProfile = useMemo(() => isDemoMode && data ? demoProfileView(data, teamMemberId, member?.timezone) : undefined,
     [data, isDemoMode, member?.timezone, teamMemberId]);
@@ -179,11 +184,10 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const personalRead = useRead(ownAssistant && visited.has('profile') ? myAssistantRead(isDemoMode) : null);
   const personalView = personalRead.data;
   const capabilities = personalView?.assistant?.id === agentId ? personalView.capabilities : undefined;
-  const autonomy = useRead(active === 'overview' || visited.has('rules') ? agentAutonomyRead(agentId, isDemoMode) : null);
+  const autonomy = useRead(!embedded && (active === 'overview' || visited.has('rules')) ? agentAutonomyRead(agentId, isDemoMode) : null);
   // Projects keeps a template-backed editor mounted across section switches.
   const templates = useRead((active === 'overview' && (!data || data.template_key)) || visited.has('projects') ? agentTemplatesRead(isDemoMode) : null);
-  const personal = !!(data ? data.agent.delegate_of : member?.delegate_of);
-  const chats = useRead(active === 'overview' && !personal && !retiredAt && !suspended && !isDemoMode ? appChatsRead(false) : null);
+  const chats = useRead((active === 'overview' || active === 'connections') && !personal && !retiredAt && !suspended && !isDemoMode ? appChatsRead(false) : null);
   const intent = useIntent();
   const warmRuns = manageAgents && !visited.has('runs')
     ? () => { void warmRead(agentRunFeedRead({ ...NO_RUN_FILTERS, agentId }, null, isDemoMode)); } : undefined;
@@ -209,12 +213,13 @@ export function AgentProfile({ agentId }: { agentId: string }) {
     return () => window.cancelAnimationFrame(frame);
   }, [active, ready, anchor]);
   const setTab = useCallback((tab: Tab | 'runs') => {
+    if (embedded) return embedded.onChange(assistantSection(tab));
     const next = new URLSearchParams(searchParams.toString());
     if (tab === 'overview') next.delete('tab');
     else next.set('tab', tab);
     const q = next.toString();
     window.history.pushState(null, '', q ? `${pathname}?${q}` : pathname);
-  }, [pathname, searchParams]);
+  }, [embedded, pathname, searchParams]);
 
   // Keys, by the server's rules: api_keys.manage_all sees and revokes them; a
   // workspace Owner with it makes and rotates them, never for a personal
@@ -223,14 +228,14 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   // the agent's role lacks there), never for a suspended agent.
   const manageAllKeys = isDemoMode || hasPermission(access, 'api_keys.manage_all');
   const keyPowers = {
-    mint: !person && !suspended && (isDemoMode || (isWorkspaceOwner && manageAllKeys)),
+    mint: !personal && !suspended && (isDemoMode || (isWorkspaceOwner && manageAllKeys)),
     edit: !suspended && manageAllKeys,
     revoke: isDemoMode || isWorkspaceOwner || manageAllKeys,
     // Pause and Resume: whoever may manage every key (lib/api/key-manage.ts, mayManageKey).
     pause: manageAllKeys,
   };
   // Owners change only for a workspace Owner or an existing owner of this agent (the server's rule); a personal agent's stay as they are.
-  const canEditOwners = !person && (isDemoMode || isWorkspaceOwner || (data?.is_owner ?? isOwnerOfIt));
+  const canEditOwners = !personal && (isDemoMode || isWorkspaceOwner || (data?.is_owner ?? isOwnerOfIt));
   const templateLabel = templates.data?.find(t => t.key === data?.template_key)?.label ?? null;
   const name = data?.agent.name ?? member?.name ?? 'Agent';
   const pausedAt = data?.agent.paused_at ?? member?.agent_paused_at ?? null;
@@ -279,7 +284,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
         () => workspaceApi(`${base}/${action}`, { method: 'POST' }));
       invalidateTables(['team_members', 'api_keys', 'agent_runs', 'tasks', 'project_time_entries', 'inboxes', 'inbox_handlers', 'questions']);
       detail.reload();
-      toast('success', action === 'retire' ? `${name} is retired` : `${name} is back. Make it a new key on Access to connect it.`);
+      toast('success', action === 'retire' ? `${name} is retired` : `${name} is back. Make it a new key on Advanced to connect it.`);
     } catch (error) {
       toast('error', error instanceof Error ? error.message : action === 'retire' ? 'Could not retire it' : action === 'restore' ? 'Could not restore it' : 'Could not delete it');
     } finally {
@@ -287,7 +292,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
     }
   };
 
-  // Overview and Access edit the same owners. Keep one selection through tab switches.
+  // Owner changes live in Advanced. Overview only displays the saved owners.
   const ownerEditor = useOwnersRow({
     agentId, agentName: name, owners, ownerGroups, canManage: canEditOwners, ready: !!data,
     membershipConflict: ownerGroups.length > 0 && data?.is_owner !== undefined && data.is_owner !== isOwnerOfIt,
@@ -332,7 +337,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   }));
   const panel = (key: Tab, children: ReactNode) => shownTabs.includes(key)
     && (key === active || visited.has(key) || (key === 'activity' && visited.has('runs'))) && (
-    <div role="tabpanel" id={tabPanelId('project', key)} aria-labelledby={tabId('project', key)} hidden={key !== active} className="pt-6">
+    <div {...(!embedded && { role: 'tabpanel', id: tabPanelId('project', key), 'aria-labelledby': tabId('project', key), className: 'pt-6' })} hidden={key !== active}>
       {key === 'overview' || key === 'activity'
         ? <Activity mode={key === active ? 'visible' : 'hidden'}>{children}</Activity>
         : children}
@@ -341,7 +346,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const openProfile = () => {
     setTab('profile');
     window.requestAnimationFrame(() => {
-      const tab = document.getElementById(tabId('project', 'profile'));
+      const tab = document.getElementById(tabId(embedded ? 'assistant' : 'project', 'profile'));
       tab?.focus({ preventScroll: true });
       tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     });
@@ -364,41 +369,59 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const more = moreActions.length > 0 && !lifecycleBusy ? (
     <RowActionsMenu
       label={`More actions for ${name}`}
-      triggerClassName="liquid-glass !p-0 w-9 h-9 flex items-center justify-center !text-zinc-300"
+      triggerClassName={`liquid-glass !p-0 ${embedded ? 'h-7 w-7' : 'h-9 w-9'} flex items-center justify-center !text-zinc-300`}
       actions={moreActions}
     />
   ) : null;
-  const actions = suspended ? (more ?? undefined) : !data ? (detail.loading ? <ProfileActionsSkeleton edit={active !== 'profile' && canEditProfile} more={canSuspend || isWorkspaceOwner} /> : undefined) : canManage || canEditProfile || more ? (
+  const actions = suspended ? (more ?? undefined) : !data ? (detail.loading ? <ProfileActionsSkeleton more={canSuspend || isWorkspaceOwner} /> : undefined) : canManage || more ? (
     <div className="flex flex-wrap items-center justify-end gap-2">
       {canManage && pause.notice && <UndoLine onUndo={() => void pause.undo()} busy={pause.busy}>Paused {pause.notice}.</UndoLine>}
-      {canEditProfile && active !== 'profile' && <Button variant="secondary" icon={<Pencil size={16} aria-hidden="true" />} onClick={openProfile}>Edit profile</Button>}
-      {canManage && <PauseButton paused={pause.paused} busy={pause.busy} onToggle={() => void pause.toggle()} />}
       {more}
+      {canManage && <PauseButton admin={!!embedded} paused={pause.paused} busy={pause.busy} onToggle={() => void pause.toggle()} />}
     </div>
   ) : undefined;
 
+  const adminControls = embedded && (actions || suspended) ? (
+    <Card title="Admin controls" icon={<Users />} id="access-person"
+      action={suspended && canSuspend ? (
+        <Button size="sm" variant="secondary" icon={<UserCheck size={14} />} onClick={() => void reactivate()}>Reactivate</Button>
+      ) : actions}>
+      <p className="text-sm text-zinc-300">
+        {suspended ? 'This assistant is suspended. A team manager can reactivate it.'
+          : pause.paused ? 'An administrator paused this assistant. Resume it here to lift that pause.'
+          : 'An admin pause overrides personal settings. Only a manager can lift it.'}
+      </p>
+    </Card>
+  ) : undefined;
+  const status = (
+    <OverviewStatus agentId={agentId} data={data} name={name} sampleWorkspacePause={sampleWorkspacePause}
+      templateLabel={templateLabel} projectTotal={projectTotal} levelPill={autonomyPill(autonomy.data?.level)}
+      ownersRow={<OwnerSummary owners={owners} ownerGroups={ownerGroups} />} canManage={canManage} canOpenProfile={canOpenProfile} openProfile={openProfile}
+      canRestore={ownerActs} restoreBusy={lifecycleBusy} onRestore={() => setConfirming('restore')}
+      onReactivate={() => void reactivate()} onAccess={() => setTab('access')} openLimits={openLimits} onOpenTask={openTask} />
+  );
   return (
-    <div className="animate-fadeIn min-h-screen">
-      <Header title={detail.loading && !member ? <Bone className="h-8 w-40 max-w-full" /> : name} wrapTitle subtitle={TAB_SUBTITLES[view]} back={back} actions={actions}
-        subtitleOptions={profileSubtitles(shownTabs)} />
+    <div className={embedded ? undefined : 'animate-fadeIn min-h-screen'}>
+      {!embedded && <Header title={detail.loading && !member ? <Bone className="h-8 w-40 max-w-full" /> : name} wrapTitle subtitle={TAB_SUBTITLES[view]} back={back} actions={actions}
+        subtitleOptions={profileSubtitles(shownTabs)} />}
 
-      <div className="p-4 lg:p-6">
-        <Tabs<Tab> scrollable idPrefix="project" label={`${name} sections`} tabs={tabs} active={active} onChange={setTab}
-          activeView={view} onViewChange={(view) => setTab(view === 'runs' ? 'runs' : 'activity')} />
+      <div className={embedded ? undefined : 'p-4 lg:p-6'}>
+        {!embedded && <Tabs<Tab> scrollable idPrefix="project" label={`${name} sections`} tabs={tabs} active={active} onChange={setTab}
+          activeView={view} onViewChange={(view) => setTab(view === 'runs' ? 'runs' : 'activity')} />}
 
         {panel('overview', (
           <div className="space-y-6">
-            <OverviewStatus agentId={agentId} data={data} name={name} sampleWorkspacePause={sampleWorkspacePause}
-              templateLabel={templateLabel} projectTotal={projectTotal} levelPill={autonomyPill(autonomy.data?.level)}
-              ownersRow={active === 'overview' && ownerEditor.row} canManage={canManage} canOpenProfile={canOpenProfile} openProfile={openProfile}
-              canRestore={ownerActs} restoreBusy={lifecycleBusy} onRestore={() => setConfirming('restore')}
-              onReactivate={() => void reactivate()} onAccess={() => setTab('access')} openLimits={openLimits} onOpenTask={openTask} />
-            {detail.loading && !personal && !suspended && <GuideSkeleton name={name} />}
-            {howTo && data && !retiredAt && !suspended && (
-              <HowToUseMe agent={{ id: data.agent.id, name }} kind="agent" does={howTo.does} doesNot={howTo.doesNot} examples={howTo.examples}
-                chat={profileChat(isDemoMode, chats.failed, chats.data, agentId)}
-                onRetry={chats.reload} onRepair={() => setTab('access')} />
-            )}
+            <div className="@container">
+              <CardRow className={!personal && !retiredAt && !suspended ? '@[58rem]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]' : ''}>
+                {status}
+                {detail.loading && !personal && !suspended && <GuideSkeleton name={name} />}
+                {howTo && data && !retiredAt && !suspended && (
+                  <HowToUseMe agent={{ id: data.agent.id, name }} kind="agent" does={howTo.does} doesNot={howTo.doesNot} examples={howTo.examples}
+                    chat={profileChat(isDemoMode, chats.failed, chats.data, agentId)}
+                    onRetry={chats.reload} onRepair={() => setTab('access')} />
+                )}
+              </CardRow>
+            </div>
             {manageAgents && <Card id="ov-runs" title="Recent runs" icon={<PlayCircle />} bodyClassName="pb-1"
               action={<Button size="sm" variant="secondary" {...(warmRuns && intent(warmRuns))} onClick={() => setTab('runs')}>All runs</Button>}>
               <RecentRuns agentId={agentId} agentName={name} onOpenTask={openTask} />
@@ -453,12 +476,22 @@ export function AgentProfile({ agentId }: { agentId: string }) {
           />
         ))}
 
+        {panel('connections', (
+          <Activity mode={active === 'connections' ? 'visible' : 'hidden'}>
+            <CompanyConnections agentId={agentId} name={name} owner={isWorkspaceOwner}
+              unavailable={!!retiredAt || suspended} loading={detail.loading} isDemo={isDemoMode}
+              chat={profileChat(isDemoMode, chats.failed, chats.data, agentId)} retry={chats.reload}
+              onRepair={() => setTab('access')} />
+          </Activity>
+        ))}
+
         {panel('rules', <>
           {data && <RulesAndPowers
             key={`${teamMemberId}/${agentId}/${canManage}/${isWorkspaceOwner}/${isDemoMode}`}
             detail={data}
             canManage={canManage}
             canEditLimits={isDemoMode || isWorkspaceOwner}
+            showApproval={!embedded}
             onDirtyChange={setRulesDirty}
             autonomy={autonomy}
             notes={canManage && !isDemoMode}
@@ -474,7 +507,8 @@ export function AgentProfile({ agentId }: { agentId: string }) {
               detail={data}
               connect={canReadContext && <ConnectHostCard detail={data} />}
               reads={canReadContext && <WhatItReadsCard agentId={data.agent.id} />}
-              advancedOpen={anchor === 'cn-host'}
+              status={adminControls}
+              technicalAnchor={anchor}
               keyPowers={keyPowers}
               suspended={suspended}
               onAudienceDirty={setAudienceDirty}
@@ -507,7 +541,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
         onClose={() => setConfirming(null)}
         onConfirm={() => void lifecycle('restore')}
         title={`Restore ${name}?`}
-        message={`${name} comes back to AI Agents and can be given work again. Its old keys stay revoked: make it a new key on Access to connect it. It is not put back on AI servers, inboxes or under an orchestrator.`}
+        message={`${name} comes back to AI Agents and can be given work again. Its old keys stay revoked: make it a new key on Advanced to connect it. It is not put back on AI servers, inboxes or under an orchestrator.`}
         confirmLabel="Restore"
         variant="default"
       />
@@ -676,7 +710,7 @@ function OverviewStatus({ agentId, data, name, sampleWorkspacePause, templateLab
             {live?.backlog && !suspended && <p className="mt-2 text-sm text-amber-300">{backlogLine(live.backlog)}: ready work assigned to {name} is not picked up.</p>}
           </div>
         </div>
-        <div className="mt-4 border-t border-white/[0.06] pt-4">
+        <div className="mt-4 border-t border-white/[0.06] pt-4 empty:hidden">
           {data ? ownersRow : detail.loading ? (
             <Skeleton label="Loading agent owners" className="flex h-6 items-center gap-2">
               <Bone className="h-5 w-5 rounded-full" />
@@ -758,7 +792,7 @@ function HoldsList({ holds, name, canReactivate, onReactivate, canRestore, onRes
         return {
           tone: 'amber',
           icon: <AlertTriangle size={16} aria-hidden="true" />,
-          text: `Budget spent for ${periodWords(hold.period)}: new runs are refused.${canEditLimits ? '' : ' A workspace Owner raises it in Rules.'}`,
+          text: `Budget spent for ${periodWords(hold.period)}: new runs are refused.${canEditLimits ? '' : ' A workspace Owner can change it in Settings.'}`,
           action: <Button size="sm" variant="secondary" onClick={onOpenLimits}>{canEditLimits ? 'Raise the budget' : 'See limits'}</Button>,
         };
     }
@@ -826,21 +860,21 @@ function usePauseControl(agentId: string, agentName: string, pausedAt: string | 
   return { paused, busy, toggle, undo, notice: paused ? notice : null };
 }
 
-function PauseButton({ paused, busy, onToggle }: { paused: boolean; busy: boolean; onToggle: () => void }) {
+function PauseButton({ admin, paused, busy, onToggle }: { admin: boolean; paused: boolean; busy: boolean; onToggle: () => void }) {
+  const size = admin ? 'sm' : 'md';
   return paused ? (
-    <Button variant="secondary" icon={<PlayCircle size={16} aria-hidden="true" />} onClick={onToggle} disabled={busy}>Resume</Button>
+    <Button size={size} variant="secondary" icon={<PlayCircle size={16} aria-hidden="true" />} onClick={onToggle} disabled={busy}>{admin ? 'Resume as admin' : 'Resume'}</Button>
   ) : (
-    <Button variant="secondary" icon={<PauseCircle size={16} aria-hidden="true" />} onClick={onToggle} disabled={busy}>Pause</Button>
+    <Button size={size} variant="secondary" icon={<PauseCircle size={16} aria-hidden="true" />} onClick={onToggle} disabled={busy}>{admin ? 'Pause as admin' : 'Pause'}</Button>
   );
 }
 
 /** Only reserve actions the viewer is known to have while detail loads. */
-function ProfileActionsSkeleton({ edit, more }: { edit: boolean; more: boolean }) {
+function ProfileActionsSkeleton({ more }: { more: boolean }) {
   return (
     <Skeleton label="Loading actions" className="flex flex-wrap items-center justify-end gap-2">
-      {edit && <Bone className="h-9 w-32 rounded-lg" />}
-      <Bone className="h-9 w-24 rounded-lg" />
       {more && <Bone className="h-9 w-9 rounded-lg" />}
+      <Bone className="h-9 w-24 rounded-lg" />
     </Skeleton>
   );
 }
@@ -949,6 +983,23 @@ function useOwnersRow({ agentId, agentName, owners, ownerGroups, canManage, read
     ) };
   }
   return { dirty, row: (
+    <div className="flex flex-wrap items-center gap-2">
+      <OwnerSummary owners={owners} ownerGroups={ownerGroups} />
+      {canManage && (
+        <Button variant="secondary" size="sm" disabled={!enabled} onClick={() => { setValue(saved); setEditing(true); }}>
+          Change
+        </Button>
+      )}
+      {groupNotice}
+    </div>
+  ) };
+}
+
+function OwnerSummary({ owners, ownerGroups }: {
+  owners: AgentDetail['owners'];
+  ownerGroups: NonNullable<AgentDetail['owner_groups']>;
+}) {
+  return (
     <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 wrap-anywhere">
       <Users size={13} aria-hidden="true" />
       {owners.length ? <><OwnerStack owners={owners} /><span className="text-zinc-400">{owners.length === 1 ? owners[0].name : `${owners.length} owners`}</span></> : ownerGroups.length ? null : <span>Workspace Owners</span>}
@@ -957,19 +1008,8 @@ function useOwnersRow({ agentId, agentName, owners, ownerGroups, canManage, read
           {owners.length ? 'and ' : ''}{ownerGroups.length === 1 ? groupTargetLabel(ownerGroups[0].name) : `${ownerGroups.length} groups`}
         </span>
       )}
-      {canManage && (
-        <button
-          type="button"
-          disabled={!enabled}
-          onClick={() => { setValue(saved); setEditing(true); }}
-          className="rounded font-medium text-brand-300 hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 disabled:cursor-default disabled:text-zinc-600"
-        >
-          Change
-        </button>
-      )}
-      {groupNotice}
     </div>
-  ) };
+  );
 }
 
 function RecentRuns({ agentId, agentName, onOpenTask }: { agentId: string; agentName: string; onOpenTask: (id: string) => void }) {
@@ -1220,11 +1260,12 @@ function AgentProjects({ detail, projectAccess, canEdit, suspended, templateLabe
 }
 
 /** Rules and limits share one save bar. Agent notes save individually. */
-function RulesAndPowers({ detail, autonomy, canManage, canEditLimits, onDirtyChange, notes }: {
+function RulesAndPowers({ detail, autonomy, showApproval, canManage, canEditLimits, onDirtyChange, notes }: {
   detail: AgentDetail;
   canManage: boolean;
   canEditLimits: boolean;
   autonomy: ReadState<AutonomyView | null>;
+  showApproval: boolean;
   /** Told whether anything on this tab is unsaved, for the page's one leave guard. */
   onDirtyChange: (dirty: boolean) => void;
   /** Shows its agent notes (who manages it, outside the demo). */
@@ -1258,7 +1299,7 @@ function RulesAndPowers({ detail, autonomy, canManage, canEditLimits, onDirtyCha
   if (stream.over !== savedStream) setStream(stream.draft === stream.over ? { draft: savedStream, over: savedStream } : { draft: stream.draft, over: savedStream });
   const streamDirty = canManage && stream.draft !== savedStream;
   // How much it asks: its own route (GET and PUT .../autonomy), saved with the same bar. Absent while the server has no levels.
-  const autonomyView = autonomy.data ?? null;
+  const autonomyView = showApproval ? autonomy.data ?? null : null;
   const savedLevel = autonomyView?.level ?? null;
   const [level, setLevel] = useState<{ draft: AutonomyLevel | null; over: AutonomyLevel | null }>(() => ({ draft: savedLevel, over: savedLevel }));
   if (level.over !== savedLevel) setLevel(level.draft === level.over ? { draft: savedLevel, over: savedLevel } : { draft: level.draft, over: savedLevel });
@@ -1284,7 +1325,7 @@ function RulesAndPowers({ detail, autonomy, canManage, canEditLimits, onDirtyCha
     .sort((a, b) => a.name.localeCompare(b.name));
   const suspendedIds = new Set(team.filter((m) => m.status === 'suspended').map((m) => m.id));
   const defaultLabel = escalateDefaultLabel(detail.owners, detail.owner_groups ?? [], suspendedIds);
-  const personal = detail.agent.delegate_of ? detail.person ?? null : null;
+  const personal = detail.agent.delegate_of ? detail.person ?? { name: null } : null;
 
   const discard = () => {
     setForm(startRulesForm(saved));
@@ -1316,8 +1357,8 @@ function RulesAndPowers({ detail, autonomy, canManage, canEditLimits, onDirtyCha
           icon={<ListChecks />}
           id="rp-rules"
           description={personal
-            ? `What it may do follows ${personal.name || 'its person'}: they make its key on Your assistant.`
-            : 'What it may do, its keys and who can use it are on Access.'}
+            ? 'These rules apply within the permissions set for this assistant.'
+            : 'Set how this agent takes on work and asks for help.'}
         >
           <RulesFields
             value={draft}
@@ -1327,7 +1368,7 @@ function RulesAndPowers({ detail, autonomy, canManage, canEditLimits, onDirtyCha
             disabled={!canManage}
             escalateDefaultLabel={defaultLabel}
             escalation={personal ? `${personal.name || 'Its person'}. A personal agent always asks the person it works for.` : undefined}
-            autonomyPlaceholder={autonomy.loading ? (
+            autonomyPlaceholder={!showApproval ? null : autonomy.loading ? (
               <Skeleton label="Loading autonomy"><FieldPlaceholder label={AUTONOMY_FIELD_LABEL} /></Skeleton>
             ) : autonomy.failed ? <Failed compact what="autonomy" onRetry={autonomy.reload} /> : null}
             autonomy={autonomyView && level.draft ? {
@@ -1381,7 +1422,7 @@ function RulesAndPowers({ detail, autonomy, canManage, canEditLimits, onDirtyCha
 }
 
 /**
- * Connect, on Access under its keys: how its host reaches this workspace
+ * Connect, on Advanced under its keys: how its host reaches this workspace
  * (the snippets, with its AGENTS.md to download).
  */
 function ConnectHostCard({ detail }: { detail: AgentDetail }) {
@@ -1391,35 +1432,29 @@ function ConnectHostCard({ detail }: { detail: AgentDetail }) {
   const name = detail.agent.name;
   const hasWorkingKey = activeKeys(detail.keys ?? [], now).length > 0;
   return (
-    <Card title="Connect its host by hand" icon={<Plug />} id="cn-host" className="scroll-mt-6" description="For a host other than your AI server: the snippets that carry its key.">
-      <div className="space-y-4">
-        {!hasWorkingKey && detail.keys !== undefined && (
-          <p className="rounded-xl bg-white/[0.03] px-4 py-3 text-sm text-zinc-300">{name} needs a key first. Make one under Keys, then paste a snippet below.</p>
-        )}
-        <ConnectSnippets agentName={name} onDownloadBrief={context.data ? () => downloadText('AGENTS.md', context.data!) : undefined} />
-      </div>
-    </Card>
+    <div className="space-y-4">
+      {!hasWorkingKey && detail.keys !== undefined && (
+        <p className="rounded-xl bg-white/[0.03] px-4 py-3 text-sm text-zinc-300">{name} needs a key first. Check Agent keys, then paste a snippet below.</p>
+      )}
+      <ConnectSnippets agentName={name} onDownloadBrief={context.data ? () => downloadText('AGENTS.md', context.data!) : undefined} />
+    </div>
   );
 }
 
-/** What it reads, full width at the foot of Access: its AGENTS.md as it receives it. */
+/** The instructions the agent receives when it connects. */
 function WhatItReadsCard({ agentId }: { agentId: string }) {
   const { isDemoMode } = useDemo();
   const context = useRead(agentContextRead(agentId, isDemoMode));
-  return (
-    <Card title="What it reads" icon={<FileText />} id="cn-pack" description="Its rules, projects, settings, instructions and each project's pinned brief, as it receives them (AGENTS.md).">
-      {context.loading ? (
-        <Skeleton label="Loading instructions" className="space-y-3 p-4">
-          <Bone className="h-3 w-1/3" />
-          <Bone className="h-3 w-full" />
-          <Bone className="h-3 w-2/3" />
-        </Skeleton>
-      ) : context.failed ? <Failed compact onRetry={context.reload} what="what it reads" /> : context.data ? (
-        <pre className="max-h-[560px] overflow-auto whitespace-pre-wrap break-words rounded-xl bg-white/[0.03] p-4 font-mono text-xs leading-relaxed text-zinc-200 ring-1 ring-inset ring-white/[0.06]">{context.data}</pre>
-      ) : (
-        <EmptyState compact title="Nothing for it to read yet" description="It fills in as you set its rules and put it on projects." />
-      )}
-    </Card>
+  return context.loading ? (
+    <Skeleton label="Loading instructions" className="space-y-3 p-4">
+      <Bone className="h-3 w-1/3" />
+      <Bone className="h-3 w-full" />
+      <Bone className="h-3 w-2/3" />
+    </Skeleton>
+  ) : context.failed ? <Failed compact onRetry={context.reload} what="what it reads" /> : context.data ? (
+    <pre className="max-h-[560px] overflow-auto whitespace-pre-wrap break-words rounded-xl bg-white/[0.03] p-4 font-mono text-xs leading-relaxed text-zinc-200 ring-1 ring-inset ring-white/[0.06]">{context.data}</pre>
+  ) : (
+    <EmptyState compact title="Nothing for it to read yet" description="It fills in as you set its rules and put it on projects." />
   );
 }
 

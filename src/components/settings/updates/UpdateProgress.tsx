@@ -10,7 +10,7 @@ import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHead
 import { OutcomeLine } from '@/components/settings/workspace/OutcomeLine';
 import { STEP_ORDER, STEP_TITLES, elapsedWords, type RunProgress, type StepKey, type StepStatus } from './update-phase';
 import { UPDATING_DOCS_URL } from './updates-data';
-import { CheckButton, CopyCode, ExternalButton, ExternalLinkText, Mono, TechDetails, agoWords } from './parts';
+import { UpdateActions, CheckButton, CopyCode, ExternalButton, ExternalLinkText, Mono, TechDetails, agoWords } from './parts';
 import { ConnectionBlocker } from './ConnectionBlocker';
 
 const STATUS_WORD: Record<StepStatus, string> = {
@@ -201,6 +201,7 @@ export function UpdateProgress({
   run,
   progress,
   breaking,
+  serverNotice,
   database,
   connection,
   current,
@@ -220,6 +221,7 @@ export function UpdateProgress({
   progress: RunProgress;
   /** A release in this update has a Breaking section. */
   breaking: boolean;
+  serverNotice?: boolean;
   database: DatabaseUpdates | null;
   /** Null for the source install. Try again and Apply update need canUpdate(connection.status). */
   connection: ConnectionInfo | null;
@@ -323,10 +325,10 @@ export function UpdateProgress({
             <>
               <Quiet>Something outside the merge and checks went wrong. Trying again often works.</Quiet>
               {run.message && <p className="break-words font-mono text-xs text-zinc-300">{run.message}</p>}
-              <div className="flex flex-wrap items-center gap-2">
-                {tryAgain('primary')}
+              <UpdateActions>
                 {run.workflowRunUrl && <ExternalButton href={run.workflowRunUrl} variant="ghost">See what happened</ExternalButton>}
-              </div>
+                {tryAgain('primary')}
+              </UpdateActions>
               {!allowed && blocker}
               {errorLine('prepare')}
             </>
@@ -348,10 +350,10 @@ export function UpdateProgress({
             return (
               <>
                 <Quiet>{run.message ?? 'The checks stopped before they finished. Trying again often works.'}</Quiet>
-                <div className="flex flex-wrap items-center gap-2">
-                  {tryAgain('primary')}
+                <UpdateActions>
                   {run.pullRequestUrl && <ExternalButton href={run.pullRequestUrl} variant="ghost">{prLabel(run)}</ExternalButton>}
-                </div>
+                  {tryAgain('primary')}
+                </UpdateActions>
                 {!allowed && blocker}
                 {errorLine('prepare')}
               </>
@@ -367,10 +369,10 @@ export function UpdateProgress({
                 Open your project with your AI agent and ask it to fix the failing checks on the update&apos;s pull request,
                 then try again.
               </Quiet>
-              <div className="flex flex-wrap items-center gap-2">
-                {run.pullRequestUrl && <ExternalButton href={run.pullRequestUrl} variant="primary">{prLabel(run)}</ExternalButton>}
+              <UpdateActions>
                 {tryAgain(run.pullRequestUrl ? 'secondary' : 'primary')}
-              </div>
+                {run.pullRequestUrl && <ExternalButton href={run.pullRequestUrl} variant="primary">{prLabel(run)}</ExternalButton>}
+              </UpdateActions>
               {!allowed && blocker}
               {errorLine('prepare')}
             </>
@@ -392,10 +394,10 @@ export function UpdateProgress({
           return (
             <>
               <Quiet>Your repository needs an approval before merging. Approve the pull request on GitHub, then come back.</Quiet>
-              <div className="flex flex-wrap items-center gap-2">
-                {run.pullRequestUrl && <ExternalButton href={run.pullRequestUrl} variant="primary">{prLabel(run)}</ExternalButton>}
+              <UpdateActions>
                 <CheckButton checking={checking} onCheck={onCheck} label="Check now" />
-              </div>
+                {run.pullRequestUrl && <ExternalButton href={run.pullRequestUrl} variant="primary">{prLabel(run)}</ExternalButton>}
+              </UpdateActions>
             </>
           );
         }
@@ -414,15 +416,15 @@ export function UpdateProgress({
             )}
             {run.hasMigrations && <DatabaseNote database={database} preview={!!run.previewUrl} />}
             {!allowed && blocker}
-            <div className="flex flex-wrap items-center gap-2">
+            <UpdateActions>
+              {run.previewUrl && <ExternalButton href={run.previewUrl}>Open preview</ExternalButton>}
               {allowed && (
-                <Button onClick={() => setConfirming(true)} disabled={!!busy}
+                <Button size="sm" onClick={() => setConfirming(true)} disabled={!!busy}
                   icon={busy === 'apply' ? <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <GitMerge size={14} aria-hidden="true" />}>
                   {busy === 'apply' ? 'Applying' : 'Apply update'}
                 </Button>
               )}
-              {run.previewUrl && <ExternalButton href={run.previewUrl}>Open preview</ExternalButton>}
-            </div>
+            </UpdateActions>
             {errorLine('apply')}
           </>
         );
@@ -435,10 +437,10 @@ export function UpdateProgress({
                 runs <Mono>{current}</Mono>. Check your host&apos;s deploys: a failed or stuck build keeps the old version live.
               </Quiet>
               {run.hasMigrations && <DatabaseNote database={database} preview={false} />}
-              <div className="flex flex-wrap items-center gap-2">
+              <UpdateActions>
                 {repo && <ExternalButton href={`https://github.com/${repo}/deployments`}>See deploys on GitHub</ExternalButton>}
                 <CheckButton checking={checking} onCheck={onCheck} label="Check now" />
-              </div>
+              </UpdateActions>
             </>
           );
         }
@@ -483,7 +485,7 @@ export function UpdateProgress({
         onConfirm={onApply}
         variant="default"
         title={`Apply the update to ${run.version}?`}
-        message={`This merges the update into your code and your host deploys it to your live app. It can't be undone from here.${run.hasMigrations ? databaseConfirm(database) : ''}`}
+        message={`This merges the update into your code and your host deploys it to your live app. It can't be undone from here.${run.hasMigrations ? databaseConfirm(database) : ''}${serverNotice ? ' Linked AI servers will follow this release when idle. Other servers need a separate update.' : ''}`}
         confirmLabel="Apply update"
       />
     </section>

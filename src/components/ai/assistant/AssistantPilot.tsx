@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Bone, Skeleton } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
 import { Card, CardActions } from '@/components/ui/Card';
@@ -28,12 +28,12 @@ export function assistantPilotRead(memberId: string): Read<AssistantPilotView> {
 
 const details: Record<AssistantPilotView['state'], string> = {
   off: 'Turn on personal assistants before trying yours.',
-  missing: 'Start with your own assistant. This leaves everyone else on your team as they are.',
+  missing: 'Create an assistant just for you, then ask it about your tasks. You can skip this test.',
   manual: 'Your assistant uses a separate installation. You can keep chatting as usual. This check is for assistants managed by PM.',
   connecting: 'PM is waiting for your AI server to confirm task search. Check its connection and version, then check again.',
   paused: 'Your assistant is on hold. Check its status before sending a question.',
   no_access: 'Your assistant needs permission to read your tasks. Review access or skip this check.',
-  available: 'Send a private question in PM about what needs your attention today. Your assistant will be asked to read your tasks without changing anything. This check is optional.',
+  available: 'Ask privately which tasks need your attention today. Your assistant can look up tasks without changing them. This check is optional.',
   waiting: 'Your question is in PM chat. Waiting for your assistant to check your tasks and reply.',
   looked_up: 'PM confirmed a task lookup. Waiting for a reply in the same chat.',
   unverified: 'A reply arrived, but PM could not confirm a matching task lookup with current access. Check your AI server version and try again.',
@@ -41,7 +41,7 @@ const details: Record<AssistantPilotView['state'], string> = {
   verified: 'PM confirmed a task lookup and a reply to this question. Read the answer in your private chat.',
 };
 
-export function AssistantPilot({ onReady }: { onReady: (ready: boolean) => void }) {
+export function AssistantPilot({ onStart }: { onStart: () => void }) {
   const { teamMemberId, access } = useAuth();
   const { isDemoMode } = useDemo();
   const read = teamMemberId && access?.role === 'owner' && !isDemoMode ? assistantPilotRead(teamMemberId) : null;
@@ -50,7 +50,6 @@ export function AssistantPilot({ onReady }: { onReady: (ready: boolean) => void 
   const [error, setError] = useState('');
   const sending = useRef(false);
   const Chat = ICONS.chats;
-  useEffect(() => { onReady(!!data?.ready); }, [data?.ready, onReady]);
 
   if (!read) return isDemoMode ? (
     <Card title="Try your assistant" icon={<Chat />}>
@@ -68,6 +67,7 @@ export function AssistantPilot({ onReady }: { onReady: (ready: boolean) => void 
   const send = async () => {
     if (!teamMemberId || sending.current) return;
     sending.current = true;
+    onStart();
     setBusy(true);
     setError('');
     try {

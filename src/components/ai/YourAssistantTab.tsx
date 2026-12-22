@@ -1,10 +1,12 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useFormSnapshot } from '@/lib/use-form-snapshot';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
-import { Card, CardActions } from '@/components/ui/Card';
+import { Card, CardActions, CardRow } from '@/components/ui/Card';
 import { Pill } from '@/components/ui/Pill';
+import { managementView } from '@/lib/agent-sections';
+import { ManagementSkeleton } from '@/components/agent/profile/ManagementSkeleton';
 import { connectionBlock } from './assistant/assistant-view';
 import { sortingFor } from './assistant/inbox-status';
 import { PERSON_STATE_WORDS } from '@/lib/assistant';
@@ -24,8 +26,8 @@ import { Bone, Skeleton } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ICONS } from '@/lib/icons';
-import { ApiKeysSection } from '@/components/settings/ApiKeysSection';
-import { ConnectAiSection } from '@/components/settings/ConnectAiSection';
+import { ApiKeysSection, PersonalKeysSkeleton } from '@/components/settings/ApiKeysSection';
+import { ConnectAiSection, ConnectAiSkeleton } from '@/components/settings/ConnectAiSection';
 import { SectionsAsCards } from '@/components/settings/SettingsSectionHeader';
 import { connectScopesFor } from '@/lib/connect-ai';
 import { useAuth } from '@/lib/auth-context';
@@ -52,17 +54,42 @@ function useGuestTools(check: boolean, demo: boolean) {
   return { usable, notice };
 }
 
+/** When only two columns fit, keep the personal list beside both connection cards. */
+function Connections({ chat, apps, keys }: { chat?: ReactNode; apps?: ReactNode; keys?: ReactNode }) {
+  const count = [chat, apps, keys].filter(Boolean).length;
+  const columns = count === 3 ? '@[44rem]:grid-cols-2 @[68rem]:grid-cols-3' : count === 2 ? '@[44rem]:grid-cols-2' : '';
+  return (
+    <div className="@container">
+      <SectionsAsCards>
+        <CardRow className={columns}>
+          {chat}
+          {apps}
+          {keys && <div className={count === 3 ? '@[44rem]:col-start-2 @[44rem]:row-start-1 @[44rem]:row-span-2 @[68rem]:col-start-3 @[68rem]:row-span-1' : ''}>{keys}</div>}
+        </CardRow>
+      </SectionsAsCards>
+    </div>
+  );
+}
+
 function AssistantDetailSkeleton({ section, isDemo }: { section: AssistantView; isDemo: boolean }) {
+  const { access } = useAuth();
+  const guest = access?.role === 'guest';
+  const managed = managementView(section);
   // Only the requested destination is known until the assistant answers.
   return (
     <div className="space-y-6">
       <div aria-hidden="true" className="border-b border-white/[0.08] px-3 pt-2 pb-2.5 text-sm font-medium text-zinc-400">
         {ASSISTANT_VIEW_LABELS[section]}
       </div>
+      {managed && <ManagementSkeleton view={managed} />}
       {section === 'profile' && <ProfileSkeleton personal isDemo={isDemo} />}
       {section === 'activity' && <ActivitySkeleton />}
       {section === 'memory' && <MemorySkeleton isDemo={isDemo} />}
-      {section === 'connections' && <ChatAccountsSkeleton />}
+      {section === 'connections' && (
+        <Connections chat={<ChatAccountsSkeleton />}
+          apps={(!guest || connectScopesFor(access).length > 0) && <ConnectAiSkeleton />}
+          keys={!guest && !isDemo && <PersonalKeysSkeleton />} />
+      )}
       {section === 'settings' && <AssistantSettingsSkeleton />}
       {section === 'overview' && (
         <Skeleton label="Loading overview">
@@ -217,45 +244,22 @@ export function YourAssistantTab({ hub, anchor, onOpenSetup, ...navigation }: As
   const AiIcon = ICONS.ai;
   const offForOwner = !hub.access.assistantContent && access?.role === 'owner' && !!hub.assistant?.agents_on && !!onOpenSetup;
   const isGuest = access?.role === 'guest';
-  const canMakeKeys = !isDemoMode && !isGuest;
+  const canMakeKeys = !!teamMemberId && access?.status === 'active' && !isDemoMode && !isGuest;
   const guestTools = useGuestTools(navigation.visible !== false && isGuest && !!hub.assistant && (!view?.assistant || navigation.section === 'connections'), isDemoMode);
-  // A bookmarked section expands its instructions, even when Connections was already visited.
-  const [previousAnchor, setPreviousAnchor] = useState(anchor);
-  const [showGuide, setShowGuide] = useState(anchor === 'connect-ai');
-  const [showKeys, setShowKeys] = useState(anchor === 'my-keys');
-  // Mount the private tools on first use. Keep any in-progress key flow on collapse.
-  const [advanced, setAdvanced] = useState<'unopened' | 'open' | 'closed'>(showKeys || showGuide ? 'open' : 'unopened');
-  if (previousAnchor !== anchor) {
-    if (anchor === 'connect-ai' || anchor === 'my-keys') setAdvanced('open');
-    setPreviousAnchor(anchor);
-    if (anchor === 'connect-ai') setShowGuide(true);
-    if (anchor === 'my-keys') setShowKeys(true);
-  }
   const tools = (
-    <div className="space-y-6">
-      <SectionsAsCards>
-        {view?.assistant && <AssistantChatCard connections={view.connections} assistantName={view.assistant.name} isDemo={isDemoMode} />}
-      </SectionsAsCards>
-      {guestTools.notice}
-      {(!isGuest || guestTools.usable) && (
-        <details className="space-y-4" open={advanced === 'open' || (isGuest && advanced === 'unopened')}
-          onToggle={event => setAdvanced(event.currentTarget.open ? 'open' : 'closed')}>
-          <summary className="cursor-pointer text-sm font-medium text-zinc-300">Advanced</summary>
-          {(isGuest || advanced !== 'unopened') && (
-            <SectionsAsCards>
-              <ConnectAiSection canMakeKeys={canMakeKeys} onlyWhenUsable={isGuest} showGuide={showGuide} onToggleGuide={() => setShowGuide(!showGuide)} />
-              {canMakeKeys && <ApiKeysSection scope="mine" expanded={showKeys} onToggle={() => setShowKeys(!showKeys)} />}
-            </SectionsAsCards>
-          )}
-        </details>
+    <Connections key={identity}
+      chat={view?.assistant && <AssistantChatCard connections={view.connections} assistantName={view.assistant.name} isDemo={isDemoMode} />}
+      apps={guestTools.notice ? <Card title="Connect AI" icon={<AiIcon />}>{guestTools.notice}</Card> : (!isGuest || guestTools.usable) && (
+        <ConnectAiSection canMakeKeys={canMakeKeys} onlyWhenUsable={isGuest} anchor={anchor} />
       )}
-    </div>
+      keys={canMakeKeys && <ApiKeysSection scope="mine" />}
+    />
   );
 
   if (session?.assistant) {
     return <>
       <AssistantHome key={identity + '/' + session.assistant.id} {...navigation} view={session} assistant={session.assistant}
-        checking={checking} tools={tools} />
+        management={hub.access.companyAgents && !isGuest && !isDemoMode} checking={checking} tools={tools} />
       {checking && (read.failed ? (
         <EmptyState framed variant="error" title="Could not check assistant access" description="Try again to reopen this section." onRetry={read.reload} />
       ) : <AssistantDetailSkeleton section={navigation.section} isDemo={isDemoMode} />)}

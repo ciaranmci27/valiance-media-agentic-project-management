@@ -1,4 +1,4 @@
-/** Owner choices only shape the guide. They never imply consent or a successful test. */
+/** Welcome choices never imply consent, an assignment or a successful test. */
 import assert from 'node:assert/strict';
 import { availableAssistantView, connectionBlock, finalSetupStep } from '../src/components/ai/assistant/assistant-view';
 import type { AccessContext } from '../src/lib/access-control';
@@ -6,33 +6,18 @@ import type { AssistantCapabilities } from '../src/lib/assistant';
 import type { FeatureOption, PersonalOptions } from '../src/lib/assistant-management';
 import { personalGoals } from '../src/lib/setup/personal-goals';
 import { accessImpact, opensAccess } from '../src/lib/setup/delegation-preview';
-import { guideFor, parseGoals, recipients, sameAssignments } from '../src/lib/setup/assistant-onboarding';
+import { assistantSetupState, recipients, sameAssignments } from '../src/lib/setup/assistant-onboarding';
 
-assert.deepEqual(parseGoals('mine,mine,unknown,team'), ['mine', 'team']);
-assert.deepEqual(parseGoals(null), []);
-assert.deepEqual(parseGoals('company'), ['company']);
 
-const fresh = {
-  goals: parseGoals('team'), assistantsOn: true, existingTeam: false, serverReady: false,
-  pilotReady: false, skipPilot: false,
-};
-assert.equal(guideFor(fresh).next, 'server');
-assert.equal(guideFor(fresh).showTeam, false);
-const connected = { ...fresh, serverReady: true };
-assert.equal(guideFor(connected).next, 'pilot');
-assert.equal(guideFor(connected).showTeam, false);
-assert.equal(guideFor({ ...connected, pilotReady: true }).next, 'team');
-assert.equal(guideFor({ ...connected, skipPilot: true }).showTeam, true);
-assert.equal(guideFor({ ...fresh, existingTeam: true, goals: [] }).showTeam, true);
-assert.equal(guideFor({ ...connected, assistantsOn: false, existingTeam: true }).showTeam, false);
-assert.equal(guideFor({ ...connected, assistantsOn: false }).next, 'enable');
-const solo = { ...connected, goals: parseGoals('mine'), pilotReady: true };
-assert.equal(guideFor(solo).showTeam, false);
-assert.equal(guideFor(solo).next, 'personal');
-assert.equal(guideFor({ ...solo, goals: parseGoals('company'), assistantsOn: false }).next, 'company');
-assert.equal(guideFor({ ...fresh, goals: parseGoals('company'), assistantsOn: false }).next, 'server');
-assert.equal(guideFor({ ...connected, goals: parseGoals('team,company'), existingTeam: true }).showCompany, true);
-console.log('Assistant onboarding: owner choices, pilot, skip, existing rollout and separate company path passed.');
+assert.equal(assistantSetupState(false, 1, 1), 'off');
+assert.equal(assistantSetupState(true, undefined, undefined), 'checking');
+assert.equal(assistantSetupState(true, 0, undefined), 'checking');
+assert.equal(assistantSetupState(true, undefined, 0), 'checking');
+assert.equal(assistantSetupState(true, 0, 0), 'first');
+assert.equal(assistantSetupState(true, 1, undefined), 'existing');
+assert.equal(assistantSetupState(true, undefined, 1), 'existing');
+assert.equal(assistantSetupState(true, 0, 1), 'existing');
+console.log('Workspace setup: existing rules or assignments take precedence. First use waits for both reads.');
 
 const one = { person: { id: '1', name: 'Avery' }, setup_id: 'a', template_key: 'personal-assistant', agent_id: null };
 const two = { ...one, person: { id: '2', name: 'Avery' } };
@@ -115,7 +100,7 @@ assert.equal(availableAssistantView('connections', noAssignment, true), 'overvie
 assert.equal(availableAssistantView('connections', noAssignment, false), 'connections');
 assert.equal(availableAssistantView('profile', assigned, false), 'profile');
 assert.equal(availableAssistantView('profile', assigned, true), 'overview');
-assert.equal(availableAssistantView('profile', { ...noAssignment, assistant: null }, true, true), 'overview');
+assert.equal(availableAssistantView('profile', { ...noAssignment, assistant: null }, true, { pending: true }), 'overview');
 assert.equal(availableAssistantView('settings', assigned, true), 'settings');
 assert.equal(availableAssistantView('memory', assigned, false), 'overview');
 const remembering = { ...assigned, assistant: { ...assigned.assistant, capabilities: { configurable: ['remember'] } } };

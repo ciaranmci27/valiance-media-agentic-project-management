@@ -12,6 +12,7 @@ import { DEMO_ASSISTANT_SERVICE, DEMO_ASSISTANT_SETTINGS, DEMO_MY_ASSISTANT, dem
 import { MODULE_IDS } from '../../src/lib/modules/registry';
 import { photoQuestion } from './assistant-fixture/photo';
 import { exerciseProfileHistory, exerciseProfileLayout, exerciseProfileRecheck } from './assistant-fixture/profile-layout';
+import { exerciseUnifiedProfile } from './assistant-fixture/unified-profile';
 import { exerciseProfileCheck } from './assistant-fixture/profile-check';
 import { exerciseDirectory } from './assistant-fixture/directory';
 import { findBrowser, launch } from './browser';
@@ -104,6 +105,9 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
     else reads.add(resource);
     switch (resource) {
       case 'brand': return {};
+      case 'groups': return { groups: [] };
+      case 'me/connections': return { ready: true, enabled: true, api_enabled: true, mcp_url: origin + '/api/mcp',
+        workspace_name: 'Example', scopes: ['projects.read'], connections: [] };
       case 'modules': return { modules, setupCompleted: !!body?.completeSetup };
       case 'setup-checks': return { emailConfigured: false, communications: 'ready', env: [] };
       case 'ai-server': return connected ? demoAiServerView() : { ...demoAiServerView(), keys: [], heartbeat: null, collected: 0 };
@@ -189,6 +193,13 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
     }
   };
   try {
+    if (process.argv.includes('--unified')) {
+      await exerciseUnifiedProfile(page, screenshot);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(writes, []);
+      console.log('Passed unified profiles', width, theme);
+      return;
+    }
     const matrix = process.argv.includes('--profile-matrix');
     const recheck = process.argv.includes('--profile-recheck');
     const history = process.argv.includes('--profile-history');
@@ -232,21 +243,23 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
     await page.getByRole('heading', { name: 'Email', exact: true }).waitFor();
     assert(!/separate inbox|receiving mail/i.test(await page.locator('main').innerText()), 'Disabled Inbox in welcome');
     await page.goto('/welcome');
-    await page.getByRole('heading', { name: 'What would you like to set up?' }).waitFor();
+    await page.getByRole('heading', { name: 'Review setup' }).waitFor();
+    assert.equal(await page.getByRole('group', { name: 'What would you like to set up?' }).count(), 0);
     await screenshot('welcome');
-    await button('Skip for now').click();
+    await button('Finish and open AI setup').waitFor();
     await button('Finish setup').click();
     await page.waitForURL('**/dashboard');
     assert.deepEqual(writes.splice(0), [{ modules, completeSetup: true }]);
     reads.delete('assistants/service');
     await page.goto('/ai?tab=setup');
-    await page.getByRole('group', { name: 'What would you like to set up?' }).waitFor();
+    await page.getByRole('heading', { name: 'Company agents', exact: true }).waitFor();
+    assert.equal(await page.getByRole('group', { name: 'What would you like to set up?' }).count(), 0);
     await page.getByText('No requests waiting for review.').waitFor();
-    assert.equal(await page.getByText('Incoming email (optional)').count(), 0);
+    assert.equal(await page.getByText('Incoming email').count(), 0);
     await page.getByText(/waiting for your AI server to confirm/).waitFor();
     assert.equal(await button('Ask about my tasks').count(), 0);
     assert(!reads.has('assistants/service'), 'A collapsed separate host needs no service read');
-    const advanced = page.getByText('Advanced connections and recovery', { exact: true });
+    const advanced = page.locator('#ai-server-options-toggle');
     await advanced.click();
     await page.getByText('Running 3 assistants.', { exact: true }).waitFor();
     assert(reads.has('assistants/service'), 'Opening the separate host checks the service');
@@ -277,7 +290,7 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
     await page.goto('/ai?tab=setup');
     await button('Decline').waitFor();
     await button('Ask about my tasks').waitFor();
-    await page.getByText('Review workspace defaults', { exact: true }).click();
+    await page.getByText('View defaults', { exact: true }).click();
     await page.getByRole('combobox', { name: 'Preview for' }).click();
     await page.getByText('Task read access only', { exact: true }).click();
     await page.getByText('Unavailable in this example').waitFor();
@@ -408,7 +421,7 @@ async function main() {
   try {
     const widths = process.argv.includes('--profile-matrix')
       ? [320, 360, 390, 430, 639, 640, 767, 768, 844, 1023, 1024, 1280, 1440, 1920]
-      : process.argv.includes('--analytics') ? [320, 390, 768, 1024, 1440, 1920]
+      : process.argv.includes('--analytics') || process.argv.includes('--unified') ? [320, 390, 768, 1024, 1440, 1920]
       : process.argv.includes('--responsive') || process.argv.includes('--stability') ? [390] : [390, 1920];
     for (const width of widths) for (const theme of ['light', 'dark']) {
       const page = await session.context.newPage();

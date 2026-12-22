@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ICONS } from '@/lib/icons';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
+import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import { Bone, Skeleton } from '@/components/ui/Skeleton';
 import { TextInput } from '@/components/ui/inputs/TextInput';
@@ -23,21 +24,21 @@ import { demoBlocked } from './demo';
  * and controls, and nobody new gets one until it is back on. Assistants run
  * on AI agents, so with that switched off this says where to turn it on.
  */
-export function AssistantsSwitchSection({ agentsOn }: { agentsOn: boolean }) {
+export function AssistantsSwitchSection({ agentsOn, action }: { agentsOn: boolean; action?: ReactNode }) {
   const { isDemoMode } = useDemo();
   const read = useRead(assistantSettingsReadFor(isDemoMode));
   const settings = read.data;
-  const [label, setLabel] = useState('');
+  const [label, setLabel] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => setLabel(settings?.custom_label ?? ''), [settings?.custom_label]);
 
   const save = async (patch: { enabled?: boolean; label?: string | null }, done: string) => {
-    if (demoBlocked(isDemoMode)) return;
+    if (busy || demoBlocked(isDemoMode)) return;
     setBusy(true);
     try {
       const next = await workspaceApi<{ enabled: boolean; label: string; custom_label: string | null }>('/api/workspace/assistants/settings', { method: 'PATCH', body: patch });
       setReadData(assistantSettingsRead, () => next);
       invalidateTables(['business_settings']);
+      setLabel(null);
       toast('success', done);
     } catch (error) {
       toast('error', error instanceof Error ? error.message : 'Could not save. Try again.');
@@ -46,17 +47,15 @@ export function AssistantsSwitchSection({ agentsOn }: { agentsOn: boolean }) {
     }
   };
 
-  const labelChanged = (label.trim() || null) !== (settings?.custom_label ?? null);
+  const labelChanged = (label?.trim() || null) !== (settings?.custom_label ?? null);
 
   return (
-    <section id="assistants-switch" className="glass-card scroll-mt-6 rounded-xl p-4 lg:p-5" aria-labelledby="assistants-heading">
+    <section id="assistants-switch" className="glass-card h-full scroll-mt-6 rounded-xl p-4 lg:p-5" aria-labelledby="assistants-heading">
       <SettingsSectionHeader
         icon={ICONS.ai}
         headingId="assistants-heading"
-        title={settings && !settings.enabled ? 'Assistants are off' : 'Assistants'}
-        description={settings && !settings.enabled
-          ? 'Turn on personal assistants for your workspace. Each person chooses what theirs can do within their own access.'
-          : 'Each person controls their assistant within the permissions you allow. Company agents are managed separately.'}
+        title="Personal assistants"
+        action={action}
       />
       {!agentsOn ? (
         <p className="rounded-lg bg-white/[0.03] px-4 py-3 text-sm text-zinc-300">
@@ -80,41 +79,37 @@ export function AssistantsSwitchSection({ agentsOn }: { agentsOn: boolean }) {
           <Bone className="h-5 w-40" />
         </Skeleton>
       ) : (
-        <div className="space-y-5">
+        <div className="space-y-3">
           <Toggle
             checked={settings.enabled}
-            disabled={busy}
+            disabled={busy || isDemoMode}
             onChange={(enabled) => void save({ enabled }, enabled ? 'Assistants are on' : 'Assistants are off')}
-            label="Turn on assistants"
+            label="Allow personal assistants"
             description={settings.enabled
-              ? 'Turning this off pauses every personal assistant and stops new assignments. Company agents keep running.'
-              : 'Turning this on also resumes existing assignments and eligibility rules.'}
+              ? 'Turning this off pauses every personal assistant and stops new assignments.'
+              : 'Turning this on also resumes existing assignments and rules.'}
           />
-          {settings.enabled && <details className="text-sm text-zinc-300">
-            <summary className="mb-3 cursor-pointer font-medium">Optional display name</summary>
-            <form
-              className="max-w-md"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (labelChanged) void save({ label: label.trim() || null }, 'Name saved');
-              }}
-            >
-              <TextInput
-                label="What you call them"
-                description="Sidebar and page name"
-                placeholder={ASSISTANT_DEFAULT_LABEL}
-                value={label}
-                onChange={setLabel}
-                maxLength={ASSISTANT_LABEL_MAX}
-              />
-              {labelChanged && (
-                <div className="mt-2 flex gap-2">
-                  <Button type="submit" size="sm" disabled={busy}>Save name</Button>
-                  <Button type="button" size="sm" variant="ghost" onClick={() => setLabel(settings.custom_label ?? '')}>Cancel</Button>
-                </div>
-              )}
-            </form>
-          </details>}
+          {settings.enabled && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-3">
+              <p className="min-w-0 flex-1 wrap-anywhere text-xs text-zinc-400">
+                Display name <span className="ml-1 font-medium text-zinc-200">{settings.label}</span>
+              </p>
+              <Button size="sm" variant="secondary" disabled={busy || isDemoMode} onClick={() => setLabel(settings.custom_label ?? '')}>
+                Edit name
+              </Button>
+              <Modal title="Edit display name" size="sm" isOpen={label !== null} preventDismiss={busy} onClose={() => setLabel(null)}
+                primaryAction={{ label: 'Save name', form: 'assistants-display-name', disabled: !labelChanged, busy }}>
+                <form id="assistants-display-name" onSubmit={event => {
+                  event.preventDefault();
+                  if (labelChanged) void save({ label: label?.trim() || null }, 'Name saved');
+                }}>
+                  <TextInput label="Display name" value={label ?? ''} onChange={setLabel} disabled={busy}
+                    description="Shown in the sidebar and page title. Leave blank to use the default."
+                    placeholder={ASSISTANT_DEFAULT_LABEL} maxLength={ASSISTANT_LABEL_MAX} />
+                </form>
+              </Modal>
+            </div>
+          )}
         </div>
       )}
     </section>

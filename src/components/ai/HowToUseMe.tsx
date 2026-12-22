@@ -73,12 +73,13 @@ export function HowToUseMe({
   return (
     <Card
       id={id}
+      className="@container"
       title={title ?? `How to use ${agent.name}`}
       icon={<Icon size={16} />}
       afterTitle={afterTitle}
       action={action}
     >
-      <div className="grid grid-cols-1 gap-6 wrap-anywhere lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 wrap-anywhere @[38rem]:grid-cols-2">
         <div className="space-y-4">
           <div>
             <h3 className="text-xs font-medium text-zinc-400">What it does</h3>
@@ -122,7 +123,7 @@ export function HowToUseMe({
                   <Skeleton label="Checking chat" className="shrink-0"><Bone className="h-7 w-20 rounded-lg" /></Skeleton>
                 )}
                 {chat.status === 'failed' && <Button size="sm" variant="secondary" onClick={onRetry}>Try again</Button>}
-                {chat.status === 'unavailable' && chat.repair && <Button size="sm" variant="secondary" onClick={onRepair}>Open Access</Button>}
+                {chat.status === 'unavailable' && chat.repair && <Button size="sm" variant="secondary" onClick={onRepair}>Open Advanced</Button>}
                 {chatWorks && (
                   <Button size="sm" variant="secondary" onClick={() => openAsk({ agentId: agent.id, context: null })}>Chat now</Button>
                 )}

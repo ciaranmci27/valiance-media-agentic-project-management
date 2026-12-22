@@ -5,7 +5,7 @@ import { AccessFieldsSkeleton, AccessColumns } from './ProfileLoading';
 import { draftAfterSave } from './profile-state';
 import { InboxPowersNote } from '@/components/agent/InboxPowersNote';
 import Link from 'next/link';
-import { KeyRound, Network, Server, ShieldCheck, SlidersHorizontal, Users } from 'lucide-react';
+import { FileText, KeyRound, Network, Plug, Server, ShieldCheck, SlidersHorizontal, Users } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -23,7 +23,7 @@ import type { AgentAccessView } from '@/lib/api/agent-hierarchy';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Card } from '@/components/ui/Card';
-import { ModalAdvanced } from '@/components/ui/Modal';
+import { ShowMore } from '@/components/ui/ShowMore';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
 import { SaveBar } from '@/components/ui/SaveBar';
@@ -49,10 +49,8 @@ import { AccessControlModal } from '@/components/team/AccessControlModal';
  * first, Only through its orchestrator), who manages it, what it may do (its
  * powers and its keys' scopes, edited one key at a time) and its
  * keys. Reads GET /api/workspace/agents/{id}/access and /powers; writes PUT
- * on the same. A personal assistant shows who it works for and its keys only.
- * The main path is plain words; the technical parts (which MCP tools it
- * sees, the connection snippets, its AGENTS.md) sit under one Advanced line
- * at the foot (DESIGN.md Rule 18), open when a link asked for them.
+ * on the same. Connection instructions and the agent's own brief mount
+ * only when requested, including through a direct link.
  */
 
 const ROLE_OPTIONS = [
@@ -74,26 +72,28 @@ function useReportDirty(report: ReportDirty, dirty: boolean) {
   useEffect(() => () => report(false), [report]);
 }
 
-export function AccessTab({ detail, keyPowers, suspended, managedBy, onAudienceDirty, onModelDirty, connect, reads, advancedOpen = false }: {
+export function AccessTab({ detail, keyPowers, suspended, managedBy, status, onAudienceDirty, onModelDirty, connect, reads, advancedOpen = false, technicalAnchor }: {
   detail: AgentDetail;
   keyPowers: KeyPowers;
   suspended: boolean;
   /** Its owners and the way to change them (the profile's owners row). */
   managedBy: ReactNode;
+  status?: ReactNode;
   onAudienceDirty: ReportDirty;
   onModelDirty: ReportDirty;
   /** How its host connects (the snippets), under its keys. */
   connect?: ReactNode;
-  /** What it reads (its AGENTS.md), full width below both columns. */
+  /** What it reads (its AGENTS.md). */
   reads?: ReactNode;
-  /** Open Advanced at once (an old ?tab=connect link). */
+  /** Open the host instructions (an old ?tab=connect link). */
   advancedOpen?: boolean;
+  technicalAnchor?: string | null;
 }) {
   const { isDemoMode } = useDemo();
   const agentId = detail.agent.id;
   const name = detail.agent.name;
-  const person = detail.agent.delegate_of ? detail.person ?? null : null;
-  const access = useRead(person ? null : agentAccessRead(agentId, isDemoMode));
+  const personal = !!detail.agent.delegate_of;
+  const access = useRead(personal ? null : agentAccessRead(agentId, isDemoMode));
   const powers = useRead(detail.keys !== undefined && !detail.agent.delegate_of ? agentPowersRead(agentId, isDemoMode) : null);
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const powerKeys = powers.data?.agent_id === agentId && !powers.data.personal
@@ -115,74 +115,60 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, onAudienceD
       title="Agent permissions"
       icon={<SlidersHorizontal />}
       id="access-permissions"
-      description={ownKeys
-        ? `Choose Allow or Deny for ${name} under One agent. For a new permission, update the key too. Check Assistant settings for available controls.`
-        : `Deny ${name} something, or change what every agent gets by default.`}
-      action={<Button size="sm" variant="secondary" onClick={() => setPermissionsOpen(true)}>Open</Button>}
-      bodyClassName="pb-1"
+      action={<Button size="sm" variant="secondary" onClick={() => setPermissionsOpen(true)}>Manage permissions</Button>}
     >
-      {null}
+      <p className="text-xs text-zinc-400">{ownKeys
+        ? `Choose Allow or Deny for ${name} under One agent. Update its key too when granting a permission.`
+        : `Set exceptions for ${name} or change the default permissions for all agents.`}</p>
     </Card>
   ) : null;
   const permissionsModal = canManageAccess ? (
     <AccessControlModal kind="agents" isOpen={permissionsOpen} onClose={() => setPermissionsOpen(false)} team={team} initialMemberId={agentId} />
   ) : null;
 
-  if (person) {
-    return (
-      <AccessLayout
-        main={(
+  return (
+    <>
+      <AccessColumns
+        main={personal ? (
           <>
-            <Card title="Who it works for" icon={<Users />} id="access-person">
+            {status ?? <Card title="Who it works for" icon={<Users />} id="access-person">
               <p className="text-sm text-zinc-300">
-                {person.name || 'One person'}&apos;s personal assistant. Only they can use it. They control its settings under Your assistant in AI.
+                Only {detail.person?.name || 'the person this assistant belongs to'} can use this assistant.
               </p>
-            </Card>
+            </Card>}
             <AssistantRunsOnCard onDirtyChange={onModelDirty} agentId={agentId} name={name} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'} />
-          </>
-        )}
-        side={(
-          <>
-            <AgentKeysCard detail={detail} powers={keyPowers} suspended={suspended} />
             {permissionsCard}
           </>
+        ) : (
+          <>
+            {access.loading && !access.data ? (
+              <AccessFieldsSkeleton />
+            ) : !access.data ? (
+              <EmptyState variant="error" title="Could not load who can use it" description="Try again in a moment." onRetry={access.reload} framed />
+            ) : (
+              <>
+                <WorksForCard access={access.data} />
+                <WhoCanUseCard key={String(access.data.can_manage)} onDirtyChange={onAudienceDirty} access={access.data} />
+              </>
+            )}
+
+            <WhereItRunsCard onDirtyChange={onModelDirty} agentId={agentId} name={name} runtimeHosted={detail.agent.runtime_hosted === true} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'}
+              {...hostMove} blocked={detail.host_move_blocked || hostMove.blocked} />
+
+            <Card title="Managed by" icon={<ShieldCheck />} id="access-managers" description="They change its setup, get its questions and approve what it asks for.">
+              {managedBy}
+            </Card>
+          </>
         )}
-        advanced={connect && <><ToolProfileCard agentId={agentId} name={name} />{connect}{reads}</>}
-        advancedOpen={advancedOpen}
-      >
-        {permissionsModal}
-      </AccessLayout>
-    );
-  }
-
-  return (
-    <AccessLayout
-      main={(
-        <>
-          {access.loading && !access.data ? (
-            <AccessFieldsSkeleton />
-          ) : !access.data ? (
-            <EmptyState variant="error" title="Could not load who can use it" description="Try again in a moment." onRetry={access.reload} framed />
-          ) : (
-            <>
-              <WorksForCard access={access.data} />
-              <WhoCanUseCard key={String(access.data.can_manage)} onDirtyChange={onAudienceDirty} access={access.data} />
-            </>
-          )}
-
-          <WhereItRunsCard onDirtyChange={onModelDirty} agentId={agentId} name={name} runtimeHosted={detail.agent.runtime_hosted === true} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'}
-            {...hostMove} blocked={detail.host_move_blocked || hostMove.blocked} />
-
-          <Card title="Managed by" icon={<ShieldCheck />} id="access-managers" description="They change its setup, get its questions and approve what it asks for.">
-            {managedBy}
-          </Card>
-          {detail.keys !== undefined && (
+        side={<>
+          <AgentKeysCard detail={detail} powers={keyPowers} suspended={suspended} onEditAccess={!personal && editMode === 'each' ? setEditingKey : undefined} />
+          {!personal && detail.keys !== undefined && (
             <Card
               title="What it may do"
               icon={<KeyRound />}
               id="access-powers"
               afterTitle={powers.data && powers.data.live_keys.length > 1 ? <Pill tone="info" dot>Separate keys</Pill> : undefined}
-              action={editMode === 'single' ? <Button size="sm" variant="secondary" onClick={() => setEditingKey(powerKeys[0].id)}>Edit</Button> : undefined}
+              action={editMode === 'single' ? <Button size="sm" variant="secondary" onClick={() => setEditingKey(powerKeys[0].id)}>Edit access</Button> : undefined}
             >
               {powers.loading && !powers.data ? (
                 <Skeleton label="Loading what it may do" className="space-y-2"><Bone className="h-4 w-40" /><Bone className="h-4 w-full" /></Skeleton>
@@ -193,49 +179,84 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, onAudienceD
               )}
             </Card>
           )}
-          {permissionsCard}
-        </>
-      )}
-      side={<AgentKeysCard detail={detail} powers={keyPowers} suspended={suspended} onEditAccess={editMode === 'each' ? setEditingKey : undefined} />}
-      advanced={connect && <><ToolProfileCard agentId={agentId} name={name} />{connect}{reads}</>}
-      advancedOpen={advancedOpen}
-    >
-      {selected && powers.data && (
+          {!personal && permissionsCard}
+          {connect && (
+            <>
+              <ToolProfileCard agentId={agentId} name={name} />
+              <AccessDetails
+                id="cn-host"
+                title="Connect a host"
+                icon={<Plug />}
+                description="Use an agent key to run this agent outside your AI server."
+                action="setup"
+                defaultOpen={advancedOpen || technicalAnchor === 'cn-host'}
+              >
+                {connect}
+              </AccessDetails>
+              {reads && (
+                <AccessDetails
+                  id="cn-pack"
+                  title="What it reads"
+                  icon={<FileText />}
+                  description="Preview the rules, settings and project briefs this agent receives in AGENTS.md."
+                  action="instructions"
+                  defaultOpen={technicalAnchor === 'cn-pack'}
+                >
+                  {reads}
+                </AccessDetails>
+              )}
+            </>
+          )}
+        </>}
+      />
+      {!personal && selected && powers.data && (
         <AgentPowersPanel key={selected.id} connection={selected} agentName={name} powers={powers.data} onClose={() => setEditingKey(null)} />
       )}
       {permissionsModal}
-    </AccessLayout>
+    </>
   );
 }
 
-/**
- * The tab's one width (DESIGN.md Rule 9): on wide screens who it works for,
- * who can use it, who manages it and what it may do sit on the left, its keys
- * on the right, and one Advanced line spans both below (which tools it sees,
- * how its host connects, what it reads). Stacked on phones, in that order.
- */
-function AccessLayout({ main, side, advanced, advancedOpen, children }: { main: ReactNode; side: ReactNode; advanced: ReactNode; advancedOpen: boolean; children?: ReactNode }) {
+function AccessDetails({ id, title, icon, description, action, defaultOpen, children }: {
+  id: string;
+  title: string;
+  icon: ReactNode;
+  description: string;
+  action: string;
+  defaultOpen: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  const [linked, setLinked] = useState(defaultOpen);
+  if (linked !== defaultOpen) {
+    setLinked(defaultOpen);
+    if (defaultOpen) setOpen(true);
+  }
   return (
-    <div className="flex flex-col gap-6">
-      <AccessColumns main={main} side={side} />
-      {advanced && (
-        <ModalAdvanced label="Advanced: tools, connection and what it reads" defaultOpen={advancedOpen}>
-          <div className="flex flex-col gap-6">{advanced}</div>
-        </ModalAdvanced>
+    <Card
+      id={id}
+      title={title}
+      icon={icon}
+      action={(
+        <Button size="sm" variant="secondary" aria-expanded={open} aria-controls={`${id}-details`} onClick={() => setOpen(!open)}>
+          {open ? 'Hide' : 'Show'} {action}
+        </Button>
       )}
-      {children}
-    </div>
+    >
+      <p className="text-xs text-zinc-400">{description}</p>
+      <div id={`${id}-details`} hidden={!open} className="mt-4">{open && children}</div>
+    </Card>
   );
 }
 
 function PowersSummary({ scopes, keys, outOfStep, name, editEach }: { editEach: boolean; scopes: string[]; keys: { scopes: string[] }[]; outOfStep: boolean; name: string }) {
-  const [all, setAll] = useState(false);
+  const [limit, setLimit] = useState(8);
   const liveKeys = keys.length;
   if (liveKeys === 0 && scopes.length === 0) {
     return <p className="text-sm text-zinc-400">Nothing yet. Make a key and choose what {name} may do.</p>;
   }
   const labels = scopes.map(permissionLabel);
-  const shown = all ? labels : labels.slice(0, 8);
+  const shown = labels.slice(0, limit);
   return (
     <div className="space-y-2">
       <p className="text-sm text-zinc-200">
@@ -245,12 +266,8 @@ function PowersSummary({ scopes, keys, outOfStep, name, editEach }: { editEach: 
       <InboxPowersNote scopes={scopes} liveKeys={keys} saved />
       {editEach && <p className="text-xs text-zinc-400">Choose Edit access from the menu on the key you want to change.</p>}
       {outOfStep && <p className="text-xs text-zinc-400">This summary includes permissions that some keys do not have.</p>}
-      <p className="text-xs leading-relaxed text-zinc-400">
-        {shown.join(', ')}
-        {labels.length > shown.length && (
-          <> <button type="button" onClick={() => setAll(true)} className="rounded font-medium text-brand-300 hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">and {labels.length - shown.length} more</button></>
-        )}
-      </p>
+      <p className="text-xs leading-relaxed text-zinc-400">{shown.join(', ')}</p>
+      <ShowMore shown={shown.length} total={labels.length} step={8} noun="permissions" onMore={() => setLimit(limit + 8)} />
     </div>
   );
 }

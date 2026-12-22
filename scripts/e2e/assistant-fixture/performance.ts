@@ -86,7 +86,7 @@ export async function exerciseTabReads(page: Page) {
       const first = page.waitForResponse(status);
       await setup.click();
       await first;
-      await page.getByRole('button', { name: 'Check', exact: true }).click();
+      await page.getByRole('button', { name: 'Check connection', exact: true }).click();
       const detail = page.getByRole('button', { name: 'Retry', exact: true });
       await detail.waitFor();
       assert(!(await budgetsStillCached()), 'A hidden tab releases its reads for eviction');

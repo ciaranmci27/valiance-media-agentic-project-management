@@ -29,7 +29,7 @@ import { NewApiKeyDialog } from '@/components/settings/NewApiKeyDialog';
 import { DEMO_NOTICE } from '@/components/agent/profile/LimitsPanel';
 
 /**
- * An agent's keys on its Access tab: each with when it was last used (or a
+ * An agent's keys on its Advanced tab: each with when it was last used (or a
  * Never used flag), and one menu: Edit name, Pause or Resume (with Undo in
  * place), Replace key (one click: a new secret with the same name and
  * powers, shown once; the old one keeps working for an hour so the host
@@ -160,23 +160,27 @@ export function AgentKeysCard({ detail, powers, suspended, onEditAccess }: {
 
   return (
     <Card
-      title="Keys"
+      title="Agent keys"
       icon={<KeyRound />}
       id="access-keys"
-      description={editAccess
-        ? working.length ? 'Open the menu on the key your assistant uses and choose Edit name and access.' : undefined
-        : person ? `${person.name || 'Its person'} makes its keys on Your assistant.` : 'Each key connects a host and has its own access.'}
-      action={powers.mint ? <Button size="sm" variant="secondary" icon={<KeyRound size={13} aria-hidden="true" />} onClick={newKey}>New key</Button> : undefined}
+      action={powers.mint && listed.length > 0 ? <Button size="sm" variant="secondary" onClick={newKey}>New key</Button> : undefined}
       bodyClassName="pb-1"
     >
+      <p className="break-words px-4 pb-3 text-xs text-zinc-400 lg:px-5">
+        These keys let apps act as {name}.
+        {detail.agent.delegate_of && detail.agent.delegate_of === access?.member_id && ' Your own API keys are in Connections.'}
+        {editAccess && working.length > 0 && ' To change a key, choose Edit name and access from its menu.'}
+      </p>
       {detail.keys === undefined ? (
-        <p className="px-4 pb-4 text-sm text-zinc-400 lg:px-5">{AGENT_KEYS_WHO} Ask one of them to make, replace or pause {name}&apos;s keys.</p>
+        <p className="px-4 pb-4 text-sm text-zinc-400 lg:px-5">
+          {person ? 'Only people who manage all API keys can see the assistant’s keys.' : AGENT_KEYS_WHO}
+        </p>
       ) : listed.length === 0 ? (
         <EmptyState
           compact
           icon={<KeyRound />}
-          title="No key yet"
-          description={suspended ? `Reactivate ${name} to make a key.` : powers.mint ? `Make one to connect ${name}.` : person ? undefined : 'A workspace Owner can make one.'}
+          title="No agent keys yet"
+          description={suspended ? `Reactivate ${name} to make a key.` : powers.mint ? `Make one to connect ${name}.` : person ? 'Your AI server gets a key when it runs the assistant.' : 'A workspace Owner can make one.'}
           action={powers.mint && !suspended ? <Button size="sm" icon={<KeyRound size={13} aria-hidden="true" />} onClick={newKey}>New key</Button> : undefined}
         />
       ) : (

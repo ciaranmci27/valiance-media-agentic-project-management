@@ -7,7 +7,7 @@
  *
  *   npm run -s test:setup-gate
  */
-import { AFTER_SETUP_PATH, WELCOME_PATH, gettingStartedLeft, setupPending, setupRedirect, wizardSteps } from '../src/lib/setup/gate';
+import { AFTER_SETUP_PATH, WELCOME_PATH, gettingStartedLeft, offerAiSetup, setupPending, setupRedirect, wizardSteps } from '../src/lib/setup/gate';
 import { envChecks } from '../src/lib/setup/checks';
 import { MODULE_IDS } from '../src/lib/modules/registry';
 
@@ -53,8 +53,8 @@ check('pending: not in the demo workspace', !setupPending({ role: 'owner', setup
 
 // ---- The wizard's steps ----------------------------------------------------
 const all = wizardSteps(MODULE_IDS);
-check('steps: Billing details with Client invoicing on', JSON.stringify(all) === JSON.stringify(['account', 'workspace', 'usage', 'billing', 'email', 'team', 'projects', 'ai', 'done']), all);
-check('steps: AI only with agents', !wizardSteps(['billing']).includes('ai') && wizardSteps(['agents']).includes('ai'));
+check('steps: Billing details with Client invoicing on', JSON.stringify(all) === JSON.stringify(['account', 'workspace', 'usage', 'billing', 'email', 'team', 'projects', 'done']), all);
+check('steps: AI setup never asks for an extra goal', wizardSteps(['agents']).join() === wizardSteps([]).join());
 const finish = { role: 'owner', pathname: WELCOME_PATH, setupCompleted: true, demo: false, openAi: true };
 check('AI can open only after the Owner finishes setup', setupRedirect(finish) === '/ai?tab=setup'
   && setupRedirect({ ...finish, setupCompleted: false }) === null
@@ -70,6 +70,15 @@ check('getting started: everything left, in order', JSON.stringify(gettingStarte
 check('getting started: billing only with Client invoicing on', !gettingStartedLeft({ ...nothingDone, billingOn: false }).includes('billing'));
 check('getting started: done items leave', JSON.stringify(gettingStartedLeft({ ...nothingDone, brandSet: true, hasProject: true })) === JSON.stringify(['team', 'billing']));
 check('getting started: nothing left when all done', gettingStartedLeft({ brandSet: true, teamInvited: true, hasProject: true, billingOn: true, billingDetailsSet: true }).length === 0);
+
+const people = [{ role: 'owner' }, { role: 'member' }];
+const company = { role: 'agent', agent_paused_at: '2026-12-22' };
+const assistant = { role: 'agent', delegate_of: 'owner' };
+check('AI prompt: fresh workspace with agents enabled', offerAiSetup(['agents'], people));
+check('AI prompt: agents disabled', !offerAiSetup([], people));
+check('AI prompt: no invitation while the directory is unavailable', !offerAiSetup(['agents'], null));
+check('AI prompt: an existing company agent counts even while paused', !offerAiSetup(['agents'], [...people, company]));
+check('AI prompt: personal assistants count too', !offerAiSetup(['agents'], [...people, assistant]));
 
 // ---- Setup check: set or not, never a value ---------------------------------
 const secret = 'super-secret-value-123';
