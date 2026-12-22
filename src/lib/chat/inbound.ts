@@ -98,6 +98,11 @@ export const CHAT_RATE_LIMIT = 120;
 /** Inbound messages per sender per minute, so one stranger cannot flood a public bot. */
 export const CHAT_SENDER_RATE_LIMIT = 20;
 const CHAT_RATE_WINDOW_SECONDS = 60;
+/**
+ * How long an album waits for its next photo. Telegram sends each one as its
+ * own message, a moment apart; the wait starts again with every photo.
+ */
+export const albumTiming = { waitMs: 2_000 };
 /** Messages held while an assistant was paused that reach it when it works again: the newest this many. */
 export const HELD_CHAT_LIMIT = 20;
 
@@ -284,6 +289,34 @@ function recorder(service: SupabaseClient, connection: Row, parsed: Message) {
   };
 }
 
+/**
+ * Records one photo of an album: the first makes the message, held for the
+ * agent (unrouted) until album_until; the next ones join it in the order they
+ * were sent. Null on a database before 20261222230000, where each photo stays
+ * its own message.
+ */
+async function recordAlbumPart(
+  service: SupabaseClient, connectionId: string, parsed: Message, record: (fields: Row) => Promise<string | null>,
+): Promise<{ id: string; state: 'added' | 'duplicate' | 'late' } | null> {
+  const part = parsed.messageId ?? '';
+  if (!/^\d{1,18}$/.test(part)) return null;
+  const album = `album:${parsed.conversationId}:${parsed.albumId}`.slice(0, 255);
+  const until = new Date(Date.now() + albumTiming.waitMs).toISOString();
+  const attachments = (parsed.attachments ?? []).map((file) => ({ ...file, part }));
+  try {
+    const id = await record({ status: 'unrouted', dedupe_key: album, attachments, album_until: until });
+    if (id) return { id, state: 'added' };
+  } catch (error) {
+    if (missingColumn(error as { code?: string })) return null;
+    throw error;
+  }
+  const { data, error } = await service.rpc('add_chat_album_part', {
+    p_connection: connectionId, p_album: album, p_part: part, p_text: parsed.text, p_attachments: attachments, p_until: until,
+  });
+  if (error) throw error;
+  return data as { id: string; state: 'added' | 'duplicate' | 'late' } | null;
+}
+
 /** How long a DM stays with the agent that started it, after the last word there. */
 export const STARTED_DM_STICKS_MS = 24 * 60 * 60_000;
 
@@ -403,6 +436,28 @@ async function handlePersonal(service: SupabaseClient, ctx: Ctx, parsed: Message
     ? notifyAssistantBroken(service, { id: agent.id, name: agent.name }, { id: member.id, name: member.name }, alert)
     : Promise.resolve(0);
 
+  // One photo of an album: gathered with the others into one message.
+  if (parsed.albumId && parsed.attachments?.length) {
+    const added = await recordAlbumPart(service, connection.id, parsed, (fields) => record({ ...known, agent_id: agent.id, ...fields }));
+    // Late (it already went to the assistant): on its own, as any other message.
+    if (added && added.state !== 'late') {
+      if (added.state === 'duplicate') return done({ status: 'duplicate', id: added.id });
+      await tellAdmins();
+      await noticeOnce(service, { ...quiet, replyToId: added.id });
+      const held = status.state === 'paused' || (status.state === 'on_hold' && (status.reason === 'paused_by_admin' || !!budget));
+      // Every photo waits its own turn; the last one's wait finds the album
+      // complete and sends it. If this server stops first, the assistant's
+      // next poll does (deliverHeldChat).
+      if (!held) {
+        afterResponse('album delivery', async () => {
+          await new Promise((resolve) => setTimeout(resolve, albumTiming.waitMs + 100));
+          await deliverHeldChat(service, agent.id);
+        });
+      }
+      return done({ status: 'unrouted', id: added.id, held: true, album: true });
+    }
+  }
+
   // Paused by its person or by an admin, or its AI budget used up: held for
   // it (unrouted, not handled), never sent to it now; deliverHeldChat sends
   // it on resume (or once the budget is extended, raised or a new month starts).
@@ -414,8 +469,9 @@ async function handlePersonal(service: SupabaseClient, ctx: Ctx, parsed: Message
     return done({ status: 'unrouted', id, held: true });
   }
 
-  // Anything held for it while it was paused goes first, oldest first.
-  await deliverHeldChat(service, agent.id);
+  // Anything held for it while it was paused goes first, oldest first. An
+  // album still being gathered is complete once its person writes again.
+  await deliverHeldChat(service, agent.id, undefined, { albums: true });
 
   // For the assistant: recorded, then sent to its webhook or left for it to
   // fetch. On hold or broken it answers once it is back; the person hears
@@ -840,12 +896,21 @@ export async function managesBudgets(service: SupabaseClient, memberId: string):
   return !error && data === true;
 }
 
-/** What is held for an agent (unrouted, not handled), newest first: one read, usually empty. A bad id holds nothing. */
-export async function heldChatOf(service: SupabaseClient, agentId: string): Promise<Row[]> {
+/** Not an album still arriving. Checked again as each message is claimed, so a photo that lands in between keeps it held. */
+const albumComplete = () => `album_until.is.null,album_until.lte."${new Date().toISOString()}"`;
+
+/**
+ * What is held for an agent (unrouted, not handled), newest first: one read,
+ * usually empty. A bad id holds nothing. An album still arriving is left out
+ * unless albums is set.
+ */
+export async function heldChatOf(service: SupabaseClient, agentId: string, options: { albums?: boolean } = {}): Promise<Row[]> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(agentId)) return [];
-  const { data, error } = await service.from('chat_messages').select('id, created_at')
+  const waiting = () => service.from('chat_messages').select('id, created_at')
     .eq('agent_id', agentId).eq('direction', 'inbound').eq('status', 'unrouted').is('handled_at', null)
     .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(500);
+  let { data, error } = await (options.albums ? waiting() : waiting().or(albumComplete()));
+  if (missingColumn(error)) ({ data, error } = await waiting());
   if (error) {
     if (missingAssistantSchema(error)) return [];
     throw error;
@@ -863,8 +928,8 @@ export async function heldChatOf(service: SupabaseClient, agentId: string): Prom
  * suspended. Answers how many it sent. Safe to call often: with nothing
  * held it is one read.
  */
-export async function deliverHeldChat(service: SupabaseClient, agentId: string, prefetched?: Row[]): Promise<number> {
-  const held = prefetched ?? await heldChatOf(service, agentId);
+export async function deliverHeldChat(service: SupabaseClient, agentId: string, prefetched?: Row[], options: { albums?: boolean } = {}): Promise<number> {
+  const held = prefetched ?? await heldChatOf(service, agentId, options);
   if (held.length === 0) return 0;
   const { data: agent } = await service.from('team_members').select('id, status, delegate_of').eq('id', agentId).maybeSingle();
   if (!agent || (agent as Row).status === 'suspended') return 0;
@@ -881,7 +946,9 @@ export async function deliverHeldChat(service: SupabaseClient, agentId: string, 
   let sent = 0;
   for (const row of sending) {
     // Claimed one at a time, so two callers never send the same message twice.
-    const { data: claimed } = await service.from('chat_messages').update({ status: 'pending' }).eq('id', row.id).eq('status', 'unrouted').is('handled_at', null).select('id');
+    const claim = () => service.from('chat_messages').update({ status: 'pending' }).eq('id', row.id).eq('status', 'unrouted').is('handled_at', null);
+    let { data: claimed, error } = await (options.albums ? claim() : claim().or(albumComplete())).select('id');
+    if (missingColumn(error)) ({ data: claimed, error } = await claim().select('id'));
     if (!(claimed ?? []).length) continue;
     await deliver(service, row.id as string, agentId, webhooksOn, { legacy, request: true });
     sent++;

@@ -85,6 +85,8 @@ export type ParsedInbound =
     mentions?: string[];
     /** Files sent with it. A message with files and no text is still a message. */
     attachments?: InboundAttachment[];
+    /** Set when this is one file of several sent together (a Telegram album): the same on each part. */
+    albumId?: string | null;
     /** The provider message this one quotes or replies to (Telegram reply_to_message, Discord message_reference), when any. */
     replyToMessageId?: string | null;
   };

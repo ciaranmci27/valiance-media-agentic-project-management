@@ -1,6 +1,7 @@
 import { type PermissionKey } from '@/lib/access-control';
-import { needsWriteReview, reviewWrite, type WriteReview } from '@/lib/agent-write-preview';
+import { needsWriteReview, reviewWrite, type InvoiceSnapshot, type WriteReview } from '@/lib/agent-write-preview';
 import type { ReviewReference } from '@/lib/agent-write-targets';
+import { invoiceDraftTarget } from '@/lib/invoice-draft-path';
 import { readableInboxIdsFor } from '@/lib/communications/inbox-visibility';
 import type { ApprovalAction } from '@/lib/questions';
 import { callerHolds } from './agent-owners';
@@ -112,6 +113,16 @@ async function namesFor(ctx: QuestionsContext, kind: ReviewReference, requested:
   return names;
 }
 
+/** The drafts these corrections would change, as they are now. Shown only
+ * where the viewer may also read the invoice itself. */
+async function currentDrafts(ctx: QuestionsContext, writes: Pending[]) {
+  const ids = writes.flatMap(write => invoiceDraftTarget(write.path)?.invoice ?? []);
+  if (!ids.length) return new Map<string, InvoiceSnapshot>();
+  const { data, error } = await ctx.db.from('project_invoices')
+    .select('id, status, date, due_date, amount, currency, updated_at, line_items').in('id', [...new Set(ids)]).is('deleted_at', null);
+  return new Map((error ? [] : data ?? []).map(row => [row.id as string, row as InvoiceSnapshot]));
+}
+
 /** The caller checks the decision and action permissions. Check management
  * again here, just as at execution. Return no detail for an unmatched write. */
 export async function pendingReviews(ctx: QuestionsContext, questions: ReviewRequest[]): Promise<Map<string, WriteReview>> {
@@ -153,10 +164,16 @@ export async function pendingReviews(ctx: QuestionsContext, questions: ReviewReq
         return null;
       } });
     }
-    const names = new Map(await Promise.all([...refs].map(async ([kind, ids]) => [kind, await namesFor(ctx, kind, ids)] as const)));
+    const [resolved, drafts] = await Promise.all([
+      Promise.all([...refs].map(async ([kind, ids]) => [kind, await namesFor(ctx, kind, ids)] as const)),
+      currentDrafts(ctx, matched),
+    ]);
+    const names = new Map(resolved);
     for (const write of matched) {
       reviews.set(write.question_id, reviewWrite(write.body, {
         method: write.method, path: write.path, query: write.query,
+        invoice: names.get('invoice')?.has(invoiceDraftTarget(write.path)?.invoice ?? '')
+          ? drafts.get(invoiceDraftTarget(write.path)?.invoice ?? '') : undefined,
         resolve(kind, id, parent) {
           const row = names.get(kind)?.get(id);
           // Membership routes name two independent records. Every other

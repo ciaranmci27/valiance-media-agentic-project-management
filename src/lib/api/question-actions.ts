@@ -1,3 +1,4 @@
+import { invoiceDraftTarget } from '@/lib/invoice-draft-path';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { isModuleEnabled, type AccessContext, type PermissionKey } from '@/lib/access-control';
@@ -341,7 +342,7 @@ export interface ActionPerformer {
  */
 export async function assertMayPerformNow(db: SupabaseClient, performs: Performs, memberId: string, access: AccessContext): Promise<void> {
   if (performs.type !== 'agent.write') return;
-  if (performs.details.personal_delivery || String(performs.details.path).replace(/\/$/, '').endsWith('/invoice-drafts')) {
+  if (performs.details.personal_delivery || invoiceDraftTarget(performs.details.path)) {
     const { data, error } = await db.from('agent_pending_writes').select('principal_id')
       .eq('id', String(performs.details.pending_write_id)).eq('status', 'pending').maybeSingle();
     if (error) throw error;

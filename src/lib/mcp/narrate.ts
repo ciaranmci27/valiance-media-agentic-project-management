@@ -89,7 +89,7 @@ export const TYPED_NARRATION: Readonly<Record<string, string>> = {
 const PAST: Readonly<Record<string, string>> = {
   Accepting: 'Accepted', Adding: 'Added', Answering: 'Answered', Applying: 'Applied', Approving: 'Approved', Archiving: 'Archived',
   Asking: 'Asked', Binding: 'Bound', Cancelling: 'Cancelled', Changing: 'Changed', Checking: 'Checked', Claiming: 'Claimed',
-  Clearing: 'Cleared', Confirming: 'Confirmed', Converting: 'Converted', Creating: 'Created', Deciding: 'Decided', Declining: 'Declined',
+  Clearing: 'Cleared', Confirming: 'Confirmed', Converting: 'Converted', Correcting: 'Corrected', Creating: 'Created', Deciding: 'Decided', Declining: 'Declined',
   Delegating: 'Delegated', Deleting: 'Deleted', Dismissing: 'Dismissed', Drafting: 'Drafted', Extending: 'Extended', Finishing: 'Finished',
   Forgetting: 'Forgot', Handing: 'Handed', Ignoring: 'Ignored', Importing: 'Imported', Joining: 'Joined',
   Labelling: 'Labelled', Linking: 'Linked', Logging: 'Logged', Making: 'Made', Mapping: 'Mapped', Marking: 'Marked', Moving: 'Moved',
@@ -99,7 +99,7 @@ const PAST: Readonly<Record<string, string>> = {
   Resuming: 'Resumed', Retiring: 'Retired', Reviewing: 'Reviewed', Revoking: 'Revoked', Rotating: 'Rotated', Running: 'Ran', Saving: 'Saved',
   Scheduling: 'Scheduled', Sending: 'Sent', Setting: 'Set', Sharing: 'Shared', Showing: 'Showed', Snoozing: 'Snoozed', Starting: 'Started',
   Stopping: 'Stopped', Submitting: 'Submitted', Unarchiving: 'Unarchived', Undoing: 'Undid', Unlinking: 'Unlinked', Unmapping: 'Unmapped',
-  Unsnoozing: 'Unsnoozed', Updating: 'Updated', Writing: 'Wrote',
+  Unsnoozing: 'Unsnoozed', Updating: 'Updated', Withdrawing: 'Withdrew', Writing: 'Wrote',
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

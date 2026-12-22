@@ -77,7 +77,7 @@ export function getEndpointScopes(endpoint: EndpointDoc): string[] {
   if (path === '/api/v1/agents/:id/powers') return ['api_keys.manage_all'];
   if (path === '/api/v1/agents/:id/setup') return ['team.read', 'team.manage'];
   if (path === '/api/v1/agents/:id/projects') return ['project_members.manage'];
-  if (path === '/api/v1/agents/me/assistant-receipts/:id') return ['any scope'];
+  if (path === '/api/v1/agents/me/assistant-receipts/:id' || path === '/api/v1/agents/me/assistant-receipts/:id/withdraw') return ['any scope'];
   if (path === '/api/v1/agents/me/assistant-routines/:id/outcome' || path === '/api/v1/agents/me/assistant-support' || path === '/api/v1/agents/me/context' || path === '/api/v1/agents/me/status' || path === '/api/v1/mcp/tools') return ['any scope'];
   if (path === '/api/v1/agents/:id/context' || path === '/api/v1/agents/:id/export') return ['team.read', 'team.manage'];
   if (path === '/api/v1/agents/:id/template' || path === '/api/v1/agents/import' || path === '/api/v1/agent-templates') return ['team.manage'];
@@ -97,7 +97,7 @@ export function getEndpointScopes(endpoint: EndpointDoc): string[] {
   if (path.includes('/communications')) return [write ? 'communications.manage' : 'communications.read'];
   if (path.endsWith('/time-entries/review')) return ['time.approve'];
   if (path.includes('/hourly-rates')) return ['billing.manage'];
-  if (path.endsWith('/invoice-drafts')) return ['invoices.draft'];
+  if (path.includes('/invoice-drafts')) return ['invoices.draft'];
   if (path.includes('/payments')) return write ? ['invoices.record_payments', 'invoices.manage'] : ['invoices.read', 'invoices.manage'];
   if (path === '/api/v1/billing/earned-work') return ['invoices.read', 'invoices.manage'];
   if (path.includes('/invoices')) return write ? ['invoices.manage'] : ['invoices.read', 'invoices.manage'];
@@ -446,12 +446,17 @@ export const endpoints: EndpointDoc[] = [
     ],
   },
   { method: 'GET', path: '/api/v1/agents/me/assistant-receipts/:id', group: 'Personal Agents',
-    description: 'Check one invoice draft or private photo attachment with get_assistant_receipt. Only the original personal assistant, person and key can check, with current permissions and no X-Act-For. Returns pending, expired, declined, failed or done. Only done with the verified result confirms the effect. A 409 means the result cannot be verified. Never repeat the write to check.',
+    description: 'Check one invoice draft or private photo attachment with get_assistant_receipt. Only the original personal assistant, person and key can check, with current permissions and no X-Act-For. Returns pending, expired, declined, withdrawn, failed or done. A correction to a draft reads as invoices.draft too, with the id of the corrected invoice. Only done with the verified result confirms the effect. A 409 means the result cannot be verified. Never repeat the write to check.',
     params: [{ name: 'id', type: 'uuid', required: true, description: 'Approval ID from the original 202 response' }],
     queryParams: [
       { name: 'request_id', type: 'uuid', description: 'Required original private chat request ID' },
       { name: 'pending_write_id', type: 'uuid', description: 'Required pending write ID from that approval' },
     ],
+  },
+  { method: 'POST', path: '/api/v1/agents/me/assistant-receipts/:id/withdraw', group: 'Personal Agents',
+    description: 'Take back your own request while it still awaits approval. Only the personal assistant and key that made it can, with no X-Act-For. The approval and the held write close together, so nothing is left to approve. A corrected invoice request may then be sent from the same private message with the same Idempotency-Key. Repeating it answers withdrawn again. 409 (request_closed) when it was already decided, expired or saved: check the receipt. MCP: withdraw_request.',
+    params: [{ name: 'id', type: 'uuid', required: true, description: 'Approval ID from the original 202 response' }],
+    body: [{ name: 'pending_write_id', type: 'uuid', required: true, description: 'Pending write ID from that approval' }],
   },
   { method: 'PUT', path: '/api/v1/agents/me/assistant-routines/:id/outcome', group: 'Personal Agents', description: 'Reports the last outcome for a routine installed on this personal assistant. Never send message text or work details.',
     restOnly: 'The installed runtime confirms a scheduled outcome. A model cannot provide this receipt.',
@@ -461,14 +466,29 @@ export const endpoints: EndpointDoc[] = [
       { name: 'finished_at', type: 'string', required: true, description: 'ISO timestamp at completion' },
     ],
   },
-  { method: 'POST', path: '/api/v1/projects/:id/invoice-drafts', group: 'Invoices', description: 'Prepare a single unsent fixed-price draft. Requires a direct personal assistant key with invoices.read and invoices.draft, project access, the draft setting and the requester’s approval in My Tasks. Use the incoming private message UUID as Idempotency-Key. A 202 waits for approval. Only a verified id and draft status confirm a save. No sending or payment.',
+  { method: 'POST', path: '/api/v1/projects/:id/invoice-drafts', group: 'Invoices', description: 'Prepare a single unsent draft with fixed price and reimbursement lines. Requires a direct personal assistant key with invoices.read and invoices.draft, project access, the draft setting and the requester’s approval in My Tasks. Use the incoming private message UUID as Idempotency-Key. A 202 waits for approval. Only a verified id and draft status confirm a save. 409 with reason duplicate_invoice names an invoice that already has these lines on this date. No sending or payment. MCP: prepare_invoice_draft.',
     body: [
       { name: 'request_id', type: 'uuid', required: true, description: 'The person’s private PM chat request within the last 24 hours. One invoice per request.' },
       { name: 'currency', type: 'string', required: true, description: 'Three-letter uppercase project currency' },
       { name: 'date', type: 'date', required: true, description: 'Invoice date in YYYY-MM-DD' },
       { name: 'due_date', type: 'date|null', required: true, description: 'Same date or later, or null' },
       { name: 'amount', type: 'number', required: true, description: 'Positive pre-tax subtotal with at most two decimal places. The normal project tax applies.' },
-      { name: 'line_items', type: 'object[]', required: true, description: 'One to 20 lines with description (1 to 200 characters) and positive amount. Amounts must add up to the subtotal.' },
+      { name: 'line_items', type: 'object[]', required: true, description: 'One to 20 lines with description (1 to 200 characters), positive amount and item_type: fixed (a price for work) or reimbursement (an expense paid back, never taxed). Without item_type a line is fixed. Amounts must add up to the subtotal.' },
+    ],
+  },
+  { method: 'POST', path: '/api/v1/projects/:id/invoice-drafts/:invoiceId', group: 'Invoices', description: 'Correct an unsent draft this personal assistant made from its own approved request. Same key, settings and in-app approval as preparing one, and a new private message UUID as Idempotency-Key. The body is the whole corrected draft: lines left out are removed. The approval shows each change before and after. 404 when the draft is not its own, 409 when it was sent, paid or cancelled, when it changed since version (reason draft_changed), or when it now has hours, a retainer, a discount or service dates (reason draft_unsupported). MCP: edit_invoice_draft.',
+    params: [
+      { name: 'id', type: 'uuid', required: true, description: 'Project ID' },
+      { name: 'invoiceId', type: 'uuid', required: true, description: 'Invoice ID of the draft' },
+    ],
+    body: [
+      { name: 'request_id', type: 'uuid', required: true, description: 'The person’s private PM chat request within the last 24 hours. One invoice or correction per request.' },
+      { name: 'version', type: 'string', required: true, description: 'updated_at of the invoice exactly as last read' },
+      { name: 'currency', type: 'string', required: true, description: 'The invoice’s own currency. It cannot change.' },
+      { name: 'date', type: 'date', required: true, description: 'Invoice date in YYYY-MM-DD' },
+      { name: 'due_date', type: 'date|null', required: true, description: 'Same date or later, or null' },
+      { name: 'amount', type: 'number', required: true, description: 'Pre-tax subtotal. Must equal the sum of the lines.' },
+      { name: 'line_items', type: 'object[]', required: true, description: 'Every line of the corrected draft, as in preparing one' },
     ],
   },
   { method: 'GET', path: '/api/v1/agents/me/status', description: "May the calling agent start work now? Check it before each turn, then skip the turn when can_start_work is false. Personal assistants must check assistant_access before every operation. Require version 1, the expected person_id and each action id with its approval mode (none, policy, always). Stop on failure. The calling key sees its supported_actions, support_reported and support_refresh_due. Refresh after 24 hours. Only for triage plan items, inbox_plan_actions may supplement actions with comments.create, files.upload, project_context.write or leads.edit. These still require inbox.read, inbox.triage and any item prerequisites. They grant no standalone tool. The context pack includes effective actions only. Pause and budget only refuse calls into this app, so an agent that works in another system needs this to stop there too. Always read current status. Answers member_id, agent (false for a person's key: people are never paused and have no budget), can_start_work, skip_reason (agents_paused, agent_paused, budget_exceeded or ai_budget_used_up, the first that applies; null when it may), paused, paused_reason (agents_paused: an Owner paused every agent, which wins; agent_paused: this agent), paused_at, workspace_paused_at, agent_paused_at, budget { period (day, week or month, UTC), period_start, resets_at, spent_usd, spent_tokens (spend this period, counted as the budget counts it: run totals plus usage that names no run), budget_usd, budget_tokens (null for none), exceeded }, limits (max_concurrent_runs, rate_per_minute, budget_usd, budget_tokens, budget_period; null when none are set), ai_budget (its AI budget this month on AI > Budgets, its own or its person's, the one with the least left: { used_usd, limit_usd, percent, state under, near or used_up, period_end, about: true }, or null; used_up makes can_start_work false with skip_reason ai_budget_used_up, and run start, task claim and chat claim answer 402 ai_budget_used_up until it is extended or the month ends) and checked_at. A project the agent is paused on is left out: that stops work on one project here, not the agent. Reading a spent budget the owners were not yet told about tells them and sends budget.exceeded, once a period. Any key reads it, including one with only agent_activity.write, and a paused agent's. A personal assistant while assistants are switched off for the workspace answers assistants_off: true, skip_reason and paused_reason assistants_off (after agents_paused, before agent_paused). blockers lists what in the app would stop its work before it starts, each { reason, project_id, project_name, hint }: time_tracking_off when its key and it hold time.manage_own (its work needs a timer) and a project tracks no time (never the home project: it is never billed, so its work needs no timer). Without project_id or task_id they are the projects of its open work and can_start_work is unchanged; with one, only that project, and can_start_work is false with skip_reason time_tracking_off while it stands. Personal assistant_access includes reported_runtime (stock, custom or null if unreported), supported_actions and supported_routines for this key. On upgraded schemas local_routines lists local schedules and local_routines_reported says whether the runtime supplied them. Without a declaration custom installations default to supported_routines and stock installations default to []. Refresh support on a change of runtime or installed features. Only use actions from a fresh decision. Help contains private settings links for unavailable actions. Routines lists saved overrides, including pauses. MCP: get_my_status.", group: 'Agent Setup',

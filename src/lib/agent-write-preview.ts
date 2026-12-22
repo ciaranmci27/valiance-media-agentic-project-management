@@ -1,4 +1,6 @@
 import { isProjectViewWrite, logoTarget, reviewRoute, targetLabels, type ReviewReference } from './agent-write-targets';
+import { invoiceDraftTarget } from './invoice-draft-path';
+import { invoiceRequestSchema } from './schemas/assistant-invoice';
 import { ASSISTANT_UPDATE_SUBJECT, assistantClientUpdate, assistantPortalUpdate } from './schemas/assistant-delivery';
 import { experienceWriteSchema, type ViewSettings } from './project-experience';
 
@@ -86,8 +88,14 @@ username value version views webhook_events webhooks
 const groups = new Set(['line_items', 'time_allocations', 'link_lines', 'rules', 'limits']);
 const reviewGroups = new Set(['audience', 'handlers', 'identities']);
 
+/** The draft a correction would change, as it is now. */
+export type InvoiceSnapshot = {
+  status: string; date: string; due_date: string | null; amount: number; currency: string; updated_at: string;
+  line_items: { description?: string; amount: number; item_type?: string }[];
+};
+
 type Reviewer = {
-  method: string; path: string; query?: string;
+  method: string; path: string; query?: string; invoice?: InvoiceSnapshot;
   resolve: (kind: ReviewReference, id: string, parent?: string) => string | null | undefined;
 };
 
@@ -223,6 +231,45 @@ function projectViewRows(body: unknown, add: (label: string, value: string | nul
   });
 }
 
+const lineTypes: Record<string, string> = {
+  fixed: 'Fixed price', reimbursement: 'Reimbursement, no tax', hourly: 'Hourly', recurring: 'Recurring',
+};
+
+/** An assistant's invoice request, one row per line with its type first, so a
+ * description can never pass for a type. A correction shows before and after,
+ * and is blocked once the draft is no longer the one it was written for. */
+function invoiceRows(body: unknown, path: string, now: InvoiceSnapshot | undefined, add: (label: string, value: string | null) => void) {
+  const parsed = invoiceRequestSchema(path).safeParse(body);
+  if (!parsed.success) return add('Invoice details', null);
+  const next = parsed.data;
+  const editing = !!invoiceDraftTarget(path)?.invoice;
+  if (editing && !now) return add('Current draft', null);
+  if (now && 'version' in next && (now.status !== 'draft' || Date.parse(now.updated_at) !== Date.parse(next.version as string))) {
+    add('Out of date', 'This draft changed after the request. Reject it and ask again.');
+    return add('Changes', null);
+  }
+  const money = (amount: number) => `${next.currency} ${Number(amount).toFixed(2)}`;
+  const words = (line: InvoiceSnapshot['line_items'][number]) => [
+    lineTypes[line.item_type ?? 'fixed'] ?? 'Other', money(line.amount), (line.description ?? '').replace(/\s+/g, ' ').trim(),
+  ].join(' · ');
+  const show = (label: string, after: string, before: string | undefined) => {
+    if (before === undefined || before === after) return add(label, after);
+    add(`${label} (before)`, before);
+    add(`${label} (after)`, after);
+  };
+  show('Date', next.date, now?.date);
+  show('Due', next.due_date ?? 'No due date', now && (now.due_date ?? 'No due date'));
+  const count = Math.max(next.line_items.length, now?.line_items.length ?? 0);
+  for (let i = 0; i < count; i++) {
+    const after = next.line_items[i], before = now?.line_items[i];
+    const label = `Invoice line ${i + 1}`;
+    if (!after) add(`${label} (removed)`, words(before!));
+    else if (now && !before) add(`${label} (new)`, words(after));
+    else show(label, words(after), before && words(before));
+  }
+  show('Total before tax', money(next.amount), now && money(now.amount));
+}
+
 /** Render submitted values without exposing nested credentials or raw references.
  * Keep each invoice line together and make even a partial review explicit. */
 export function reviewWrite(body: unknown, reviewer?: Reviewer): WriteReview {
@@ -315,6 +362,7 @@ export function reviewWrite(body: unknown, reviewer?: Reviewer): WriteReview {
     }
   }
   if (reviewer && isProjectViewWrite(reviewer.method, reviewer.path)) projectViewRows(body, add, resolve);
+  else if (reviewer && reviewer.method === 'POST' && invoiceDraftTarget(reviewer.path)) invoiceRows(body, reviewer.path, reviewer.invoice, add);
   else if (reviewer && /\/client-notifications\/?$/.test(reviewer.path)) {
     const email = assistantClientUpdate.safeParse(body);
     if (!email.success) withhold('Client update');

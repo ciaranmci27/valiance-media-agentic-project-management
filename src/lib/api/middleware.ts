@@ -29,6 +29,7 @@ import { isConnectAccessToken } from '@/lib/connect-ai';
 import { aiSetupRoute, isAiSetupKey } from '@/lib/ai-setup';
 import { assertAiSetupCall, connectionSetupGrant, keySetupGrant, type AiSetupGrant } from './ai-setup';
 import { ACT_FOR_HEADER } from '@/lib/delegation';
+import { invoiceDraftTarget } from '@/lib/invoice-draft-path';
 import { liveTaskIds } from './task-guards';
 import { afterResponse } from './after-response';
 import { kickWebhooks } from '@/lib/webhooks/kick';
@@ -744,7 +745,7 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
           throw forbidden('The setup check can only look up tasks.', { reason: 'pilot_read_only' });
         }
       }
-      const draft = method === 'POST' && /^\/api\/v1\/projects\/[^/]+\/invoice-drafts\/?$/.test(path);
+      const draft = method === 'POST' && !!invoiceDraftTarget(path);
       const photo = method === 'POST' && sharePhotoPath.exec(path);
       if ((draft || photo) && (!principal?.personal || actFor !== null)) throw forbidden('A direct personal assistant request is required.');
       const assistantDecision = principal?.personal ? await requireAssistantRoute(supabase, baseAccess, {
@@ -768,7 +769,7 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
         if (!replay && idempotencyKey !== (body as { request_id: string }).request_id) {
           throw badRequest('Use the private message ID as the Idempotency-Key.');
         }
-        const existing = await checkAssistantInvoiceDraft(supabase, keyRow.team_member_id, principal.id, projectId, body);
+        const existing = await checkAssistantInvoiceDraft(supabase, keyRow.team_member_id, principal.id, path, body);
         if (existing) return applyRateLimitHeaders(success(existing), rateInfo);
       }
 

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { assistantInvoiceDraftSchema } from '@/lib/api/assistant-invoice-draft';
+import { invoiceDraftToolFields, invoiceEditToolFields } from '@/lib/schemas/assistant-invoice';
 import { calendarDate, hexColor, longText, nameText, TEXT_MAX } from '@/lib/schemas/shared';
 import {
   AGENT_EVENT_SCHEMAS, AGENT_EVENT_TYPES, AGENT_LABELS_MAX, agentLabelSchema, CUSTOM_EVENT_TYPE_PATTERN, isOpenEventType, isServerEvent, isTelemetryEvent, NOTE_EVENT_TYPE,
@@ -1869,8 +1869,8 @@ export const PM_TOOLS: PmTool[] = [
     name: 'prepare_invoice_draft',
     lead: 'Request approval for an unsent invoice draft.',
     progressLabel: 'Creating an invoice draft',
-    detail: 'Personal assistants only. Use the incoming private PM message UUID as request_id. The amount is a pre-tax subtotal and must equal the sum of the lines. A pending approval is not a saved draft. Never send the invoice or create a task instead.',
-    input: z.object({ project_id: id('project_id'), ...assistantInvoiceDraftSchema.shape }).strict(),
+    detail: 'Personal assistants only. Each line is fixed (a price for work) or reimbursement (an expense paid back, never taxed): set the one the person asked for. It cannot make hourly, recurring or retainer lines, discounts, notes or attached files. If the request needs one, say so and ask before calling this. Use the incoming private PM message UUID as request_id. The amount is a pre-tax subtotal and must equal the sum of the lines. A pending approval is not a saved draft. Never send the invoice or create a task instead. Wrong and still pending: withdraw_request, then ask again. Already saved: edit_invoice_draft.',
+    input: z.object({ project_id: id('project_id'), ...invoiceDraftToolFields }).strict(),
     permission: 'invoices.draft',
     requires: ['invoices.read'],
     personalOnly: true,
@@ -1878,6 +1878,34 @@ export const PM_TOOLS: PmTool[] = [
     path: '/api/v1/projects/{id}/invoice-drafts',
     idempotent: true,
     request: ({ project_id, ...body }) => ({ params: { id: project_id }, body, idempotencyKey: body.request_id }),
+  }),
+  routeTool({
+    name: 'edit_invoice_draft',
+    lead: 'Request approval to correct a draft invoice you made.',
+    progressLabel: 'Correcting an invoice draft',
+    detail: 'Personal assistants only, and only an unsent draft from your own approved request. Read it with get_invoice first. Send the whole corrected draft, unchanged lines included, with its currency and its updated_at as version. Lines are fixed or reimbursement, as in prepare_invoice_draft. It cannot change the invoice number or client, send the invoice, record a payment or delete it: say so instead. Use the incoming private PM message UUID as request_id. Nothing changes until the person approves. If the draft changed since you read it, read it again.',
+    input: z.object({ project_id: id('project_id'), invoice_id: id('invoice_id'), ...invoiceEditToolFields }).strict(),
+    permission: 'invoices.draft',
+    requires: ['invoices.read'],
+    personalOnly: true,
+    method: 'POST',
+    path: '/api/v1/projects/{id}/invoice-drafts/{invoiceId}',
+    idempotent: true,
+    request: ({ project_id, invoice_id, ...body }) => ({ params: { id: project_id, invoiceId: invoice_id }, body, idempotencyKey: body.request_id }),
+  }),
+  routeTool({
+    name: 'withdraw_request',
+    module: 'agents',
+    lead: 'Withdraw your own request that still awaits approval.',
+    progressLabel: 'Withdrawing a request',
+    detail: 'Personal assistants only. Use the approval_id as id and its pending_write_id. Once it answers withdrawn, nobody can approve it, and you may send a corrected request from the same message. 409 means it was already decided: check the receipt.',
+    input: z.object({ id: id('id'), pending_write_id: id('pending_write_id') }).strict(),
+    permission: [...API_ENDPOINT_PERMISSIONS],
+    personalOnly: true,
+    method: 'POST',
+    path: '/api/v1/agents/me/assistant-receipts/{id}/withdraw',
+    idempotent: false,
+    request: ({ id, ...body }) => ({ params: { id }, body }),
   }),
   routeTool({
     name: 'get_my_status',

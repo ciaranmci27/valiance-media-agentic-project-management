@@ -252,8 +252,13 @@ function pureRules() {
     });
     const target = { path, method, query: path.endsWith('/brand/logo') ? '?kind=favicon' : '' };
     const label = (key: string) => 'Record ' + ids.indexOf(key);
-    const body = path === '/api/v1/project-experience' ? { scope: 'project', revision: 1, projectId: id(9), settings: {} } : {};
-    const full = reviewWrite(body, { ...target, resolve: (_, key) => label(key) });
+    const body = path === '/api/v1/project-experience' ? { scope: 'project', revision: 1, projectId: id(9), settings: {} }
+      // Every line and its type must be readable, and a correction needs the draft it changes.
+      : path.includes('/invoice-drafts') ? { request_id: id(9), currency: 'USD', date: '2026-12-22', due_date: null, amount: 40,
+        line_items: [{ description: 'Parking', amount: 40, item_type: 'reimbursement' }], ...(path.endsWith('/invoice-drafts') ? {} : { version: '2026-12-22T10:00:00Z' }) } : {};
+    const invoice = { status: 'draft', currency: 'USD', date: '2026-12-22', due_date: null, amount: 40, updated_at: '2026-12-22T10:00:00Z',
+      line_items: [{ description: 'Parking', amount: 40, item_type: 'fixed' }] };
+    const full = reviewWrite(body, { ...target, invoice, resolve: (_, key) => label(key) });
     if (full.blocked || !full.action || ids.some(key => !full.rows.some(r => r.value === label(key)))) missingTargets.push(route);
     for (const absent of ids) {
       const partial = reviewWrite({}, { ...target, resolve: (_, key) => key === absent ? null : label(key) });

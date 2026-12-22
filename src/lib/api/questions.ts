@@ -1,3 +1,4 @@
+import { invoiceDraftTarget } from '@/lib/invoice-draft-path';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isModuleEnabled, type AccessContext } from '@/lib/access-control';
 import { needsWriteReview } from '@/lib/agent-write-preview';
@@ -1087,7 +1088,7 @@ export async function answerQuestion(ctx: QuestionsContext, id: string, input: A
     throw forbidden('Open My Tasks to review this change. Nothing was approved.', { reason: 'review_in_app' });
   }
   if (performs) {
-    if (performs.type === 'agent.write' && (performs.details.personal_delivery || String(performs.details.path).replace(/\/$/, '').endsWith('/invoice-drafts')) && decider?.via !== 'app') {
+    if (performs.type === 'agent.write' && (performs.details.personal_delivery || invoiceDraftTarget(performs.details.path)) && decider?.via !== 'app') {
       throw cannotPerform(performs, 'review this action in My Tasks');
     }
     const verdict = mayPerform(performs, ctx.access, ctx.channel, ctx.scopes);

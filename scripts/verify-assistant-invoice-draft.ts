@@ -68,9 +68,12 @@ async function main() {
   try {
     const q = async (sql: string, args: unknown[] = []) => (await db.query(sql, args)).rows;
     assert.deepEqual(await q("SELECT module_id FROM pm.permission_modules WHERE permission_key = 'invoices.draft'"), [{ module_id: 'billing' }]);
-    const { assistantInvoiceDraftSchema, checkAssistantInvoiceDraft, saveAssistantInvoiceDraft } = await import('../src/lib/api/assistant-invoice-draft');
-    const migration = '20261217230055_assistant_workspace_access.sql';
-    await db.exec(readFileSync(join(__dirname, '../supabase/migrations', migration), 'utf8'));
+    const { checkAssistantInvoiceDraft, saveAssistantInvoiceDraft } = await import('../src/lib/api/assistant-invoice-draft');
+    const { assistantInvoiceDraftSchema } = await import('../src/lib/schemas/assistant-invoice');
+    // Both run again safely, in order: the later one replaces functions of the first.
+    for (const migration of ['20261217230055_assistant_workspace_access.sql', '20261222230000_assistant_invoice_lines.sql']) {
+      await db.exec(readFileSync(join(__dirname, '../supabase/migrations', migration), 'utf8'));
+    }
     const login = randomUUID(), agent = randomUUID(), project = randomUUID(), other = randomUUID();
     const app = randomUUID(), telegram = randomUUID(), linked = randomUUID(), first = randomUUID(), second = randomUUID();
     const body = { request_id: first, currency: 'USD', date: '2026-12-16', due_date: null as string | null, amount: 0.30,
@@ -108,8 +111,8 @@ async function main() {
       return write;
     };
     let approval: string = randomUUID();
-    const check = (input = body, id = project) => checkAssistantInvoiceDraft(service, agent, person, id, input);
-    const save = (input = body) => saveAssistantInvoiceDraft(service, agent, person, project, input, approval);
+    const check = (input = body, id = project) => checkAssistantInvoiceDraft(service, agent, person, `/api/v1/projects/${id}/invoice-drafts`, input);
+    const save = (input = body) => saveAssistantInvoiceDraft(service, agent, person, path, input, approval);
     const denied = { statusCode: 403 }, conflict = { statusCode: 409 };
     const fromTelegram = { ...body, request_id: second };
     assert.equal(await check(), null);
@@ -121,7 +124,7 @@ async function main() {
     await assert.rejects(check(), denied);
     await q("UPDATE pm.chat_messages SET created_at=now() WHERE id=$1", [first]);
     await assert.rejects(check(body, other), denied);
-    await assert.rejects(checkAssistantInvoiceDraft(service, agent, randomUUID(), project, body), denied);
+    await assert.rejects(checkAssistantInvoiceDraft(service, agent, randomUUID(), path, body), denied);
     await assert.rejects(check({ ...body, currency: 'EUR' }), { statusCode: 400 });
     assert.deepEqual(await q('SELECT id FROM pm.project_invoices'), []);
     await assert.rejects(save(), denied);

@@ -25,7 +25,7 @@ const nonempty = (value: unknown) => Array.isArray(value) && value.length > 0;
 // The agent's working connection, its own notifications, run reporting,
 // private replies and discovery. Their normal route guards still apply.
 allow([],
-  'GET agents/me/status', 'GET agents/me/assistant-receipts/:', 'GET agents/me/context', 'PUT agents/me/assistant-support', 'PUT agents/me/assistant-routines/:/outcome', 'GET mcp/tools',
+  'GET agents/me/status', 'GET agents/me/assistant-receipts/:', 'POST agents/me/assistant-receipts/:/withdraw', 'GET agents/me/context', 'PUT agents/me/assistant-support', 'PUT agents/me/assistant-routines/:/outcome', 'GET mcp/tools',
   'GET workspace/projects-mode', 'GET groups', 'GET groups/:', 'GET groups/:/members',
   'GET ai-budgets/mine', 'POST agents/heartbeat', 'POST agent-activities',
   'GET agents/runs', 'GET agents/runs/:', 'GET agents/runs/:/tree', 'POST agents/runs', 'PATCH agents/runs/:', 'POST agents/runs/:/finish',
@@ -236,7 +236,7 @@ allow((body) => Object.keys(body).every(key => proposalText.has(key)
 allow((body) => Object.keys(body).every(key => proposalText.has(key)) ? ['proposals.edit'] : null, 'PATCH leads/:/proposals/:');
 
 allow(['invoices.read'], 'GET invoices', 'GET projects/:/invoices', 'GET projects/:/invoices/:', 'GET projects/:/invoices/:/payments');
-allow(['invoices.draft'], 'POST projects/:/invoice-drafts');
+allow(['invoices.draft'], 'POST projects/:/invoice-drafts', 'POST projects/:/invoice-drafts/:');
 allow(['invoices.notices'], 'GET billing/draft-notices', 'POST billing/draft-notices/relayed');
 allow(['retainers.read', 'invoices.read'], 'GET projects/:/retainers');
 allow(['reports.read', 'invoices.read'], 'GET billing/earned-work');

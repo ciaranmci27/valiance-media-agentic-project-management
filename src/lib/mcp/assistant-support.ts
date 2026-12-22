@@ -62,7 +62,7 @@ const actionTools: Record<string, string[]> = {
   'proposals.edit': ['create_lead_proposal', 'update_lead_proposal'],
   'invoices.read': ['list_invoices', 'list_project_invoices', 'get_invoice', 'list_invoice_payments'],
   'invoices.notices': ['list_billing_draft_notices'],
-  'invoices.draft': ['prepare_invoice_draft'],
+  'invoices.draft': ['prepare_invoice_draft', 'edit_invoice_draft'],
   'retainers.read': ['list_retainers'],
   'reports.read': ['get_earned_work'],
   // The stock runtime downloads attachments from the private message over REST.
@@ -74,7 +74,7 @@ const personalTools = new Set([
   'get_task_template_schema', 'validate_task_template', 'run_task_template', 'reflow_template_run',
   'draft_template_run', 'get_template_run_draft', 'list_template_run_drafts', 'list_template_runs',
   'pause_schedule', 'resume_schedule', 'get_task_schedule_history',
-  'attach_chat_file', 'get_assistant_receipt', 'list_inbox_questions', 'list_sender_rules', 'list_inbox_senders',
+  'attach_chat_file', 'get_assistant_receipt', 'withdraw_request', 'list_inbox_questions', 'list_sender_rules', 'list_inbox_senders',
   'add_sender_rule', 'update_sender_rule', 'label_email_attachment',
   'get_inbox_signal', 'get_triage_queue', 'get_email_triage_context', 'get_email_attachment_link', 'list_reply_drafts',
   'mark_billing_draft_notices_relayed',

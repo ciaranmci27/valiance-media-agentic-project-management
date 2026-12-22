@@ -1,3 +1,4 @@
+import { invoiceDraftTarget } from '@/lib/invoice-draft-path';
 import { isDraftReceipt, readablePreview, receiptSummary, RECEIPT_EFFECT, reviewText, reviewWrite } from '@/lib/agent-write-preview';
 import { logoKind, reviewRoute } from '@/lib/agent-write-targets';
 import { createHash } from 'node:crypto';
@@ -461,11 +462,12 @@ export async function autonomyGate(db: SupabaseClient, input: AutonomyGateInput)
     const named = target && risk.does.includes('{project}') ? { ...target, project: null } : target;
     const does = receipt ? receiptSummary(body)
       : action ?? describeTarget(describeWrite(risk.does, { project: projectName }), named).slice(0, 300);
-    const invoiceDraft = risk.template === '/api/v1/projects/{id}/invoice-drafts';
+    const invoiceDraft = invoiceDraftTarget(input.pathname);
     const personalDelivery = input.requireApproval && !invoiceDraft;
     const photo = risk.template === '/api/v1/chat/messages/{id}/attachments/{n}/share';
     const preview = photo ? 'Review the photo, destination and who can see it in My Tasks.'
       : personalDelivery ? 'Review the project and exact message in My Tasks before it reaches the client.'
+      : invoiceDraft?.invoice ? 'Review what changes on the draft in My Tasks. Nothing will be sent.'
       : invoiceDraft ? 'Review the project, amount and invoice lines in My Tasks. Nothing will be sent.'
       : receipt ? RECEIPT_EFFECT : writePreview(body, risk.class >= 4);
     const details = {
@@ -665,9 +667,9 @@ export async function performPendingWrite(db: SupabaseClient, pendingWriteId: st
     const undo = db.from('agent_pending_writes').update({ status: 'pending', decided_at: null }).eq('id', row.id).eq('status', 'running');
     if (row.origin_personal && row.method === 'POST') {
       const { sharePhotoPath } = await import('./assistant-photo');
-      const { invoiceDraftPath, savedAssistantResult, uncertain } = await import('./assistant-results');
+      const { savedAssistantResult, uncertain } = await import('./assistant-results');
       const photo = sharePhotoPath.test(row.path);
-      if (photo || invoiceDraftPath.test(row.path)) {
+      if (photo || invoiceDraftTarget(row.path)) {
         // Wait on the publication transaction's lock. If the reset wins the
         // race, the save can no longer use this approval. Otherwise reconcile
         // the durable file or invoice before considering a retry.

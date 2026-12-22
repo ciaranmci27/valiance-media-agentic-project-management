@@ -69,6 +69,7 @@ import * as agentHire from '@/app/api/v1/agents/hire/route';
 import * as myContext from '@/app/api/v1/agents/me/context/route';
 import * as assistantSupport from '@/app/api/v1/agents/me/assistant-support/route';
 import * as assistantInvoiceDraft from '@/app/api/v1/projects/[id]/invoice-drafts/route';
+import * as assistantInvoiceEdit from '@/app/api/v1/projects/[id]/invoice-drafts/[invoiceId]/route';
 import * as myStatus from '@/app/api/v1/agents/me/status/route';
 import * as agentTemplates from '@/app/api/v1/agent-templates/route';
 import * as agentOne from '@/app/api/v1/agents/[id]/route';
@@ -97,6 +98,7 @@ import * as assistantMessageReply from '@/app/api/v1/assistant/messages/[id]/rep
 import * as assistantMessageHandled from '@/app/api/v1/assistant/messages/[id]/handled/route';
 import * as sharePhoto from '@/app/api/v1/chat/messages/[id]/attachments/[n]/share/route';
 import * as assistantReceipt from '@/app/api/v1/agents/me/assistant-receipts/[id]/route';
+import * as withdrawRequest from '@/app/api/v1/agents/me/assistant-receipts/[id]/withdraw/route';
 import * as chatMessages from '@/app/api/v1/chat/messages/route';
 import * as chatMessage from '@/app/api/v1/chat/messages/[id]/route';
 import * as chatMessageReply from '@/app/api/v1/chat/messages/[id]/reply/route';
@@ -251,6 +253,7 @@ export const ROUTE_MODULES: Record<string, RouteModule> = {
   '/api/v1/agents/me/context': myContext,
   '/api/v1/agents/me/assistant-support': assistantSupport,
   '/api/v1/projects/{id}/invoice-drafts': assistantInvoiceDraft,
+  '/api/v1/projects/{id}/invoice-drafts/{invoiceId}': assistantInvoiceEdit,
   '/api/v1/agents/me/status': myStatus,
   '/api/v1/agents/me/projects': myProjects,
   '/api/v1/agents/{id}': agentOne,
@@ -274,6 +277,7 @@ export const ROUTE_MODULES: Record<string, RouteModule> = {
   '/api/v1/assistant/messages/{id}/handled': assistantMessageHandled,
   '/api/v1/chat/messages/{id}/attachments/{n}/share': sharePhoto,
   '/api/v1/agents/me/assistant-receipts/{id}': assistantReceipt,
+  '/api/v1/agents/me/assistant-receipts/{id}/withdraw': withdrawRequest,
   '/api/v1/chat/messages': chatMessages,
   '/api/v1/chat/messages/{id}': chatMessage,
   '/api/v1/chat/messages/{id}/reply': chatMessageReply,

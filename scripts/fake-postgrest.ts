@@ -212,7 +212,7 @@ export async function startFakePostgrest(db: PGlite, options: { maxRows?: number
     };
     const fail = (error: unknown) => {
       const code = (error as { code?: string }).code ?? "P0001";
-      send(code === "23505" ? 409 : 400, { code, message: (error as Error).message, details: null, hint: null });
+      send(code === "23505" ? 409 : 400, { code, message: (error as Error).message, details: (error as { detail?: string }).detail ?? null, hint: null });
     };
     const rest = url.pathname.replace(/^\/rest\/v1\//, "");
     // The schema the request names: Accept-Profile on a read, Content-Profile

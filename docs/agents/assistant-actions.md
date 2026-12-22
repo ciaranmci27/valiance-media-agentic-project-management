@@ -69,7 +69,7 @@ Plan items add the corresponding task, assignment, subtask, reminder, file, comm
 | `leads.read`, `leads.edit`, `leads.convert` | `read_sales`, `edit_sales` | Leads and Contacts. Both the agent and person need leads.read_all access. Read scope leads.read, edit scope leads.manage. Conversion also needs projects.edit and contacts.edit. | list_leads, get_lead, log_lead_interaction, create_lead, update_lead, convert_lead |
 | `proposals.read`, `proposals.edit` | `read_sales`, `edit_sales` | Leads and Contacts. Both the agent and person need leads.read_all access. Read scope leads.read, edit scope leads.manage. No sent, accepted or rejected status. | list_lead_proposals, create_lead_proposal, update_lead_proposal |
 | `invoices.read`, `invoices.notices` | `read_billing` | Client invoicing and Time tracking. invoices.read. Notices are for the owner. | list_invoices, list_project_invoices, get_invoice, list_invoice_payments, list_billing_draft_notices, mark_billing_draft_notices_relayed |
-| `invoices.draft` | `draft_invoices` | Client invoicing and Time tracking. The person manages invoices. The assistant needs the narrow invoices.draft permission and invoice read access. **Always**. | POST /projects/{id}/invoice-drafts. Requires a private request. Report saved only with a verified ID and draft status. Never send or substitute a task. |
+| `invoices.draft` | `draft_invoices` | Client invoicing and Time tracking. The person manages invoices. The assistant needs the narrow invoices.draft permission and invoice read access. **Always**. | prepare_invoice_draft, edit_invoice_draft (POST /projects/{id}/invoice-drafts and /invoice-drafts/{invoiceId}). Requires a private request. Every line is fixed price or reimbursement. Only its own unsent drafts can be corrected. Report saved only with a verified ID and draft status. Never send or substitute a task. |
 | `retainers.read`, `reports.read` | `read_billing`, `read_reports` | Client invoicing and Time tracking. Both require invoices.read. | list_retainers, get_earned_work. The report only covers earned work. |
 
 ## Read a file or attach a private photo
@@ -93,9 +93,19 @@ The assistant needs `chat.attachments.read`, `files.read`, `files.upload` and th
 
 For a photo transfer or invoice draft, keep the approval ID and pending write ID from the 202 response alongside the original private request ID. Use `get_assistant_receipt` or `GET /api/v1/agents/me/assistant-receipts/{id}?request_id={request_id}&pending_write_id={pending_write_id}` through the same personal key. PM checks the original action, person, current permissions and live result. A decision alone does not prove completion.
 
-Only `done` with the matching result confirms success. A photo result includes the file ID, `status` of `attached`, project ID and, for a task, task ID. Other states are `pending`, `expired`, `declined` and `failed`. Stop on denied access or an unverifiable result (409). Never resubmit a write to check it.
+Only `done` with the matching result confirms success. A photo result includes the file ID, `status` of `attached`, project ID and, for a task, task ID. Other states are `pending`, `expired`, `declined`, `withdrawn` and `failed`. Stop on denied access or an unverifiable result (409). Never resubmit a write to check it.
+
+A personal assistant can take back its own request while it is `pending` with `withdraw_request` or `POST /api/v1/agents/me/assistant-receipts/{id}/withdraw` and the `pending_write_id`. The approval and the held write close together, so nobody can approve it afterwards. It may then send a corrected request from the same private message. A request that was declined, expired or approved is final (409).
 
 On a later private turn, `GET /chat/messages/{id}` can include `assistant_receipts`. On `POST /chat/messages/{id}/start` look on `message` when present, otherwise on the response data. PM returns up to five references from the last 20 visible inbound requests in that conversation, newest first. Each contains `id`, `pending_write_id`, `request_id`, `action`, `project_id` and, when relevant, `task_id`. Keep these identifiers out of replies. Use them to check the result. Missing references do not mean a request failed.
+
+## Correct an invoice draft
+
+`edit_invoice_draft` changes an unsent draft the assistant made from an approved request. Read it with `get_invoice`, then send the whole corrected draft with its `updated_at` as `version` and a new private request ID. The approval shows every change before and after. PM refuses when the invoice was sent, paid or changed since, both when asked and again when approved. A draft that gained hours, a retainer, a discount or service dates is left for a person.
+
+## Albums
+
+Telegram sends an album as one message per photo. PM gathers them for about two seconds after the last one and passes them on as one request with all the photos in order. A photo that arrives after that is its own request. This covers a personal assistant's chat.
 
 ## Enable invoice drafts for one assistant
 
@@ -105,7 +115,7 @@ The person must be able to manage invoices. Billing and its dependencies must be
 2. For an eligible manual connection, select **Use guided settings** to opt in. Renewal stays manual.
 3. Find **Prepare invoice drafts**. Review the included billing access. If PM offers **Request access**, an owner can decide under **AI Agents → Setup → Assistant access**.
 4. Choose **Enable** after approval. If the assistant already has the necessary access, use its existing switch instead.
-5. Ask for a draft in private chat. Check project, currency, lines and pre-tax amounts in **My Tasks**. Approval saves an unsent draft. It cannot send the invoice, collect money or edit a paid invoice.
+5. Ask for a draft in private chat. Check project, currency, each line's type and pre-tax amounts in **My Tasks**. Approval saves an unsent draft. It cannot send the invoice, collect money or edit a paid invoice.
 
 For advanced manual configuration, an owner can open **Advanced** on their own assistant’s profile to manage agent keys and permissions. Explicit scope changes close additional guided grants. A replacement manual connection needs a new choice. Automatic renewal on the same server can retain a choice with identical permissions and a new support report.
 

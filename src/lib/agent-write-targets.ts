@@ -148,6 +148,7 @@ const actions = {
   'POST /projects/:project/credentials': 'add a shared credential',
   'POST /projects/:project/hourly-rates': 'set a project’s hourly rate',
   'POST /projects/:project/invoice-drafts': 'save an unsent invoice draft',
+  'POST /projects/:project/invoice-drafts/:invoice': 'correct an unsent invoice draft',
   'POST /projects/:project/invoices': 'create an invoice',
   'POST /projects/:project/invoices/:invoice/payments': 'record a payment on an invoice',
   'POST /projects/:project/retainers': 'create a retainer',

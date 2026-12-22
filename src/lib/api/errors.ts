@@ -48,8 +48,8 @@ export function moduleOff(id: ModuleId) {
   });
 }
 
-export function conflict(message: string) {
-  return new ApiError(409, 'CONFLICT', message);
+export function conflict(message: string, details?: unknown) {
+  return new ApiError(409, 'CONFLICT', message, details);
 }
 
 export function tooManyRequests(message = 'Rate limit exceeded') {

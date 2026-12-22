@@ -1,10 +1,9 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { invoiceDraftTarget } from '@/lib/invoice-draft-path';
 import { checkAssistantInvoiceDraft } from './assistant-invoice-draft';
 import { checkAssistantPhotoReceipt } from './assistant-photo';
 import { ApiError } from './errors';
-
-export const invoiceDraftPath = /^\/api\/v1\/projects\/([^/]+)\/invoice-drafts\/?$/;
 
 export const uncertain = () => new ApiError(409, 'CONFLICT',
   'The saved result could not be verified. Do not retry the action.', { reason: 'assistant_result_unverified' });
@@ -15,17 +14,16 @@ export const uncertain = () => new ApiError(409, 'CONFLICT',
 export async function savedAssistantResult(db: SupabaseClient, agent: string, person: string, write: string,
   path: string, body: { request_id: string }) {
   try {
-    const invoice = invoiceDraftPath.exec(path);
+    const invoice = invoiceDraftTarget(path);
     if (!invoice) return await checkAssistantPhotoReceipt(db, agent, person, write, body.request_id);
     // The invoice ledger and proposal are both unique by request. The
     // read-only RPC checks the original request hash and every draft field.
-    const { data, error } = await db.from('assistant_invoice_requests').select('invoice_id').eq('request_id', body.request_id).maybeSingle();
+    const { data, error } = await db.from(invoice.invoice ? 'assistant_invoice_edits' : 'assistant_invoice_requests').select('invoice_id').eq('request_id', body.request_id).maybeSingle();
     if (error) throw error;
     if (!data) return null;
-    const project = invoice[1].toLowerCase();
-    const draft = await checkAssistantInvoiceDraft(db, agent, person, project, body);
+    const draft = await checkAssistantInvoiceDraft(db, agent, person, path, body);
     if (!draft || draft.id !== data.invoice_id) throw uncertain();
-    return { ...draft, project_id: project };
+    return { ...draft, project_id: invoice.project };
   } catch {
     throw uncertain();
   }

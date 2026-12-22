@@ -34,14 +34,14 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
   },
   billing: {
     tables: [
-      'project_invoices', 'invoice_payments', 'invoice_time_entry_allocations', 'assistant_invoice_requests',
+      'project_invoices', 'invoice_payments', 'invoice_time_entry_allocations', 'assistant_invoice_requests', 'assistant_invoice_edits',
       'project_billing_plans', 'project_billing_runs', 'billing_draft_notices', 'project_budget_history',
       'project_hourly_rates', 'project_retainers', 'project_retainer_amounts', 'project_retainer_periods',
       // How an agent's time is billed (its Billing tab).
       'agent_billing_settings', 'agent_billing_projects',
     ],
     rpcs: [
-      'invoice_hours_draft', 'assistant_invoice_draft', 'save_project_invoice_with_allocations', 'suggest_project_invoice_number',
+      'invoice_hours_draft', 'assistant_invoice_draft', 'assistant_invoice_edit', 'save_project_invoice_with_allocations', 'suggest_project_invoice_number',
       'schedule_retainer_amount', 'generate_retainer_period', 'retainer_due_periods',
       'save_project_retainer', 'retainer_accruing_lines', 'save_project_billing_plan', 'billing_forecast',
       'remove_invoice_payment', 'project_invoice_payments', 'record_invoice_payment',

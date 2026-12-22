@@ -1,15 +1,16 @@
 import 'server-only';
 import { z } from 'zod';
 import { ACT_FOR_HEADER } from '@/lib/delegation';
+import { invoiceDraftTarget } from '@/lib/invoice-draft-path';
+import { invoiceRequestSchema } from '@/lib/schemas/assistant-invoice';
 import { accessAllowsProject } from './access';
 import { keyAssistantPolicy } from './assistant-access';
 import { requirePrivateRequest, requireReceiptRequest } from './assistant-chat-source';
-import { assistantInvoiceDraftSchema } from './assistant-invoice-draft';
-import { invoiceDraftPath, savedAssistantResult, uncertain } from './assistant-results';
+import { savedAssistantResult, uncertain } from './assistant-results';
 import { sharePhotoPath, sharePhotoSchema } from './assistant-photo';
 import { assistantRouteActions } from './assistant-routes';
 import { AGENT_WRITE_ACTION, bodySha } from './autonomy';
-import { badRequest, forbidden, notFound } from './errors';
+import { badRequest, conflict, forbidden, notFound } from './errors';
 import type { ApiContext } from './middleware';
 import { apiRequestContext } from './request-context';
 import { liveTaskIds } from './task-guards';
@@ -66,14 +67,14 @@ export async function receiptReferences(ctx: ApiContext, current: string, histor
   const photos = ['files.read', 'files.upload', 'chat.attachments.read'].every(action => actions.includes(action));
   if (!invoices && !photos) return;
   const refs = await Promise.all(writes.map(async (write): Promise<Reference | null> => {
-    const invoice = invoiceDraftPath.exec(write.path);
+    const invoice = invoiceDraftTarget(write.path);
     if (!write.question_id || !prior.includes(write.body?.request_id) || write.body_sha !== bodySha(write.body)) return null;
-    if (invoice ? !invoices || write.risk_class !== 4 || !assistantInvoiceDraftSchema.safeParse(write.body).success
+    if (invoice ? !invoices || write.risk_class !== 4 || !invoiceRequestSchema(write.path).safeParse(write.body).success
       : !photos || !sharePhotoPath.test(write.path) || !sharePhotoSchema.safeParse(write.body).success) return null;
     const required = assistantRouteActions('POST', write.path, write.body);
     if (!required?.length || !required.every(id => actions.includes(id))) return null;
     const task = invoice ? undefined : write.body.task_id;
-    const project = invoice ? invoice[1].toLowerCase() : write.body.proof?.project;
+    const project = invoice ? invoice.project : write.body.proof?.project;
     if (!project || !accessAllowsProject(policy.person, project, 'app')) return null;
     const previous = await requireReceiptRequest(db, agent, person, write.body.request_id);
     if (Date.parse(previous.created_at) >= Date.parse(request.created_at)
@@ -103,16 +104,16 @@ export async function assistantReceipt(ctx: ApiContext) {
   const { id, pending_write_id: writeId, request_id: requestId } = parsed.data;
   // Anchor every lookup to this exact write, including which of the agent's keys made it.
   const { data: write, error } = await db.from('agent_pending_writes')
-    .select('path,body,body_sha,status,risk_class,result')
+    .select('path,body,body_sha,status,risk_class,result,withdrawn_at')
     .eq('id', writeId).eq('question_id', id).eq('agent_id', agent).eq('api_key_id', apiKeyId)
     .eq('principal_id', person).eq('origin_personal', true).is('delegation_token_id', null)
     .eq('method', 'POST').eq('body->>request_id', requestId).maybeSingle();
   if (error) throw error;
   if (!write || write.body_sha !== bodySha(write.body)) throw missing();
-  const invoice = invoiceDraftPath.exec(write.path);
+  const invoice = invoiceDraftTarget(write.path);
   const share = sharePhotoPath.exec(write.path);
   if (invoice) {
-    if (!uuid.safeParse(invoice[1]).success || write.risk_class !== 4 || !assistantInvoiceDraftSchema.safeParse(write.body).success) throw missing();
+    if (!uuid.safeParse(invoice.project).success || (invoice.invoice && !uuid.safeParse(invoice.invoice).success) || write.risk_class !== 4 || !invoiceRequestSchema(write.path).safeParse(write.body).success) throw missing();
   } else if (!share || !uuid.safeParse(share[1]).success
     || (write.body.task_id != null) === (write.body.project_id != null)
     || !uuid.safeParse(write.body.task_id ?? write.body.project_id).success) throw missing();
@@ -136,7 +137,7 @@ export async function assistantReceipt(ctx: ApiContext) {
   if (!required?.length || ![...required, invoice ? 'invoices.read' : 'files.read']
     .every(action => policy.capabilities.actions.includes(action))) throw forbidden('Assistant access changed.');
   const taskId: string | undefined = invoice ? undefined : write.body.task_id?.toLowerCase();
-  const projectId = await destination(ctx, taskId, invoice ? invoice[1].toLowerCase() : write.body.project_id?.toLowerCase());
+  const projectId = await destination(ctx, taskId, invoice ? invoice.project : write.body.project_id?.toLowerCase());
   if (!accessAllowsProject(policy.person, projectId, 'app')) throw missing();
   await requireReceiptRequest(db, agent, person, requestId);
 
@@ -145,6 +146,10 @@ export async function assistantReceipt(ctx: ApiContext) {
   const performed = question.performed;
   if (performed && (performed.type !== AGENT_WRITE_ACTION || performed.by !== person
     || performed.result?.pending_write_id !== writeId || performed.status !== performed.result.outcome)) throw uncertain();
+
+  // Before looking for a result: the same private request may since have saved
+  // its corrected replacement, which is not this request's result.
+  if (write.withdrawn_at && question.status === 'cancelled' && !performed) return { ...receipt, status: 'withdrawn' };
 
   const result = await savedAssistantResult(db, agent, person, writeId, write.path, write.body);
   if (!result) {
@@ -172,4 +177,25 @@ export async function assistantReceipt(ctx: ApiContext) {
       || (data.task_id != null && data.task_id !== taskId)) throw uncertain();
   }
   return { ...receipt, status: 'done', result };
+}
+
+/** Takes back the caller's own request while it still waits. The approval and
+ * the held write close in one transaction (pm.withdraw_assistant_write). */
+export async function withdrawAssistantRequest(ctx: ApiContext, writeId: string) {
+  const { supabase: db, teamMemberId: agent, principalId: person, apiKeyId } = ctx;
+  if (!ctx.principalPersonal || !person || ctx.access.role !== 'agent' || ctx.access.principal_id !== person
+    || ctx.headers.has(ACT_FOR_HEADER) || apiRequestContext.getStore()?.actFor != null) {
+    throw forbidden('Only a personal assistant can withdraw its own request directly.');
+  }
+  const id = uuid.safeParse(ctx.params.id);
+  if (!id.success) throw badRequest('Use the approval_id of your request.');
+  const { data, error } = await db.rpc('withdraw_assistant_write', {
+    p_agent: agent, p_person: person, p_key: apiKeyId, p_question: id.data, p_write: writeId,
+  });
+  if (error) throw error;
+  if (data === null) throw missing();
+  if (data !== 'withdrawn') {
+    throw conflict('This request was already decided or has ended, so it cannot be withdrawn. Check its receipt and tell the person.', { reason: 'request_closed' });
+  }
+  return { id: id.data, pending_write_id: writeId, status: 'withdrawn' as const };
 }

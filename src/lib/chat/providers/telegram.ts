@@ -117,6 +117,8 @@ export const telegramAdapter: ChatAdapter = {
       messageId: message.message_id !== undefined ? String(message.message_id) : null,
       text,
       ...(attachments.length ? { attachments } : {}),
+      ...(attachments.length && message.message_id !== undefined && /^[\w-]{1,64}$/.test(String(message.media_group_id ?? ''))
+        ? { albumId: String(message.media_group_id) } : {}),
       replyToMessageId: replied !== undefined ? String(replied) : null,
       direct: message.chat?.type === 'private',
       // In a group: a reply to a bot's message, or a /command. A mention of

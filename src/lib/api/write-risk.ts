@@ -150,7 +150,9 @@ tag(3, 'import data from another tool', 'POST /imports/asana/jobs', 'POST /impor
 
 tag(1, 'report the outcome of an assistant routine', 'PUT /agents/me/assistant-routines/{id}/outcome');
 tag(1, 'report installed assistant tools', 'PUT /agents/me/assistant-support');
+tag(1, 'withdraw its own request for approval', 'POST /agents/me/assistant-receipts/{id}/withdraw');
 tag(4, 'save an unsent invoice draft for {project}', 'POST /projects/{id}/invoice-drafts');
+tag(4, 'correct an unsent invoice draft for {project}', 'POST /projects/{id}/invoice-drafts/{invoiceId}');
 
 // ── 4. Money ──────────────────────────────────────────────────────────────
 tag(4, 'create an invoice for {project}', 'POST /projects/{id}/invoices');
