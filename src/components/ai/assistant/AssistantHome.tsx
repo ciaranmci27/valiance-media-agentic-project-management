@@ -77,7 +77,7 @@ export function AssistantSections({ section: active, visible = true, checking, o
     if (key === 'activity') return [
       { key, label: 'Recent activity' }, { key: 'history', label: ASSISTANT_VIEW_LABELS.history }, { key: 'agent-runs', label: 'Runs' },
     ];
-    if (key === 'settings') return [{ key, label: 'Capabilities and routines' }, { key: 'rules', label: 'Rules and limits' }];
+    if (key === 'settings') return [{ key, label: 'What it does' }, { key: 'rules', label: 'Rules and limits' }];
   };
   return (
     <div className="space-y-6" hidden={checking}>
