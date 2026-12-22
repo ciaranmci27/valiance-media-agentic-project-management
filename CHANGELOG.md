@@ -9,6 +9,17 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.146 (2026-12-22)
+
+### Changed
+
+- In a project’s Tasks tab, the menu beside Search brings together layouts, grouping and saved views. Filter shows the active count. Choose **Filter > Assignee > Me** to see your tasks.
+- Board subtasks take up less space. Use the **More** menu to add or change a due date. Overdue dates have a warning icon. In the task panel, you can still edit dates directly.
+- On wide screens, **Ask AI** keeps the task panel in place until the full task opens beside the chat.
+- Agent profiles show activity and runs together. Settings groups routines, permissions and rules on one page. Projects lists each project with its setup status.
+- Routine edits to account, workspace and agent settings save automatically. Increasing an agent’s autonomy now requires confirmation.
+- In **Settings > Workspace > Project experience**, choose the opening tab, task layout, grouping and starting filter directly. You can apply defaults to new projects or include existing projects that follow those defaults.
+
 ## 2.0.145 (2026-12-22)
 
 ### Added
