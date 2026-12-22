@@ -21,7 +21,7 @@ const tasks = [
   id: i === 0 ? firstId : String(i), title, project_id: project.id, initiative_id: 'design', parent_task_id: i >= 3 ? firstId : null,
   status: i === 2 ? 'done' : 'todo', priority: 'medium', description: '', assignee_ids: i === 1 ? ['member'] : ['owner'],
   comments: [], tags: [], blocked_by_ids: [], acceptance_criteria: [], sort_order: i,
-  start_date: i === 5 ? '2098-05-17' : null, due_date: null, created_by: 'member',
+  start_date: i === 5 ? '2098-05-17' : null, due_date: i === 4 ? '2023-08-14' : null, created_by: 'member',
   created_at: project.created_at, updated_at: project.created_at,
 })) as Task[];
 const view: SavedView = {

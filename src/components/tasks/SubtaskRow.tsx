@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { Calendar, Check, Edit, Trash2, UserRound } from 'lucide-react';
+import { Calendar, CircleAlert, Check, Edit, Trash2, UserRound } from 'lucide-react';
 import { useReadinessWarning } from './useReadinessWarning';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -16,7 +16,7 @@ import { useUndoTrash } from '@/components/projects/useUndoTrash';
 import { useAskAiAction } from '@/components/chat/useAskAi';
 import { Avatar, AvatarGroup } from '@/components/ui/Avatar';
 import { PriorityBadge } from '@/components/ui/Badge';
-import { DateInput } from '@/components/ui/inputs/DateInput';
+import { DateInput, useDateInputTrigger } from '@/components/ui/inputs/DateInput';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { Tooltip } from '@/components/ui/Tooltip';
@@ -38,6 +38,25 @@ interface SubtaskRowProps {
 
 const controlSize = 'min-h-9 min-w-8 pointer-coarse:min-h-10 pointer-coarse:min-w-10';
 const focus = 'rounded-md hover:bg-white/[0.06] focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500';
+
+function BoardDateMenu({ dateLabel, actions, ...menu }: {
+  label: string;
+  triggerClassName: string;
+  dateLabel: string;
+  actions: RowAction[];
+}) {
+  const { triggerRef, openPicker, disabled } = useDateInputTrigger();
+  return (
+    <RowActionsMenu
+      {...menu}
+      triggerRef={triggerRef}
+      actions={[
+        { label: dateLabel, icon: <Calendar size={14} />, onClick: openPicker, disabled },
+        ...(disabled ? actions.map(action => ({ ...action, disabled: true })) : actions),
+      ]}
+    />
+  );
+}
 
 export function SubtaskRow({ task, parent, onOpen, className = '', board = false, unread, context, showPriority, review }: SubtaskRowProps) {
   const { allTasks, team, getProject, updateTask, deleteTask, taskUnread } = useApp();
@@ -100,7 +119,7 @@ export function SubtaskRow({ task, parent, onOpen, className = '', board = false
     triggerClassName: `flex items-center justify-center ${controlSize}`,
   };
   const dateProps = {
-    size: 'sm' as const, compact: true, clearable: true, disabled: saving,
+    size: 'sm' as const, compact: { label: date }, clearable: true, disabled: saving,
     minDate: task.start_date || undefined, value: task.due_date || '',
     onChange: (value: string) => void save({ due_date: value || null }),
   };
@@ -156,6 +175,7 @@ export function SubtaskRow({ task, parent, onOpen, className = '', board = false
               }}
             >
               <span className={`${board ? 'line-clamp-3' : 'line-clamp-2'} [overflow-wrap:anywhere] text-sm ${done ? 'text-zinc-400 line-through' : 'text-zinc-200'}`}>
+                {board && overdue && <CircleAlert size={13} role="img" aria-label="Overdue" className="mr-1 inline align-text-bottom text-red-300" />}
                 {changed && <span className="text-brand-300">● <span className="sr-only">Updated </span></span>}
                 {task.title}
               </span>
@@ -164,7 +184,6 @@ export function SubtaskRow({ task, parent, onOpen, className = '', board = false
                 <span className={`mt-0.5 flex items-center gap-1 text-xs ${overdue ? 'text-red-300' : 'text-zinc-400'}`}>
                   <Calendar size={12} aria-hidden="true" className="hidden shrink-0 @[7rem]:block" />
                   <span className="sr-only">{dueLabel} </span>{date}
-                  {overdue && <span className="sr-only">, overdue</span>}
                 </span>
               )}
               {context && <span className="block text-xs text-zinc-400 [overflow-wrap:anywhere]">{context}</span>}
@@ -199,7 +218,9 @@ export function SubtaskRow({ task, parent, onOpen, className = '', board = false
             />
           </Tooltip>
           {draft === null && board && rights.edit ? (
-            <DateInput {...dateProps} menu={{ ...menu, actions, dateLabel: task.due_date ? 'Change due date' : 'Add due date' }} />
+            <DateInput {...dateProps}>
+              <BoardDateMenu {...menu} actions={actions} dateLabel={task.due_date ? 'Change due date' : 'Add due date'} />
+            </DateInput>
           ) : actions.length > 0 && !saving && draft === null && (
             <RowActionsMenu {...menu} actions={actions} />
           )}

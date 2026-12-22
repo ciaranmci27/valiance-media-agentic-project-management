@@ -2,15 +2,13 @@
 import { popupPosition, popupChrome, useInputPopup } from './_shared';
 import { fieldChrome, fieldSize } from './_shared';
 
-import { useState, useRef, useEffect, useCallback, useId, forwardRef } from 'react';
+import { createContext, useContext, useState, useRef, useEffect, useCallback, useId, forwardRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { mergeRefs, labelSizeClass } from './_shared';
-import { formatCalendarDay } from '@/lib/time-format';
 import { useRegion } from '@/lib/region/context';
 import { Select } from './Select';
 import { Tooltip } from '@/components/ui/Tooltip';
-import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 
 /** Accessible, token-based DateInput configuration. */
 export interface DateInputProps {
@@ -34,16 +32,29 @@ export interface DateInputProps {
   maxDate?: string; // ISO date string
   /** Compact calendar shortcut beside a typed date, with direct month and year selection. */
   calendarOnly?: boolean;
-  /** An inline date or calendar icon, with Clear inside the picker. */
-  compact?: boolean;
-  /** Open from a menu instead of adding a second button beside its trigger. */
-  menu?: { label: string; dateLabel: string; actions: RowAction[]; triggerClassName?: string };
+  /** Show the short label when set, or a calendar icon when empty. Clear is inside the picker. */
+  compact?: { label: string };
+  /** A custom trigger can open the calendar with useDateInputTrigger. */
+  children?: React.ReactNode;
   clearable?: boolean;
   required?: boolean;
   name?: string;
   id?: string;
   className?: string;
   inputClassName?: string;
+}
+
+const DateTriggerContext = createContext<{
+  triggerRef: React.RefObject<HTMLButtonElement | null>;
+  openPicker: () => void;
+  disabled: boolean;
+} | null>(null);
+
+/** Attach triggerRef to the button used for positioning and focus return. */
+export function useDateInputTrigger() {
+  const trigger = useContext(DateTriggerContext);
+  if (!trigger) throw new Error('Use a date trigger inside DateInput');
+  return trigger;
 }
 
 const DAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
@@ -123,8 +134,8 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
     minDate,
     maxDate,
     calendarOnly = false,
-    compact = false,
-    menu,
+    compact,
+    children,
     clearable = false,
     required,
     name,
@@ -361,7 +372,7 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
   };
 
   const displayLabel = parsedValue
-    ? compact ? formatCalendarDay(value) : toDisplay(parsedValue, locale)
+    ? compact?.label ?? toDisplay(parsedValue, locale)
     : placeholder || 'Select date';
 
   const sizeClasses = `${fieldSize(size)} ${size === 'sm' ? 'px-2.5' : size === 'lg' ? 'px-3.5' : 'px-3'}`;
@@ -427,12 +438,10 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
       )}
 
       {/* A hint on hover is the shared Tooltip (DESIGN.md Rule 11), never a native title. */}
-      {menu ? (
-        <RowActionsMenu label={menu.label} triggerClassName={menu.triggerClassName} triggerRef={triggerRef}
-          actions={[
-            { label: menu.dateLabel, icon: <Calendar size={14} />, onClick: openPicker, disabled },
-            ...(disabled ? menu.actions.map(action => ({ ...action, disabled: true })) : menu.actions),
-          ]} />
+      {children ? (
+        <DateTriggerContext.Provider value={{ triggerRef, openPicker, disabled: disabled || readOnly }}>
+          {children}
+        </DateTriggerContext.Provider>
       ) : <Tooltip content={title} disabled={!title} className="w-full">
         <button
           ref={mergeRefs(triggerRef, forwardedRef)}

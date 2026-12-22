@@ -103,6 +103,10 @@ export async function exerciseProjectTasks(page: Page, screenshot: (name: string
     };
     if (board) {
       assert.equal(await quickDate('Check copy').count(), 0, 'No calendar column competing with board titles');
+      const overdue = tray.getByRole('img', { name: 'Overdue' });
+      assert(await overdue.isVisible(), 'Overdue dates have a visible cue in addition to color');
+      const overdueDate = overdue.locator('xpath=ancestor::button[1]').getByText('Due', { exact: true }).locator('..');
+      assert((await overdueDate.boundingBox())!.height < 24, 'Overdue date fits on one line');
       await boardDate('Check copy');
       await page.keyboard.press('Escape');
       await picker.waitFor({ state: 'detached' });
