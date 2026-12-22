@@ -78,7 +78,8 @@ export function AgentPowersPanel({ agentName, powers, connection, onClose }: {
           saving={saving}
           onDiscard={onClose}
           onSave={() => void save()}
-          message={error ?? 'Unsaved changes'}
+          message={error ?? undefined}
+          saveLabel="Apply access"
         />
       )}
     >

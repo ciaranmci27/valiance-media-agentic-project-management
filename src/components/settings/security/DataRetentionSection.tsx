@@ -4,9 +4,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { HardDrive } from 'lucide-react';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { SettingsSaveBar } from '@/components/settings/SettingsSaveBar';
+import { AutoSave } from '@/components/ui/AutoSave';
 import { Select } from '@/components/ui/inputs/Select';
-import { toast } from '@/components/ui/Toast';
 import { isModuleEnabled } from '@/lib/access-control';
 import { workspaceApi } from '@/lib/agent-workspace';
 import { useAuth } from '@/lib/auth-context';
@@ -48,33 +47,29 @@ export function DataRetentionSection({ onDirty }: { onDirty: (dirty: boolean) =>
     return () => onDirty(false);
   }, [changed, onDirty]);
 
-  const save = () => {
-    if (!draft || !saved || !settings) return;
+  const save = async () => {
+    if (!draft || !saved || !settings || isDemoMode) return false;
     const body = Object.fromEntries(fields.filter((field) => draft[field.key] !== saved[field.key]).map((field) => [field.key, toDays(draft[field.key])])) as Partial<DataRetentionSettings>;
     const shorter = shortenedRetention(settings, body, fields.map((field) => field.key));
-    void confirm.ask(shorter.map((key) => {
-      const field = fields.find((f) => f.key === key)!;
-      return { key, label: field.label, days: body[key] as number, unit: key === 'chat_retention_days' ? 'texts' as const : 'rows' as const };
-    }), () => {
-      // A live refresh can change which periods are shorter during the count.
-      if (JSON.stringify(peekReadBase(dataRetentionRead(isDemoMode))) !== JSON.stringify(settings)) {
-        toast('error', 'Retention settings changed. Check the new values and save again.');
-        return;
-      }
-      void write(body);
-    });
-  };
-
-  const write = async (body: Partial<DataRetentionSettings>) => {
     setBusy(true);
     try {
+      const accepted = await confirm.ask(shorter.map((key) => {
+        const field = fields.find((f) => f.key === key)!;
+        return { key, label: field.label, days: body[key] as number, unit: key === 'chat_retention_days' ? 'texts' : 'rows' };
+      }));
+      if (!accepted) {
+        setEdits({});
+        return;
+      }
+      // A live refresh can change which periods are shorter during the count.
+      const query = dataRetentionRead(isDemoMode);
+      if (JSON.stringify(peekReadBase(query)) !== JSON.stringify(settings)) {
+        throw new Error('Retention settings changed. Check the new values before trying again.');
+      }
       const next = await workspaceApi<DataRetentionSettings>('/api/workspace/data-retention', { method: 'PUT', body });
       setEdits({});
-      setReadData(dataRetentionRead(isDemoMode), () => next);
+      if (peekReadBase(query) === settings) setReadData(query, () => next);
       invalidateTables(['business_settings']);
-      toast('success', 'Data retention saved');
-    } catch (error) {
-      toast('error', error instanceof Error ? error.message : 'Could not save. Try again.');
     } finally {
       setBusy(false);
     }
@@ -118,7 +113,7 @@ export function DataRetentionSection({ onDirty }: { onDirty: (dirty: boolean) =>
       )}
       {confirm.dialog}
       {!isDemoMode && (
-        <SettingsSaveBar
+        <AutoSave value={edits} delay={0}
           dirty={changed}
           saving={busy || confirm.counting}
           onDiscard={() => setEdits({})}

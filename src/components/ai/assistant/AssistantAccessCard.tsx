@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { AssistantControls } from '@/components/assistant/AssistantControls';
+import { Toggle } from '@/components/ui/inputs/Toggle';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -88,25 +89,40 @@ export function AssistantAccessCard({ assistant, capabilities, isDemo = false, b
 
   const option = confirm?.feature;
   const request = option?.action === 'request';
-  const extras = data && new Map(rows.map(row => [row.setting, (
-    <div key={row.setting} id={row === target ? anchor ?? undefined : undefined} tabIndex={-1} className="flex flex-wrap items-center justify-between gap-3 scroll-mt-24 focus:outline-none focus:ring-2 focus:ring-brand-500">
-      <div className="min-w-0 flex-1 basis-48">
-        {!capabilities?.configurable.includes(row.setting) && <>
-          <p className="text-sm font-medium text-input-text">{SWITCH_WORDS[row.setting].label}</p>
-          <p className="mt-1 text-xs text-zinc-400">{SWITCH_WORDS[row.setting].help}</p>
-        </>}
-        {row.includes.length > 0 && <p className="mt-1 text-xs text-zinc-400">Includes {row.includes.map(s => SWITCH_WORDS[s].label).join(', ')}</p>}
-        {row.reason === 'declined' && <p className="mt-1 text-xs text-zinc-400">An owner declined the previous request.</p>}
+  const extras = data && new Map(rows.map(row => {
+    const configurable = capabilities?.configurable.includes(row.setting);
+    const words = SWITCH_WORDS[row.setting];
+    const choose = () => setConfirm({ snapshot: data, feature: row });
+    // A new grant can turn on the feature in one step. Sorting is different:
+    // granting access never starts sorting or chooses an inbox.
+    const canEnable = row.action === 'enable' && !configurable && row.setting !== 'sort_inbox';
+    return [row.setting, (
+      <div key={row.setting} id={row === target ? anchor ?? undefined : undefined} tabIndex={-1} className="scroll-mt-24 focus:outline-none focus:ring-2 focus:ring-brand-500">
+        {canEnable ? (
+          <Toggle label={words.label} checked={false} disabled={busy || saving} onChange={choose}
+            description={<>{words.help}{row.includes.length > 0 && <> Includes {row.includes.map(s => SWITCH_WORDS[s].label).join(', ')}.</>}</>} />
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 basis-48">
+              {!configurable && <>
+                <p className="text-sm font-medium text-input-text">{SWITCH_WORDS[row.setting].label}</p>
+                <p className="mt-1 text-xs text-zinc-400">{SWITCH_WORDS[row.setting].help}</p>
+              </>}
+              {row.includes.length > 0 && <p className="mt-1 text-xs text-zinc-400">Includes {row.includes.map(s => SWITCH_WORDS[s].label).join(', ')}</p>}
+              {row.reason === 'declined' && <p className="mt-1 text-xs text-zinc-400">An owner declined the previous request.</p>}
+            </div>
+            {row.action === 'pending' ? <Pill tone="waiting">Waiting for an owner</Pill>
+              : row.action === 'repair' ? <p className="text-sm text-zinc-400">Ask an owner to check assistant access.</p>
+              : row.action === 'connect' && capabilities?.inboxSetup ? null
+              : row.action === 'connect' ? <Button size="sm" variant="secondary" href={assistant.has_personal_inbox ? '#sort-inbox' : EMAIL_PAGES.mine}>
+                {assistant.has_personal_inbox ? 'Choose inboxes' : 'Connect inbox'}</Button>
+              : <Button size="sm" variant="secondary" disabled={busy || saving} onClick={choose}>
+                {row.action === 'request' ? 'Request access' : 'Enable'}</Button>}
+          </div>
+        )}
       </div>
-      {row.action === 'pending' ? <Pill tone="waiting">Waiting for an owner</Pill>
-        : row.action === 'repair' ? <p className="text-sm text-zinc-400">Ask an owner to check assistant access.</p>
-        : row.action === 'connect' && capabilities?.inboxSetup ? null
-        : row.action === 'connect' ? <Button size="sm" variant="secondary" href={assistant.has_personal_inbox ? '#sort-inbox' : EMAIL_PAGES.mine}>
-          {assistant.has_personal_inbox ? 'Choose inboxes' : 'Connect inbox'}</Button>
-        : <Button size="sm" variant="secondary" disabled={busy || saving} onClick={() => setConfirm({ snapshot: data, feature: row })}>
-          {row.action === 'request' ? 'Request access' : 'Enable'}</Button>}
-    </div>
-  )] as const));
+    )] as const;
+  }));
 
   return (
     <>
@@ -130,7 +146,7 @@ export function AssistantAccessCard({ assistant, capabilities, isDemo = false, b
           {!rows.length && refresh}
         </Card>
       )}
-      {data && confirm && <ConfirmDialog isOpen title={option ? SWITCH_WORDS[option.setting].label + '?' : `Use guided settings for ${assistant.name}?`}
+      {data && confirm && <ConfirmDialog isOpen variant="default" title={option ? SWITCH_WORDS[option.setting].label + '?' : `Use guided settings for ${assistant.name}?`}
         message={option ? accessImpact(option.setting, option.includes) + (request
           ? ' An owner will review this request. You choose when to enable it after approval.'
           : option.setting === 'sort_inbox' ? ' This lets you set up sorting. Choose your inboxes separately.' : '')

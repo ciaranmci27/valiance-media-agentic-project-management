@@ -155,7 +155,7 @@ function ViewsPanel({ projectId, layout, group, onOpenView, close }: Props & { c
       labelledBy={titleId}
       header={<PanelHeader id={titleId} title="Saved views and defaults" detail={project?.name} onClose={dismiss} />}
       onClose={dismiss}
-      footer={<SaveBar dirty={dirty} saving={dirty && saving} placement="panel" form={formId} disabled={!data?.ready || !!invalid || !name.trim()} onDiscard={discard} saveLabel="Save view" />}
+      footer={<SaveBar dirty={dirty} saving={dirty && saving} placement="panel" form={formId} disabled={!data?.ready || !!invalid || !name.trim()} onDiscard={discard} saveLabel={audience === 'project' ? 'Share view' : 'Create view'} />}
       after={<>{dialog}<ConfirmDialog isOpen={!!removing} title="Delete saved view?" confirmLabel="Delete view"
         message={`Delete “${removing?.view.name}”${removing?.audience === 'project' ? ' for everyone on this project' : ''}? Its link will stop working. Tasks stay unchanged.`}
         onClose={() => setRemoving(null)} onConfirm={() => void removeView()} /></>}

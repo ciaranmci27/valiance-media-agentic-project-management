@@ -6,18 +6,18 @@ import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
 import { OverlayScope } from '@/components/ui/OverlayScope';
 import { ProfileRead, type ProfileAnswer } from './ProfileRead';
 
-/** Pausing the editor disconnects its effects. Protect its last reported
- * edits even while it is hidden. Losing access unmounts this guard too. */
-export function ProfileSession({ current, checking, children }: {
-  current: ProfileAnswer; checking: boolean; children: React.ReactNode;
+/** Keep queued edits moving when switching tabs. Access checks always pause
+ * the editor, including its effects. A refusal unmounts the whole session. */
+export function ProfileSession({ current, checking, visible = true, children }: {
+  current: ProfileAnswer; checking: boolean; visible?: boolean; children: React.ReactNode;
 }) {
   const [dirty, setDirty] = useState(false);
   const router = useRouter();
   const guard = useDiscardGuard(dirty, () => router.push('/ai?tab=agents'),
-    'Leaving this agent discards your unsaved edits.', { links: true });
+    'Leaving this agent discards your unsaved edits.', { links: true, autoSave: true });
   return <>
-    <Activity mode={checking ? 'hidden' : 'visible'}>
-      <OverlayScope>
+    <Activity mode={checking || (!visible && !dirty) ? 'hidden' : 'visible'}>
+      <OverlayScope visible={visible}>
         <ProfileRead.Provider value={{ ...current, onDirtyChange: setDirty }}>{children}</ProfileRead.Provider>
       </OverlayScope>
     </Activity>

@@ -1,4 +1,16 @@
-import type { WorkspaceDefaults } from '@/lib/project-experience';
+import { compatibility, type ExperienceWrite, type WorkspaceDefaults, type WorkspaceExperience } from '@/lib/project-experience';
+
+export type WorkspaceEdit = Extract<ExperienceWrite, { scope: 'workspace' }>;
+
+export function sameDefaults(a: WorkspaceDefaults, b: WorkspaceDefaults) {
+  return (Object.keys(a) as (keyof WorkspaceDefaults)[]).every(key => a[key] === b[key]);
+}
+
+// The audience controls the next edit. Changing it alone must never publish a version.
+export function workspaceEdit(workspace: WorkspaceExperience, defaults: WorkspaceDefaults, apply: WorkspaceEdit['apply']): WorkspaceEdit | null {
+  const saved = workspace.history.at(-1)?.defaults ?? compatibility;
+  return sameDefaults(saved, defaults) ? null : { scope: 'workspace', revision: workspace.revision, defaults, apply };
+}
 
 // A starting point changes the opening view. Keep the owner's display
 // preferences, assignment policy and personal pin policy across layouts.

@@ -9,7 +9,8 @@ import { useDemo } from '@/lib/demo-context';
 import { Button } from '@/components/ui/Button';
 import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
-import { SettingsSaveBar } from '@/components/settings/SettingsSaveBar';
+import { AutoSaveInput } from '@/components/ui/AutoSaveFields';
+import { AutoSave } from '@/components/ui/AutoSave';
 import { Input } from '@/components/ui/Input';
 import { AvatarUpload } from '@/components/ui/AvatarUpload';
 import Modal from '@/components/ui/Modal';
@@ -27,7 +28,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /**
  * Avatar, display name and login email. The email is shown as it is saved;
  * Change email opens a dialog for the new address and your password, so a
- * half-typed address never shows as yours or raises the save bar.
+ * half-typed address never shows as yours or gets saved automatically.
  */
 export function ProfileSection() {
   const { team, updateTeamMember } = useApp();
@@ -37,12 +38,17 @@ export function ProfileSection() {
 
   const currentMember = team.find((m) => m.id === teamMemberId);
 
-  const [userName, setUserName] = useState('');
+  const [draft, setDraft] = useState<{ id: string; name: string } | null>(null);
+  const [savingName, setSavingName] = useState(false);
+  const savedName = currentMember?.name ?? user?.user_metadata?.display_name ?? '';
+  const userName = draft && draft.id === teamMemberId ? draft.name : savedName;
+  const checked = checkMemberName(userName);
+  const dirty = !!draft && draft.id === teamMemberId && (!checked.ok || checked.name !== savedName);
+  const nameError = dirty && !checked.ok ? checked.error : undefined;
   /** The new address typed in the Change email dialog. */
   const [userEmail, setUserEmail] = useState('');
   const [originalEmail, setOriginalEmail] = useState('');
   const [emailError, setEmailError] = useState('');
-  const [nameError, setNameError] = useState('');
   const [showEmailConfirm, setShowEmailConfirm] = useState(false);
   // Your own sign-in email needs your current password, or a recent sign-in without one (account-security.ts).
   const [currentPassword, setCurrentPassword] = useState('');
@@ -58,13 +64,11 @@ export function ProfileSection() {
       ? currentMember.avatar
       : undefined);
 
-  // Hydrate once per member, so a store refresh never overwrites unsaved edits.
+  // The email dialog updates the displayed address only after confirmation.
   useEffect(() => {
     if (currentMember) {
-      setUserName(currentMember.name || '');
       setOriginalEmail(currentMember.email || '');
     } else if (user) {
-      setUserName(user.user_metadata?.display_name || '');
       setOriginalEmail(user.email || '');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -114,34 +118,18 @@ export function ProfileSection() {
   };
 
   const handleSaveProfile = async () => {
-    if (!teamMemberId) return;
-    // A name is required (the server says the same): a blank one left a nameless row on Team.
-    const checked = checkMemberName(userName);
-    if (!checked.ok) {
-      setNameError(checked.error);
-      document.getElementById('profile-display-name')?.focus();
-      return;
-    }
-    setUserName(checked.name);
-
-    setProfileLoading(true);
+    if (!teamMemberId || !checked.ok || !dirty) return false;
+    setSavingName(true);
     try {
-      // The store says why when the save fails; only a saved profile says so.
-      if (await updateTeamMember(teamMemberId, { name: checked.name })) toast('success', 'Profile saved');
-    } catch {
-      toast('error', 'Failed to save profile');
+      const saved = await updateTeamMember(teamMemberId, { name: checked.name });
+      if (saved) setDraft((current) => current === draft ? null : current);
+      return saved;
     } finally {
-      setProfileLoading(false);
+      setSavingName(false);
     }
   };
 
-  // What the form holds against what is saved: the bar shows only while they differ.
-  const savedName = currentMember?.name ?? user?.user_metadata?.display_name ?? '';
-  const dirty = userName.trim() !== savedName.trim();
-  const discard = () => {
-    setUserName(savedName);
-    setNameError('');
-  };
+  const discard = () => setDraft(null);
   const openEmailChange = () => {
     setUserEmail('');
     setEmailError('');
@@ -156,7 +144,7 @@ export function ProfileSection() {
     setProofError(null);
     setEmailError('');
   };
-  const guard = useDiscardGuard(dirty, discard, undefined, { links: true });
+  const guard = useDiscardGuard(dirty || savingName, discard, undefined, { links: true, autoSave: true });
 
   const handleConfirmEmailChange = async () => {
     if (!teamMemberId || !signIn) return;
@@ -207,7 +195,7 @@ export function ProfileSection() {
       setCurrentPassword('');
       setOriginalEmail(next);
       setUserEmail('');
-      updateTeamMember(teamMemberId, { email: next });
+      await updateTeamMember(teamMemberId, { email: next });
       toast('success', 'Email changed');
     } catch {
       toast('error', 'Failed to update email');
@@ -222,14 +210,16 @@ export function ProfileSection() {
         <SettingsSectionHeader icon={User} title="Profile" description="Your photo, name and the email you sign in with." />
 
         <div className="flex items-center gap-4 mb-6">
-          <AvatarUpload
-            name={userName || 'User'}
-            currentSrc={currentAvatarSrc}
-            size="lg"
-            onCropped={handleAvatarCropped}
-            uploading={avatarUploading}
-            onRemove={currentAvatarSrc ? handleRemoveAvatar : undefined}
-          />
+          <div inert={savingName || profileLoading}>
+            <AvatarUpload
+              name={userName || 'User'}
+              currentSrc={currentAvatarSrc}
+              size="lg"
+              onCropped={handleAvatarCropped}
+              uploading={avatarUploading}
+              onRemove={currentAvatarSrc ? handleRemoveAvatar : undefined}
+            />
+          </div>
           <div className="min-w-0 flex-1">
             <p className="font-medium text-white truncate">{userName || 'Your name'}</p>
             <p className="text-sm text-zinc-400 truncate">{originalEmail}</p>
@@ -237,13 +227,17 @@ export function ProfileSection() {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <Input
+          <AutoSaveInput
+            key={teamMemberId}
             id="profile-display-name"
             label="Display name"
             value={userName}
+            disabled={!currentMember}
             onChange={(e) => {
-              setUserName(e.target.value);
-              setNameError('');
+              if (!teamMemberId) return;
+              const name = e.target.value;
+              const normalized = checkMemberName(name);
+              setDraft(!savingName && normalized.ok && normalized.name === savedName ? null : { id: teamMemberId, name });
             }}
             placeholder="Your name"
             error={nameError}
@@ -254,15 +248,18 @@ export function ProfileSection() {
             <div className="min-w-0 flex-1">
               <Input id="profile-email" label="Email" type="email" value={originalEmail} readOnly className="cursor-default text-input-text-label" />
             </div>
-            {!isDemoMode && <Button type="button" variant="secondary" disabled={!signIn} onClick={openEmailChange}>{signInRead.loading ? 'Checking sign-in' : 'Change email'}</Button>}
+            {!isDemoMode && <Button type="button" variant="secondary" disabled={!signIn || savingName} onClick={openEmailChange}>{signInRead.loading ? 'Checking sign-in' : 'Change email'}</Button>}
           </div>
         </div>
 
-        <SettingsSaveBar
+        <AutoSave
           dirty={dirty}
-          saving={profileLoading}
+          saving={savingName}
+          value={draft}
+          disabled={!currentMember || !checked.ok}
+          paused={profileLoading || showEmailConfirm || avatarUploading}
           onDiscard={discard}
-          onSave={() => { void handleSaveProfile(); }}
+          onSave={handleSaveProfile}
         />
         {!isDemoMode && !signIn && signInRead.failed && (
           <EmptyState compact variant="error" title="Could not check how you sign in" onRetry={signInRead.reload} />

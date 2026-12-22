@@ -4,6 +4,7 @@ import { Activity, useCallback, useEffect, useMemo, useRef, useState, useSyncExt
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Card, CardRow } from '@/components/ui/Card';
 import { Clock } from 'lucide-react';
+import { assistantPanel } from '@/lib/agent-sections';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -61,15 +62,12 @@ const SUBTITLES: Record<Exclude<AiTab, 'assistant'>, string> = {
   setup: 'Connect your AI server and set up assistants for your team.',
 };
 
-const ASSISTANT_SUBTITLES: Record<AssistantView, string> = {
+const ASSISTANT_SUBTITLES: Record<ReturnType<typeof assistantPanel>, string> = {
   overview: 'See what your assistant can help you with today.',
   profile: 'Choose how your assistant communicates and works with you.',
   activity: 'Review the work your assistant has done for you.',
   memory: 'Review what your assistant remembers about your preferences.',
   connections: 'Link a chat account or connect an AI tool to your work.',
-  history: 'Review changes and actions recorded for this agent.',
-  'agent-runs': 'Review each run and see how it ended.',
-  rules: 'Set limits and decide when this agent asks for help.',
   billing: 'Review how this agent’s work is billed.',
   projects: 'See which projects this agent works on and how.',
   access: 'Manage agent permissions, keys and server settings.',
@@ -212,7 +210,7 @@ export function AiHomePage() {
   };
   const subtitle = active === 'assistant' && section === 'overview' && !assistantPending && !hub.assistant?.assistant
     ? 'Check your assistant access and setup options.'
-    : active === 'assistant' ? ASSISTANT_SUBTITLES[section] : describe(active);
+    : active === 'assistant' ? ASSISTANT_SUBTITLES[assistantPanel(section)] : describe(active);
   const guideButton = (area: 'assistant' | 'agents', detail = false) => {
     if (!guideWorkspace.ready || guestWithout) return null;
     const guide = aiGuideFor(area, access, guideWorkspace.workspace, { fromAgents: !detail && area === 'assistant' });

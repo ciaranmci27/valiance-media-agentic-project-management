@@ -10,11 +10,10 @@ import type { AppChatAgent } from '@/lib/chat/app-chat';
 export const TAB_LABELS: Record<ProfileTab, string> = {
   ...AGENT_LABELS, rules: AGENT_LABELS.settings,
 };
-export const TAB_SUBTITLES: Record<ProfileTab | 'runs', string> = {
+export const TAB_SUBTITLES: Record<ProfileTab, string> = {
   overview: 'See what this agent does and who it works for.',
   profile: 'Review the instructions that shape how this agent works.',
-  activity: 'Follow recent changes and actions by this agent.',
-  runs: 'Inspect individual runs and see how each one ended.',
+  activity: 'Review this agent’s actions and see how each run ended.',
   projects: 'See which projects this agent works on and how.',
   rules: 'Review how this agent picks up work and asks for help.',
   connections: 'See where you can chat with this agent.',
@@ -23,7 +22,7 @@ export const TAB_SUBTITLES: Record<ProfileTab | 'runs', string> = {
 };
 
 export function profileSubtitles(tabs: ProfileTab[]) {
-  return tabs.flatMap(key => key === 'activity' ? [TAB_SUBTITLES.activity, TAB_SUBTITLES.runs] : [TAB_SUBTITLES[key]]);
+  return tabs.map(key => TAB_SUBTITLES[key]);
 }
 
 // Resolve legacy anchors and permission fallbacks before mounting a view or starting its reads.

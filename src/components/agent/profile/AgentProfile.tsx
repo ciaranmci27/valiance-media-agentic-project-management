@@ -16,15 +16,16 @@ import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
-import { invalidateTables, optimistic, useRead, warmRead, type ReadState } from '@/lib/query-cache';
+import { invalidateTables, optimistic, peekRead, setReadData, useRead, warmRead, type ReadState } from '@/lib/query-cache';
 import { ShowMore } from '@/components/ui/ShowMore';
 import { TAB_LABELS, TAB_SUBTITLES, profileSubtitles, ownerGroupState, profileChat, profileDestination, profileProjects } from './profile-state';
 import { useProfileRead } from './ProfileRead';
 import { agentChanges } from '@/lib/agent-optimistic';
 import {
-  agentActivityRead, agentAutonomyRead, agentContextRead, agentRunFeedRead, agentTemplatesRead, allGroupsRead,
+  agentActivityRead, agentAutonomyRead, agentContextRead, agentDetailRead, agentRunFeedRead, agentTemplatesRead, allGroupsRead,
   appChatsRead, myAssistantRead, scopedBriefRead, useIntent,
 } from '@/lib/reads';
+import { useAutonomyChange } from '@/components/agent/useAutonomyChange';
 import { AUTONOMY_FIELD_LABEL, type AutonomyView, autonomyPill, mayChangeAutonomy, type AutonomyLevel } from '@/lib/autonomy-levels';
 import { saveAgentAutonomy } from '@/components/agent/autonomy-api';
 import { AutonomyRequest } from '@/components/agent/AutonomyRequest';
@@ -48,7 +49,7 @@ import {
 import { useTaskUrlParam } from '@/lib/use-task-url';
 import { Button } from '@/components/ui/Button';
 import { Header, HeaderBack } from '@/components/layout/Header';
-import { SaveBar } from '@/components/ui/SaveBar';
+import { AutoSave } from '@/components/ui/AutoSave';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { MultiSelect } from '@/components/ui/inputs/MultiSelect';
 import { Select } from '@/components/ui/inputs/Select';
@@ -67,6 +68,7 @@ import { SettingsForm } from '@/components/agent/SettingsForm';
 import { DEMO_NOTICE, LimitsPanel, limitsBody, limitsDraftOf, sameLimits, useAgentPause } from '@/components/agent/profile/LimitsPanel';
 import { Card, CardRow } from '@/components/ui/Card';
 import { ConnectSnippets, downloadText } from '@/components/agent/ConnectPanel';
+import { ActivityLayout } from './ActivityLayout';
 import { ActivityTimeline } from '@/components/agent/ActivityTimeline';
 import { RunFeed } from '@/components/agent/runs/RunFeed';
 import { RunDetailModal, RunStarted, RunStatusPill, runLengthLabel } from '@/components/agent/runs/RunParts';
@@ -95,7 +97,7 @@ import { agentAccessRead, agentPowersRead, agentTreeRead } from '@/lib/agent-acc
  * are theirs, so those controls are left out. A suspended agent shows how to
  * reactivate it and nothing that would be refused. An owner without
  * agents.manage opens it too (the /agent layout lets them in): row security
- * keeps runs and activity to agents.manage, so those tabs, recent runs, the
+ * keeps runs and activity to agents.manage, so that tab, recent runs, the
  * current run's detail and the way back to all agents are left out for them.
  *
  * In demo mode every tab reads demo data (demo-agent-profile.ts) and writes
@@ -108,11 +110,6 @@ function demoStops(isDemoMode: boolean): boolean {
   if (isDemoMode) toast('info', DEMO_NOTICE);
   return isDemoMode;
 }
-
-const ACTIVITY_VIEWS = [
-  { key: 'activity' as const, label: 'Recent activity' },
-  { key: 'runs' as const, label: 'Runs' },
-];
 
 export function AgentProfile({ agentId, embedded }: {
   agentId: string;
@@ -178,9 +175,9 @@ export function AgentProfile({ agentId, embedded }: {
     [data, isDemoMode, member?.timezone, teamMemberId]);
   const shownTabs = permitted.filter((key) => key !== 'profile' || canOpenProfile);
   const { active, view, anchor } = shownTabs.includes(destination.active) ? destination : profileDestination(requested, hash, shownTabs);
-  // Keep both activity views mounted after their first visit so filters and open runs survive a tab switch.
-  const [visited, setVisited] = useState<Set<Tab | 'runs'>>(() => new Set([view]));
-  if (!visited.has(view)) setVisited(new Set(visited).add(view));
+  // Keep each visited panel mounted so filters and unsaved edits survive a tab switch.
+  const [visited, setVisited] = useState<Set<Tab>>(() => new Set([active]));
+  if (!visited.has(active)) setVisited(new Set(visited).add(active));
   const personalRead = useRead(ownAssistant && visited.has('profile') ? myAssistantRead(isDemoMode) : null);
   const personalView = personalRead.data;
   const capabilities = personalView?.assistant?.id === agentId ? personalView.capabilities : undefined;
@@ -189,8 +186,10 @@ export function AgentProfile({ agentId, embedded }: {
   const templates = useRead((active === 'overview' && (!data || data.template_key)) || visited.has('projects') ? agentTemplatesRead(isDemoMode) : null);
   const chats = useRead((active === 'overview' || active === 'connections') && !personal && !retiredAt && !suspended && !isDemoMode ? appChatsRead(false) : null);
   const intent = useIntent();
-  const warmRuns = manageAgents && !visited.has('runs')
-    ? () => { void warmRead(agentRunFeedRead({ ...NO_RUN_FILTERS, agentId }, null, isDemoMode)); } : undefined;
+  const warmActivity = manageAgents && !visited.has('activity') ? () => {
+    void warmRead(agentActivityRead(agentId, isDemoMode));
+    void warmRead(agentRunFeedRead({ ...NO_RUN_FILTERS, agentId }, null, isDemoMode));
+  } : undefined;
   // Direct links and touch have no hover. Only the orchestrator picker needs the tree.
   const warmAccess = useCallback(() => {
     if (personal) return;
@@ -298,7 +297,12 @@ export function AgentProfile({ agentId, embedded }: {
     membershipConflict: ownerGroups.length > 0 && data?.is_owner !== undefined && data.is_owner !== isOwnerOfIt,
     reloadProfile: detail.reload, groups: allGroups, viewerId: teamMemberId ?? null, viewerGroups: myGroups, viewerKeepsAccess: isWorkspaceOwner || hasPermission(access, 'team.manage'),
   });
-  const dirty = profileDirty || rulesDirty || billingDirty || audienceDirty || modelDirty || ownerEditor.dirty;
+  // Activity disconnects effects during an access check, even on a hidden
+  // tab. Keep its last report until the editor resumes or loses its tab.
+  const dirty = (shownTabs.includes('profile') && profileDirty)
+    || (shownTabs.includes('rules') && !!data && rulesDirty)
+    || (shownTabs.includes('billing') && billingDirty)
+    || (shownTabs.includes('access') && !!data && (audienceDirty || modelDirty || ownerEditor.dirty));
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
 
   if (!member && !detail.loading && !data) {
@@ -316,8 +320,6 @@ export function AgentProfile({ agentId, embedded }: {
 
   // Every project it can open, those hidden from the viewer counted too.
   const projectTotal = projectAccess.total;
-  const warmActivity = () => { void warmRead(agentActivityRead(agentId, isDemoMode)); };
-  const activityViews = ACTIVITY_VIEWS.map((item) => ({ ...item, warm: item.key === 'runs' ? warmRuns : warmActivity }));
   const tabWarmers: Partial<Record<Tab, () => void>> = {
     activity: warmActivity,
     rules: () => { void warmRead(agentAutonomyRead(agentId, isDemoMode)); },
@@ -331,12 +333,11 @@ export function AgentProfile({ agentId, embedded }: {
   const tabs: TabItem<Tab>[] = shownTabs.map((key) => ({
     key,
     label: TAB_LABELS[key],
-    ...(key === 'activity' ? { views: activityViews } : {}),
     ...(key === 'projects' && data ? { count: projectTotal } : {}),
     warm: tabWarmers[key],
   }));
   const panel = (key: Tab, children: ReactNode) => shownTabs.includes(key)
-    && (key === active || visited.has(key) || (key === 'activity' && visited.has('runs'))) && (
+    && (key === active || visited.has(key)) && (
     <div {...(!embedded && { role: 'tabpanel', id: tabPanelId('project', key), 'aria-labelledby': tabId('project', key), className: 'pt-6' })} hidden={key !== active}>
       {key === 'overview' || key === 'activity'
         ? <Activity mode={key === active ? 'visible' : 'hidden'}>{children}</Activity>
@@ -402,12 +403,11 @@ export function AgentProfile({ agentId, embedded }: {
   );
   return (
     <div className={embedded ? undefined : 'animate-fadeIn min-h-screen'}>
-      {!embedded && <Header title={detail.loading && !member ? <Bone className="h-8 w-40 max-w-full" /> : name} wrapTitle subtitle={TAB_SUBTITLES[view]} back={back} actions={actions}
+      {!embedded && <Header title={detail.loading && !member ? <Bone className="h-8 w-40 max-w-full" /> : name} wrapTitle subtitle={TAB_SUBTITLES[active]} back={back} actions={actions}
         subtitleOptions={profileSubtitles(shownTabs)} />}
 
       <div className={embedded ? undefined : 'p-4 lg:p-6'}>
-        {!embedded && <Tabs<Tab> scrollable idPrefix="project" label={`${name} sections`} tabs={tabs} active={active} onChange={setTab}
-          activeView={view} onViewChange={(view) => setTab(view === 'runs' ? 'runs' : 'activity')} />}
+        {!embedded && <Tabs<Tab> scrollable idPrefix="project" label={`${name} sections`} tabs={tabs} active={active} onChange={setTab} />}
 
         {panel('overview', (
           <div className="space-y-6">
@@ -423,7 +423,7 @@ export function AgentProfile({ agentId, embedded }: {
               </CardRow>
             </div>
             {manageAgents && <Card id="ov-runs" title="Recent runs" icon={<PlayCircle />} bodyClassName="pb-1"
-              action={<Button size="sm" variant="secondary" {...(warmRuns && intent(warmRuns))} onClick={() => setTab('runs')}>All runs</Button>}>
+              action={<Button size="sm" variant="secondary" {...(warmActivity && intent(warmActivity))} onClick={() => setTab('runs')}>All runs</Button>}>
               <RecentRuns agentId={agentId} agentName={name} onOpenTask={openTask} />
             </Card>}
           </div>
@@ -449,16 +449,9 @@ export function AgentProfile({ agentId, embedded }: {
         ))}
 
         {panel('activity', (
-          <>
-            {visited.has('activity') && <Activity mode={view === 'activity' ? 'visible' : 'hidden'}>
-              <div hidden={view !== 'activity'} id="ov-activity" className="scroll-mt-6">
-                <AgentActivity agentId={agentId} />
-              </div>
-            </Activity>}
-            {visited.has('runs') && <Activity mode={view === 'runs' ? 'visible' : 'hidden'}>
-              <div hidden={view !== 'runs'}><AgentRuns agentId={agentId} onOpenTask={openTask} /></div>
-            </Activity>}
-          </>
+          <ActivityLayout anchor="ov-activity" personal={!!embedded} runsFirst={view === 'runs'}
+            timeline={<AgentActivity agentId={agentId} />}
+            runs={<AgentRuns agentId={agentId} onOpenTask={openTask} />} />
         ))}
 
         {panel('projects', detail.loading ? (
@@ -496,7 +489,7 @@ export function AgentProfile({ agentId, embedded }: {
             autonomy={autonomy}
             notes={canManage && !isDemoMode}
           />}
-          {detail.loading ? <RulesSkeleton notes={canManage && !isDemoMode} /> : !data && <Failed onRetry={detail.reload} what="its rules" />}
+          {detail.loading ? <RulesSkeleton notes={canManage && !isDemoMode} showApproval={!embedded} /> : !data && <Failed onRetry={detail.reload} what="its rules" />}
         </>)}
 
         {panel('billing', <BillingTab agentId={agentId} agentName={name} onDirtyChange={setBillingDirty} />)}
@@ -1259,7 +1252,7 @@ function AgentProjects({ detail, projectAccess, canEdit, suspended, templateLabe
   );
 }
 
-/** Rules and limits share one save bar. Agent notes save individually. */
+/** Save rules and limits together. Autonomy has its own endpoint and retry. */
 function RulesAndPowers({ detail, autonomy, showApproval, canManage, canEditLimits, onDirtyChange, notes }: {
   detail: AgentDetail;
   canManage: boolean;
@@ -1276,34 +1269,41 @@ function RulesAndPowers({ detail, autonomy, showApproval, canManage, canEditLimi
   const agent = detail.agent;
   const saved = useMemo(() => rulesDraftOf(detail.rules), [detail.rules]);
   const [form, setForm] = useState(() => startRulesForm(saved));
-  const synced = syncRulesForm(form, saved);
+  const [busy, setBusy] = useState(false);
+  // A live refresh can echo this request before it finishes. Rebase once it settles.
+  const synced = busy ? form : syncRulesForm(form, saved);
   if (synced !== form) setForm(synced);
   const { draft } = synced;
   const groups = useRead(isDemoMode ? null : allGroupsRead(isDemoMode)).data ?? [];
-  const [busy, setBusy] = useState(false);
+  const [savingLevel, setSavingLevel] = useState(false);
+  const [editingNumber, setEditingNumber] = useState(false);
   const showLimits = detail.usage !== undefined;
   const savedLimits = useMemo(() => limitsDraftOf(detail.limits), [detail.limits]);
   const [limits, setLimits] = useState(() => ({ draft: savedLimits, over: savedLimits }));
-  // New saved limits replace an untouched draft; edits stay.
-  if (!sameLimits(limits.over, savedLimits)) {
-    setLimits(sameLimits(limits.draft, limits.over) ? { draft: savedLimits, over: savedLimits } : { draft: limits.draft, over: savedLimits });
-  }
+  const limitsChanged = !busy && !sameLimits(limits.over, savedLimits);
+  const limitsConflict = limitsChanged && !sameLimits(limits.draft, limits.over) && !sameLimits(limits.draft, savedLimits);
+  if (limitsChanged && !limitsConflict) setLimits({ draft: savedLimits, over: savedLimits });
   // Copies at once: for who manages it (people only; the screens are people's).
   const savedCopies = agent.max_copies ?? 1;
   const [copies, setCopies] = useState<{ draft: number | ''; over: number }>(() => ({ draft: savedCopies, over: savedCopies }));
-  if (copies.over !== savedCopies) setCopies(copies.draft === copies.over ? { draft: savedCopies, over: savedCopies } : { draft: copies.draft, over: savedCopies });
+  if (!busy && copies.over !== savedCopies) setCopies(copies.draft === copies.over ? { draft: savedCopies, over: savedCopies } : { draft: copies.draft, over: savedCopies });
   const copiesDirty = canManage && copies.draft !== '' && copies.draft !== savedCopies;
   // Stream replies: for whoever may manage it; on unless switched off.
   const savedStream = agent.stream_replies !== false;
   const [stream, setStream] = useState(() => ({ draft: savedStream, over: savedStream }));
-  if (stream.over !== savedStream) setStream(stream.draft === stream.over ? { draft: savedStream, over: savedStream } : { draft: stream.draft, over: savedStream });
+  if (!busy && stream.over !== savedStream) setStream(stream.draft === stream.over ? { draft: savedStream, over: savedStream } : { draft: stream.draft, over: savedStream });
   const streamDirty = canManage && stream.draft !== savedStream;
-  // How much it asks: its own route (GET and PUT .../autonomy), saved with the same bar. Absent while the server has no levels.
+  // How much it asks: its own route (GET and PUT .../autonomy). Absent while the server has no levels.
   const autonomyView = showApproval ? autonomy.data ?? null : null;
   const savedLevel = autonomyView?.level ?? null;
   const [level, setLevel] = useState<{ draft: AutonomyLevel | null; over: AutonomyLevel | null }>(() => ({ draft: savedLevel, over: savedLevel }));
-  if (level.over !== savedLevel) setLevel(level.draft === level.over ? { draft: savedLevel, over: savedLevel } : { draft: level.draft, over: savedLevel });
-  const levelDirty = !!autonomyView && level.draft !== null && level.draft !== savedLevel && autonomyView.may_set.includes(level.draft);
+  // A concurrent change can turn a pending reduction into a grant. Never
+  // carry a choice over to a different baseline without a fresh decision.
+  if (!savingLevel && level.over !== savedLevel) setLevel({ draft: savedLevel, over: savedLevel });
+  const levelDirty = !!autonomyView && level.over === savedLevel && level.draft !== null
+    && level.draft !== savedLevel && autonomyView.may_set.includes(level.draft);
+  const approval = useAutonomyChange(agent.id, savedLevel, autonomyView, savingLevel || isDemoMode,
+    next => setLevel({ draft: next, over: savedLevel }));
   const limitsDirty = showLimits && canEditLimits && !sameLimits(limits.draft, savedLimits);
   const patch = {
     ...(canManage ? rulesPatch(draft, saved) : {}),
@@ -1312,9 +1312,9 @@ function RulesAndPowers({ detail, autonomy, showApproval, canManage, canEditLimi
     ...(streamDirty ? { stream_replies: stream.draft } : {}),
   };
   const hasPatch = Object.keys(patch).length > 0;
-  const dirty = hasPatch || levelDirty;
+  const conflict = (canManage && synced.conflict && 'rules' in patch) || (limitsDirty && limitsConflict);
+  const dirty = hasPatch || levelDirty || busy || savingLevel;
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
-  useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
 
   // Who it may escalate to: active people, and a suspended one already chosen (marked, since its owners answer instead).
@@ -1332,24 +1332,64 @@ function RulesAndPowers({ detail, autonomy, showApproval, canManage, canEditLimi
     setLimits({ draft: savedLimits, over: savedLimits });
     setCopies({ draft: savedCopies, over: savedCopies });
     setStream({ draft: savedStream, over: savedStream });
-    setLevel({ draft: savedLevel, over: savedLevel });
   };
   const save = async () => {
-    if (busy || !dirty || demoStops(isDemoMode)) return;
+    if (busy || !hasPatch || conflict || isDemoMode || editingNumber) return false;
     setBusy(true);
     try {
-      if (levelDirty && level.draft) await saveAgentAutonomy(agent.id, level.draft);
-      if (hasPatch) await patchAgent(agent.id, patch);
-      toast('success', 'Saved');
-    } catch (error) {
-      toast('error', error instanceof Error ? error.message : 'Could not save');
+      const result = await workspaceApi<Pick<AgentDetail, 'rules' | 'limits'>>(
+        `/api/workspace/agents/${encodeURIComponent(agent.id)}`, { method: 'PATCH', body: patch },
+      );
+      // Acknowledge only the submitted fields, preserving edits (including reversals)
+      // made during the request. The next patch compares against the accepted values.
+      if ('rules' in patch) {
+        const base = rulesDraftOf(result.rules);
+        setForm(current => ({ base, draft: current.draft === draft ? base : current.draft, conflict: false }));
+      }
+      if (limitsDirty) {
+        const over = limitsDraftOf(result.limits);
+        setLimits(current => ({ over, draft: current.draft === limits.draft ? over : current.draft }));
+      }
+      if (copiesDirty && copies.draft !== '') {
+        const over = copies.draft;
+        setCopies(current => ({ ...current, over }));
+      }
+      if (streamDirty) setStream(current => ({ ...current, over: stream.draft }));
+      // Never replace an access check or a newer answer.
+      const read = agentDetailRead(agent.id);
+      if (peekRead(read) === detail) setReadData(read, current => current ? {
+        ...current,
+        ...('rules' in patch && { rules: result.rules }),
+        ...(limitsDirty && { limits: result.limits }),
+        agent: {
+          ...current.agent,
+          ...(copiesDirty && copies.draft !== '' && { max_copies: copies.draft }),
+          ...(streamDirty && { stream_replies: stream.draft }),
+        },
+      } : null);
+      invalidateTables(['team_members']);
     } finally {
       setBusy(false);
     }
   };
+  const saveLevel = async () => {
+    if (savingLevel || !levelDirty || !level.draft || isDemoMode) return false;
+    setSavingLevel(true);
+    try {
+      const updated = await saveAgentAutonomy(agent.id, level.draft);
+      setLevel(current => ({ ...current, over: updated.level }));
+      const read = agentAutonomyRead(agent.id);
+      if (peekRead(read) === autonomyView) setReadData(read, () => updated);
+    } finally {
+      setSavingLevel(false);
+    }
+  };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6"
+      onFocus={(event) => setEditingNumber(event.target.getAttribute('role') === 'spinbutton')}
+      onBlur={() => setEditingNumber(false)}
+    >
       <CardRow className={showLimits ? 'lg:grid-cols-2' : ''}>
         <Card
           fill
@@ -1375,8 +1415,8 @@ function RulesAndPowers({ detail, autonomy, showApproval, canManage, canEditLimi
               value: level.draft,
               saved: autonomyView.level,
               maySet: autonomyView.may_set,
-              onChange: (next) => setLevel((l) => ({ ...l, draft: next })),
-              disabled: !mayChangeAutonomy(autonomyView),
+              onChange: approval.choose,
+              disabled: savingLevel || isDemoMode || !mayChangeAutonomy(autonomyView),
               request: <AutonomyRequest agentId={agent.id} view={autonomyView} isDemo={isDemoMode} />,
             } : undefined}
             streamReplies={{ value: stream.draft, onChange: (on) => setStream((s) => ({ ...s, draft: on })), disabled: !canManage }}
@@ -1384,6 +1424,7 @@ function RulesAndPowers({ detail, autonomy, showApproval, canManage, canEditLimi
         </Card>
         {showLimits && (
           <LimitsPanel
+            className={notes ? 'lg:row-span-2' : undefined}
             agentName={agent.name}
             limits={detail.limits}
             usage={detail.usage}
@@ -1394,28 +1435,34 @@ function RulesAndPowers({ detail, autonomy, showApproval, canManage, canEditLimi
             onDraft={(next) => setLimits((l) => ({ ...l, draft: next(l.draft) }))}
           />
         )}
+        {notes && (
+          <Card
+            title="Agent notes"
+            icon={<StickyNote />}
+            id="rp-notes"
+            className="scroll-mt-6"
+            description={`What ${agent.name} should always keep in mind, beyond its projects. Its newest 5 pinned notes go into its context every time (the first 500 characters of each); it finds the rest by search and can add notes of its own.`}
+          >
+            <ContextBrief scope={{ scope_type: 'agent', scope_id: agent.id }} label="agent notes" emptyText={`Nothing here yet. Add what ${agent.name} should know about how you work.`} />
+          </Card>
+        )}
       </CardRow>
-      {notes && (
-        <Card
-          title="Agent notes"
-          icon={<StickyNote />}
-          id="rp-notes"
-          className="scroll-mt-6"
-          description={`What ${agent.name} should always keep in mind, beyond its projects. Its newest 5 pinned notes go into its context every time (the first 500 characters of each); it finds the rest by search and can add notes of its own.`}
-        >
-          <ContextBrief scope={{ scope_type: 'agent', scope_id: agent.id }} label="agent notes" emptyText={`Nothing here yet. Add what ${agent.name} should know about how you work.`} />
-        </Card>
+      {(canManage || canEditLimits) && (
+        <AutoSave dirty={hasPatch} saving={busy} value={patch} onSave={save} onDiscard={discard}
+          paused={editingNumber || savingLevel} disabled={conflict || isDemoMode}
+          message={conflict ? 'Settings changed elsewhere. Discard to load the latest settings.' : isDemoMode ? DEMO_NOTICE : undefined} />
       )}
-      {(canManage || canEditLimits || levelDirty) && (
-        <SaveBar
-          dirty={dirty}
-          saving={busy}
-          onDiscard={discard}
-          onSave={() => void save()}
-          message={synced.conflict
-            ? 'The rules changed elsewhere. Save keeps yours. Discard shows theirs.'
-            : 'Unsaved changes'}
-        />
+      {conflict && !busy && !isDemoMode && (
+        <Button size="sm" onClick={() => {
+          setForm({ ...synced, conflict: false });
+          setLimits({ ...limits, over: savedLimits });
+        }}>Keep my changes</Button>
+      )}
+      {approval.dialog}
+      {autonomyView && (
+        <AutoSave delay={0} dirty={levelDirty} saving={savingLevel} paused={busy} value={level.draft} onSave={saveLevel}
+          onDiscard={() => setLevel({ draft: savedLevel, over: savedLevel })}
+          disabled={isDemoMode} message={isDemoMode ? DEMO_NOTICE : undefined} />
       )}
     </div>
   );
@@ -1463,8 +1510,6 @@ function AgentActivity({ agentId }: { agentId: string }) {
   const { isDemoMode } = useDemo();
   const activity = useRead(agentActivityRead(agentId, isDemoMode));
   return (
-    <div className="glass-card rounded-xl p-4 lg:p-5">
-      <ActivityTimeline agentEntries={activity.data ?? []} loading={activity.loading} failed={activity.failed} onRetry={activity.reload} frame="none" visible={10} />
-    </div>
+    <ActivityTimeline agentEntries={activity.data ?? []} loading={activity.loading} failed={activity.failed} onRetry={activity.reload} frame="profile" visible={10} />
   );
 }

@@ -2,9 +2,18 @@ import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { TabToolbar } from '../src/components/projects/TabLayout';
+import { SaveBar } from '../src/components/ui/SaveBar';
 import { TextInput } from '../src/components/ui/inputs/TextInput';
 import { projectRows, selectionFor, saveSelected } from '../src/lib/project-rows';
 import type { FilterState, Task } from '../src/lib/types';
+
+// Consequential updates stay explicit and scroll with the form.
+const projectActions = (dirty: boolean) => renderToStaticMarkup(createElement(SaveBar, {
+  dirty, form: 'project', saveLabel: 'Update project', onDiscard: () => {},
+}));
+assert.equal(projectActions(false), '');
+assert.match(projectActions(true), /Update project/);
+assert.doesNotMatch(projectActions(true), /\b(sticky|fixed)\b/);
 
 const searchToolbar = (value: string) => renderToStaticMarkup(createElement(TabToolbar, {
   search: { value, placeholder: 'Search tasks', onChange: () => {} },

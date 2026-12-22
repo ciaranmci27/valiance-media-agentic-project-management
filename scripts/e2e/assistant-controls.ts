@@ -12,6 +12,7 @@ import { DEMO_ASSISTANT_SERVICE, DEMO_ASSISTANT_SETTINGS, DEMO_MY_ASSISTANT, dem
 import { MODULE_IDS } from '../../src/lib/modules/registry';
 import { photoQuestion } from './assistant-fixture/photo';
 import { exerciseProfileHistory, exerciseProfileLayout, exerciseProfileRecheck } from './assistant-fixture/profile-layout';
+import { exerciseSettingEdits } from './assistant-fixture/setting-edits';
 import { exerciseUnifiedProfile } from './assistant-fixture/unified-profile';
 import { exerciseProfileCheck } from './assistant-fixture/profile-check';
 import { exerciseDirectory } from './assistant-fixture/directory';
@@ -34,7 +35,7 @@ async function assets() {
   for (const name of ['react', 'react-dom']) alias[name] = resolve(require.resolve(name + '/package.json'), '..');
   const js = await build({ entryPoints: [resolve(__dirname, 'assistant-fixture/page.tsx')], tsconfig: 'tsconfig.json',
     bundle: true, write: false, alias, minify: false, loader: { '.css': 'empty' }, define: { 'process.env': JSON.stringify({ NODE_ENV: 'production',
-      ...(process.argv.includes('--analytics') ? { NEXT_PUBLIC_SUPABASE_URL: origin, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture-only' } : {}),
+      ...(process.argv.includes('--analytics') || process.argv.includes('--autosave') ? { NEXT_PUBLIC_SUPABASE_URL: origin, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture-only' } : {}),
     }) } });
   return { dir, css, js: js.outputFiles[0].text };
 }
@@ -193,6 +194,13 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
     }
   };
   try {
+    if (process.argv.includes('--autosave')) {
+      await exerciseSettingEdits(page, screenshot);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(writes, []);
+      console.log('Passed settings autosave', width, theme);
+      return;
+    }
     if (process.argv.includes('--unified')) {
       await exerciseUnifiedProfile(page, screenshot);
       assert.deepEqual(errors, []);
@@ -300,9 +308,10 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
     await page.getByText(/Approved. The person still needs/).waitFor();
     assert.deepEqual(writes.pop(), { id: 'review', decision: 'approve' });
     await page.goto(link + '&mail');
-    await button('Enable').click();
+    await page.getByRole('switch', { name: 'Read work' }).click();
+    assert.deepEqual(writes, [], 'Read access requires confirmation after approval');
     await page.getByRole('dialog').getByRole('button', { name: 'Enable' }).click();
-    await button('Enable').waitFor({ state: 'hidden' });
+    await page.getByText('Read work enabled.').waitFor();
     assert.deepEqual(writes.pop(), { agent_id, version: 'enable', action: 'enable', setting: 'read_work' });
     const inbox = page.getByRole('switch', { name: /work@example.test/ });
     await inbox.click();
@@ -329,7 +338,7 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
     stage = 'team';
     await page.goto(home + '&view=settings&action=team.read&mail');
     await page.getByText('Look up teammates', { exact: true }).waitFor();
-    await button('Enable').click();
+    await page.getByRole('switch', { name: 'Look up teammates' }).click();
     assert.deepEqual(writes, [], 'Team lookup requires confirmation');
     await page.getByRole('dialog').getByRole('button', { name: 'Enable' }).click();
     await page.getByText('Look up teammates enabled.').waitFor();

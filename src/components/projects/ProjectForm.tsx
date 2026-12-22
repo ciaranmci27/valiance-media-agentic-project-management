@@ -89,6 +89,7 @@ interface ProjectFormState {
   dirty: boolean;
   saving: boolean;
   blocked?: boolean;
+  message?: string;
   submit: (e: FormEvent) => void;
   discard: () => void;
   /** Dialogs that belong to the form. */
@@ -152,13 +153,13 @@ function ProjectEditPanel({ project, onClose }: { project: Project; onClose: () 
 function ProjectMembersPanel({ project, onClose }: { project: Project; onClose: () => void }) {
   const formRef = useRef<HTMLFormElement>(null);
   const form = useProjectMembersForm(project, onClose);
-  return <FormPanel form={form} formRef={formRef} project={project} title="Project members" saveLabel="Save members" onClose={onClose} />;
+  return <FormPanel form={form} formRef={formRef} project={project} title="Project members" saveLabel="Update members" onClose={onClose} />;
 }
 
 function ProjectDetailsPanel({ project, onClose }: { project: Project; onClose: () => void }) {
   const formRef = useRef<HTMLFormElement>(null);
   const form = useProjectDetailsForm(project, formRef, onClose);
-  return <FormPanel form={form} formRef={formRef} project={project} title="Edit project" saveLabel="Save changes" onClose={onClose} />;
+  return <FormPanel form={form} formRef={formRef} project={project} title="Edit project" saveLabel="Update project" onClose={onClose} />;
 }
 
 function FormPanel({ form, formRef, project, title, saveLabel, onClose }: {
@@ -177,7 +178,7 @@ function FormPanel({ form, formRef, project, title, saveLabel, onClose }: {
       onClose={dismiss}
       after={<>{dialog}{form.after}</>}
       header={<PanelHeader id="edit-project-title" title={title} detail={project.name} onClose={dismiss} />}
-      footer={<SaveBar placement="panel" form={PANEL_FORM_ID} dirty={form.dirty} saving={form.saving} disabled={form.blocked} saveLabel={saveLabel} onDiscard={form.discard} />}
+      footer={<SaveBar placement="panel" form={PANEL_FORM_ID} dirty={form.dirty} saving={form.saving} disabled={form.blocked} saveLabel={saveLabel} message={form.message ?? 'Project changes can notify the team.'} onDiscard={form.discard} />}
     >
       <form id={PANEL_FORM_ID} ref={formRef} onSubmit={form.submit} noValidate>
         {form.sections.map(({ key, body, ...section }) => <PanelSection key={key} {...section}>{body}</PanelSection>)}
@@ -186,36 +187,31 @@ function FormPanel({ form, formRef, project, title, saveLabel, onClose }: {
   );
 }
 
-/**
- * A project's settings, as its page's Settings tab: the fields the Edit
- * project panel holds, as cards two to a row from lg up, with the save bar
- * pinned to the bottom once something changed. The tab stays mounted while
- * another is open, so edits wait there; untouched fields follow live changes
- * to the project (Time's "Turn on" included), so a later save never undoes them.
- */
+// Updating any project field can notify the team. Confirm the whole draft
+// once so a single edit across several cards sends only one project update.
 export function ProjectSettings({ project }: { project: Project }) {
   const { access } = useAuth();
   return membersOnly(access)
-    ? <ProjectMembersSettings project={project} />
-    : <ProjectDetailsSettings project={project} />;
+    ? <ProjectMembersSettings key={project.id} project={project} />
+    : <ProjectDetailsSettings key={project.id} project={project} />;
 }
 
 function ProjectMembersSettings({ project }: { project: Project }) {
   const formRef = useRef<HTMLFormElement>(null);
   const form = useProjectMembersForm(project);
-  return <FormCards form={form} formRef={formRef} saveLabel="Save members" />;
+  return <FormCards form={form} formRef={formRef} saveLabel="Update members" />;
 }
 
 function ProjectDetailsSettings({ project }: { project: Project }) {
   const formRef = useRef<HTMLFormElement>(null);
   const form = useProjectDetailsForm(project, formRef);
-  return <FormCards form={form} formRef={formRef} saveLabel="Save changes" />;
+  return <FormCards form={form} formRef={formRef} saveLabel="Update project" />;
 }
 
 function FormCards({ form, formRef, saveLabel }: { form: ProjectFormState; formRef: RefObject<HTMLFormElement | null>; saveLabel: string }) {
   // Following a link away with unsaved edits asks first (the app's dialog;
   // closing or reloading the page, the browser's own). Another of the
-  // project's tabs keeps the edits, and Discard on the bar drops them here.
+  // project's tabs keeps the edits until the person updates or discards them.
   const { dialog: discardDialog } = useDiscardGuard(form.dirty || form.saving, () => {}, PROJECT_DISCARD, { links: true });
   const odd = form.sections.length % 2 === 1;
   return (
@@ -233,8 +229,17 @@ function FormCards({ form, formRef, saveLabel }: { form: ProjectFormState; formR
             );
           })}
         </CardRow>
+        <SaveBar
+          dirty={form.dirty}
+          saving={form.saving}
+          disabled={form.blocked}
+          onDiscard={form.discard}
+          form={SETTINGS_FORM_ID}
+          saveLabel={saveLabel}
+          message={form.message ?? 'Project changes can notify the team.'}
+          className="mt-4"
+        />
       </form>
-      <SaveBar dirty={form.dirty} saving={form.saving} disabled={form.blocked} onDiscard={form.discard} form={SETTINGS_FORM_ID} saveLabel={saveLabel} className="mt-6" />
       {form.after}
       {discardDialog}
     </>
@@ -320,7 +325,7 @@ function basicsOf(project: Project, clientId: string): ProjectBasics {
 
 /** The full form: basics, people, schedule, time and budget, billing. */
 function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElement | null>, onSaved?: () => void): ProjectFormState {
-  const { team, contacts, updateProject, addProjectContact, getPrimaryClient } = useApp();
+  const { team, contacts, portalSettings, updateProject, addProjectContact, getPrimaryClient } = useApp();
   const { access, teamMemberId } = useAuth();
   const brand = useBrand();
   // A budget is in the workspace currency; the symbol sits on the side its locale puts it.
@@ -375,8 +380,7 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
   const [showErrors, setShowErrors] = useState(false);
   const errors = showErrors ? validateProjectBasics(fields, { creating: false, rights }) : {};
   const [showNewContactForm, setShowNewContactForm] = useState(false);
-  // The form scrolls and the save bar is pinned: after a blocked save, bring the
-  // first error into view once it has rendered.
+  // Bring the first error into view after a blocked update.
   const [errorTick, setErrorTick] = useState(0);
   useEffect(() => {
     if (!errorTick) return;
@@ -446,6 +450,8 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
           value={fields.name}
           onChange={(name) => set({ name })}
           placeholder="Website refresh"
+          description={fields.name.trim() !== base.name && portalSettings?.some(portal => portal.project_id === project.id)
+            ? 'Renaming this project can change its client portal link.' : undefined}
           error={errors.name}
         />
         {/* The home project stays active: Settings > Workspace > Projects hides it instead. */}
@@ -703,6 +709,10 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
 
   return {
     sections,
+    message: blocked ? 'Check project contacts before linking again.'
+      : rights.manageBilling && (fields.budgetType !== base.budgetType || fields.budgetValue !== base.budgetValue)
+        ? 'Budget changes can notify the team and client.'
+        : undefined,
     blocked,
     dirty,
     saving,

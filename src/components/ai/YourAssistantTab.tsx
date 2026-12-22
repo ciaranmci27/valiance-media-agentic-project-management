@@ -5,7 +5,7 @@ import { useFormSnapshot } from '@/lib/use-form-snapshot';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { Card, CardActions, CardRow } from '@/components/ui/Card';
 import { Pill } from '@/components/ui/Pill';
-import { managementView } from '@/lib/agent-sections';
+import { assistantPanel, managementView } from '@/lib/agent-sections';
 import { ManagementSkeleton } from '@/components/agent/profile/ManagementSkeleton';
 import { connectionBlock } from './assistant/assistant-view';
 import { sortingFor } from './assistant/inbox-status';
@@ -71,26 +71,29 @@ function Connections({ chat, apps, keys }: { chat?: ReactNode; apps?: ReactNode;
   );
 }
 
-function AssistantDetailSkeleton({ section, isDemo }: { section: AssistantView; isDemo: boolean }) {
+function AssistantDetailSkeleton({ section, isDemo, management }: { section: AssistantView; isDemo: boolean; management: boolean }) {
   const { access } = useAuth();
   const guest = access?.role === 'guest';
-  const managed = managementView(section);
+  const managed = management && managementView(section);
+  const panel = assistantPanel(section);
   // Only the requested destination is known until the assistant answers.
   return (
     <div className="space-y-6">
       <div aria-hidden="true" className="border-b border-white/[0.08] px-3 pt-2 pb-2.5 text-sm font-medium text-zinc-400">
-        {ASSISTANT_VIEW_LABELS[section]}
+        {ASSISTANT_VIEW_LABELS[panel]}
       </div>
       {managed && <ManagementSkeleton view={managed} />}
       {section === 'profile' && <ProfileSkeleton personal isDemo={isDemo} />}
-      {section === 'activity' && <ActivitySkeleton />}
+      {panel === 'activity' && <ActivitySkeleton />}
+      {management && section === 'activity' && <ManagementSkeleton view="history" />}
       {section === 'memory' && <MemorySkeleton isDemo={isDemo} />}
       {section === 'connections' && (
         <Connections chat={<ChatAccountsSkeleton />}
           apps={(!guest || connectScopesFor(access).length > 0) && <ConnectAiSkeleton />}
           keys={!guest && !isDemo && <PersonalKeysSkeleton />} />
       )}
-      {section === 'settings' && <AssistantSettingsSkeleton />}
+      {panel === 'settings' && <AssistantSettingsSkeleton />}
+      {management && section === 'settings' && <ManagementSkeleton view="rules" />}
       {section === 'overview' && (
         <Skeleton label="Loading overview">
           <AssistantOverviewCard
@@ -244,6 +247,7 @@ export function YourAssistantTab({ hub, anchor, onOpenSetup, ...navigation }: As
   const AiIcon = ICONS.ai;
   const offForOwner = !hub.access.assistantContent && access?.role === 'owner' && !!hub.assistant?.agents_on && !!onOpenSetup;
   const isGuest = access?.role === 'guest';
+  const management = hub.access.companyAgents && !isGuest && !isDemoMode;
   const canMakeKeys = !!teamMemberId && access?.status === 'active' && !isDemoMode && !isGuest;
   const guestTools = useGuestTools(navigation.visible !== false && isGuest && !!hub.assistant && (!view?.assistant || navigation.section === 'connections'), isDemoMode);
   const tools = (
@@ -259,13 +263,13 @@ export function YourAssistantTab({ hub, anchor, onOpenSetup, ...navigation }: As
   if (session?.assistant) {
     return <>
       <AssistantHome key={identity + '/' + session.assistant.id} {...navigation} view={session} assistant={session.assistant}
-        management={hub.access.companyAgents && !isGuest && !isDemoMode} checking={checking} tools={tools} />
+        management={management} checking={checking} tools={tools} />
       {checking && (read.failed ? (
         <EmptyState framed variant="error" title="Could not check assistant access" description="Try again to reopen this section." onRetry={read.reload} />
-      ) : <AssistantDetailSkeleton section={navigation.section} isDemo={isDemoMode} />)}
+      ) : <AssistantDetailSkeleton section={navigation.section} isDemo={isDemoMode} management={management} />)}
     </>;
   }
-  if (!hub.assistant && !read.failed) return <AssistantDetailSkeleton section={navigation.section} isDemo={isDemoMode} />;
+  if (!hub.assistant && !read.failed) return <AssistantDetailSkeleton section={navigation.section} isDemo={isDemoMode} management={management} />;
 
   // Even while assistants are off, people can manage their own tools.
   const overview = (

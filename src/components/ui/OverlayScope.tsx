@@ -19,12 +19,12 @@ function Mount({ target }: { target: HTMLElement | null }) {
   return null;
 }
 
-export function OverlayScope({ children }: { children: ReactNode }) {
+export function OverlayScope({ children, visible = true }: { children: ReactNode; visible?: boolean }) {
   const [target] = useState(() => {
     if (typeof document === 'undefined') return null;
     const element = document.createElement('div');
     element.className = 'contents';
     return element;
   });
-  return <PopupHost.Provider value={target}><Mount target={target} />{children}</PopupHost.Provider>;
+  return <PopupHost.Provider value={target}><Mount target={visible ? target : null} />{children}</PopupHost.Provider>;
 }

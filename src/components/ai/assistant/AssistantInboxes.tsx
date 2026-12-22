@@ -91,17 +91,23 @@ function Choices({ assistant, identity, busy, onSaving, onChanged, onReadyChange
   return (
     <div ref={container} className="space-y-3">
       <p className="wrap-anywhere text-xs leading-relaxed text-zinc-400">
-        PM keeps forwarded copies for you and anyone you share them with.{data.owners_read_personal && ' Workspace owners can also read them.'}
-        {' '}Choose which inboxes {assistant.name} can use. Sorting reads incoming mail. With sorting off, only the replies you request can be drafted. Sharing never sends mail.
+        Choose which forwarded emails {assistant.name} can read. Sharing never sends mail.
+        {data.owners_read_personal && ' Workspace owners can also read forwarded mail.'}
+        {!data.legacy && ' New inboxes stay private until you share them.'}
       </p>
-      {data.legacy && (data.sorting || shared.length > 0) && (
-        <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-          <span>{data.sorting ? 'Sorting currently includes new inboxes.' : 'Choose inboxes here to keep new addresses private.'}</span>
-          <Button size="sm" variant="secondary" disabled={disabled} onClick={() => void save('keep', false)}>Keep new inboxes private</Button>
-        </div>
-      )}
       {!data.can_share && <p className="text-xs text-zinc-400">New sharing is unavailable. You can still remove access.</p>}
       <div className="divide-y divide-white/[0.06]">
+        {data.legacy && (data.sorting || shared.length > 0) && (
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
+            <div className="min-w-0 flex-1 basis-44">
+              <p className="text-sm font-medium text-input-text">New inboxes</p>
+              <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+                {data.sorting ? 'Shared automatically.' : 'Shared automatically when sorting is on.'} Keeping new inboxes private leaves existing choices unchanged.
+              </p>
+            </div>
+            <Button size="sm" variant="secondary" disabled={disabled} onClick={() => void save('keep', false)}>Keep private</Button>
+          </div>
+        )}
         {data.inboxes.slice(0, shown).map(row => (
           <Toggle key={row.id} className="py-3 last:pb-0" label={<span className="wrap-anywhere">{row.name && row.name !== row.address ? row.name + ' · ' : ''}{row.address}</span>}
             checked={row.shared} disabled={disabled || (!row.shared && (!data.can_share || !row.enabled))}

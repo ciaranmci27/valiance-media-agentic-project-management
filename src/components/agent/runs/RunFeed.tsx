@@ -24,7 +24,7 @@ import { CountBadge } from '@/components/ui/CountBadge';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { FilterButton, FilterOption, FilterSection } from '@/components/ui/FilterButton';
-import { RUN_COLUMNS, RunRowsSkeleton } from '@/components/agent/profile/ProfileLoading';
+import { PROFILE_FEED_BODY, PROFILE_RUN_WIDTHS, RUN_COLUMNS, RunRowsSkeleton } from '@/components/agent/profile/ProfileLoading';
 import {
   RunDetailModal, RunStarted, RunStatusPill, runLengthLabel,
 } from '@/components/agent/runs/RunParts';
@@ -141,7 +141,7 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
           type="button"
           {...(run.source === 'run' ? intent(() => void warmRead(agentRunDetailRead(run.id, isDemoMode))) : {})}
           onClick={(e) => { e.stopPropagation(); setOpenRunId(run.id); }}
-          className="block max-w-full truncate rounded text-left text-sm font-medium text-white hover:text-brand-300 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+          className={`${lockAgent ? 'line-clamp-2 wrap-anywhere' : 'block truncate'} max-w-full rounded text-left text-sm font-medium text-white hover:text-brand-300 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500`}
         >
           {runTitle(run)}
         </button>
@@ -179,7 +179,7 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
     } as Column<AgentRunSummary>]),
     { ...RUN_COLUMNS.title, render: titleCell },
     { ...RUN_COLUMNS.started, render: (run) => <RunStarted iso={run.started_at} /> },
-    { ...RUN_COLUMNS.length, render: (run) => <span className="tabular-nums whitespace-nowrap">{runLengthLabel(run, now) || muted('Not reported')}</span> },
+    { ...RUN_COLUMNS.length, render: (run) => <span className={lockAgent ? 'tabular-nums' : 'tabular-nums whitespace-nowrap'}>{runLengthLabel(run, now) || muted('Not reported')}</span> },
   ];
 
   const mobileCard = (run: AgentRunSummary) => {
@@ -252,7 +252,7 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
   return (
     <Card toolbar id={lockAgent ? 'profile-runs' : 'agent-runs'} icon={<PlayCircle />} title="Runs"
       afterTitle={feed.data && <CountBadge count={total} label={count} tone="neutral" showZero />}
-      action={controls} bodyClassName="border-t border-white/[0.06]">
+      action={controls} scrollBody={lockAgent} bodyClassName={lockAgent ? PROFILE_FEED_BODY : 'border-t border-white/[0.06]'}>
       {feed.loading ? (
         <RunRowsSkeleton lockAgent={lockAgent} />
       ) : feed.failed ? (
@@ -275,7 +275,8 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
       ) : (
         <DataTable
           bare
-          columns={columns}
+          fixedLayout={lockAgent}
+          columns={lockAgent ? columns.map(column => ({ ...column, width: PROFILE_RUN_WIDTHS[column.key] })) : columns}
           data={runs}
           keyExtractor={(run) => run.id}
           onRowClick={(run) => setOpenRunId(run.id)}

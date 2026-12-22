@@ -29,8 +29,8 @@ import { formatAgo } from '@/lib/time-format';
  * Rules > Limits: how hard the agent may run (runs at once, requests a
  * minute, a budget per period), and a status line while it is paused. An
  * empty field is no limit. Limits are a workspace Owner's to change. The
- * card is controlled: the Rules tab holds its draft and saves it with the
- * rest of the tab through one save bar (DESIGN.md Rule 8). Pausing is for
+ * Rules tab holds each draft until the number field loses focus, then
+ * saves valid limits automatically (DESIGN.md Rule 8). Pausing is for
  * whoever may manage the agent, from the profile header (useAgentPause).
  * Paused, it still reads, reports its heartbeat and its usage; every other
  * write is refused.
@@ -105,7 +105,8 @@ export function useAgentPause(agentId: string, agentName: string) {
   return { busy, setPaused };
 }
 
-export function LimitsPanel({ agentName, limits, usage, pausedAt, canEditLimits, copies, draft, onDraft }: {
+export function LimitsPanel({ className = '', agentName, limits, usage, pausedAt, canEditLimits, copies, draft, onDraft }: {
+  className?: string;
   agentName: string;
   /** Copies at once: whoever may manage the agent changes it (not only an Owner). */
   copies?: { value: number | ''; onChange: (value: number | '') => void; canEdit: boolean; live: AgentCopiesState | null };
@@ -126,7 +127,7 @@ export function LimitsPanel({ agentName, limits, usage, pausedAt, canEditLimits,
       title="Limits"
       icon={<Gauge />}
       id="rp-limits"
-      className="scroll-mt-6"
+      className={`scroll-mt-6 ${className}`}
       description={`How hard ${agentName} may run. Over its budget, or with a run past its limit, it is refused writes as if paused: it still reads, reports its heartbeat and its usage. Spend is what its host reports, so set a limit with your AI provider too.`}
     >
       <div className="space-y-4">

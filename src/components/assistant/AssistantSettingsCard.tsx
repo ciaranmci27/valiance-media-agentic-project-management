@@ -20,6 +20,7 @@ import { agentAutonomyRead } from '@/lib/reads';
 import {
   AUTONOMY_FIELD_LABEL, AUTONOMY_WORDS, autonomyChangedLine, autonomyChoices, mayChangeAutonomy, type AutonomyLevel,
 } from '@/lib/autonomy-levels';
+import { useAutonomyChange } from '@/components/agent/useAutonomyChange';
 import { saveAgentAutonomy } from '@/components/agent/autonomy-api';
 import { AutonomyRequest } from '@/components/agent/AutonomyRequest';
 
@@ -78,8 +79,11 @@ export function AssistantSettingsCard({ assistant, capabilities, isDemo, action,
     }
   };
 
+  const approval = useAutonomyChange(assistant.id, level, autonomy, isDemo || busy === 'level', setLevel);
+
   return (
     <div className="@container space-y-6">
+      {approval.dialog}
       <Card id="assistant-settings-heading" title="Assistant settings" icon={<SlidersHorizontal />} action={action}>
         <div className="grid items-start gap-4 @3xl:grid-cols-2 lg:gap-6">
           <div className="space-y-2">
@@ -118,7 +122,7 @@ export function AssistantSettingsCard({ assistant, capabilities, isDemo, action,
                   <Select
                     label={AUTONOMY_FIELD_LABEL}
                     value={level}
-                    onChange={(level) => void setLevel(level as AutonomyLevel)}
+                    onChange={(level) => approval.choose(level as AutonomyLevel)}
                     options={autonomyChoices({ level: autonomy.level, may_set: [...autonomy.may_set, level] })}
                     disabled={isDemo || busy === 'level' || !mayChangeAutonomy(autonomy)}
                     description={AUTONOMY_WORDS[level].description}
@@ -126,8 +130,8 @@ export function AssistantSettingsCard({ assistant, capabilities, isDemo, action,
                 </div>
                 <div className="sm:pt-6"><AutonomyRequest agentId={assistant.id} view={autonomy} isDemo={isDemo} /></div>
               </div>
-              {levelUndo && levelUndo.to === level && (
-                <UndoLine onUndo={() => void setLevel(levelUndo.from, true)} busy={busy === 'level'}>
+              {levelUndo && levelUndo.to === level && autonomy.may_set.includes(levelUndo.from) && (
+                <UndoLine onUndo={() => approval.choose(levelUndo.from, true)} busy={busy === 'level'}>
                   {`${autonomyChangedLine(assistant.name, levelUndo.to)}.`}
                 </UndoLine>
               )}

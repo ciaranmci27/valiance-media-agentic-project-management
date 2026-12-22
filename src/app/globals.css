@@ -1433,7 +1433,7 @@ a.bg-brand-500 {
    and layers"). Use them as z-(--z-panel); raw z-50 and up, and z-[n] from
    30, fail npm run check:design. Small local stacking (z-[1], z-10) is fine. */
 :root {
-  --z-sticky: 20; /* sticky headers, SelectionBar, SaveBar on a screen */
+  --z-sticky: 20; /* sticky headers and SelectionBar */
   --z-fab: 30; /* the floating Ask button */
   --z-dock: 35; /* the Ask panel docked beside the page (1280px and up) */
   --z-nav: 40; /* the phone sidebar drawer and its scrim */
@@ -1447,7 +1447,7 @@ a.bg-brand-500 {
 
 /* Ask AI (components/chat/AskButton): the round button bottom right, a pure
    overlay that never changes the page's layout. It sits above any bar pinned
-   to the bottom (--bottom-inset, published by SaveBar and SelectionBar
+   to the bottom (--bottom-inset, published by SelectionBar
    through useBottomInset), and fades out, unclickable, while something it
    would cover is under it (data-covered, set by its own hit-test). */
 :root {
@@ -1513,7 +1513,7 @@ a.bg-brand-500 {
   }
 }
 /* The contents' fade has no specificity (:where), so a child's own
-   animation (a SaveBar sliding up) always wins. */
+   animation (a SelectionBar sliding up) always wins. */
 .panel-in {
   animation: panel-in var(--panel-motion);
 }

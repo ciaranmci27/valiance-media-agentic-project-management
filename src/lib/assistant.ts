@@ -62,11 +62,11 @@ export const SWITCH_GROUPS: { label: string; switches: AssistantSwitch[] }[] = [
   { label: 'Projects and tasks', switches: ['read_work', 'read_team', 'create_tasks', 'edit_tasks', 'assign_tasks', 'edit_work', 'manage_schedules', 'post_comments', 'share_files'] },
   { label: 'Personal assistance', switches: ['remind_me', 'remember', 'read_attachments'] },
   { label: 'Inbox', switches: ['sort_inbox', 'draft_replies', 'inbox_comments', 'inbox_files', 'inbox_context', 'inbox_leads'] },
-  { label: 'Client updates', switches: ['read_history', 'send_updates'] },
-  { label: 'Client portal', switches: ['read_portal', 'publish_portal'] },
   { label: 'Contacts', switches: ['read_clients', 'edit_clients'] },
   { label: 'Sales', switches: ['read_sales', 'edit_sales'] },
   { label: 'Time', switches: ['read_time', 'track_time'] },
+  { label: 'Client updates', switches: ['read_history', 'send_updates'] },
+  { label: 'Client portal', switches: ['read_portal', 'publish_portal'] },
   { label: 'Billing', switches: ['read_billing', 'draft_invoices', 'read_reports'] },
 ];
 

@@ -23,8 +23,7 @@ import { fabProbePoints, hidesControl, INTERACTIVE_SELECTOR } from '@/lib/panels
  * answer landed they have not read; live, through the chat timeline pings.
  *
  * A pure overlay (--z-fab): it never changes the page's layout. It rises
- * above bars pinned to the bottom (--bottom-inset, from SaveBar and
- * SelectionBar), and gets out of the way: on scroll end and resize it
+ * above the pinned SelectionBar (--bottom-inset) and gets out of the way: on scroll end and resize it
  * hit-tests its own box (elementsFromPoint) and, from 640px, fades out,
  * unclickable, only while it hides at least 40% of a control (a small button
  * or icon under it; wide rows and cards never count). On phones it never

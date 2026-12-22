@@ -25,7 +25,7 @@ export default function WorkspaceSettingsPage() {
   const [dirtyBrand, setDirtyBrand] = useState(false);
   const [dirtyRegion, setDirtyRegion] = useState(false);
   const edits = [dirtyBrand && 'Brand', dirtyRegion && 'Region'].filter(Boolean);
-  const guard = useDiscardGuard(edits.length > 0, () => {}, `You have unsaved edits in ${edits.join(' and ')}. Leaving discards them.`, { links: true });
+  const guard = useDiscardGuard(edits.length > 0, () => {}, `You have unsaved edits in ${edits.join(' and ')}. Leaving discards them.`, { links: true, autoSave: true });
   return (
     <>
       {guard.dialog}

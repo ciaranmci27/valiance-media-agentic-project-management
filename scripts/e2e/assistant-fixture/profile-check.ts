@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type { Page, Route } from 'playwright-core';
 import type { ProfileView } from '../../../src/lib/agent-personalization';
-import { demoAgentDetail } from '../../../src/lib/demo-agent-profile';
+import { demoAgentAutonomy, demoAgentDetail } from '../../../src/lib/demo-agent-profile';
 import { demoAgentAccess, demoAgentPowers, demoAgentTree } from '../../../src/lib/demo-agent-access';
 import { DEMO_ATLAS } from '../../../src/lib/demo-agents-home';
 
@@ -16,7 +16,43 @@ export const original: ProfileView = {
   },
 };
 
+async function exerciseProfileTyping(page: Page) {
+  const path = '**/api/workspace/agents/test/profile';
+  const rolesPath = '**/api/workspace/agents/roles';
+  const suggestions = (route: Route) => route.fulfill({ json: { success: true, data: [] } });
+  await page.route(rolesPath, suggestions);
+  let stored = original;
+  const roles: string[] = [];
+  const endpoint = async (route: Route) => {
+    if (route.request().method() === 'PATCH') {
+      const { draft } = route.request().postDataJSON();
+      roles.push(draft.role);
+      stored = { ...stored, revision: String(roles.length), draft: { ...draft, role: draft.role.trim().toLowerCase().replace(/\s+/g, '-') } };
+    }
+    return route.fulfill({ json: { success: true, data: stored } });
+  };
+  const patch = () => page.waitForResponse(response => response.request().method() === 'PATCH' && response.url().endsWith('/test/profile'));
+  await page.route(path, endpoint);
+  try {
+    await page.goto('/ai?view=profile-check');
+    const role = page.getByRole('textbox', { name: 'Role', exact: true });
+    await Promise.all([patch(), role.fill('Code ')]);
+    await page.waitForFunction(() => document.body.dataset.dirty === 'false');
+    assert.equal(await role.inputValue(), 'Code ');
+    await Promise.all([patch(), role.pressSequentially('Reviewer')]);
+    await page.waitForFunction(() => document.body.dataset.dirty === 'false');
+    assert.equal(await role.inputValue(), 'Code Reviewer');
+    await role.blur();
+    assert.equal(await role.inputValue(), 'code-reviewer');
+    assert.deepEqual(roles, ['Code ', 'Code Reviewer']);
+  } finally {
+    await page.unroute(path, endpoint);
+    await page.unroute(rolesPath, suggestions);
+  }
+}
+
 export async function exerciseProfileCheck(page: Page) {
+  await exerciseProfileTyping(page);
   await exerciseEmailAccess(page);
   await exerciseProfileSections(page);
   await exerciseProjectSetup(page);
@@ -44,6 +80,7 @@ export async function exerciseProfileCheck(page: Page) {
   await page.route(path, endpoint);
   try {
     await page.goto('/ai?view=profile-check');
+    const patch = page.waitForRequest(request => request.method() === 'PATCH' && request.url().endsWith('/test/profile'));
     await name.fill(draft);
     checking = new Promise<void>(resolve => { releaseCheck = resolve; });
     await check();
@@ -61,8 +98,7 @@ export async function exerciseProfileCheck(page: Page) {
     await retry.click();
     assert.equal(await name.inputValue(), draft, 'Retry recovers the draft');
 
-    const patch = page.waitForRequest(request => request.method() === 'PATCH' && request.url().endsWith('/test/profile'));
-    await page.getByRole('button', { name: 'Save changes' }).click();
+    assert.equal(await page.getByRole('button', { name: 'Save', exact: true }).count(), 0);
     const request = await patch;
     assert.equal(request.postDataJSON().draft.name, draft);
     status = 403;
@@ -269,6 +305,8 @@ async function exerciseProfileSections(page: Page) {
     ['overview', 'Try asking', ''],
   ] as const;
   for (const [tab, title, section] of routes) {
+    let autonomy = demoAgentAutonomy('test');
+    const levels: string[] = [];
     let releaseDetail!: () => void;
     let releaseSection!: () => void;
     const waitDetail = new Promise<void>(r => { releaseDetail = r; });
@@ -284,7 +322,14 @@ async function exerciseProfileSections(page: Page) {
       if (path === 'agents/test/autonomy' && tab === 'rules' && reads.filter(p => p === path).length === 1) {
         return route.fulfill({ status: 500, json: { success: false, error: 'Interrupted' } });
       }
-      if (path === 'agents/test/autonomy') return reply(null);
+      if (path === 'agents/test/autonomy') {
+        if (route.request().method() === 'PUT') {
+          const { level } = route.request().postDataJSON();
+          levels.push(level);
+          autonomy = { ...autonomy, level };
+        }
+        return reply(autonomy);
+      }
       if (path === 'agents/test/access') return reply({ ...demoAgentAccess(DEMO_ATLAS), agent_id: 'test' });
       if (path === 'agents/test/powers') return reply({ ...demoAgentPowers(DEMO_ATLAS), agent_id: 'test' });
       if (path === 'agents/tree') return reply(demoAgentTree());
@@ -335,6 +380,21 @@ async function exerciseProfileSections(page: Page) {
         await page.evaluate(() => history.pushState(null, '', '?tab=rules'));
         await heading(title).waitFor();
         assert.equal(reads.filter(path => path === 'agents/test/autonomy').length, 2, 'Warm Rules reuses the same answer');
+        const choose = async (name: string) => {
+          await page.getByRole('combobox', { name: 'How much it asks' }).click();
+          await page.getByRole('option', { name: new RegExp(name) }).click();
+        };
+        const dialog = page.getByRole('dialog', { name: 'Allow more autonomy?' });
+        const saved = () => page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/autonomy'));
+        await choose('Fully autonomous');
+        await dialog.waitFor();
+        await page.waitForTimeout(800);
+        assert.deepEqual(levels, [], 'More autonomy always needs explicit approval');
+        await dialog.getByRole('button', { name: 'Cancel' }).click();
+        await choose('Fully autonomous');
+        await Promise.all([saved(), dialog.getByRole('button', { name: 'Allow', exact: true }).click()]);
+        await Promise.all([saved(), choose('Ask me first')]);
+        assert.deepEqual(levels, ['autonomous', 'ask_all'], 'Tightening approvals saves immediately');
       }
       assert(await heading(title).isVisible());
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), tab + ' fits when ready');

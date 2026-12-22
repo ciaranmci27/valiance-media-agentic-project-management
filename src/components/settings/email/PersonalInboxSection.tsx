@@ -417,7 +417,7 @@ function MyInboxForm({
 
   return (
     <EmailEditPanel title={editing ? `Edit ${editing.address}` : 'Connect your email'} form={form} saving={saving} blocked={blocked}
-      saveLabel={editing ? 'Save changes' : 'Connect'} onSave={onSave} onCancel={onCancel}>
+      saveLabel={editing ? 'Save' : 'Connect'} onSave={onSave} onCancel={onCancel}>
 
       <div className="grid grid-cols-1 gap-4">
         <TextInput

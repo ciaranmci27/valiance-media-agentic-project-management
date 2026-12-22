@@ -7,9 +7,9 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Bone, Skeleton } from '@/components/ui/Skeleton';
 import { Header } from '@/components/layout/Header';
 import {
-  AccessSkeleton, BillingSkeleton, OverviewSkeleton, ProjectsSkeleton, RulesSkeleton, RunsSkeleton, useProfileHash,
+  AccessSkeleton, BillingSkeleton, OverviewSkeleton, ProjectsSkeleton, RulesSkeleton, useProfileHash,
 } from '@/components/agent/profile/ProfileLoading';
-import { ActivityTimeline } from '@/components/agent/ActivityTimeline';
+import { ProfileActivitySkeleton } from '@/components/agent/profile/ActivityLayout';
 import { TAB_LABELS, TAB_SUBTITLES, profileDestination, profileSubtitles } from '@/components/agent/profile/profile-state';
 import { ProfileSkeleton } from '@/components/ai/profile/ProfileLayout';
 import { profileTabs } from '@/lib/agent-profile';
@@ -94,7 +94,7 @@ function CheckingProfile() {
     <Skeleton label="Checking access">
       <div aria-hidden="true" inert>
         <Header title={<Bone className="h-8 w-40 max-w-full" />} wrapTitle
-          subtitle={TAB_SUBTITLES[view]} subtitleOptions={profileSubtitles(tabs)}
+          subtitle={TAB_SUBTITLES[active]} subtitleOptions={profileSubtitles(tabs)}
           back={manager && <Bone className="h-7 w-24" />} actions={<Bone className="h-9 w-24 rounded-lg" />} />
         <div className="p-4 lg:p-6">
           <div className="border-b border-white/[0.08] px-3 pt-2 pb-2.5 text-sm font-medium text-zinc-400">
@@ -107,10 +107,7 @@ function CheckingProfile() {
             {view === 'access' && <AccessSkeleton personal={false} />}
             {view === 'billing' && <BillingSkeleton />}
             {view === 'overview' && <OverviewSkeleton />}
-            {view === 'runs' && <RunsSkeleton />}
-            {view === 'activity' && <div className="glass-card rounded-xl p-4 lg:p-5">
-              <ActivityTimeline agentEntries={[]} loading frame="none" />
-            </div>}
+            {active === 'activity' && <ProfileActivitySkeleton personal={false} runsFirst={view === 'runs'} />}
           </div>
         </div>
       </div>

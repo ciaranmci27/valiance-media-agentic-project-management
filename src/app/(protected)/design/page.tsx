@@ -31,6 +31,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Pill, PILL_TONES, type PillTone } from '@/components/ui/Pill';
 import { PriorityBadge, StatusBadge } from '@/components/ui/Badge';
 import { SaveBar } from '@/components/ui/SaveBar';
+import { AutoSave } from '@/components/ui/AutoSave';
 import { StatStrip } from '@/components/ui/StatStrip';
 import { LineChart } from '@/components/ui/LineChart';
 import { BarChart, type BarSeries } from '@/components/ui/BarChart';
@@ -812,7 +813,7 @@ function PillBlock() {
 
 function SaveBlock() {
   const [saved, setSaved] = useState('Valiance Media');
-  const [value, setValue] = useState('Valiance Media Studio');
+  const [value, setValue] = useState(saved);
   const [saving, setSaving] = useState(false);
   const [weekly, setWeekly] = useState(true);
   const [mentions, setMentions] = useState(false);
@@ -821,18 +822,23 @@ function SaveBlock() {
     toast('success', `${label} ${on ? 'on' : 'off'}`, { action: { label: 'Undo', onClick: () => set(!on) } });
   };
   return (
-    <Block title="Saving a form" components="SaveBar, useDiscardGuard, Toggle" rule="Rule 8">
+    <Block title="Saving settings" components="AutoSave, Toggle" rule="Rule 8">
       <div className="grid gap-6 lg:grid-cols-2">
         <div className="glass-card flex flex-col overflow-hidden rounded-xl">
           <div className="flex-1 space-y-4 p-4 lg:p-5">
-            <SettingsSectionHeader icon={SettingsIcon} title="Workspace name" description="A form: the save bar shows once something changed." />
+            <SettingsSectionHeader icon={SettingsIcon} title="Workspace name" description="Changes save automatically when you stop typing." />
             <TextInput label="Name" value={value} onChange={setValue} />
           </div>
-          <SaveBar
-            dirty={value !== saved}
-            saving={saving}
+          <AutoSave
+            value={value} dirty={value !== saved} saving={saving}
+            disabled={!value.trim()} message={!value.trim() ? 'Enter a name.' : undefined}
             onDiscard={() => setValue(saved)}
-            onSave={() => { setSaving(true); setTimeout(() => { setSaved(value); setSaving(false); }, 600); }}
+            onSave={async () => {
+              setSaving(true);
+              await new Promise(resolve => setTimeout(resolve, 300));
+              setSaved(value);
+              setSaving(false);
+            }}
           />
         </div>
         <div className="glass-card space-y-4 rounded-xl p-4 lg:p-5">

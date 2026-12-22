@@ -1,11 +1,11 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertCircle, AlertTriangle, Check, ChevronDown, Database, Loader2, Palette, RotateCw } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Check, ChevronDown, Database, Palette, RotateCw } from 'lucide-react';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { Button } from '@/components/ui/Button';
-import { useBottomInset } from '@/components/ui/panel-stack';
+import { AutoSave } from '@/components/ui/AutoSave';
 import { Toggle } from '@/components/ui/Toggle';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
@@ -80,7 +80,7 @@ const IDLE: LogoState = { busy: false, error: null, guard: null, outcome: null }
 /**
  * Settings > Workspace > Brand: what the app, the portal, emails and invoice
  * PDFs show as the company. Text, colors and how the logo renders in the
- * sidebar save together from a bar that shows while anything is unsaved;
+ * sidebar save together automatically;
  * logos upload on their own at once. A save sends only Brand's own fields,
  * so the Sidebar section's options are never touched from here. The preview
  * shows the unsaved draft. In the demo workspace everything stays on this
@@ -106,13 +106,12 @@ export function BrandSection({ onDirty }: { onDirty: (dirty: boolean) => void })
 
   const [draft, setDraft] = useState<BrandSettingsInput | null>(null);
   const form = draft ?? savedInput;
-  const dirty = draft !== null && !sameInput(draft, savedInput);
   // Colors whose hex is half typed or wrong: saving waits for them.
   const [invalid, setInvalid] = useState<ReadonlySet<string>>(new Set());
+  const dirty = invalid.size > 0 || (draft !== null && !sameInput(draft, savedInput));
   // Bumped to start the fields fresh (Discard, Reset), dropping half-typed text.
   const [formKey, setFormKey] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [bar, setBar] = useState<Outcome | null>(null);
   const [resetLine, setResetLine] = useState<Outcome | null>(null);
   const [logos, setLogos] = useState<Record<LogoKind, LogoState>>({ light: IDLE, dark: IDLE, favicon: IDLE, square_dark: IDLE });
   // Open by itself while any shade is changed by hand, until the Owner toggles it.
@@ -127,21 +126,18 @@ export function BrandSection({ onDirty }: { onDirty: (dirty: boolean) => void })
   const shadesOpen = shadesToggled ?? overrideCount > 0;
   const locked = !!migration || saving;
 
-  // A saved line goes after a few seconds; errors and Undo lines stay until the next change.
-  useEffect(() => {
-    if (bar?.tone !== 'done') return;
-    const timer = window.setTimeout(() => setBar(null), 6000);
-    return () => window.clearTimeout(timer);
-  }, [bar]);
+  const [resetting, setResetting] = useState(false);
 
   useEffect(() => {
-    onDirty(dirty);
+    onDirty(dirty || saving);
     return () => onDirty(false);
-  }, [dirty, onDirty]);
+  }, [dirty, saving, onDirty]);
 
   const edit = (patch: Partial<BrandSettingsInput>) => {
-    setDraft((previous) => ({ ...(previous ?? savedInput), ...patch }));
-    setBar(null);
+    setDraft((previous) => {
+      const next = { ...(previous ?? savedInput), ...patch };
+      return !saving && sameInput(next, savedInput) ? null : next;
+    });
     setResetLine(null);
   };
 
@@ -162,37 +158,17 @@ export function BrandSection({ onDirty }: { onDirty: (dirty: boolean) => void })
   };
 
   const save = async () => {
-    if (!dirty || saving || invalid.size > 0 || migration) return;
-    const input = brandChanges(form);
-    if (local) {
-      setLocalSettings({ ...saved, ...input });
-      setDraft(null);
-      setBar({ tone: 'done', text: 'Brand saved on this page. The demo workspace keeps it until you reload.' });
-      return;
-    }
-    setSaving(true);
-    const result = await saveBrand(input);
-    setSaving(false);
-    if (result.ok) {
-      // Edits typed while it saved stay as the next draft.
-      setDraft((current) => (current && !sameInput(current, { ...current, ...input }) ? current : null));
-      setBar({ tone: 'done', text: 'Brand saved. Everyone sees it now.' });
-      router.refresh();
-    } else if (!result.migration) {
-      setBar({ tone: 'error', text: `Not saved. ${result.message}` });
-    }
+    if (!dirty || saving || invalid.size > 0 || migration) return false;
+    const error = await applyWhole(form);
+    if (error) throw new Error(error);
+    setDraft((current) => current === form ? null : current);
   };
 
-  const discard = () => {
-    startFresh();
-    setBar(null);
-  };
-
-  /** Writes Brand's own fields of `input` at once (Reset and its Undo); the sidebar options stay as they are. */
+  /** Brand changes never include the separate sidebar options. */
   const applyWhole = async (input: BrandSettingsInput): Promise<string | null> => {
     const changes = brandChanges(input);
     if (local) {
-      setLocalSettings({ ...saved, ...changes });
+      setLocalSettings((current) => ({ ...(current ?? saved), ...changes }));
       return null;
     }
     setSaving(true);
@@ -204,7 +180,9 @@ export function BrandSection({ onDirty }: { onDirty: (dirty: boolean) => void })
   };
 
   const restore = async (previous: BrandSettingsInput, unsaved: BrandSettingsInput | null) => {
+    setResetting(true);
     const error = await applyWhole(previous);
+    setResetting(false);
     if (!error) {
       startFresh();
       setDraft(unsaved);
@@ -218,8 +196,9 @@ export function BrandSection({ onDirty }: { onDirty: (dirty: boolean) => void })
     if (locked) return;
     const previous = savedInput;
     const unsaved = dirty ? draft : null;
-    setBar(null);
+    setResetting(true);
     const error = await applyWhole(EMPTY_INPUT);
+    setResetting(false);
     if (error) {
       setResetLine({ tone: 'error', text: `Not reset, so nothing changed. ${error}`, onRetry: () => { void resetAll(); } });
       return;
@@ -319,19 +298,11 @@ export function BrandSection({ onDirty }: { onDirty: (dirty: boolean) => void })
     edit({ brandShades: Object.keys(next).length > 0 ? next : null });
   };
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    // Ctrl+S or Cmd+S saves while focus is anywhere in the section.
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' && dirty) {
-      event.preventDefault();
-      void save();
-    }
-  };
-
   const loading = !local && read.loading;
   const failed = !local && read.failed;
 
   return (
-    <section className="glass-card @container rounded-xl p-4 lg:p-5" onKeyDown={onKeyDown}>
+    <section className="glass-card @container rounded-xl p-4 lg:p-5">
       <SettingsSectionHeader icon={Palette} title="Brand" description={DESCRIPTION} />
 
       {local && <p className="-mt-3 mb-6 text-xs text-zinc-400">Demo workspace: changes last until you reload.</p>}
@@ -356,7 +327,7 @@ export function BrandSection({ onDirty }: { onDirty: (dirty: boolean) => void })
           )}
 
           <div className="grid grid-cols-1 gap-8 @2xl:grid-cols-[minmax(0,1fr)_17.5rem] @2xl:gap-10">
-            <fieldset key={formKey} disabled={!!migration} className="min-w-0">
+            <fieldset key={formKey} disabled={!!migration || resetting} className="min-w-0">
               <legend className="sr-only">Brand settings</legend>
 
               <Group title="Name" first>
@@ -555,18 +526,17 @@ export function BrandSection({ onDirty }: { onDirty: (dirty: boolean) => void })
             {resetLine && <OutcomeLine outcome={resetLine} busy={saving} className="mt-3" />}
           </div>
 
-          {(dirty || bar) && (
-            <SaveBar
-              dirty={dirty}
-              saving={saving}
-              blocked={migration
-                ? 'Your changes can be saved once the database is up to date.'
-                : invalid.size > 0 ? 'Fix the color marked in red to save.' : null}
-              outcome={bar}
-              onSave={() => { void save(); }}
-              onDiscard={discard}
-            />
-          )}
+          <AutoSave
+            dirty={dirty}
+            saving={saving && !resetting}
+            value={form}
+            disabled={!!migration || invalid.size > 0 || resetting}
+            message={migration
+              ? 'Your changes can be saved once the database is up to date.'
+              : invalid.size > 0 ? 'Fix the color marked in red to save.' : undefined}
+            onSave={save}
+            onDiscard={startFresh}
+          />
         </>
       )}
     </section>
@@ -671,50 +641,6 @@ export function SwitchRow({ label, description, checked, onChange, disabled = fa
         className="mt-0.5 flex-shrink-0"
       />
     </li>
-  );
-}
-
-/**
- * Pinned to the bottom of the screen while anything is unsaved: what is
- * pending, Discard and Save. After a save it is the one line that says so.
- * It publishes its height (useBottomInset), so the floating Ask button and
- * the toasts sit above it instead of on it.
- */
-export function SaveBar({ dirty, saving, blocked, outcome, onSave, onDiscard }: {
-  dirty: boolean;
-  saving: boolean;
-  /** Why Save is off, when it is (a color still marked red, the database not ready). */
-  blocked: string | null;
-  outcome: Outcome | null;
-  onSave: () => void;
-  onDiscard: () => void;
-}) {
-  const error = outcome?.tone === 'error';
-  const message = error ? outcome.text : dirty ? blocked ?? 'You have unsaved changes.' : outcome?.text ?? '';
-  const ref = useRef<HTMLDivElement>(null);
-  useBottomInset(ref, true, 16);
-  return (
-    <div ref={ref} className="pointer-events-none sticky bottom-4 z-(--z-sticky) mt-6">
-      <div className="glass-strong pointer-events-auto flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl px-4 py-3 shadow-[var(--shadow-overlay)] motion-safe:animate-fadeIn">
-        <p role={error ? 'alert' : 'status'} className="flex min-w-0 flex-1 items-center gap-2 text-sm text-zinc-200">
-          {error && <AlertCircle size={14} className="flex-shrink-0 text-red-300" aria-hidden="true" />}
-          {!error && !dirty && <Check size={14} className="flex-shrink-0 text-emerald-300" aria-hidden="true" />}
-          <span className="min-w-0">{message}</span>
-        </p>
-        {dirty && (
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" onClick={onDiscard} disabled={saving}>Discard</Button>
-            <Button
-              onClick={onSave}
-              disabled={saving || !!blocked}
-              icon={saving ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : undefined}
-            >
-              {saving ? 'Saving...' : error ? 'Try again' : 'Save'}
-            </Button>
-          </div>
-        )}
-      </div>
-    </div>
   );
 }
 

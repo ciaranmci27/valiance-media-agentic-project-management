@@ -53,6 +53,7 @@ function DeliveryPanel({ project, people, close }: { project: Project; people: T
     <TaskPanelShell labelledBy={title} kind="form" onClose={dismiss} after={dialog}
       header={<PanelHeader id={title} title="Project brief and health" detail={project.name} onClose={dismiss} />}
       footer={<SaveBar placement="panel" dirty={dirty} saving={saving} disabled={invalid || conflict}
+        saveLabel="Update delivery" message={conflict ? 'This update has changed.' : 'Project updates can notify the team.'}
         onSave={() => void save()} onDiscard={close} />}>
       <div className="space-y-5 p-5">
         {conflict && <p role="alert" className="text-sm text-amber-300">Someone changed this update. Copy your edits and reopen the panel for the latest version.</p>}

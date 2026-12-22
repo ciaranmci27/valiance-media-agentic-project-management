@@ -25,7 +25,7 @@ export default function SecuritySettingsPage() {
   const [dirtyAuditSettings, setDirtyAuditSettings] = useState(false);
   const [dirtyDataRetention, setDirtyDataRetention] = useState(false);
   const edits = [dirtyAuditSettings && 'Keeping the log', dirtyDataRetention && 'Keeping data'].filter(Boolean);
-  const guard = useDiscardGuard(edits.length > 0, () => {}, `You have unsaved edits in ${edits.join(' and ')}. Leaving discards them.`, { links: true });
+  const guard = useDiscardGuard(edits.length > 0, () => {}, `You have unsaved edits in ${edits.join(' and ')}. Leaving discards them.`, { links: true, autoSave: true });
   return (
     <>
       {guard.dialog}

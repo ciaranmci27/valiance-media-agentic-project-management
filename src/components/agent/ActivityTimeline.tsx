@@ -10,6 +10,7 @@ import { Tooltip } from '@/components/ui/Tooltip';
 import { Avatar } from '@/components/ui/Avatar';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
+import { ShowMore } from '@/components/ui/ShowMore';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Bone, Skeleton } from '@/components/ui/Skeleton';
 import { GroupLabel, RailCard, SubNav } from '@/components/projects/TabLayout';
@@ -59,9 +60,9 @@ interface ActivityTimelineProps {
   onRetry?: () => void;
   /**
    * card: its own "Recent activity" card (the project Overview). none: just
-   * the filter and the list, inside the caller's own section (a task).
+   * the filter and the list inside a task. Profile: one known agent.
    */
-  frame?: 'card' | 'none';
+  frame?: 'card' | 'none' | 'profile';
   /** How many entries show before "View all". */
   visible?: number;
   /**
@@ -83,6 +84,7 @@ export function ActivityTimeline({
 }: ActivityTimelineProps = {}) {
   const { agentActivity: storeActivity, team, projects } = useApp();
   const { access } = useAuth();
+  const profile = frame === 'profile';
   const blended = teamEntries !== undefined;
   // Telemetry (token counters, turn runtimes) is machine measurement at a volume
   // that buries the narrative. The store already excludes it; this filter keeps
@@ -182,7 +184,7 @@ export function ActivityTimeline({
   const emptyLabel = failed ? 'Activity could not load. Reload the page to try again.' : activeFilter === 'team' || (blended && agentActivity.length === 0) ? 'No team activity yet'
     : activeFilter === 'agents' || !blended ? 'No agent activity yet' : 'No activity yet';
 
-  // Defined once, framed two ways: the Overview's card, or a task's section.
+  // Only a mixed feed needs a team or agents filter.
   const filterNav = showFilter ? (
     <SubNav
       label="Show activity from"
@@ -195,13 +197,13 @@ export function ActivityTimeline({
       onChange={chooseFilter}
     />
   ) : undefined;
-  const pad = frame === 'card' ? 'px-4 pb-4 lg:px-5 lg:pb-5' : '';
+  const pad = profile ? 'px-4 py-3 lg:px-5' : frame === 'card' ? 'px-4 pb-4 lg:px-5 lg:pb-5' : '';
   const body = loading ? (
     <Skeleton className={`${pad} space-y-0.5`} label="Loading activity">
       <div className="pb-2"><Bone className="h-4 w-20" /></div>
       {Array.from({ length: Math.min(visible, frame === 'card' ? 4 : 10) }, (_, n) => (
         <div key={n} className="flex items-start gap-2.5 py-1.5">
-          <Bone className="mt-0.5 h-5 w-5 shrink-0 rounded-full" />
+          {!profile && <Bone className="mt-0.5 h-5 w-5 shrink-0 rounded-full" />}
           <div className="flex-1 space-y-1.5">
             <Bone className="h-3 w-3/4" />
             <Bone className="h-2.5 w-1/3" />
@@ -283,10 +285,9 @@ export function ActivityTimeline({
               const unverified = entry.description === 'Unverified';
               const inner = (
                 <>
-                  {/* Agent identity: the member's own avatar or initials */}
-                  <div className="flex-shrink-0 mt-0.5" aria-hidden="true">
+                  {!profile && <div className="flex-shrink-0 mt-0.5" aria-hidden="true">
                     <Avatar name={agentName} src={agentAvatar || undefined} size="xs" />
-                  </div>
+                  </div>}
 
                   {/* Content */}
                   <div className="flex-1 min-w-0">
@@ -294,9 +295,11 @@ export function ActivityTimeline({
                         unbreakable tokens: without break-words the line
                         runs past the card instead of wrapping in it. */}
                     <p className="text-xs text-zinc-300 leading-relaxed break-words">
-                      <span className="font-medium">{agentName}</span>
-                      <span className="text-zinc-600">{' - '}</span>
-                      <span className="text-zinc-400">{withinTask(entry.title, taskTitle)}</span>
+                      {!profile && <>
+                        <span className="font-medium">{agentName}</span>
+                        <span className="text-zinc-600">{' - '}</span>
+                      </>}
+                      <span className={profile ? 'text-sm text-zinc-200' : 'text-zinc-400'}>{withinTask(entry.title, taskTitle)}</span>
                     </p>
                     {(projectName || description || unverified) && (
                       <p className="text-[11px] text-zinc-500 mt-0.5 truncate">
@@ -337,7 +340,7 @@ export function ActivityTimeline({
       ))}
 
       {/* Show more */}
-      {!showAll && totalCount > visible && (
+      {!profile && !showAll && totalCount > visible && (
         <button
           onClick={() => setShowAll(true)}
           className="w-full flex items-center justify-center gap-1 py-2 text-xs text-brand-300 hover:text-brand-300 transition-colors"
@@ -370,6 +373,12 @@ export function ActivityTimeline({
         >
           {body}
         </RailCard>
+      ) : profile ? (
+        <>
+          {loading || grouped.length ? body : <div className={pad}>{body}</div>}
+          {!loading && !showAll && <ShowMore divider shown={visible} total={totalCount} step={totalCount}
+            noun="actions" onMore={() => setShowAll(true)} />}
+        </>
       ) : (
         <div>
           {filterNav && <div className="mb-3">{filterNav}</div>}

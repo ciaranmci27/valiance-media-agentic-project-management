@@ -4,10 +4,9 @@ import { useEffect, useState } from 'react';
 import { Archive } from 'lucide-react';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { SettingsSaveBar } from '@/components/settings/SettingsSaveBar';
+import { AutoSave } from '@/components/ui/AutoSave';
 import { Select } from '@/components/ui/inputs/Select';
 import { TextInput } from '@/components/ui/inputs/TextInput';
-import { toast } from '@/components/ui/Toast';
 import { workspaceApi } from '@/lib/agent-workspace';
 import { invalidateTables, peekReadBase, setReadData, useRead } from '@/lib/query-cache';
 import { auditSettingsRead } from '@/lib/reads';
@@ -29,6 +28,7 @@ export function AuditSettingsSection({ onDirty }: { onDirty: (dirty: boolean) =>
   const settings = read.data;
   const [retentionDraft, setRetention] = useState<string | null>(null);
   const [keysDraft, setKeys] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const retention = retentionDraft ?? String(settings?.retention_days ?? FOREVER);
   const keys = keysDraft ?? settings?.redact_keys.join(', ') ?? '';
@@ -50,33 +50,27 @@ export function AuditSettingsSection({ onDirty }: { onDirty: (dirty: boolean) =>
   }, [dirty, onDirty]);
 
   const confirm = useRetentionConfirm(AUDIT_RETENTION_RUN_UTC);
-  const save = () => {
-    if (!settings) return;
+  const save = async () => {
+    if (!settings) return false;
     const days = retention === FOREVER ? null : Number(retention);
     const shorter = shortenedRetention({ audit_retention_days: settings.retention_days }, { audit_retention_days: days }, ['audit_retention_days']);
-    void confirm.ask(shorter.map((key) => ({ key, label: 'Audit log', days: days as number })), () => {
-      // A live refresh can change which periods are shorter during the count.
-      if (JSON.stringify(peekReadBase(auditSettingsRead)) !== JSON.stringify(settings)) {
-        toast('error', 'Retention settings changed. Check the new values and save again.');
-        return;
-      }
-      void write();
-    });
-  };
-
-  const write = async () => {
     setBusy(true);
     try {
+      const accepted = await confirm.ask(shorter.map((key) => ({ key, label: 'Audit log', days: days as number })));
+      if (!accepted) {
+        setRetention(null);
+        return;
+      }
+      if (JSON.stringify(peekReadBase(auditSettingsRead)) !== JSON.stringify(settings)) {
+        throw new Error('Audit settings changed. Check the new values before trying again.');
+      }
       const next = await workspaceApi<AuditSettings>('/api/workspace/audit-settings', {
         method: 'PUT',
-        body: { retention_days: retention === FOREVER ? null : Number(retention), redact_keys: parsedKeys },
+        body: { retention_days: days, redact_keys: parsedKeys },
       });
       discard();
-      setReadData(auditSettingsRead, () => next);
+      if (peekReadBase(auditSettingsRead) === settings) setReadData(auditSettingsRead, () => next);
       invalidateTables(['business_settings', 'api_audit_log']);
-      toast('success', 'Audit settings saved');
-    } catch (error) {
-      toast('error', error instanceof Error ? error.message : 'Could not save. Try again.');
     } finally {
       setBusy(false);
     }
@@ -109,6 +103,8 @@ export function AuditSettingsSection({ onDirty }: { onDirty: (dirty: boolean) =>
               label="More fields to leave out"
               placeholder="ssn, iban"
               value={keys}
+              onFocus={() => setEditing(true)}
+              onBlur={() => setEditing(false)}
               disabled={busy || confirm.counting}
               onChange={(value) => setKeys(value === settings.redact_keys.join(', ') ? null : value)}
               aria-describedby="audit-redact-help"
@@ -118,7 +114,7 @@ export function AuditSettingsSection({ onDirty }: { onDirty: (dirty: boolean) =>
         </div>
       )}
       {confirm.dialog}
-      <SettingsSaveBar
+      <AutoSave value={[retentionDraft, keysDraft]} delay={0} paused={editing}
         dirty={dirty}
         saving={busy || confirm.counting}
         onDiscard={discard}

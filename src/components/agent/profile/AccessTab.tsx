@@ -26,6 +26,7 @@ import { Card } from '@/components/ui/Card';
 import { ShowMore } from '@/components/ui/ShowMore';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
+import { AutoSave } from '@/components/ui/AutoSave';
 import { SaveBar } from '@/components/ui/SaveBar';
 import { Select } from '@/components/ui/inputs/Select';
 import { MultiSelect } from '@/components/ui/inputs/MultiSelect';
@@ -69,7 +70,6 @@ type ReportDirty = (dirty: boolean) => void;
 
 function useReportDirty(report: ReportDirty, dirty: boolean) {
   useEffect(() => { report(dirty); }, [report, dirty]);
-  useEffect(() => () => report(false), [report]);
 }
 
 export function AccessTab({ detail, keyPowers, suspended, managedBy, status, onAudienceDirty, onModelDirty, connect, reads, advancedOpen = false, technicalAnchor }: {
@@ -94,6 +94,9 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, status, onA
   const name = detail.agent.name;
   const personal = !!detail.agent.delegate_of;
   const access = useRead(personal ? null : agentAccessRead(agentId, isDemoMode));
+  useEffect(() => {
+    if (!access.data) onAudienceDirty(false);
+  }, [access.data, onAudienceDirty]);
   const powers = useRead(detail.keys !== undefined && !detail.agent.delegate_of ? agentPowersRead(agentId, isDemoMode) : null);
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const powerKeys = powers.data?.agent_id === agentId && !powers.data.personal
@@ -374,7 +377,7 @@ function WorksForCard({ access }: { access: AgentAccessView }) {
   );
 }
 
-/** Who can use it: a picker of Everyone, roles, groups and people, an Except list, saved with the bar. */
+/** Apply the whole audience explicitly. Clearing the last inclusion grants access to everyone. */
 function WhoCanUseCard({ access, onDirtyChange }: { access: AgentAccessView; onDirtyChange: ReportDirty }) {
   const { isDemoMode } = useDemo();
   const { team } = useApp();
@@ -411,7 +414,6 @@ function WhoCanUseCard({ access, onDirtyChange }: { access: AgentAccessView; onD
       const next = await workspaceApi<AgentAccessView>(`/api/workspace/agents/${encodeURIComponent(access.agent_id)}/access`, { method: 'PUT', body: { audience: audience.map(({ kind, ref, effect }) => ({ kind, ...(ref ? { ref } : {}), effect })) } });
       setReadData(read, () => next);
       setDraft(current => draftAfterSave(current, draft));
-      toast('success', 'Saved');
     } catch (error) {
       toast('error', error instanceof Error ? error.message : 'Could not save');
     } finally {
@@ -454,7 +456,8 @@ function WhoCanUseCard({ access, onDirtyChange }: { access: AgentAccessView; onD
           <p className="rounded-lg bg-white/[0.04] px-3.5 py-2.5 text-sm text-zinc-300">{access.inherited_words} Nobody outside that can use it, whatever is picked here.</p>
         )}
       </div>
-      <SaveBar dirty={dirty} saving={busy} onDiscard={() => setDraft(null)} onSave={() => void save()} placement="panel" message="Who can use it is not saved" />
+      <SaveBar dirty={dirty} saving={busy} onDiscard={() => setDraft(null)} onSave={() => void save()} placement="panel" saveLabel="Apply access"
+        message={value.include.length ? 'Review who can use it before applying.' : 'Everyone can use it, except those excluded.'} />
     </Card>
   );
 }
@@ -566,44 +569,47 @@ function AssistantRunsOnCard({ agentId, name, model, canChange, onDirtyChange }:
 
 /**
  * The model an agent runs on the AI server (runtime_model), for an agent the
- * AI server runs: a workspace Owner types a model id, saved with the bar
+ * AI server runs: a workspace Owner types a model id, saved on blur
  * (PATCH /api/workspace/agents/{id}, the app's PATCH /api/v1/agents/{id});
  * empty clears it, so it follows the AI server's model. Anyone else reads it.
  */
 function useRuntimeModelForm(agentId: string, saved: string | null, canChange: boolean, onDirtyChange: ReportDirty): { field: ReactNode; bar: ReactNode } {
   const [draft, setDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
   // What this save stored, until the agent's page reads it back.
   const [stored, setStored] = useState<{ base: string | null; value: string | null } | null>(null);
   const current = stored && stored.base === saved ? stored.value : saved;
+  if (stored && stored.base !== saved) setStored(null);
   const value = draft ?? current ?? '';
   const next = value.trim();
   const dirty = draft !== null && next !== (current ?? '');
   useReportDirty(onDirtyChange, canChange && (dirty || busy));
   const invalid = next !== '' && !RUNTIME_MODEL_PATTERN.test(next);
   const save = async () => {
-    if (!canChange || !dirty || busy || invalid) return;
+    if (!canChange || !dirty || busy || invalid || editing) return false;
     setBusy(true);
     try {
       await workspaceApi(`/api/workspace/agents/${encodeURIComponent(agentId)}`, { method: 'PATCH', body: { runtime_model: next || null } });
       invalidateTables(['team_members']);
       setStored({ base: saved, value: next || null });
       setDraft(current => draftAfterSave(current, draft));
-      toast('success', 'Saved');
-    } catch (error) {
-      toast('error', error instanceof Error ? error.message : 'Could not save its model');
     } finally {
       setBusy(false);
     }
   };
   if (!canChange) {
+    if (draft !== null) setDraft(null);
+    if (editing) setEditing(false);
     return { field: <p className="text-xs text-zinc-400">{current ? `Model: ${current}` : "Model: follows the AI server's model"}</p>, bar: null };
   }
   return {
     field: (
-      <TextInput label="Model" value={value} onChange={setDraft} placeholder="Follows the AI server's model" size="sm" maxLength={100} spellCheck={false}
+      <TextInput label="Model" value={value} onChange={setDraft} onFocus={() => setEditing(true)} onBlur={() => setEditing(false)}
+        onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} placeholder="Follows the AI server's model" size="sm" maxLength={100} spellCheck={false}
         description="Leave it empty to follow the AI server's model." error={invalid ? 'Use letters, digits and . _ : / - only' : undefined} />
     ),
-    bar: <SaveBar dirty={dirty} saving={busy} disabled={invalid} onDiscard={() => setDraft(null)} onSave={() => void save()} placement="panel" message={invalid ? 'Check the model id' : 'Its model is not saved'} />,
+    bar: <AutoSave dirty={dirty} value={next} delay={0} saving={busy} paused={editing} disabled={invalid}
+      onDiscard={() => setDraft(null)} onSave={save} />,
   };
 }

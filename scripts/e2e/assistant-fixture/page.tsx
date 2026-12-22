@@ -22,6 +22,14 @@ import { AssistantRoutines } from '@/components/ai/assistant/AssistantRoutines';
 import { DEMO_MY_ASSISTANT } from '@/lib/assistant-demo';
 import { setupProgress, EMPTY_SETUP } from '@/lib/assistant-setup';
 import { AgentProfilePanel } from '@/components/ai/AgentProfilePanel';
+import { ProjectExperienceSection } from '@/components/settings/workspace/ProjectExperienceSection';
+import { BrandSection } from '@/components/settings/workspace/BrandSection';
+import { RegionSection } from '@/components/settings/workspace/RegionSection';
+import { InvoiceDetailsSection } from '@/components/settings/billing/InvoiceDetailsSection';
+import { ProfileSection } from '@/components/settings/ProfileSection';
+import { DataRetentionSection } from '@/components/settings/security/DataRetentionSection';
+import { AuditSettingsSection } from '@/components/settings/security/AuditSettingsSection';
+import { KeyLifetimeSection } from '@/components/settings/KeyLifetimeSection';
 import { UpdatesSection } from '@/components/settings/updates/UpdatesSection';
 import AgentProfilePage from '@/app/(protected)/ai/agents/[id]/page';
 import AgentLayout from '@/app/(protected)/ai/agents/layout';
@@ -93,26 +101,30 @@ const page = () => {
     // Join a pending cache read in place of a network call to Supabase.
     if (url.searchParams.has('hold-history')) {
       const wait = new Promise<void>(resolve => window.addEventListener('history-ready', () => resolve(), { once: true }));
-      if (url.searchParams.get('tab') === 'runs') {
-        void warmRead({
-          ...agentRunFeedRead({ ...NO_RUN_FILTERS, agentId: 'test' }, null, false),
-          load: async () => { await wait; return demoRunFeedPage({ ...NO_RUN_FILTERS, agentId: DEMO_ATLAS }, null, 8); },
-        });
-      } else {
-        void warmRead({
-          ...agentActivityRead('test'),
-          load: async () => {
-            await wait;
-            return demoAgentActivityFor(DEMO_ATLAS).map(item => ({ ...item, title: 'Checked the account settings' }));
-          },
-        });
-      }
+      const runs = new Promise<void>(resolve => window.addEventListener('runs-ready', () => resolve(), { once: true }));
+      void warmRead({
+        ...agentRunFeedRead({ ...NO_RUN_FILTERS, agentId: 'test' }, null, false),
+        load: async () => { await runs; return demoRunFeedPage({ ...NO_RUN_FILTERS, agentId: DEMO_ATLAS }, null, 8); },
+      });
+      void warmRead({
+        ...agentActivityRead('test'),
+        load: async () => {
+          await wait;
+          return demoAgentActivityFor(DEMO_ATLAS).map(item => ({ ...item, title: 'Checked the account settings' }));
+        },
+      });
     }
     window.addEventListener('resume-profile', invalidateAllReads);
     return <><a href="/dashboard">Leave the profile</a><AgentLayout><AgentProfile agentId="test" /></AgentLayout></>;
   }
   if (url.pathname.startsWith('/guides/')) return <GuideRoute />;
   if (url.searchParams.has('directory')) {
+    if (url.searchParams.has('manager') && url.searchParams.get('tab') === 'assistant') {
+      const agentId = DEMO_MY_ASSISTANT.assistant!.id;
+      setReadData(agentActivityRead(agentId), () => demoAgentActivityFor(DEMO_ATLAS));
+      setReadData(agentRunFeedRead({ ...NO_RUN_FILTERS, agentId }, null, false),
+        () => demoRunFeedPage({ ...NO_RUN_FILTERS, agentId: DEMO_ATLAS }, null, 8));
+    }
     if (url.searchParams.has('paged-activity')) {
       setReadData(agentRunFeedRead(NO_RUN_FILTERS, null, false), () => demoRunFeedPage(NO_RUN_FILTERS, null, 5));
     }
@@ -131,6 +143,25 @@ const page = () => {
     if (url.searchParams.has('boot')) return <Boot />;
     return <><WorkspaceNotices /><AiHomePage />{createPortal(<PanelRoot />, document.body)}</>;
   }
+  if (url.pathname === '/settings/workspace' && url.searchParams.has('experience')) {
+    return <div id="project-experience"><ProjectExperienceSection /></div>;
+  }
+  if (url.pathname === '/settings/workspace' && url.searchParams.has('autosave')) return (
+    <div className="space-y-6">
+      <ProfileSection />
+      <InvoiceDetailsSection />
+      <a href="/settings/security?manager&autosave">Security settings</a>
+      <RegionSection onDirty={() => {}} />
+      <BrandSection onDirty={() => {}} />
+    </div>
+  );
+  if (url.pathname === '/settings/security' && url.searchParams.has('autosave')) return (
+    <div className="space-y-6">
+      <KeyLifetimeSection agentsOn />
+      <DataRetentionSection onDirty={() => {}} />
+      <AuditSettingsSection onDirty={() => {}} />
+    </div>
+  );
   if (url.pathname === '/settings/updates') return <UpdatesSection />;
   if (url.pathname === '/settings/email/inbox') return <YourInboxPage />;
   if (url.pathname === '/welcome') {

@@ -379,7 +379,7 @@ export function InboxForm({
 
   return (
     <EmailEditPanel title={editing ? `Edit ${editing.name}` : 'New inbox'} form={form} saving={saving} blocked={blocked}
-      saveLabel={editing ? 'Save changes' : 'Create inbox'} onSave={onSave} onCancel={onCancel}>
+      saveLabel={editing ? 'Save' : 'Create inbox'} onSave={onSave} onCancel={onCancel}>
 
       <div className="space-y-3">
         <RadioGroup<HandlerKind>

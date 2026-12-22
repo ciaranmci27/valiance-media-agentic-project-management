@@ -40,7 +40,7 @@ import { layoutPanels, lockPageScroll, PANEL_DOCK_PX, type PanelKind, type Panel
  * - `useDialogOpen(open)` (Modal, ConfirmDialog) and `useLayers()` let the
  *   floating Ask button hide while anything covers the page.
  * - `useBottomInset(ref, active, gap)`: a bar pinned to the screen's bottom
- *   (SaveBar, SelectionBar) publishes its height as `--bottom-inset` on
+ *   (SelectionBar) publishes its height as `--bottom-inset` on
  *   `<html>` (the largest wins), so the Ask button and toasts sit above it.
  *
  * The z scale lives in globals.css (`--z-sticky` to `--z-tooltip`); use it

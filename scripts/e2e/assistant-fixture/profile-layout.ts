@@ -112,9 +112,13 @@ export async function exerciseProfileHistory(page: Page, screen: Screen) {
   try {
     for (const tab of ['activity', 'runs']) {
       await page.goto('/ai/agents/test?tab=' + tab + '&hold-history');
-      const pending = page.getByRole('status', { name: 'Loading ' + tab });
+      const pending = page.getByRole('status', { name: 'Loading activity' });
+      const runs = page.getByRole('status', { name: 'Loading runs' });
       const panel = page.getByRole('tabpanel');
+      await page.getByRole('tab', { name: 'Activity', selected: true }).waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Activity views' }).count(), 0, 'Activity is one tab without a submenu');
       await pending.waitFor();
+      await runs.waitFor();
       await page.getByRole('status', { name: 'Loading actions' }).waitFor({ state: 'hidden' });
       const top = (await panel.boundingBox())!.y;
       if (tab === 'runs') {
@@ -128,10 +132,18 @@ export async function exerciseProfileHistory(page: Page, screen: Screen) {
       await screen('company-' + tab + '-loading');
       await page.evaluate(() => window.dispatchEvent(new Event('history-ready')));
       await pending.waitFor({ state: 'hidden' });
-      if (tab === 'runs') await panel.getByRole('button', { name: 'Plan the pricing page fix' }).waitFor();
-      else await panel.getByText('Checked the account settings').first().waitFor();
+      await panel.getByText('Checked the account settings').first().waitFor();
+      assert(await runs.isVisible(), 'The timeline is usable while runs are still loading');
+      await page.evaluate(() => window.dispatchEvent(new Event('runs-ready')));
+      await panel.getByRole('button', { name: 'Plan the pricing page fix' }).waitFor();
+      const first = await panel.getByRole('heading').first().innerText();
+      assert.match(first, tab === 'runs' ? /^Runs/ : /^Recent activity/);
       assert(Math.abs((await panel.boundingBox())!.y - top) < 2);
       await screen('company-' + tab + '-ready');
+      const more = panel.getByRole('button', { name: /Show 3 more actions/ });
+      await more.click();
+      assert.equal(await panel.getByText('Checked the account settings').count(), 13);
+      assert.equal(await more.count(), 0);
     }
   } finally {
     await page.unroute(path, endpoint);

@@ -59,7 +59,7 @@ rememberScope('me', 'alpha', ['other'], saveChoice);
 assert.equal(legacyScope('me', 'alpha', getChoice), 'everyone');
 assert.equal(legacyScope('someone', 'alpha', getChoice), null);
 
-import { audienceBreakdown, changeLayout, describeStart, optionChanges } from '../src/components/settings/workspace/project-defaults';
+import { audienceBreakdown, changeLayout, describeStart, optionChanges, workspaceEdit } from '../src/components/settings/workspace/project-defaults';
 
 const custom = { ...presets.board, pins: false, assignMe: true };
 assert.deepEqual(changeLayout(custom, presets.list), { ...presets.list, pins: false, assignMe: true });
@@ -72,4 +72,19 @@ assert.deepEqual(optionChanges(custom, { ...custom, pins: true, updated: false }
 const visible = [{ id: 'a', name: 'Catalog' }, { id: 'b', name: 'Roadmap' }];
 assert.deepEqual(audienceBreakdown(visible, ['b', 'c', 'c']), { inherited: 1, exceptions: [visible[1]], unavailable: 1 });
 assert.deepEqual(audienceBreakdown(visible, []), { inherited: 2, exceptions: [], unavailable: 0 });
-console.log('Workspace preview, changed options, preserved policy and project exceptions passed');
+console.log('Workspace defaults, changed options, preserved policy and project exceptions passed');
+
+// Choosing the audience alone cannot roll a future-only version out to existing projects.
+assert.equal(workspaceEdit(list.workspace, presets.list, 'all'), null);
+assert.equal(workspaceEdit(all.workspace, presets.list, 'new'), null);
+const edit = workspaceEdit(all.workspace, custom, 'new');
+assert.ok(edit);
+assert.deepEqual(edit, { scope: 'workspace', revision: 2, apply: 'new', defaults: custom });
+const future = publishExperience(pinned, edit, today);
+assert.deepEqual(resolveExperience(future, older), resolveExperience(pinned, older));
+assert.throws(() => publishExperience(future, edit, today));
+const rollout = workspaceEdit(list.workspace, custom, 'all');
+assert.ok(rollout);
+assert.equal(rollout.apply, 'all');
+assert.equal(resolveExperience(publishExperience(list, rollout, today), older).pins, false);
+console.log('Workspace edits keep the selected audience and revision, and audience selection alone never writes');

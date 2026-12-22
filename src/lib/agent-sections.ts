@@ -15,9 +15,17 @@ export function managementView(key: AssistantSection) {
   return MANAGEMENT_VIEWS.find(view => view === key);
 }
 
-export function assistantTab(key: AssistantSection) {
-  if (key === 'history' || key === 'agent-runs') return 'activity';
-  return key === 'rules' ? 'settings' : key;
+/** Legacy bookmarks put the requested section first on the same page. */
+export function assistantPanel(key: AssistantSection) {
+  if (key === 'rules') return 'settings';
+  return key === 'history' || key === 'agent-runs' ? 'activity' : key;
+}
+
+/** Use only after confirming this viewer can open agent management. */
+export function pairedManagement(key: AssistantSection) {
+  if (key === 'settings') return 'rules';
+  if (key === 'activity') return 'history';
+  return managementView(key);
 }
 
 export function managementTab(view: ManagementView) {

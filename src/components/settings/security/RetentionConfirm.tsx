@@ -18,15 +18,15 @@ export interface ShortenedPeriod {
  * Asks before a shorter keep period is saved (Keeping data, Keeping the
  * log): the daily cleanup then removes older rows for good. Counts come from
  * the server (about how many rows each period removes) with the time of the
- * next cleanup in local time. ask() resolves the save; a failed count still
+ * next cleanup in local time. ask() waits for the decision, a failed count still
  * asks, without numbers.
  */
 export function useRetentionConfirm(runsAtUtc: { hour: number; minute: number }) {
-  const [pending, setPending] = useState<{ message: string; onConfirm: () => void } | null>(null);
+  const [pending, setPending] = useState<{ message: string; answer: (confirmed: boolean) => void } | null>(null);
   const [counting, setCounting] = useState(false);
 
-  const ask = async (periods: readonly ShortenedPeriod[], save: () => void) => {
-    if (periods.length === 0) return save();
+  const ask = async (periods: readonly ShortenedPeriod[]): Promise<boolean> => {
+    if (periods.length === 0) return true;
     setCounting(true);
     let rows: Record<string, number | null> = {};
     try {
@@ -39,17 +39,17 @@ export function useRetentionConfirm(runsAtUtc: { hour: number; minute: number })
     }
     const runsAt = formatInZone(nextDailyRun(runsAtUtc), { weekday: 'short', hour: 'numeric', minute: '2-digit' });
     const message = retentionConfirmMessage(periods.map((period) => ({ ...period, rows: rows[period.key] ?? null })), runsAt);
-    setPending({ message, onConfirm: save });
+    return new Promise(resolve => setPending({ message, answer: resolve }));
   };
 
   const dialog = (
     <ConfirmDialog
       isOpen={!!pending}
-      onClose={() => setPending(null)}
-      onConfirm={() => { const run = pending?.onConfirm; setPending(null); run?.(); }}
+      onClose={() => { pending?.answer(false); setPending(null); }}
+      onConfirm={() => { pending?.answer(true); setPending(null); }}
       title="Keep data for less time?"
       message={pending?.message ?? ''}
-      confirmLabel="Save and remove"
+      confirmLabel="Shorten retention"
       variant="danger"
     />
   );

@@ -2,26 +2,24 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Receipt } from 'lucide-react';
-import type { AgentBillingSettings } from '@/lib/api/agent-billing';
+import type { AgentBillingPatch, AgentBillingSettings } from '@/lib/api/agent-billing';
 import { workspaceApi } from '@/lib/agent-workspace';
 import { useDemo } from '@/lib/demo-context';
-import { invalidateTables, useRead, type Read } from '@/lib/query-cache';
+import { invalidateTables, peekReadBase, setReadData, useRead, type Read } from '@/lib/query-cache';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { NumberInput } from '@/components/ui/inputs/NumberInput';
 import { MultiSelect } from '@/components/ui/inputs/MultiSelect';
 import { RadioGroup } from '@/components/ui/inputs/RadioGroup';
 import { Toggle } from '@/components/ui/inputs/Toggle';
-import { SaveBar } from '@/components/ui/SaveBar';
+import { AutoSave } from '@/components/ui/AutoSave';
 import { BillingSkeleton } from './ProfileLoading';
-import { toast } from '@/components/ui/Toast';
 import { DEMO_NOTICE } from '@/components/agent/profile/LimitsPanel';
 
 /**
  * An agent's Billing tab (shown while Client invoicing is on, to who holds
  * billing.manage): whether it bills, its own hourly rate, its billing
- * multiplier and the projects it bills (lib/api/agent-billing.ts). One form,
- * one save bar. New time follows it; stored entries keep their rate.
+ * multiplier and the projects it bills (lib/api/agent-billing.ts). New time follows it; stored entries keep their rate.
  */
 
 const TABLES = ['agent_billing_settings', 'agent_billing_projects', 'team_members', 'project_members'];
@@ -52,7 +50,21 @@ const draftOf = (s: AgentBillingSettings): Draft => ({
   project_ids: [...s.project_ids].sort(),
 });
 
-const same = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
+function changes(edits: Partial<Draft>, saved: Draft): AgentBillingPatch {
+  const patch: AgentBillingPatch = {};
+  if (edits.may_bill !== undefined && edits.may_bill !== saved.may_bill) patch.may_bill = edits.may_bill;
+  if (edits.hourly_rate !== undefined && edits.hourly_rate !== saved.hourly_rate) {
+    patch.hourly_rate = edits.hourly_rate === '' ? null : edits.hourly_rate;
+  }
+  if (edits.billing_multiplier !== undefined && edits.billing_multiplier !== '' && edits.billing_multiplier !== saved.billing_multiplier) {
+    patch.billing_multiplier = edits.billing_multiplier;
+  }
+  if (edits.projects !== undefined && edits.projects !== saved.projects) patch.projects = edits.projects;
+  if (edits.project_ids && JSON.stringify(edits.project_ids) !== JSON.stringify(saved.project_ids)) {
+    patch.project_ids = edits.project_ids;
+  }
+  return patch;
+}
 
 export function BillingTab({ agentId, agentName, onDirtyChange }: {
   agentId: string;
@@ -61,76 +73,84 @@ export function BillingTab({ agentId, agentName, onDirtyChange }: {
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const { isDemoMode } = useDemo();
-  const read = useRead(agentBillingRead(agentId, isDemoMode));
+  const query = agentBillingRead(agentId, isDemoMode);
+  const read = useRead(query);
   const saved = useMemo(() => (read.data ? draftOf(read.data) : null), [read.data]);
-  const [form, setForm] = useState<{ draft: Draft; over: Draft } | null>(null);
-  // New saved settings replace an untouched draft; edits stay.
-  if (saved && (!form || !same(form.over, saved))) {
-    setForm(form && !same(form.draft, form.over) ? { draft: form.draft, over: saved } : { draft: saved, over: saved });
-  }
+  const [edits, setEdits] = useState<Partial<Draft>>({});
   const [busy, setBusy] = useState(false);
-  const dirty = !!form && !!saved && !same(form.draft, saved);
-  useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
-  useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
+  const [editingNumber, setEditingNumber] = useState(false);
+  const patch = saved ? changes(edits, saved) : {};
+  const dirty = edits.billing_multiplier === '' || Object.keys(patch).length > 0;
+  useEffect(() => { onDirtyChange(dirty || busy); }, [dirty, busy, onDirtyChange]);
 
-  const description = `How ${agentName}'s time is billed to clients. Each copy of it keeps its own timer, so time worked in parallel is billed as worked. Changes apply to new time; logged time keeps its rate.`;
+  const description = `Each copy of ${agentName} tracks time separately, even when several work at once. Changes only affect new time.`;
   if (read.loading && !read.data) return <BillingSkeleton description={description} />;
-  if (!read.data || !form) {
+  if (!read.data || !saved) {
     return <EmptyState variant="error" title="Could not load its billing" description="Try again in a moment." onRetry={read.reload} framed />;
   }
-  const draft = form.draft;
-  const set = (patch: Partial<Draft>) => setForm((f) => (f ? { ...f, draft: { ...f.draft, ...patch } } : f));
+
+  const draft = { ...saved, ...edits };
+  const set = (change: Partial<Draft>) => setEdits(current => {
+    const next = { ...current, ...change };
+    // Reverting during a write is also an edit. Keep it until the response arrives.
+    if (!busy) for (const key of Object.keys(change) as (keyof Draft)[]) {
+      if (JSON.stringify(next[key]) === JSON.stringify(saved[key])) delete next[key];
+    }
+    return next;
+  });
   const multiplierBad = draft.billing_multiplier === '' || draft.billing_multiplier < 0.1 || draft.billing_multiplier > 10;
   const noProjects = draft.projects === 'selected' && draft.project_ids.length === 0;
+  const numberEvents = {
+    onFocus: () => setEditingNumber(true),
+    onBlur: () => setEditingNumber(false),
+  };
 
   const save = async () => {
-    if (multiplierBad) return;
-    if (isDemoMode) {
-      toast('info', DEMO_NOTICE);
-      return;
-    }
+    if (isDemoMode || multiplierBad || !Object.keys(patch).length) return false;
     setBusy(true);
     try {
-      await workspaceApi(`/api/workspace/agents/${encodeURIComponent(agentId)}/billing`, {
-        method: 'PUT',
-        body: {
-          may_bill: draft.may_bill,
-          hourly_rate: draft.hourly_rate === '' ? null : draft.hourly_rate,
-          billing_multiplier: draft.billing_multiplier,
-          projects: draft.projects,
-          project_ids: draft.projects === 'selected' ? draft.project_ids : [],
-        },
+      const next = await workspaceApi<AgentBillingSettings>(`/api/workspace/agents/${encodeURIComponent(agentId)}/billing`,
+        { method: 'PUT', body: patch });
+      // Never repopulate billing data after permission loss or an account switch.
+      if (peekReadBase(query) === read.data) setReadData(query, () => next);
+      setEdits(current => {
+        const remaining = { ...current };
+        for (const key of Object.keys(edits) as (keyof Draft)[]) {
+          if (current[key] === edits[key]) delete remaining[key];
+        }
+        return remaining;
       });
-      invalidateTables(TABLES);
-      read.reload();
-      toast('success', 'Saved');
-    } catch (error) {
-      toast('error', error instanceof Error ? error.message : 'Could not save');
+      invalidateTables([
+        ...(patch.billing_multiplier !== undefined ? ['team_members'] : []),
+        ...(patch.project_ids ? ['agent_billing_projects'] : []),
+        ...(patch.may_bill !== undefined || patch.hourly_rate !== undefined || patch.projects ? ['agent_billing_settings'] : []),
+      ]);
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="space-y-6">
-      <Card
-        title="Billing"
-        icon={<Receipt />}
-        description={description}
-      >
-        <div className="space-y-4">
-          <Toggle
-            checked={draft.may_bill}
-            onChange={(may_bill) => set({ may_bill })}
-            label="Bills time"
-            description={draft.may_bill ? 'Its time on the projects below can go on invoices.' : 'Its time is still recorded, as internal work that never goes on an invoice.'}
-          />
-          {draft.may_bill && (
-            <>
-            <div className="grid max-w-md gap-4">
+    <Card title="Billing" icon={<Receipt />} description={description} className="@container">
+      <div className="space-y-4">
+        <Toggle
+          checked={draft.may_bill}
+          onChange={(may_bill) => {
+            // Turning billing off hides the number fields. A blank multiplier
+            // must never prevent that choice from taking effect.
+            setEditingNumber(false);
+            set(!may_bill && multiplierBad ? { may_bill, billing_multiplier: saved.billing_multiplier } : { may_bill });
+          }}
+          label="Bills time"
+          description={draft.may_bill ? 'Time on the selected projects can go on invoices.' : 'Time is tracked as internal work and stays off invoices.'}
+        />
+        {draft.may_bill && (
+          <>
+            <div className="grid gap-4 @[38rem]:grid-cols-2">
               <NumberInput
+                {...numberEvents}
                 label="Hourly rate"
-                description="Empty: each project's own rate."
+                description="Leave blank to use each project’s rate."
                 value={draft.hourly_rate}
                 onChange={(hourly_rate) => set({ hourly_rate })}
                 min={0}
@@ -141,8 +161,9 @@ export function BillingTab({ agentId, agentName, onDirtyChange }: {
                 placeholder="Project's rate"
               />
               <NumberInput
+                {...numberEvents}
                 label="Billing multiplier"
-                description="Billed hours = worked hours × this, when its time is approved. 1.00 bills exactly the time worked."
+                description="Multiply approved hours by this amount. Use 1 to bill the exact time worked."
                 value={draft.billing_multiplier}
                 onChange={(billing_multiplier) => set({ billing_multiplier })}
                 min={0.1}
@@ -155,7 +176,7 @@ export function BillingTab({ agentId, agentName, onDirtyChange }: {
             <RadioGroup
               label="Projects it bills"
               value={draft.projects}
-              onChange={(projects) => set({ projects })}
+              onChange={(projects) => set(projects === 'all' ? { projects, project_ids: [] } : { projects })}
               options={[
                 { value: 'all', label: 'Every project it works on' },
                 { value: 'selected', label: 'Only the projects I choose', description: 'Its time on other projects is internal.' },
@@ -172,18 +193,12 @@ export function BillingTab({ agentId, agentName, onDirtyChange }: {
                 description={noProjects ? 'None chosen: all its time is internal.' : undefined}
               />
             )}
-            </>
-          )}
-        </div>
-      </Card>
-      <SaveBar
-        dirty={dirty}
-        saving={busy}
-        onDiscard={() => setForm({ draft: form.over, over: form.over })}
-        onSave={() => void save()}
-        disabled={multiplierBad}
-        message={multiplierBad ? 'Set a billing multiplier between 0.1 and 10 to save' : 'Unsaved changes'}
-      />
-    </div>
+          </>
+        )}
+        <AutoSave dirty={dirty} saving={busy} value={edits} delay={0} paused={editingNumber}
+          disabled={multiplierBad || isDemoMode} message={isDemoMode ? DEMO_NOTICE : undefined}
+          onSave={save} onDiscard={() => setEdits({})} />
+      </div>
+    </Card>
   );
 }

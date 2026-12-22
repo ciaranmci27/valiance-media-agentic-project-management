@@ -201,7 +201,7 @@ export function ProjectSectionPanel({ projectId, section = null, onClose, onSave
       )}
       footer={(
         <SaveBar placement="panel" form={FORM_ID} dirty={dirty} saving={saving}
-          onDiscard={onClose} saveLabel={editing ? 'Save changes' : `Create ${PROJECT_SECTION_LABEL.lower}`}
+          onDiscard={onClose} saveLabel={editing ? undefined : `Create ${PROJECT_SECTION_LABEL.lower}`}
           message={showErrors && !parsed.success ? 'Check the highlighted fields' : undefined} />
       )}
     >

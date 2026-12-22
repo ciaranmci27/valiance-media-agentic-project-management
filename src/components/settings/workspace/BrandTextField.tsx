@@ -1,5 +1,6 @@
 'use client';
 
+import { useEditingText } from '@/components/ui/AutoSaveFields';
 import { useId } from 'react';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Textarea } from '@/components/ui/inputs/Textarea';
@@ -9,7 +10,7 @@ import { Textarea } from '@/components/ui/inputs/Textarea';
  * line under it on where the text shows. The count appears near the limit,
  * which the field never goes past.
  */
-export function BrandTextField({ label, value, placeholder, hint, max, multiline = false, onChange }: {
+export function BrandTextField({ label, value: saved, placeholder, hint, max, multiline = false, onChange }: {
   label: string;
   value: string;
   placeholder: string;
@@ -20,8 +21,9 @@ export function BrandTextField({ label, value, placeholder, hint, max, multiline
 }) {
   const id = useId();
   const hintId = `${id}-hint`;
+  const { value, onChange: edit, onBlur } = useEditingText(saved, onChange);
   const near = value.length >= Math.floor(max * 0.8);
-  const change = (next: string) => onChange(next.slice(0, max));
+  const change = (next: string) => edit(next.slice(0, max));
 
   return (
     <div>
@@ -31,6 +33,7 @@ export function BrandTextField({ label, value, placeholder, hint, max, multiline
           label={label}
           value={value}
           onChange={change}
+          onBlur={onBlur}
           placeholder={placeholder}
           rows={2}
           autoResize
@@ -42,6 +45,7 @@ export function BrandTextField({ label, value, placeholder, hint, max, multiline
           label={label}
           value={value}
           onChange={change}
+          onBlur={onBlur}
           placeholder={placeholder}
           maxLength={max}
           autoComplete="off"

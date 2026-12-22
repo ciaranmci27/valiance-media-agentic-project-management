@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { whenSavesSettle } from './pending-saves';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
@@ -19,12 +20,35 @@ export function useDiscardGuard(
   dirty: boolean,
   onClose: () => void,
   message = 'Your edits are not saved. Discarding them cannot be undone.',
-  { links = false, onDiscard }: { links?: boolean; onDiscard?: () => void } = {},
+  { links = false, onDiscard, autoSave = false }: { links?: boolean; onDiscard?: () => void; autoSave?: boolean } = {},
 ) {
   const router = useRouter();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   // The in-app link a guarded click was going to, followed on Discard.
   const [leaveTo, setLeaveTo] = useState<string | null>(null);
+
+  // A normal link waits through typing delays and outstanding writes. Invalid
+  // or failed edits still require a deliberate decision before leaving.
+  const continueTo = useEffectEvent((href: string) => {
+    if (dirty) setConfirmDiscard(true);
+    else {
+      setLeaveTo(null);
+      router.push(href);
+    }
+  });
+  useEffect(() => {
+    if (!autoSave || !leaveTo || confirmDiscard) return;
+    const cancel = () => setLeaveTo(null);
+    const stop = whenSavesSettle(() => continueTo(leaveTo));
+    // New input supersedes a navigation that is waiting on a slow save.
+    document.addEventListener('pointerdown', cancel, true);
+    document.addEventListener('keydown', cancel, true);
+    return () => {
+      stop();
+      document.removeEventListener('pointerdown', cancel, true);
+      document.removeEventListener('keydown', cancel, true);
+    };
+  }, [autoSave, leaveTo, confirmDiscard]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -47,11 +71,11 @@ export function useDiscardGuard(
       e.preventDefault();
       e.stopPropagation();
       setLeaveTo(`${url.pathname}${url.search}${url.hash}`);
-      setConfirmDiscard(true);
+      if (!autoSave) setConfirmDiscard(true);
     };
     document.addEventListener('click', onClick, true);
     return () => document.removeEventListener('click', onClick, true);
-  }, [links, dirty]);
+  }, [links, dirty, autoSave]);
 
   const requestClose = () => {
     if (dirty) setConfirmDiscard(true);

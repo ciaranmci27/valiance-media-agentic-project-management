@@ -126,7 +126,7 @@ export function BudgetPanel({ target, list, onClose, onSaved }: {
           dirty={dirty || isDemoMode || (!!editing && editing.period !== 'month')}
           saving={saving}
           disabled={isDemoMode}
-          saveLabel={saving ? 'Saving' : editing ? 'Save changes' : 'Set budget'}
+          saveLabel={editing ? undefined : 'Set budget'}
           onDiscard={discard}
           onSave={() => void save()}
           message={message}

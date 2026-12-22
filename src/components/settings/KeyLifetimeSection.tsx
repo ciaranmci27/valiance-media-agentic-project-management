@@ -1,15 +1,14 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Timer } from 'lucide-react';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
-import { SettingsSaveBar } from '@/components/settings/SettingsSaveBar';
+import { AutoSave } from '@/components/ui/AutoSave';
 import { Select } from '@/components/ui/inputs/Select';
-import { toast } from '@/components/ui/Toast';
 import { workspaceApi } from '@/lib/agent-workspace';
 import { agentKeyLifetimeSettingOptions, keyLifetimeChoice, keyLifetimeDays, keyLifetimeSettingOptions } from '@/lib/developers-settings';
-import { invalidateTables, setReadData, useRead } from '@/lib/query-cache';
+import { invalidateTables, peekReadBase, setReadData, useRead } from '@/lib/query-cache';
 import { agentKeyLifetimeRead, personalKeyLifetimeRead } from '@/lib/reads';
 
 /**
@@ -20,27 +19,26 @@ import { agentKeyLifetimeRead, personalKeyLifetimeRead } from '@/lib/reads';
  */
 export function KeyLifetimeSection({ agentsOn }: { agentsOn: boolean }) {
   const personalRead = useRead(personalKeyLifetimeRead);
-  const agentRead = useRead(agentKeyLifetimeRead);
+  const agentRead = useRead(agentsOn ? agentKeyLifetimeRead : null);
   const personalDays = personalRead.data?.personal_key_lifetime_days;
   const agentDays = agentRead.data?.agent_key_lifetime_days;
-  const [personal, setPersonal] = useState<string | null>(null);
-  const [agent, setAgent] = useState<string | null>(null);
+  const [personalEdit, setPersonal] = useState<string | null>(null);
+  const [agentEdit, setAgent] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { if (personalDays !== undefined) setPersonal(keyLifetimeChoice(personalDays)); }, [personalDays]);
-  useEffect(() => { if (agentDays !== undefined) setAgent(keyLifetimeChoice(agentDays)); }, [agentDays]);
-
+  const personal = personalEdit ?? (personalDays === undefined ? null : keyLifetimeChoice(personalDays));
+  const agent = agentEdit ?? (agentDays === undefined ? null : keyLifetimeChoice(agentDays));
   const loaded = personal !== null && (!agentsOn || agent !== null);
-  const personalChanged = personal !== null && personalDays !== undefined && personal !== keyLifetimeChoice(personalDays);
-  const agentChanged = agentsOn && agent !== null && agentDays !== undefined && agent !== keyLifetimeChoice(agentDays);
+  const personalChanged = personalEdit !== null && personalDays !== undefined && personal !== keyLifetimeChoice(personalDays);
+  const agentChanged = agentsOn && agentEdit !== null && agentDays !== undefined && agent !== keyLifetimeChoice(agentDays);
   const failed = (personalRead.failed && !personalRead.data) || (agentsOn && agentRead.failed && !agentRead.data);
 
   const discard = () => {
-    if (personalDays !== undefined) setPersonal(keyLifetimeChoice(personalDays));
-    if (agentDays !== undefined) setAgent(keyLifetimeChoice(agentDays));
+    setPersonal(null);
+    setAgent(null);
   };
 
   const dirty = personalChanged || agentChanged;
-  const guard = useDiscardGuard(dirty, discard);
+  const guard = useDiscardGuard(dirty || busy, discard, undefined, { links: true, autoSave: true });
 
   const save = async () => {
     setBusy(true);
@@ -49,18 +47,17 @@ export function KeyLifetimeSection({ agentsOn }: { agentsOn: boolean }) {
         const next = await workspaceApi<{ personal_key_lifetime_days: number | null }>('/api/workspace/key-settings/personal', {
           method: 'PATCH', body: { personal_key_lifetime_days: keyLifetimeDays(personal!) },
         });
-        setReadData(personalKeyLifetimeRead, () => next);
+        if (peekReadBase(personalKeyLifetimeRead) === personalRead.data) setReadData(personalKeyLifetimeRead, () => next);
+        setPersonal(null);
       }
       if (agentChanged) {
         const next = await workspaceApi<{ agent_key_lifetime_days: number | null }>('/api/workspace/key-settings', {
           method: 'PATCH', body: { agent_key_lifetime_days: keyLifetimeDays(agent!) },
         });
-        setReadData(agentKeyLifetimeRead, () => next);
+        if (peekReadBase(agentKeyLifetimeRead) === agentRead.data) setReadData(agentKeyLifetimeRead, () => next);
+        setAgent(null);
       }
       invalidateTables(['business_settings', 'api_audit_log']);
-      toast('success', 'Key lifetimes saved');
-    } catch (error) {
-      toast('error', error instanceof Error ? error.message : 'Could not save. Try again.');
     } finally {
       setBusy(false);
     }
@@ -81,6 +78,7 @@ export function KeyLifetimeSection({ agentsOn }: { agentsOn: boolean }) {
           <Select
             label="People's keys"
             value={personal!}
+            disabled={busy}
             onChange={setPersonal}
             options={keyLifetimeSettingOptions(personalDays ?? null)}
             helperText="New keys start here, and a rotated key keeps its own length within it. Only an Owner can make one that lasts longer."
@@ -89,6 +87,7 @@ export function KeyLifetimeSection({ agentsOn }: { agentsOn: boolean }) {
             <Select
               label="AI agent keys"
               value={agent!}
+              disabled={busy}
               onChange={setAgent}
               options={agentKeyLifetimeSettingOptions(agentDays ?? null)}
               helperText="Every new company agent key lasts this long, and so does each key a rotation makes. Replace it before it ends to keep the agent connected."
@@ -97,12 +96,8 @@ export function KeyLifetimeSection({ agentsOn }: { agentsOn: boolean }) {
         </div>
       )}
       {guard.dialog}
-      <SettingsSaveBar
-        dirty={dirty}
-        saving={busy}
-        onDiscard={discard}
-        onSave={() => { void save(); }}
-      />
+      <AutoSave dirty={dirty} saving={busy} value={[personalEdit, agentEdit]} delay={0}
+        disabled={!loaded || failed} onDiscard={discard} onSave={save} />
     </section>
   );
 }

@@ -11,7 +11,6 @@ import { Checkbox } from '@/components/ui/inputs/Checkbox';
 import { DateInput } from '@/components/ui/inputs/DateInput';
 import { RadioGroup } from '@/components/ui/inputs/RadioGroup';
 import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
-import { toast } from '@/components/ui/Toast';
 import { defaultCalendar, type ScheduleCalendar } from '@/lib/project-scheduling';
 import { useRegion } from '@/lib/region/context';
 import { WEEKDAY_NAMES } from '@/lib/schedules';
@@ -53,7 +52,6 @@ export function ProjectCalendarPanel({ project, close }: { project: Project; clo
     setSaving(true);
     try {
       if (await updateProject(project.id, { schedule_calendar: draft })) {
-        toast('success', 'Project calendar saved');
         close();
       } else setError('Could not save the calendar. Try again.');
     } finally {
@@ -66,10 +64,11 @@ export function ProjectCalendarPanel({ project, close }: { project: Project; clo
     <TaskPanelShell labelledBy={title} onClose={dismiss} after={dialog}
       header={<PanelHeader id={title} title="Project calendar" detail={project.name} onClose={dismiss} />}
       footer={<SaveBar placement="panel" dirty={dirty || stale} saving={saving} disabled={blocked || !draft.weekdays.length}
+        saveLabel="Apply calendar" message={stale ? 'The calendar has changed.' : 'Calendar changes can notify the team.'}
         onSave={save} onDiscard={discard} discardLabel={stale ? 'Load latest' : 'Discard'} />}>
       <div className="space-y-6 p-5">
         <RadioGroup<ScheduleCalendar['policy']> label="When dates slip"
-          description="Saving changes future previews. It leaves every task date in place."
+          description="Changes apply to future previews. Task dates stay in place."
           value={draft.policy} disabled={blocked} onChange={policy => change({ policy })}
           options={[
             { value: 'warn', label: policyNames.warn, description: 'Flag conflicts and leave the next tasks where they are.' },

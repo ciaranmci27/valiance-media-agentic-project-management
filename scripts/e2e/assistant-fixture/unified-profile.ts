@@ -3,6 +3,7 @@ import type { Page, Route } from 'playwright-core';
 import {
   DEMO_ASSISTANT_STATUS, DEMO_CHAT_CONNECTIONS, DEMO_MY_ASSISTANT, DEMO_MY_ASSISTANT_ACTIVITY, demoAiServerView,
 } from '../../../src/lib/assistant-demo';
+import { ASSISTANT_SWITCHES } from '../../../src/lib/assistant';
 import { UPDATE_FIXTURES } from '../../../src/components/settings/updates/fixtures';
 import { demoAgentAutonomy, demoAgentDetail } from '../../../src/lib/demo-agent-profile';
 import { demoAgentTree, DEMO_ATLAS } from '../../../src/lib/demo-agents-home';
@@ -18,28 +19,86 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
   };
   const path = 'agents/' + agent.id;
   const reads: string[] = [];
+  const failOnce = new Set(['me/connections', path + '/context']);
+  let assigned = true;
+  let drafts = true;
   let release = UPDATE_FIXTURES.ready;
   let updateState: 'failed' | 'linked' | undefined;
+  let billing = { agent_id: agent.id, may_bill: true, billing_multiplier: 1, hourly_rate: null,
+    projects: 'all', project_ids: [], agent_projects: [], updated_at: null };
+  const changes: unknown[] = [];
+  let autonomy: ReturnType<typeof demoAgentAutonomy> = { ...demoAgentAutonomy(agent.id), level: 'ask_risky' };
+  const levels: string[] = [];
+  let privateByDefault = false;
+  let invoiceDrafts = false;
+  const choices: unknown[] = [];
+  let failBilling = true;
+  let writing = false;
+  let releaseWrite!: () => void;
+  const held = new Promise<void>(resolve => { releaseWrite = resolve; });
+  let finishToggle!: () => void;
+  const switching = new Promise<void>(resolve => { finishToggle = resolve; });
   const respond = async (route: Route) => {
-    if (route.request().method() !== 'GET') return route.fallback();
+    if (route.request().method() === 'PUT' && route.request().url().endsWith('/' + path + '/autonomy')) {
+      const { level } = route.request().postDataJSON();
+      levels.push(level);
+      autonomy = { ...autonomy, level };
+      return route.fulfill({ json: { success: true, data: autonomy } });
+    }
+    if (route.request().method() === 'PUT' && route.request().url().endsWith('/' + path + '/billing')) {
+      assert(!writing, 'Billing writes are serialized');
+      const patch = route.request().postDataJSON();
+      changes.push(patch);
+      if (failBilling) {
+        failBilling = false;
+        return route.fulfill({ status: 503, json: { success: false, error: 'Billing unavailable' } });
+      }
+      writing = true;
+      if (changes.length === 3) await held;
+      if (changes.length === 6) await switching;
+      billing = { ...billing, ...patch };
+      writing = false;
+      return route.fulfill({ json: { success: true, data: billing } });
+    }
     const resource = new URL(route.request().url()).pathname.slice('/api/workspace/'.length);
+    if (resource === 'assistant/inboxes' && route.request().method() === 'PATCH') {
+      choices.push(route.request().postDataJSON());
+      privateByDefault = true;
+    } else if (resource === 'assistant/access' && route.request().method() === 'POST') {
+      choices.push(route.request().postDataJSON());
+      invoiceDrafts = true;
+    } else if (route.request().method() !== 'GET') return route.fallback();
     reads.push(resource);
+    if (failOnce.delete(resource)) return route.abort('failed');
     const ok = (data: unknown) => route.fulfill({ json: { success: true, data } });
     switch (resource) {
-      case path: return ok(detail);
+      case 'connect-ai': return ok({ ready: true, enabled: true, api_enabled: true });
+      case path: return ok(assigned ? detail : sample);
+      case path + '/billing': return ok(billing);
+      case path + '/context': return ok({ markdown: 'Example instructions for this assistant' });
       case 'agents/' + DEMO_ATLAS: return ok(sample);
       case 'agent-profiles': return ok({ profiles: [] });
       case path + '/access': return ok({ ...demoAgentAccess(DEMO_ATLAS), agent_id: agent.id });
       case 'agents/' + DEMO_ATLAS + '/access': return ok(demoAgentAccess(DEMO_ATLAS));
       case 'agents/' + DEMO_ATLAS + '/powers': return ok(demoAgentPowers(DEMO_ATLAS));
-      case path + '/autonomy': return ok(demoAgentAutonomy(agent.id));
-      case 'assistant': return ok({ ...DEMO_MY_ASSISTANT, assistant: { ...agent, has_personal_inbox: true },
+      case path + '/autonomy': return ok(autonomy);
+      case 'assistant': return ok({ ...DEMO_MY_ASSISTANT, assistant: { ...agent, has_personal_inbox: true,
+        inbox_sorting: { inboxes: [{ selected: true, state: 'configured' }] },
+        preferences: { ...agent.preferences, switches: { ...agent.preferences.switches,
+          sort_inbox: true, read_billing: true, draft_invoices: invoiceDrafts } } },
         capabilities: { ...DEMO_MY_ASSISTANT.capabilities, inboxSetup: true,
-          configurable: ['read_work', 'create_tasks', 'read_team', 'assign_tasks', 'remember', 'remind_me',
-            'sort_inbox', 'draft_replies', 'read_billing'] } });
-      case 'assistant/access': return ok({ agent_id: agent.id, options: [] });
+          configurable: ASSISTANT_SWITCHES.filter(key => key !== 'draft_invoices' || invoiceDrafts) } });
+      case 'context/agent': return ok({ can_edit: true, sections: [] });
+      case 'assistant/inboxes': return ok({ agent_id: agent.id, version: 'inboxes', legacy: !privateByDefault,
+        can_share: true, sorting: true, owners_read_personal: true, inboxes: [
+          { id: 'shared', address: 'work@example.test', enabled: true, shared: true, received_at: new Date().toISOString() },
+          { id: 'other', address: 'private@example.test', enabled: true, shared: false, received_at: new Date().toISOString() },
+        ] });
+      case 'assistant/access': return ok({ agent_id: agent.id, version: 'features', options: invoiceDrafts ? [] : [
+        { setting: 'draft_invoices', actions: ['invoices.draft'], action: 'enable', reason: 'choice', includes: ['read_billing'] },
+      ] });
       case 'assistant/activity': return ok({ ...DEMO_MY_ASSISTANT_ACTIVITY,
-        drafts: ['Meeting notes', 'Review proposal'].map((subject, i) => ({ id: String(i), thread_id: String(i), subject })) });
+        drafts: (drafts ? ['Meeting notes', 'Review proposal'] : []).map((subject, i) => ({ id: String(i), thread_id: String(i), subject })) });
       case 'agents/tree': return ok(demoAgentTree());
       case 'ai-server': {
         const server = demoAiServerView();
@@ -73,6 +132,9 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
   assert(!reads.includes('api-keys/fixture-key/agents'), 'Server keys belong to workspace setup');
   assert(!reads.includes(path), 'Everyday connections should not load administration');
   assert.equal(await page.getByRole('button', { name: /^(Show|Hide) keys$/ }).count(), 0);
+  await page.getByText('Could not load AI tools', { exact: true }).waitFor();
+  await page.locator('#connect-ai').getByRole('button', { name: 'Try again' }).click();
+  await page.getByRole('button', { name: 'Connect a tool' }).waitFor();
   await screenshot('unified-connections');
   const tabs = () => page.getByRole('tablist', { name: 'Assistant views' }).getByRole('tab').allTextContents();
   const names = await tabs();
@@ -84,6 +146,11 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
   assert.equal(reads.filter(item => item === path).length, 1);
   assert(!reads.includes(path + '/context'), 'Instructions read only on demand');
   await screenshot('unified-advanced');
+  await page.getByRole('button', { name: 'Show instructions' }).click();
+  await page.getByText('Could not load what it reads', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await page.getByText('Example instructions for this assistant').waitFor();
+  assert.equal(reads.filter(item => item === path + '/context').length, 2);
   await page.goto('/ai/agents/' + agent.id + '?manager&tab=access');
   await page.locator('#access-keys').waitFor();
   assert.equal(new URL(page.url()).searchParams.get('tab'), 'assistant');
@@ -93,17 +160,182 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
   await page.goto(home + '&view=activity');
   await heading('Recent activity').waitFor();
   await heading('Reply drafts').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Activity views' }).count(), 0);
+  await heading('Workspace activity').waitFor();
+  await page.getByRole('button', { name: 'Plan the pricing page fix' }).waitFor();
+  assert.equal(await page.getByRole('tabpanel').count(), 1);
   await screenshot('unified-activity');
+  if (page.viewportSize()!.width >= 1440) {
+    const left = (await heading('Recent activity').boundingBox())!;
+    const right = (await heading('Reply drafts').boundingBox())!;
+    const belowLeft = (await heading('Workspace activity').boundingBox())!;
+    const belowRight = (await page.locator('#profile-runs').boundingBox())!;
+    assert(Math.abs(left.x - belowLeft.x) <= 1 && Math.abs(right.x - belowRight.x) <= 1, 'Both rows use the same columns');
+  }
+  drafts = false;
+  await page.goto(home + '&view=agent-runs');
+  await page.getByRole('button', { name: 'Plan the pricing page fix' }).waitFor();
+  await heading('Recent activity').waitFor();
+  assert.equal(await heading('Reply drafts').count(), 0);
+  assert.match(await page.getByRole('tabpanel').getByRole('heading').first().innerText(), /^Runs/);
+  assigned = false;
+  const checking = page.waitForResponse(response => response.url().endsWith('/' + path));
+  await page.goto(home + '&view=activity');
+  await (await checking).finished();
+  await page.getByText('Set a reminder: follow up with Monica on Friday').waitFor();
+  await heading('Workspace activity').waitFor({ state: 'hidden' });
+  assert.equal(await heading('Workspace activity').count(), 0);
+  assert.equal(await page.locator('#profile-runs').count(), 0);
+  assigned = true;
+  await page.goto(home + '&view=billing');
+  const bills = page.getByRole('switch', { name: 'Bills time' });
+  const saved = () => page.waitForResponse(response => response.request().method() === 'PUT'
+    && response.url().endsWith('/' + path + '/billing') && response.ok());
+  await bills.waitFor();
+  assert.deepEqual(changes, [], 'Loading a form never submits it');
+  await bills.click();
+  assert.equal(await page.getByRole('button', { name: 'Save', exact: true }).count(), 0, 'Billing autosaves');
+  const retry = page.getByRole('button', { name: 'Try again' });
+  await retry.waitFor();
+  await screenshot('unified-save-error');
+  const recheckHidden = async () => {
+    const refreshed = page.waitForResponse(response => response.url().endsWith('/' + path));
+    await page.evaluate(() => window.dispatchEvent(new Event('permissions-changed')));
+    await (await refreshed).finished();
+    await page.waitForTimeout(150);
+    const canLeave = await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    assert.equal(canLeave, false, 'Rechecking access keeps the leave warning for a hidden edit');
+  };
+  await tab('Connections').click();
+  await bills.waitFor({ state: 'hidden' });
+  await recheckHidden();
+  await tab('Activity').click();
+  await heading('Workspace activity').waitFor();
+  await tab('Billing').click();
+  await retry.waitFor();
+  assert.equal(await bills.getAttribute('aria-checked'), 'false');
+  assert.deepEqual(changes, [{ may_bill: false }], 'A failed write keeps the edit without resubmitting on mount');
+  await Promise.all([saved(), retry.click()]);
+  await retry.waitFor({ state: 'hidden' });
+  assert.equal(billing.may_bill, false);
+  await screenshot('unified-save');
+  const started = page.waitForRequest(request => request.method() === 'PUT');
+  await bills.click();
+  await started;
+  const multiplier = page.getByLabel('Billing multiplier', { exact: true });
+  await multiplier.fill('');
+  await multiplier.blur();
+  const completed = saved();
+  releaseWrite();
+  await completed;
+  await page.getByText('Between 0.1 and 10.', { exact: true }).waitFor();
+  assert.equal(changes.length, 3, 'Invalid input stays local while an earlier write settles');
+  await screenshot('unified-save-invalid');
+  await multiplier.fill('1.2');
+  await multiplier.fill('1.25');
+  await Promise.all([saved(), multiplier.blur()]);
+  assert.deepEqual(changes.slice(2), [{ may_bill: true }, { billing_multiplier: 1.25 }]);
+  assert.equal(await bills.getAttribute('aria-checked'), 'true');
+  await multiplier.fill('');
+  await Promise.all([saved(), bills.click()]);
+  assert.deepEqual(changes.slice(4), [{ may_bill: false }], 'A hidden invalid field cannot prevent switching billing off');
+  // Return the switch to its old value while the first change is in flight.
+  // Leaving for a personal tab must not strand the correction in a hidden form.
+  const turningOn = page.waitForRequest(request => request.method() === 'PUT');
+  await bills.click();
+  await turningOn;
+  await bills.click();
+  await tab('Connections').click();
+  await bills.waitFor({ state: 'hidden' });
+  await recheckHidden();
+  const correction = page.waitForResponse(response => response.ok() && response.request().method() === 'PUT' &&
+    response.url().endsWith('/' + path + '/billing') && response.request().postDataJSON().may_bill === false, { timeout: 5000 });
+  finishToggle();
+  await correction;
+  assert.deepEqual(changes.slice(5), [{ may_bill: true }, { may_bill: false }]);
   await page.goto(home + '&view=settings');
   await heading('Assistant settings').waitFor();
   await heading('Routines').waitFor();
+  assert.equal(await tab('Settings').getAttribute('aria-haspopup'), null, 'Settings is one tab');
+  await heading('How it works').waitFor();
+  await heading('Limits').waitFor();
+  assert.equal(await page.getByRole('combobox', { name: 'How much it asks' }).count(), 1);
   assert.equal(await page.getByText('Permissions and keys', { exact: true }).count(), 0);
+  await page.getByRole('switch', { name: 'Sort my inbox', checked: true }).waitFor();
+  await page.getByRole('switch', { name: /work@example.test/, checked: true }).waitFor();
+  assert.equal(await page.getByText('Check sorting schedule').count(), 0);
+  const headings = ['Personal assistance', 'Contacts', 'Sales', 'Time', 'Client updates', 'Client portal', 'Billing'];
+  const positions = await Promise.all(headings.map(async title => (await heading(title).boundingBox())!));
+  assert(positions.every((pos, i) => i === 0 || pos.y > positions[i - 1].y), 'Order related settings together');
+  if (page.viewportSize()!.width >= 1440) {
+    const first = (await heading('Projects and tasks').boundingBox())!;
+    assert(Math.abs(first.y - positions[0].y) < 2 && first.x < positions[0].x, 'Personal assistance leads the second column');
+    assert(positions.every(pos => Math.abs(pos.x - positions[0].x) < 2));
+  }
+  const draft = page.getByRole('switch', { name: 'Prepare invoice drafts', exact: true });
+  await draft.waitFor();
+  assert.equal(await draft.getAttribute('aria-checked'), 'false');
+  await page.getByText('Can pick up unassigned work', { exact: true }).waitFor();
+  if (page.viewportSize()!.width >= 1440) {
+    const notes = (await heading('Agent notes').boundingBox())!;
+    const limits = (await heading('Limits').locator('xpath=ancestor::section[1]').boundingBox())!;
+    assert(notes.y < limits.y + limits.height && notes.x < limits.x, 'Notes use the space below rules beside limits');
+  }
   await screenshot('unified-settings');
+  await draft.click();
+  const enable = page.getByRole('dialog', { name: 'Prepare invoice drafts?' });
+  await enable.getByRole('button', { name: 'Cancel' }).click();
+  assert.deepEqual(choices, [], 'Cancellation leaves assistant permissions alone');
+  await draft.click();
+  await enable.getByRole('button', { name: 'Enable' }).click();
+  await page.getByRole('switch', { name: 'Prepare invoice drafts', checked: true }).waitFor();
+  assert.equal(await draft.count(), 1, 'The active switch replaces the permission choice');
+  assert.deepEqual(choices.splice(0), [{ action: 'enable', agent_id: agent.id, version: 'features', setting: 'draft_invoices' }]);
+  await page.getByRole('button', { name: 'Keep private', exact: true }).click();
+  await page.getByText(/New inboxes stay private/).waitFor();
+  assert.deepEqual(choices.splice(0), [{ agent_id: agent.id, version: 'inboxes', inbox_ids: ['shared'] }]);
+  assert.equal(await page.getByRole('switch', { name: /private@example.test/ }).getAttribute('aria-checked'), 'false');
+  await screenshot('unified-sharing');
+  const approvals = page.getByRole('combobox', { name: 'How much it asks' });
+  await approvals.click();
+  const reduction = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/autonomy'));
+  await page.getByRole('option', { name: /Ask me first/ }).click();
+  await reduction;
+  await page.getByRole('button', { name: 'Undo', exact: true }).first().click();
+  const allow = page.getByRole('dialog', { name: 'Allow more autonomy?' });
+  await allow.waitFor();
+  assert.deepEqual(levels, ['ask_all'], 'Undo cannot silently grant more autonomy');
+  await allow.getByRole('button', { name: 'Cancel' }).click();
+  await approvals.click();
+  await page.getByRole('option', { name: /Fully autonomous/ }).click();
+  await allow.waitFor();
+  await screenshot('unified-autonomy');
+  await allow.getByRole('button', { name: 'Cancel' }).click();
+  assert.deepEqual(levels, ['ask_all']);
+  await page.goto(home + '&view=rules');
+  // The loading card has the same heading. Wait for the live controls before measuring.
+  await page.getByText('Can pick up unassigned work', { exact: true }).waitFor();
+  await heading('How it works').waitFor();
+  await heading('Assistant settings').waitFor();
+  assert.equal(await tab('Settings').getAttribute('aria-selected'), 'true');
+  assert((await heading('How it works').boundingBox())!.y < (await heading('Assistant settings').boundingBox())!.y);
+  await screenshot('unified-rules');
+  reads.length = 0;
+  await page.goto('/ai?directory&member&mail&tab=assistant&view=settings');
+  await heading('Routines').waitFor();
+  assert.equal(await heading('How it works').count(), 0);
+  assert.equal(await heading('Limits').count(), 0);
+  assert(!reads.includes(path), 'Personal settings alone must not load management data');
   reads.length = 0;
   await page.goto('/ai?directory&member&tab=assistant&view=access');
   await tab('Overview').waitFor();
   assert.equal(await tab('Advanced').count(), 0);
   assert(!reads.includes(path), 'A member must not request agent keys');
+  await page.goto('/ai?directory&member&tab=assistant&view=activity');
+  await heading('Recent activity').waitFor();
+  assert(!reads.includes(path), 'Personal activity should not load management for a member');
+  assert.equal(await heading('Workspace activity').count(), 0);
+  assert.equal(await page.locator('#profile-runs').count(), 0);
   await page.goto('/ai/agents/' + DEMO_ATLAS + '?manager&tab=connections');
   await heading('Chat in PM').waitFor();
   assert.equal(await tab('Memory').count(), 0);

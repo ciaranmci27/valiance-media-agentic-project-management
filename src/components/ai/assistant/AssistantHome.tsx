@@ -1,6 +1,6 @@
 'use client';
 
-import { Activity, lazy, Suspense, useRef, useState, type ReactNode } from 'react';
+import { Activity, lazy, Suspense, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, ChevronRight, Mail, Loader2, PauseCircle, RotateCcw } from 'lucide-react';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
@@ -13,7 +13,7 @@ import { Pill } from '@/components/ui/Pill';
 import { toast } from '@/components/ui/Toast';
 import { Card, CardRow } from '@/components/ui/Card';
 import { SkeletonRows } from '@/components/ui/Skeleton';
-import { assistantTab, managementView, type ManagementView } from '@/lib/agent-sections';
+import { assistantPanel, pairedManagement, type ManagementView } from '@/lib/agent-sections';
 import { ManagementSkeleton } from '@/components/agent/profile/ManagementSkeleton';
 import { Tabs, tabId, tabPanelId } from '@/components/ui/Tabs';
 import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
@@ -24,7 +24,7 @@ import { useApp } from '@/lib/store';
 import { openAsk } from '@/lib/chat/app-chat-client';
 import { ExamplePrompts } from '@/components/ai/HowToUseMe';
 import { hasPermission } from '@/lib/access-control';
-import { ASSISTANT_VIEWS, ASSISTANT_VIEW_LABELS, aiHomeHref, assistantViewFrom, type AssistantView } from '@/lib/ai-home';
+import { ASSISTANT_VIEWS, ASSISTANT_VIEW_LABELS, aiHomeHref, type AssistantView } from '@/lib/ai-home';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { peekRead, useRead, warmReads } from '@/lib/query-cache';
@@ -64,42 +64,49 @@ export function AssistantSections({ section: active, visible = true, checking, o
   settings?: ReactNode;
   connections: ReactNode;
 }) {
-  const parent = assistantTab(active);
-  const managed = managementView(active);
+  const parent = assistantPanel(active);
+  // Share the page, never the permission check. Personal controls and feeds
+  // remain available while management access is being verified.
+  const managed = agentId ? pairedManagement(active) : undefined;
   const [lastManaged, setLastManaged] = useState<ManagementView>();
   if (managed && managed !== lastManaged) setLastManaged(managed);
   const [visited, setVisited] = useState<AssistantView[]>([]);
-  if (!visited.includes(active)) setVisited([...visited, active]);
+  if (!visited.includes(parent)) setVisited([...visited, parent]);
   const local = { ...panels, access: null, projects: null, billing: null };
   const available = ASSISTANT_VIEWS.filter(key => local[key] != null || (agentId && (key === 'projects' || key === 'access' || (key === 'billing' && billing))));
-  const views = (key: AssistantView) => {
-    if (!agentId) return;
-    if (key === 'activity') return [
-      { key, label: 'Recent activity' }, { key: 'history', label: ASSISTANT_VIEW_LABELS.history }, { key: 'agent-runs', label: 'Runs' },
-    ];
-    if (key === 'settings') return [{ key, label: 'What it does' }, { key: 'rules', label: 'Rules and limits' }];
+  const renderLocal = (key: typeof ASSISTANT_VIEWS[number]) => {
+    if (!local[key] || (checking && key !== 'profile') || !visited.includes(key)) return null;
+    return (
+      <Activity key={key} mode={(visible && key === parent) || (key === 'profile' && keepProfileActive) ? 'visible' : 'hidden'}>
+        {local[key]}
+      </Activity>
+    );
   };
+  const management = agentId && lastManaged && (lastManaged !== 'billing' || billing) && (
+    <Suspense key="managed" fallback={<ManagementSkeleton view={lastManaged} />}>
+      <ManagedAssistant agentId={agentId} view={lastManaged} visible={visible && !!managed} checkingAssignment={checking} onChange={onChange} />
+    </Suspense>
+  );
   return (
     <div className="space-y-6" hidden={checking}>
       <Tabs label="Assistant views" idPrefix="assistant" scrollable
-        tabs={available.map(key => ({ key, label: ASSISTANT_VIEW_LABELS[key], views: views(key), warm: warm && (() => warm(key)) }))}
-        active={parent} onChange={onChange} activeView={active} onViewChange={key => onChange(assistantViewFrom(key))} />
-      {available.map(key => (
-        <div key={key} role="tabpanel" id={managed && key === parent ? undefined : tabPanelId('assistant', key)}
-          aria-labelledby={tabId('assistant', key)} hidden={key !== active || !!managed}>
-          {local[key] && (!checking || key === 'profile') && (key === active || visited.includes(key)) && (
-            <Activity mode={(visible && key === active) || (key === 'profile' && keepProfileActive) ? 'visible' : 'hidden'}>
-              {local[key]}
-            </Activity>
-          )}
+        tabs={available.map(key => ({ key, label: ASSISTANT_VIEW_LABELS[key], warm: warm && (() => warm(key)) }))}
+        active={parent} onChange={onChange} />
+      {available.map(key => agentId && pairedManagement(key) ? null : (
+        <div key={key} role="tabpanel" id={tabPanelId('assistant', key)}
+          aria-labelledby={tabId('assistant', key)} hidden={key !== parent}>
+          {renderLocal(key)}
         </div>
       ))}
-      {agentId && lastManaged && (lastManaged !== 'billing' || billing) && (
+      {agentId && lastManaged && (
         <div role="tabpanel" id={managed ? tabPanelId('assistant', parent) : undefined}
-          aria-labelledby={tabId('assistant', assistantTab(lastManaged))} hidden={!managed}>
-          <Suspense fallback={<ManagementSkeleton view={lastManaged} />}>
-            <ManagedAssistant agentId={agentId} view={lastManaged} visible={visible && !!managed && !checking} onChange={onChange} />
-          </Suspense>
+          aria-labelledby={tabId('assistant', assistantPanel(lastManaged))} hidden={!managed}>
+          <div className="grid grid-cols-1 gap-6">
+            {parent !== active && management}
+            {renderLocal('activity')}
+            {renderLocal('settings')}
+            {parent === active && management}
+          </div>
         </div>
       )}
     </div>
@@ -145,7 +152,7 @@ export function AssistantHome({ view, assistant, tools, checking, management, ..
   const manageBudgets = hasPermission(access, 'agents.budgets');
   const chatAvailable = view.connections.some(connection => connection.enabled);
   const needsSetup = chatAvailable && !assistant.setup?.finished_at && !assistant.setup?.deferred;
-  const checkingSetup = !checking && navigation.visible !== false && (navigation.section === 'overview' || navigation.section === 'settings');
+  const checkingSetup = !checking && navigation.visible !== false && (navigation.section === 'overview' || assistantPanel(navigation.section) === 'settings');
   const identities = useRead(needsSetup && checkingSetup ? myIdentitiesRead(isDemoMode) : null).data;
   const label = view.label || 'Assistant';
   const { capabilities } = view;
@@ -185,18 +192,13 @@ export function AssistantHome({ view, assistant, tools, checking, management, ..
   const [profileKey, setProfileKey] = useState(0);
   // History and the outer AI tabs keep visited panels mounted. Explicit
   // discard also replaces the hidden editor so a return starts clean.
-  const afterDiscard = useRef<() => void>(null);
   const guard = useDiscardGuard(dirty, () => {
     setDirty(false);
     setProfileKey((key) => key + 1);
-    afterDiscard.current?.();
-  }, 'Your profile edits have not been saved. Leaving discards them.', { links: true });
-  const change = (next: AssistantView) => {
-    if (next === navigation.section) return;
-    if (navigation.section !== 'profile' || !dirty) return navigation.onChange(next);
-    afterDiscard.current = () => navigation.onChange(next);
-    guard.requestClose();
-  };
+    void again();
+  }, 'Your profile edits have not been saved. Leaving discards them.', { links: true, autoSave: true });
+  // The profile stays mounted while editing, so moving between tabs is safe.
+  const change = navigation.onChange;
 
   const again = async () => {
     setRestarting(true);
@@ -212,7 +214,6 @@ export function AssistantHome({ view, assistant, tools, checking, management, ..
 
   const restart = () => {
     if (!dirty) return void again();
-    afterDiscard.current = again;
     guard.requestClose();
   };
 
@@ -300,7 +301,7 @@ function PersonalActivity({ showInbox, assistantName, isDemo, canDraft }: {
   const paired = !!drafts?.length || (canDraft && read.loading && !read.data);
   return (
     <div className="@container">
-      <CardRow className={paired ? '@[52rem]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : ''}>
+      <CardRow className={paired ? '@[52rem]:grid-cols-2' : ''}>
         <AssistantActivityBand showInbox={showInbox} assistantName={assistantName} isDemo={isDemo} paired={paired} />
         {paired && <DraftReviews drafts={drafts} />}
       </CardRow>
@@ -310,11 +311,12 @@ function PersonalActivity({ showInbox, assistantName, isDemo, canDraft }: {
 
 function DraftReviews({ drafts }: { drafts?: readonly AssistantDraft[] | null }) {
   const [shown, setShown] = useState(10);
-  if (!drafts) return <Card title="Reply drafts" icon={<Mail />} bodyClassName="">
+  const header = { title: 'Reply drafts', description: 'Review replies before sending them from your inbox.', icon: <Mail /> };
+  if (!drafts) return <Card {...header} bodyClassName="">
     <SkeletonRows label="Loading reply drafts" action className="border-t border-white/[0.06]" />
   </Card>;
   return (
-    <Card id="assistant-reply-drafts" title="Reply drafts" icon={<Mail />} scrollBody bodyClassName="@[52rem]:max-h-[clamp(20rem,55dvh,40rem)] @[52rem]:overflow-y-auto">
+    <Card id="assistant-reply-drafts" {...header} scrollBody bodyClassName="@[52rem]:max-h-[clamp(20rem,55dvh,40rem)] @[52rem]:overflow-y-auto">
       <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
         {drafts.slice(0, shown).map((draft) => {
           const target = new URLSearchParams({ thread: draft.thread_id });

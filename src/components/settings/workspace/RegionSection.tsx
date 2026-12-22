@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Coins, Database, RotateCw } from 'lucide-react';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
@@ -9,7 +9,7 @@ import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
 import { currencyName, sameRegion, type Region } from '@/lib/region';
 import { useRegion } from '@/lib/region/context';
-import { SaveBar } from './BrandSection';
+import { AutoSave } from '@/components/ui/AutoSave';
 import { OutcomeLine, type Outcome } from './OutcomeLine';
 import { RegionFields, RegionPreview } from './RegionFields';
 import { saveRegion, workspaceRegionRead } from './region-settings';
@@ -18,9 +18,8 @@ const DESCRIPTION = 'The currency and format every amount and date shows in, acr
 
 /**
  * Settings > Workspace > Region (Owners only): currency, number and date
- * format, and the first day of the week. Saves from the bar that shows while
- * anything is unsaved; a save leaves one line with Undo. Invoices, retainers
- * and billing plans keep the currency they were made in.
+ * format, and the first day of the week. Each change offers Undo.
+ * Invoices, retainers and billing plans keep the currency they were made in.
  */
 export function RegionSection({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   const router = useRouter();
@@ -38,7 +37,6 @@ export function RegionSection({ onDirty }: { onDirty: (dirty: boolean) => void }
   const form = draft ?? saved;
   const dirty = draft !== null && !sameRegion(draft, saved);
   const [saving, setSaving] = useState(false);
-  const [bar, setBar] = useState<Outcome | null>(null);
   const [line, setLine] = useState<Outcome | null>(null);
 
   useEffect(() => {
@@ -68,38 +66,24 @@ export function RegionSection({ onDirty }: { onDirty: (dirty: boolean) => void }
   };
 
   const save = async () => {
-    if (!dirty || saving || migration) return;
+    if (!dirty || saving || migration) return false;
     const previous = saved;
     const next = form;
-    setBar(null);
     const error = await apply(next);
-    if (error) {
-      setBar({ tone: 'error', text: `Not saved. ${error}` });
-      return;
-    }
+    if (error) throw new Error(error);
     setDraft((current) => (current && !sameRegion(current, next) ? current : null));
     setLine({
       tone: 'done',
-      text: local
-        ? 'Region saved on this page. The demo workspace keeps it until you reload.'
-        : 'Region saved. Everyone sees it now.',
+      text: local ? 'Region changed for this demo.' : 'Everyone sees the new region now.',
       onUndo: () => { void restore(previous); },
     });
   };
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' && dirty) {
-      event.preventDefault();
-      void save();
-    }
-  };
-
   const loading = !local && read.loading;
   const failed = !local && read.failed;
-  const currencyChanged = form.currency !== saved.currency;
 
   return (
-    <section className="glass-card @container rounded-xl p-4 lg:p-5" onKeyDown={onKeyDown}>
+    <section className="glass-card @container rounded-xl p-4 lg:p-5">
       <SettingsSectionHeader icon={Coins} title="Region" description={DESCRIPTION} />
 
       {local && <p className="-mt-3 mb-6 text-xs text-zinc-400">Demo workspace: changes last until you reload.</p>}
@@ -136,13 +120,11 @@ export function RegionSection({ onDirty }: { onDirty: (dirty: boolean) => void }
                 value={form}
                 disabled={!!migration || saving}
                 onChange={(patch) => {
-                  setDraft({ ...form, ...patch });
-                  setBar(null);
+                  const next = { ...form, ...patch };
+                  setDraft(sameRegion(next, saved) ? null : next);
                   setLine(null);
                 }}
-                currencyHint={currencyChanged
-                  ? `Invoices, retainers and billing plans you already have stay in ${saved.currency}. New ones use ${form.currency}. Hourly rates, pay rates and budgets have no currency of their own, so they show in ${form.currency} as they are, not converted.`
-                  : undefined}
+                currencyHint={`New invoices, retainers and billing plans use ${form.currency}. Existing ones keep their currency. Rates and budgets display in ${form.currency} without conversion.`}
               />
               {line && <OutcomeLine outcome={line} busy={saving} className="mt-6" />}
             </fieldset>
@@ -153,16 +135,16 @@ export function RegionSection({ onDirty }: { onDirty: (dirty: boolean) => void }
             </aside>
           </div>
 
-          {(dirty || bar) && (
-            <SaveBar
-              dirty={dirty}
-              saving={saving}
-              blocked={migration ? 'Run the latest database migration first.' : null}
-              outcome={bar}
-              onSave={() => { void save(); }}
-              onDiscard={() => { setDraft(null); setBar(null); }}
-            />
-          )}
+          <AutoSave
+            dirty={dirty}
+            saving={saving}
+            value={form}
+            delay={0}
+            disabled={!!migration}
+            message={migration ? 'Run the latest database migration first.' : undefined}
+            onSave={save}
+            onDiscard={() => setDraft(null)}
+          />
         </>
       )}
     </section>

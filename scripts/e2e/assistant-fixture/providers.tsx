@@ -57,11 +57,29 @@ const analyticsStore = {
     { id: DEMO_SCOUT, name: 'Scout', role: 'agent', status: 'active' },
   ],
 };
-export const useApp = () => url.searchParams.has('edit') ? editStore
+// The account and invoice editors use the store. Expose their patches to
+// the isolated request interceptor without loading the production store.
+const settingStore = {
+  ...store,
+  businessSettings: { id: 'workspace', business_name: 'Studio', business_email: 'pay@example.test', payment_terms: 'Net 10' },
+  updateBusinessSettings: async (patch: object) => {
+    const response = await fetch('/api/workspace/fixture-invoice', { method: 'PATCH', body: JSON.stringify(patch) });
+    if (response.ok) Object.assign(settingStore.businessSettings, patch);
+    return response.ok;
+  },
+  updateTeamMember: async (id: string, patch: object) => {
+    const response = await fetch('/api/workspace/fixture-profile', { method: 'PATCH', body: JSON.stringify({ id, ...patch }) });
+    if (response.ok) Object.assign(settingStore.team[0], patch);
+    return response.ok;
+  },
+};
+export const useApp = () => url.searchParams.has('autosave') ? settingStore
+  : url.searchParams.has('edit') ? editStore
   : url.searchParams.has('with-runs') ? analyticsStore : store;
 export const useBrand = () => DEFAULT_BRAND;
 export const useAppTimeZone = () => 'America/Phoenix';
 export const useRouter = () => ({
+  refresh: () => {},
   replace: (s: string) => location.replace(url.searchParams.has('manager') && s.startsWith('/ai?')
     ? s.replace('/ai?', '/ai?directory&manager&mail&') : s), push: (s: string) => location.assign(s),
   prefetch: (s: string) => window.dispatchEvent(new CustomEvent('route-prefetch', { detail: s })),

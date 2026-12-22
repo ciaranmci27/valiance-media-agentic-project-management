@@ -29,13 +29,13 @@ export function FieldPlaceholder({ label }: { label?: string }) {
   );
 }
 
-export function RulesSkeleton({ notes }: { notes: boolean }) {
+export function RulesSkeleton({ notes, showApproval = true }: { notes: boolean; showApproval?: boolean }) {
   return (
     <Skeleton label="Loading rules" className="space-y-6">
       <CardRow className="lg:grid-cols-2">
         <Card fill title="How it works" icon={<ListChecks />} description={<Bone className="h-4 w-48 max-w-full" />}>
           <div className="divide-y divide-white/[0.06] rounded-xl bg-white/[0.025] ring-1 ring-inset ring-white/[0.06]">
-            <div className="px-4 py-3.5"><FieldPlaceholder label={AUTONOMY_FIELD_LABEL} /></div>
+            {showApproval && <div className="px-4 py-3.5"><FieldPlaceholder label={AUTONOMY_FIELD_LABEL} /></div>}
             {[0, 1, 2, 3].map(i => (
               <div key={i} className="space-y-1.5 px-4 py-3.5">
                 <div className="flex items-center gap-2.5">
@@ -48,7 +48,7 @@ export function RulesSkeleton({ notes }: { notes: boolean }) {
             <div className="px-4 py-3.5"><FieldPlaceholder /></div>
           </div>
         </Card>
-        <Card fill title="Limits" icon={<Gauge />} description={<Bone className="h-12 w-56 max-w-full" />}>
+        <Card fill className={notes ? 'lg:row-span-2' : undefined} title="Limits" icon={<Gauge />} description={<Bone className="h-12 w-56 max-w-full" />}>
           <div className="grid gap-4 sm:grid-cols-2">
             {Array.from({ length: 9 }, (_, i) => <FieldPlaceholder key={i} />)}
           </div>
@@ -57,8 +57,8 @@ export function RulesSkeleton({ notes }: { notes: boolean }) {
             <Bone className="h-5 w-2/3" />
           </div>
         </Card>
+        {notes && <Card title="Agent notes" icon={<StickyNote />}><Bone className="h-14 w-full rounded-xl" /></Card>}
       </CardRow>
-      {notes && <Card title="Agent notes" icon={<StickyNote />}><Bone className="h-14 w-full rounded-xl" /></Card>}
     </Skeleton>
   );
 }
@@ -210,14 +210,18 @@ export const RUN_COLUMNS = {
   length: { key: 'length', header: 'Took', align: 'right' },
 } as const;
 
+// Leave the rest of the profile table for the title, even with a long unbroken name.
+export const PROFILE_RUN_WIDTHS: Partial<Record<string, string>> = { status: 'w-32', started: 'w-28', length: 'w-32' };
+
 export function RunRowsSkeleton({ lockAgent }: { lockAgent: boolean }) {
   const columns = Object.values(RUN_COLUMNS).filter(column => !lockAgent || column.key !== 'agent');
   return (
     <Skeleton label="Loading runs">
       <DataTable
         bare
+        fixedLayout={lockAgent}
         columns={columns.map(({ key, ...column }) => ({
-          key, ...column,
+          key, ...column, width: lockAgent ? PROFILE_RUN_WIDTHS[key] : undefined,
           render: () => key === 'status' ? <Bone className="h-5 w-20 rounded-full" />
             : key === 'title' ? <Bone className="h-5 w-3/4" />
             : <Bone className={key === 'length' ? 'ml-auto h-3.5 w-12' : 'h-3.5 w-20'} />,
@@ -239,10 +243,12 @@ export function RunRowsSkeleton({ lockAgent }: { lockAgent: boolean }) {
   );
 }
 
+export const PROFILE_FEED_BODY = 'border-t border-white/[0.06] @[68rem]:max-h-[clamp(20rem,45dvh,36rem)] @[68rem]:overflow-y-auto';
+
 export function RunsSkeleton() {
   return (
     <Card toolbar title="Runs" icon={<PlayCircle />} action={<Bone className="h-9 w-24 rounded-lg" />}
-      bodyClassName="border-t border-white/[0.06]">
+      bodyClassName={PROFILE_FEED_BODY}>
       <RunRowsSkeleton lockAgent />
     </Card>
   );

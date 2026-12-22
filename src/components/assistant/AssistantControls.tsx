@@ -66,10 +66,14 @@ export function AssistantControls({ assistant, capabilities, isDemo, busy, onSav
     }
   };
 
-  const groups = SWITCH_GROUPS.flatMap(group => {
+  // Keep projects and mail together. Explicit stacks keep the shorter cards
+  // in order even when adding inboxes changes the height of the first column.
+  const work: ReactNode[] = [];
+  const groups: ReactNode[] = [];
+  for (const group of SWITCH_GROUPS) {
     const available = group.switches.filter(key => configurable.includes(key) || extras?.has(key));
     const inbox = group.switches.includes('sort_inbox') && (choices || connect);
-    if (!available.length && !inbox) return [];
+    if (!available.length && !inbox) continue;
     const Icon = groupIcons[group.label] ?? SlidersHorizontal;
     const switches = (
       <ul className="divide-y divide-white/[0.06]">
@@ -77,13 +81,8 @@ export function AssistantControls({ assistant, capabilities, isDemo, busy, onSav
           <li key={key} id={setup ? undefined : 'assistant-switch-' + key} tabIndex={setup ? undefined : -1}
             className="scroll-mt-24 space-y-2 py-3 last:pb-0 focus:outline-none focus:ring-2 focus:ring-brand-500">
             {configurable.includes(key) && (key === 'sort_inbox' ? (
-              <>
-                <InboxSorting anchored assistant={assistant} isDemo={isDemo} busy={busy} onSaving={onSaving}
-                  onSaved={enabled => setExample(enabled ? key : undefined)} />
-                {!setup && !isDemo && assistant.preferences.switches.sort_inbox && (
-                  <Button size="sm" variant="secondary" href="#assistant-routines">Check sorting schedule</Button>
-                )}
-              </>
+              <InboxSorting anchored assistant={assistant} isDemo={isDemo} busy={busy} onSaving={onSaving}
+                onSaved={enabled => setExample(enabled ? key : undefined)} />
             ) : (
               <div id={!setup && key === 'draft_replies' ? 'draft-replies' : undefined} className="scroll-mt-24">
                 <Toggle
@@ -102,13 +101,17 @@ export function AssistantControls({ assistant, capabilities, isDemo, busy, onSav
         ))}
       </ul>
     );
-    if (setup) return [(
-      <div className="min-w-0 only:col-span-full" key={group.label}>
-        <GroupLabel as="h4">{group.label}</GroupLabel>
-        {switches}
-      </div>
-    )];
-    return [(
+    if (setup) {
+      groups.push(
+        <div className="min-w-0 only:col-span-full" key={group.label}>
+          <GroupLabel as="h4">{group.label}</GroupLabel>
+          {switches}
+        </div>
+      );
+      continue;
+    }
+    const stack = group.switches.includes('read_work') || group.switches.includes('sort_inbox') ? work : groups;
+    stack.push(
       <Card className="break-inside-avoid" key={group.label} title={group.label} as="h3" icon={<Icon />} action={inbox && connect && (
         <Button id="sort-inbox" size="sm" variant="secondary" href={EMAIL_PAGES.mine}>Connect your inbox</Button>
       )}>
@@ -120,8 +123,8 @@ export function AssistantControls({ assistant, capabilities, isDemo, busy, onSav
         {inbox && connect && <p className="text-xs text-zinc-400">Connect a personal inbox, then choose what to share.</p>}
         {!!available.length && switches}
       </Card>
-    )];
-  });
+    );
+  }
   const remove = !!revocable.length && (
     <RemoveSavedAccess
       key={[assistant.id, ...revocable].join('/')}
@@ -136,13 +139,19 @@ export function AssistantControls({ assistant, capabilities, isDemo, busy, onSav
       {remove}
     </div>
   );
-  if (!groups.length && !revocable.length && !refresh) return null;
+  const total = work.length + groups.length;
+  if (!total && !revocable.length && !refresh) return null;
 
   return (
     <div className="@container space-y-3">
       <CardHeader title="What it does for you" icon={<SlidersHorizontal />} action={refresh} className="-mx-4 lg:-mx-5 py-0!" />
-      {!!groups.length && (
-        <div className={groups.length > 1 ? 'space-y-6 gap-6 @3xl:columns-2' : undefined}>{groups}</div>
+      {work.length === 2 && groups.length > 1 ? (
+        <div className="grid items-start gap-6 @3xl:grid-cols-2">
+          <div className="min-w-0 space-y-6">{work}</div>
+          <div className="min-w-0 space-y-6">{groups}</div>
+        </div>
+      ) : total > 0 && (
+        <div className={total > 1 ? 'space-y-6 gap-6 @3xl:columns-2' : undefined}>{work}{groups}</div>
       )}
       {remove && <Card>{remove}</Card>}
     </div>

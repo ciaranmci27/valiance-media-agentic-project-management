@@ -2,8 +2,7 @@
 
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ProfileRows } from './ProfileLayout';
-import { SaveBar } from '@/components/ui/SaveBar';
-import { toast } from '@/components/ui/Toast';
+import { AutoSave } from '@/components/ui/AutoSave';
 import { profileDraftSchema, type ProfileSave, type ProfileView } from '@/lib/agent-personalization';
 import { fieldErrorsFrom, WorkspaceApiError } from '@/lib/agent-workspace';
 import { afterSave, hasChanges, startEditing } from './editor-state';
@@ -38,7 +37,11 @@ function ProfileForm({ view, checking, onSave, onDirtyChange, onReload, isDemo, 
   const [state, setState] = useState(() => startEditing(view));
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<{ message: string; conflict: boolean; fields: Record<string, string> }>();
-  const mounted = useRef(false);
+  const available = useRef(false);
+  const latest = useRef(state);
+  useLayoutEffect(() => { latest.current = state; }, [state]);
+  // Blobs serialize as {}, including when a failed upload is replaced.
+  const [pictureVersion, setPictureVersion] = useState(0);
   const { draft, picture, base } = state;
   // If access changes mid-edit, keep the other fields and discard only the hidden edits.
   if (!checking && !allowEmail) {
@@ -61,37 +64,36 @@ function ProfileForm({ view, checking, onSave, onDirtyChange, onReload, isDemo, 
   const blocked = !!conflict || Object.keys(errors).length > 0;
 
   useLayoutEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
+    available.current = !checking;
+    return () => { available.current = false; };
+  }, [checking]);
   useLayoutEffect(() => { onDirtyChange(dirty || saving); }, [dirty, saving, onDirtyChange]);
-  if (checking) return null;
 
   function clearError() {
     if (failure && !failure.conflict) setFailure(undefined);
   }
 
   async function save() {
-    if (!view.can_edit || isDemo || saving || !dirty || blocked) return;
+    if (checking || !view.can_edit || isDemo || saving || !dirty || blocked) return false;
     setSaving(true);
     setFailure(undefined);
     try {
       const body: ProfileSave = { revision: base.revision, draft };
       if (picture !== undefined) body.picture = picture ? await pictureData(picture) : null;
-      if (!mounted.current) return;
+      if (!available.current || latest.current !== state) return false;
       const saved = await onSave(body);
-      if (!mounted.current) return;
       setState((current) => afterSave(current, state, saved));
-      toast('success', 'Profile saved');
     } catch (error) {
-      if (!mounted.current) return;
       const conflict = error instanceof WorkspaceApiError && error.status === 409;
       const message = conflict ? 'This profile changed elsewhere. Copy any edits you need, then discard and reload.'
         : error instanceof Error ? error.message : 'Could not save the profile. Try again.';
-      setFailure({ conflict, message, fields: fieldErrorsFrom(error) });
-      toast('error', message);
+      if (conflict || latest.current === state) {
+        setFailure({ conflict, message, fields: fieldErrorsFrom(error) });
+      }
+      return false;
     } finally {
-      if (mounted.current) setSaving(false);
+      // Activity can temporarily disconnect effects while access is rechecked.
+      setSaving(false);
     }
   }
 
@@ -109,10 +111,11 @@ function ProfileForm({ view, checking, onSave, onDirtyChange, onReload, isDemo, 
     },
   };
   return (
-    <div className="space-y-6">
-      <ProfileRows
+    <div className="space-y-6" hidden={checking}>
+      {!checking && <ProfileRows
         identity={<IdentityCard {...fields} isDemo={isDemo} picture={picture} onPicture={(next) => {
           clearError();
+          setPictureVersion((version) => version + 1);
           setState((current) => ({ ...current, picture: next }));
         }} />}
         personality={view.can_edit_style && <PersonalityCard {...fields} />}
@@ -120,15 +123,11 @@ function ProfileForm({ view, checking, onSave, onDirtyChange, onReload, isDemo, 
         preview={view.can_edit_style && (
           <ProfilePreview key={String(allowEmail)} allowEmail={allowEmail} view={view} draft={draft} blocked={blocked} isDemo={isDemo} />
         )}
-      />
-      {(conflict || failure) && (
-        <p role="alert" className="text-sm text-red-300">
-          {conflict ? 'This profile changed elsewhere. Copy any edits you need, then discard and reload.' : failure?.message}
-        </p>
-      )}
-      <SaveBar dirty={dirty} saving={saving} disabled={blocked || isDemo || !view.can_edit}
+      />}
+      <AutoSave value={{ draft, pictureVersion }} paused={checking} dirty={dirty || !!conflict} saving={saving} disabled={blocked || isDemo || !view.can_edit}
         onSave={save} onDiscard={discard} discardLabel={conflict ? 'Discard and reload' : 'Discard'}
-        message={conflict ? 'Profile changed elsewhere' : isDemo ? 'Demo only' : blocked ? 'Check highlighted fields' : 'Unsaved changes'} />
+        message={conflict ? 'This profile changed elsewhere. Copy any edits you need, then discard and reload.'
+          : isDemo ? 'Demo only' : failure?.message} />
     </div>
   );
 }
