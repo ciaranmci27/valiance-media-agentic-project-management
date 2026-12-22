@@ -18,7 +18,7 @@
  *   npx tsx --tsconfig tsconfig.mcp-test.json scripts/verify-panel-stack.ts
  */
 import {
-  ASK_DOCK_DEFAULT, ASK_DOCK_MAX, ASK_DOCK_MIN, askDockKeyWidth, clampAskDock, parseAskDock,
+  ASK_DOCK_DEFAULT, ASK_DOCK_MAX, ASK_DOCK_MIN, askMode, askDockKeyWidth, clampAskDock, parseAskDock,
   closeRecord, createScrollLock, fabProbePoints, hidesControl, layoutPanels, openLink, openRecord, openTask, openTaskFromUrl, setAskTaskRoute, setPanelNavigator, taskIdFromHref,
   type StackEntry,
 } from '../src/lib/panels';
@@ -51,6 +51,7 @@ check('1440: task then chat show side by side, record right', same(layoutPanels(
 // Under 1024: only the top, with back to the one under it.
 check('1023: only the top panel, back to the chat', same(layoutPanels([chat, task], 1023), { mode: 'narrow', visible: ['task'], paired: false, backTo: 'chat' }));
 check('800: chat on top of a task, back to the task', same(layoutPanels([task, chat], 800), { mode: 'narrow', visible: ['chat'], paired: false, backTo: 'task' }));
+check('390: Ask over a task returns to the task', same(layoutPanels([task, chat], 390), { mode: 'phone', visible: ['chat'], paired: false, backTo: 'task' }));
 check('390: phone, only the top sheet, back to the chat', same(layoutPanels([chat, task], 390), { mode: 'phone', visible: ['task'], paired: false, backTo: 'chat' }));
 check('639 is a phone, 640 is not', layoutPanels([task], 639).mode === 'phone' && layoutPanels([task], 640).mode === 'narrow');
 // Only a chat and a record pair: two records, or a form, never sit side by side.
@@ -175,7 +176,24 @@ check('dock: other keys leave the width alone', askDockKeyWidth(420, 'Enter') ==
   const moved: [string, boolean][] = [];
   const undoMoved = setAskTaskRoute((id, fromUrl) => { moved.push([id, fromUrl]); }, { takeOpen: true });
   check('ask route: the open task moves to its page when the docked panel opens', same(moved, [['t3', true]]));
+  openTaskFromUrl('t3');
+  check('ask route: URL sync during handoff does not replace twice', moved.length === 1);
+  check('Ask waits for the peek before reserving dock width', askMode(true, true, 't3', null) === 'parked');
+  check('Ask docks as soon as the task page replaces the peek', askMode(true, true, null, null) === 'docked');
+  check('a cancelled move keeps Ask usable', askMode(true, true, 't3', 't3') === 'overlay');
+  check('a different task cannot inherit the cancellation', askMode(true, true, 't4', 't3') === 'parked');
+  check('narrowing mid-handoff shows the overlay', askMode(true, false, 't3', null) === 'overlay');
+  check('closing mid-handoff leaves Ask closed', askMode(false, true, null, null) === 'parked');
+  // A second registration (e.g. a cancelled navigation followed by retry)
+  // still sees the same peek until the URL has actually changed.
   undoMoved();
+  const retry = setAskTaskRoute(route, { takeOpen: true });
+  check('ask route: cancelled replacement leaves the task available to retry', same(routed[2], ['t3', true]));
+  closeRecord();
+  retry();
+  const afterNavigation = setAskTaskRoute(route, { takeOpen: true });
+  check('ask route: after URL sync closes the peek it cannot be promoted twice', routed.length === 3);
+  afterNavigation();
   openTask('t4');
   const left: string[] = [];
   const undoLeft = setAskTaskRoute((id) => { left.push(id); });

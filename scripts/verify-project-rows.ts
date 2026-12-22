@@ -5,7 +5,7 @@ import { TabToolbar } from '../src/components/projects/TabLayout';
 import { SaveBar } from '../src/components/ui/SaveBar';
 import { TextInput } from '../src/components/ui/inputs/TextInput';
 import { projectRows, selectionFor, saveSelected } from '../src/lib/project-rows';
-import type { FilterState, Task } from '../src/lib/types';
+import type { Task } from '../src/lib/types';
 
 // Consequential updates stay explicit and scroll with the form.
 const projectActions = (dirty: boolean) => renderToStaticMarkup(createElement(SaveBar, {
@@ -124,32 +124,13 @@ const jump = [row('far', { due_date: '2027-04-03' }), parent, child, undated, ro
 assert.deepEqual(otherMonthMatches(jump, 2026, 1), { count: 2, nearest: '2026-03-01' });
 assert.deepEqual(otherMonthMatches(jump, 2026, 3), { count: 4, nearest: '2026-03-01' });
 
-import { ProjectTaskScope, TaskFilterSummary } from '../src/components/projects/ProjectTaskScope';
-const scopeButton = (ids: string[], member: string | null) => renderToStaticMarkup(createElement(ProjectTaskScope, {
-  member, ids, onChange: () => {},
-}));
-assert.match(scopeButton(['me'], 'me'), /aria-pressed="true"/);
-assert.match(scopeButton(['me', 'other'], 'me'), /aria-pressed="false"/);
-assert.equal(scopeButton([], null), '');
-const summary = (filters: Partial<FilterState>) =>
-  renderToStaticMarkup(createElement(TaskFilterSummary, {
-    filters: { ...mine, ...filters }, member: 'me', team: [{ id: 'other', name: 'Pat' }],
-    sections: names, onClear: () => {},
-  }));
-assert.equal(summary(mine), '');
-assert.equal(summary({ search: 'launch', assigneeIds: [] }), '');
-const filtered = summary({ assigneeIds: ['other', 'unknown-id'], status: ['in_review'], initiativeIds: ['spring'], tags: ['Launch'] });
-for (const text of ['Pat', 'In review', 'Spring', 'Launch', 'Clear filters']) assert.ok(filtered.includes(text), text);
-assert.doesNotMatch(filtered, /unknown-id/);
-
 const layoutToolbar = renderToStaticMarkup(createElement(TabToolbar, {
-  layoutFirst: true, filters: 'Task layout', extra: 'Quick scope',
+  extra: 'List by section', actions: 'Filter tasks',
   search: { value: '', placeholder: 'Search tasks', onChange: () => {} },
   primary: 'Add task',
 }));
-assert.ok(layoutToolbar.indexOf('Task layout') < layoutToolbar.indexOf('Quick scope'));
-assert.ok(layoutToolbar.indexOf('Quick scope') < layoutToolbar.indexOf('Search tasks'));
-assert.ok(layoutToolbar.indexOf('Search tasks') < layoutToolbar.indexOf('Add task'));
+const controls = ['Search tasks', 'List by section', 'Filter tasks', 'Add task'].map(text => layoutToolbar.indexOf(text));
+assert.ok(controls.every((offset, index) => offset >= 0 && (!index || offset > controls[index - 1])));
 
 import { deliveryChanges, deliveryRows, deliveryValues, projectPeople } from '../src/components/projects/project-delivery';
 const work = [

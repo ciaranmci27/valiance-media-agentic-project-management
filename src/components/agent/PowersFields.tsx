@@ -135,10 +135,10 @@ export function RulesFields({ value, onChange, people, groups = [], disabled, es
     ...groups.map((g) => ({ value: `${GROUP_PREFIX}${g.id}`, label: groupTargetLabel(g.name), group: 'Groups' })),
   ];
   return (
-    <div className="divide-y divide-white/[0.06] rounded-xl bg-white/[0.025] ring-1 ring-inset ring-white/[0.06]">
-      {!autonomy && autonomyPlaceholder && <div className="px-4 py-3.5">{autonomyPlaceholder}</div>}
+    <div className="divide-y divide-white/[0.06]">
+      {!autonomy && autonomyPlaceholder && <div className="py-3 last:pb-0">{autonomyPlaceholder}</div>}
       {autonomy && (
-        <div className="flex flex-wrap items-start gap-3 px-4 py-3.5">
+        <div className="flex flex-wrap items-start gap-3 py-3 last:pb-0">
           <div className="min-w-0 flex-1 basis-56">
           <Select
             label={AUTONOMY_FIELD_LABEL}
@@ -153,7 +153,7 @@ export function RulesFields({ value, onChange, people, groups = [], disabled, es
         </div>
       )}
       {taskRules && (<>
-      <div className="px-4 py-3.5">
+      <div className="py-3 last:pb-0">
         <Toggle
           checked={value.agent_self_assign}
           onChange={(on) => onChange({ ...value, agent_self_assign: on })}
@@ -162,7 +162,7 @@ export function RulesFields({ value, onChange, people, groups = [], disabled, es
           disabled={disabled}
         />
       </div>
-      <div className="px-4 py-3.5">
+      <div className="py-3 last:pb-0">
         <Toggle
           checked={value.agent_close_policy === 'review'}
           onChange={(on) => onChange({ ...value, agent_close_policy: on ? 'review' : 'close' })}
@@ -171,7 +171,7 @@ export function RulesFields({ value, onChange, people, groups = [], disabled, es
           disabled={disabled}
         />
       </div>
-      <div className="px-4 py-3.5">
+      <div className="py-3 last:pb-0">
         <Toggle
           checked={value.agent_create_policy === 'approval'}
           onChange={(on) => onChange({ ...value, agent_create_policy: on ? 'approval' : 'live' })}
@@ -182,7 +182,7 @@ export function RulesFields({ value, onChange, people, groups = [], disabled, es
       </div>
       </>)}
       {streamReplies && (
-        <div className="px-4 py-3.5">
+        <div className="py-3 last:pb-0">
           <Toggle
             checked={streamReplies.value}
             onChange={streamReplies.onChange}
@@ -192,7 +192,7 @@ export function RulesFields({ value, onChange, people, groups = [], disabled, es
           />
         </div>
       )}
-      <div className="px-4 py-3.5">
+      <div className="py-3 last:pb-0">
         {fixedEscalation ? (
           <div>
             <p className="text-sm font-medium text-zinc-300">{AGENT_RULE_LABELS.agent_escalate_to}</p>

@@ -124,7 +124,7 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
   const heading = (name: string) => page.getByRole('heading', { name, exact: true });
   const home = '/ai?directory&manager&mail&tab=assistant';
   await page.route('**/api/workspace/**', respond);
-  await page.goto(home + '&view=connections');
+  await page.goto(home + '&view=connections&many-keys');
   await heading('Chat accounts').waitFor();
   await heading('Your keys').waitFor();
   await heading('Connect AI').waitFor();
@@ -136,6 +136,24 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
   await page.locator('#connect-ai').getByRole('button', { name: 'Try again' }).click();
   await page.getByRole('button', { name: 'Connect a tool' }).waitFor();
   await screenshot('unified-connections');
+  const viewport = page.viewportSize()!;
+  const chat = (await page.locator('section[aria-labelledby="chat-accounts"]').boundingBox())!;
+  const apps = (await page.locator('#connect-ai').boundingBox())!;
+  const keys = (await page.locator('#my-keys').boundingBox())!;
+  if (viewport.width >= 1440) {
+    for (const card of [chat, apps, keys]) {
+      assert(Math.abs(card.y + card.height - (viewport.height - 24)) <= 1, 'Connections fill the space below the tabs');
+    }
+    const list = (await page.locator('#my-keys .card-scroll').boundingBox())!;
+    assert(keys.y + keys.height - (list.y + list.height) <= 24, 'Personal keys use the full card body');
+    const scrolls = await page.locator('#my-keys .card-scroll').evaluate(node => node.scrollHeight > node.clientHeight);
+    assert(scrolls, 'A long personal key list scrolls inside its own card');
+    const empty = (await page.getByText('No AI tools connected yet', { exact: true }).boundingBox())!;
+    assert(Math.abs(empty.y - (apps.y + apps.height / 2)) < 80, 'The empty message sits near the center of Connect AI');
+  } else if (viewport.width < 640) {
+    assert(chat.y + chat.height <= apps.y && apps.y + apps.height <= keys.y, 'Connection cards stack on phones');
+    assert(apps.height < viewport.height / 2, 'An empty card stays compact on phones');
+  }
   const tabs = () => page.getByRole('tablist', { name: 'Assistant views' }).getByRole('tab').allTextContents();
   const names = await tabs();
   assert.equal(names.at(-1)?.trim(), 'Advanced');
@@ -258,6 +276,12 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
   await heading('Routines').waitFor();
   assert.equal(await tab('Settings').getAttribute('aria-haspopup'), null, 'Settings is one tab');
   await heading('How it works').waitFor();
+  const switchOffset = async (name: string, card: string) => {
+    const control = page.getByRole('switch', { name, exact: true }).first();
+    return (await control.boundingBox())!.x - (await heading(card).boundingBox())!.x;
+  };
+  assert.equal(await switchOffset('Stream replies', 'How it works'), await switchOffset('Read work', 'Projects and tasks'),
+    'Rule switches have the same inset as capability switches');
   await heading('Limits').waitFor();
   assert.equal(await page.getByRole('combobox', { name: 'How much it asks' }).count(), 1);
   assert.equal(await page.getByText('Permissions and keys', { exact: true }).count(), 0);

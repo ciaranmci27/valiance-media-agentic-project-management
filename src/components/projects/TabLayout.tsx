@@ -16,8 +16,6 @@ import { EmptyState } from '@/components/ui/EmptyState';
  */
 
 interface TabToolbarProps {
-  /** Put a task layout and its scope before the search, including keyboard order. */
-  layoutFirst?: boolean;
   /** Search fills the available space on phones and caps at 16rem from sm up. */
   search?: { value: string; onChange: (value: string) => void; placeholder: string };
   /** The tab's segmented control: views (Board, List) or filters (Unpaid, Images). */
@@ -50,7 +48,7 @@ export const TabViewSwitchProvider = TabViewSwitchContext.Provider;
  * sit at the end of the filters row. From sm up the filters group dissolves
  * (`contents`), so the desktop row is one flat line as before.
  */
-export function TabToolbar({ layoutFirst = false, search, filters, extra, actions, primary }: TabToolbarProps) {
+export function TabToolbar({ search, filters, extra, actions, primary }: TabToolbarProps) {
   const phone = useMedia(PHONE_QUERY);
   const viewSwitch = useContext(TabViewSwitchContext);
   const compact = viewSwitch && !search && !filters;
@@ -75,17 +73,14 @@ export function TabToolbar({ layoutFirst = false, search, filters, extra, action
           {viewSwitch}
         </div>
       )}
-      {!layoutFirst && searchField}
+      {searchField}
       {(filters || extra) && (
         // empty:hidden: an `extra` that renders nothing must not leave a blank row on phones.
-        <div className={`flex flex-wrap items-center gap-2 min-w-0 empty:hidden sm:contents ${layoutFirst ? 'w-full' : search ? 'order-3 w-full' : compact ? 'order-1' : 'order-1 flex-1'}`}>
-          {filters && <div className={layoutFirst
-            ? 'min-w-0 max-w-full overflow-x-auto scrollbar-none max-sm:[&_.seg-item]:px-2!'
-            : 'max-w-full overflow-x-auto scrollbar-none'}>{filters}</div>}
+        <div className={`flex flex-wrap items-center gap-2 min-w-0 empty:hidden sm:contents ${search ? 'order-3 w-full' : compact ? 'order-1' : 'order-1 flex-1'}`}>
+          {filters && <div className="max-w-full overflow-x-auto scrollbar-none">{filters}</div>}
           {extra}
         </div>
       )}
-      {layoutFirst && searchField}
       {(actions || primary) && (
         <div className="order-2 self-start flex flex-wrap items-center gap-2 ml-auto sm:order-none sm:self-auto">
           {actions}
@@ -138,26 +133,30 @@ interface RailLayoutProps {
   stickyRail?: boolean;
   /** On phones, show the rail above the main column (e.g. the timer). */
   railFirstOnMobile?: boolean;
+  /** A dock can leave a desktop page with only a phone's worth of room. */
+  fitWidth?: boolean;
 }
 
 /** A main column plus a 340px rail from lg up; stacked below. */
-export function RailLayout({ children, rail, side = 'right', stickyRail = false, railFirstOnMobile = false }: RailLayoutProps) {
+export function RailLayout({ children, rail, side = 'right', stickyRail = false, railFirstOnMobile = false, fitWidth = false }: RailLayoutProps) {
+  const columns = side === 'left'
+    ? fitWidth ? 'lg:@[46rem]/rail:grid-cols-[340px_minmax(0,1fr)]' : 'lg:grid-cols-[340px_minmax(0,1fr)]'
+    : fitWidth ? 'lg:@[46rem]/rail:grid-cols-[minmax(0,1fr)_340px]' : 'lg:grid-cols-[minmax(0,1fr)_340px]';
+  const sticky = fitWidth ? 'lg:@[46rem]/rail:sticky lg:@[46rem]/rail:top-6' : 'lg:sticky lg:top-6';
+  const first = fitWidth ? 'order-first lg:@[46rem]/rail:order-none' : 'order-first lg:order-none';
   const railBox = (
-    <aside className={`min-w-0 space-y-6 ${stickyRail ? 'lg:sticky lg:top-6' : ''} ${railFirstOnMobile ? 'order-first lg:order-none' : ''}`}>
+    <aside className={`min-w-0 space-y-6 ${stickyRail ? sticky : ''} ${railFirstOnMobile ? first : ''}`}>
       {rail}
     </aside>
   );
-  return (
-    <div
-      className={`grid grid-cols-1 gap-6 items-start ${
-        side === 'left' ? 'lg:grid-cols-[340px_minmax(0,1fr)]' : 'lg:grid-cols-[minmax(0,1fr)_340px]'
-      }`}
-    >
+  const layout = (
+    <div className={`grid grid-cols-1 gap-6 items-start ${columns}`}>
       {side === 'left' && railBox}
       <div className="min-w-0 space-y-6">{children}</div>
       {side === 'right' && railBox}
     </div>
   );
+  return fitWidth ? <div className="@container/rail">{layout}</div> : layout;
 }
 
 interface RailCardProps {

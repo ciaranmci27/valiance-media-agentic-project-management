@@ -2,7 +2,7 @@
 
 import { useId, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { BookMarked, Copy, Layers, LayoutTemplate, Plus, Trash2 } from 'lucide-react';
+import { BookMarked, CalendarDays, ChartNoAxesGantt, ChevronDown, Columns3, Copy, Layers, LayoutTemplate, List, Plus, Trash2 } from 'lucide-react';
 import { TaskPanelShell } from '@/components/tasks/TaskPanelShell';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -33,19 +33,33 @@ interface Props {
   group: Group;
   completed?: { count: number; visible: boolean; toggle: () => void };
   onGroup: (group: Group) => void;
-  onOpenView: (id: string | null) => void;
-  onSections: () => void;
+  onLayout: (layout: ViewMode) => void;
+  onOpenView?: (id: string | null) => void;
+  onSections?: () => void;
   onAddSection: () => void;
   onTemplates?: () => void;
 }
 
+const layouts = {
+  board: { label: 'Board', icon: Columns3 },
+  list: { label: 'List', icon: List },
+  calendar: { label: 'Calendar', icon: CalendarDays },
+  timeline: { label: 'Timeline', icon: ChartNoAxesGantt },
+} as const;
+
 export function ProjectViewOptions(props: Props) {
   const { access } = useAuth();
   const [open, setOpen] = useState(false);
-  const actions: RowAction[] = [
-    { label: 'Saved views and defaults', icon: <BookMarked size={14} />, onClick: () => setOpen(true) },
-  ];
-  if (props.layout === 'list') {
+  const { layout, onOpenView, onSections } = props;
+  const { label, icon: Icon } = layouts[layout];
+  // A section board shares the layout picker, but has no project-wide actions.
+  const grouped = layout === 'list' && onOpenView && onSections;
+  const title = grouped ? `List by ${props.group}` : label;
+  const actions: RowAction[] = (Object.keys(layouts) as ViewMode[]).map(key => {
+    const option = layouts[key];
+    return { label: option.label, icon: <option.icon size={14} />, checked: key === layout, onClick: () => props.onLayout(key) };
+  });
+  if (grouped) {
     actions.push(
       { label: 'By section', checked: props.group === 'section', divider: true, onClick: () => props.onGroup('section') },
       { label: 'By status', checked: props.group === 'status', onClick: () => props.onGroup('status') },
@@ -58,18 +72,28 @@ export function ProjectViewOptions(props: Props) {
       });
     }
   }
-  actions.push({ label: 'Section overview', icon: <Layers size={14} />, divider: true, onClick: props.onSections });
-  if (hasPermission(access, 'initiatives.manage')) actions.push({ label: 'New section', icon: <Plus size={14} />, onClick: props.onAddSection });
-  if (props.onTemplates) actions.push({ label: 'Manage templates', icon: <LayoutTemplate size={14} />, divider: true, onClick: props.onTemplates });
+  if (onOpenView && onSections) {
+    actions.push(
+      { label: 'Saved views and defaults', icon: <BookMarked size={14} />, divider: true, onClick: () => setOpen(true) },
+      { label: 'Section progress', icon: <Layers size={14} />, divider: true, onClick: onSections },
+    );
+    if (hasPermission(access, 'initiatives.manage')) actions.push({ label: 'New section', icon: <Plus size={14} />, onClick: props.onAddSection });
+    if (props.onTemplates) actions.push({ label: 'Manage templates', icon: <LayoutTemplate size={14} />, divider: true, onClick: props.onTemplates });
+  }
   return (
-    <>
-      <RowActionsMenu label="View options" actions={actions} />
-      {open && <ViewsPanel key={props.projectId} {...props} close={() => setOpen(false)} />}
-    </>
+    <div data-task-view="" className="flex">
+      <RowActionsMenu label={title} actions={actions} align="start"
+        triggerClassName="liquid-glass h-9 !px-3 inline-flex items-center gap-2 text-sm font-medium !text-zinc-200 whitespace-nowrap"
+        icon={<><Icon size={16} aria-hidden="true" />{title}<ChevronDown size={14} aria-hidden="true" /></>} />
+      {open && onOpenView && <ViewsPanel key={props.projectId} {...props} onOpenView={onOpenView} close={() => setOpen(false)} />}
+    </div>
   );
 }
 
-function ViewsPanel({ projectId, layout, group, onOpenView, close }: Props & { close: () => void }) {
+function ViewsPanel({ projectId, layout, group, onOpenView, close }: Pick<Props, 'projectId' | 'layout' | 'group'> & {
+  onOpenView: NonNullable<Props['onOpenView']>;
+  close: () => void;
+}) {
   const { access, teamMemberId } = useAuth();
   const { filters, getProject } = useApp();
   const project = getProject(projectId);
@@ -191,14 +215,14 @@ function ViewsPanel({ projectId, layout, group, onOpenView, close }: Props & { c
             </section>
             <form id={formId} className="space-y-3" onSubmit={event => { event.preventDefault(); void addView(); }}>
               <TextInput label="Save current view" placeholder="View name" value={name} onChange={setName} maxLength={60}
-                disabled={saving} error={invalid} description="Includes layout, list grouping, people and filters. Search text stays out. Mine follows each viewer." />
+                disabled={saving} error={invalid} description="Includes layout, list grouping, people and filters. Search text stays out. The Me filter follows each viewer." />
               {canManage && <SubNav<Audience> label="Who can open the view" active={audience} items={[{ key: 'personal', label: 'Only me' }, { key: 'project', label: 'Project members' }]}
                 onChange={key => { if (!saving) setShared(key === 'project'); }} />}
             </form>
             <section className="space-y-3">
               <h3 className="text-sm font-semibold text-white">Starting view</h3>
               <p className="text-sm text-zinc-400">Open Tasks in {layout === 'list' ? `list view by ${group}` : layout} with {scope === 'mine' ? 'your own tasks' : 'all visible tasks'}. Other filters stay out of the default.</p>
-              {!scope && <p className="text-xs text-zinc-400">Choose Mine or clear the assignee filter before setting a default.</p>}
+              {!scope && <p className="text-xs text-zinc-400">Select Me in the assignee filter or clear it before setting a default.</p>}
               {!pins && <p className="text-xs text-zinc-400">Personal pins are off in workspace settings.</p>}
               {(['personal', 'project'] as const).map(key => {
                 if (key === 'project' && !canManage) return null;

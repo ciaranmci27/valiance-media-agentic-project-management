@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { closeTask, openTask, openTaskFromUrl, type RecordRef } from '@/lib/panels';
 
 /**
@@ -58,8 +58,8 @@ export function useTaskUrlSync(record: RecordRef | null, urlTask: string | null)
   const pushed = useRef<string | null>(null);
   const lastOpen = useRef(open);
 
-  // The URL moved: the peek follows.
-  useEffect(() => {
+  // Remove the peek before the new page and its Ask dock paint.
+  useLayoutEffect(() => {
     if (!inUrl) pushed.current = null;
     if (inUrl) openTaskFromUrl(inUrl);
     else closeTask();

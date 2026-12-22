@@ -37,7 +37,9 @@ export function TaskFilterControl({ tasks, sections }: {
 
   const statusOptions = ['backlog', 'todo', 'in_progress', 'in_review', 'done'];
   const priorityOptions = ['low', 'medium', 'high', 'urgent'];
-  const tagOptions = Array.from(new Set(tasks.flatMap(t => t.tags))).sort();
+  // A saved view may outlive its tags, people or sections. Every filter
+  // included in the count needs its own way to turn it off.
+  const tagOptions = Array.from(new Set([...tasks.flatMap(t => t.tags), ...filters.tags])).sort();
   // Every active member, viewer first: the point of the assignee filter is
   // "show me my work" or "hide the agents' flood", so nobody can be missing.
   const memberOptions = [...team]
@@ -50,6 +52,11 @@ export function TaskFilterControl({ tasks, sections }: {
   const projectSectionOptions = sections
     ? [...sections.filter(isOpenProjectSection), ...sections.filter((section) => !isOpenProjectSection(section))]
     : [];
+
+  const missingMembers = filters.assigneeIds.filter(id =>
+    id !== UNASSIGNED_FILTER_ID && !memberOptions.some(member => member.id === id));
+  const missingSections = initiativeIds.filter(id =>
+    id !== NO_PROJECT_SECTION_FILTER_ID && !projectSectionOptions.some(section => section.id === id));
 
   const toggle = (key: 'status' | 'priority' | 'assigneeIds' | 'tags' | 'initiativeIds', value: string) => {
     const current = filters[key] ?? [];
@@ -78,17 +85,23 @@ export function TaskFilterControl({ tasks, sections }: {
             <span>{member.id === teamMemberId ? 'Me' : member.name.split(' ')[0]}</span>
           </FilterOption>
         ))}
+        {missingMembers.map(id => (
+          <FilterOption key={id} selected onToggle={() => toggle('assigneeIds', id)}>Unavailable member</FilterOption>
+        ))}
         <FilterOption selected={filters.assigneeIds.includes(UNASSIGNED_FILTER_ID)} onToggle={() => toggle('assigneeIds', UNASSIGNED_FILTER_ID)}>
           Unassigned
         </FilterOption>
       </FilterSection>
 
-      {sections && sections.length > 0 && (
+      {(projectSectionOptions.length > 0 || initiativeIds.length > 0) && (
         <FilterSection label={PROJECT_SECTION_LABEL.singular}>
           {projectSectionOptions.map(section => (
             <FilterOption key={section.id} selected={initiativeIds.includes(section.id)} onToggle={() => toggle('initiativeIds', section.id)}>
               {section.name}
             </FilterOption>
+          ))}
+          {missingSections.map(id => (
+            <FilterOption key={id} selected onToggle={() => toggle('initiativeIds', id)}>Unavailable section</FilterOption>
           ))}
           <FilterOption selected={initiativeIds.includes(NO_PROJECT_SECTION_FILTER_ID)} onToggle={() => toggle('initiativeIds', NO_PROJECT_SECTION_FILTER_ID)}>
             No {PROJECT_SECTION_LABEL.lower}

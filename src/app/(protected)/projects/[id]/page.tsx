@@ -21,7 +21,6 @@ import { useBoardScope } from '@/components/projects/useBoardScope';
 import { BOARD_SCOPE_PARAM } from '@/lib/board-default';
 import { ProjectSectionsTab } from '@/components/project-sections/ProjectSectionsTab';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
-import { useAskAboutProject } from '@/components/chat/useAskAi';
 import { FileAttachments } from '@/components/ui/FileAttachments';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Button } from '@/components/ui/Button';
@@ -117,8 +116,6 @@ function ProjectDetail({ projectId }: { projectId: string }) {
   const [visitedViews, setVisitedViews] = useState<Set<ProjectView>>(() => new Set());
 
   const project = getProject(projectId);
-  const askProject = useAskAboutProject(project);
-  const askActions = askProject();
   const preferences = useProjectExperience(project ? projectId : null);
   const experience = preferences.data ?? emptyExperience();
   const created = project?.created_at ?? '';
@@ -245,7 +242,7 @@ function ProjectDetail({ projectId }: { projectId: string }) {
     viewSwitchFocus.current = false;
     const options = document.getElementById(projectPanelId(activeTab))?.querySelectorAll<HTMLElement>(
       activeView === 'tasks'
-        ? '[role="tablist"][aria-label="Task view"] > [aria-selected="true"]'
+        ? '[data-task-view] button[aria-haspopup="menu"]'
         : ':is([data-tab-view-switch], [data-page-view-switch]) > [role="tablist"] > [aria-selected="true"]',
     ) ?? [];
     const visible = [...options].find(option => option.checkVisibility());
@@ -438,17 +435,16 @@ function ProjectDetail({ projectId }: { projectId: string }) {
         subtitleOptions={subtitleOptions}
         // A long name wraps; the actions menu stays beside it instead of on a row of its own.
         wrapTitle
-        titleAction={(canManageProject || askActions.length > 0) && (
+        titleAction={canManageProject && (
           <RowActionsMenu
             label="Project actions"
             triggerClassName="liquid-glass !p-0 w-9 h-9 flex items-center justify-center !text-zinc-300"
             // Edit project opens the Settings tab. Delete moves the project
             // to Trash with everything in it, restorable from Settings, Trash.
             actions={[
-              ...askActions,
-              ...(canManageProject ? [{ label: 'Edit project', icon: <Edit size={14} />, onClick: () => openView('settings') }] : []),
+              { label: 'Edit project', icon: <Edit size={14} />, onClick: () => openView('settings') },
               // The home project never goes to Trash (Settings > Workspace > Projects hides it).
-              ...(!canManageProject || project.is_home ? [] : [{ label: 'Move to Trash', icon: <Trash2 size={14} />, variant: 'danger' as const, divider: true, onClick: () => trashProject(project.id, project.name) }]),
+              ...(project.is_home ? [] : [{ label: 'Move to Trash', icon: <Trash2 size={14} />, variant: 'danger' as const, divider: true, onClick: () => trashProject(project.id, project.name) }]),
             ]}
           />
         )}

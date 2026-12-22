@@ -1,7 +1,8 @@
 'use client';
 
+import { mergeRefs } from './inputs/_shared';
 import { useOverlayHost } from './OverlayScope';
-import { useState, useRef, useEffect, useCallback, type ReactNode } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, MoreHorizontal } from 'lucide-react';
 
@@ -32,6 +33,9 @@ interface RowActionsMenuProps {
   label?: string;
   /** Extra trigger classes, e.g. to reveal it only on hover or focus. */
   triggerClassName?: string;
+  align?: 'start' | 'end';
+  /** A follow-up picker can use the same anchor and give focus back here. */
+  triggerRef?: RefObject<HTMLButtonElement | null>;
   /** The trigger's icon; vertical dots by default (a toolbar uses horizontal ones). */
   icon?: ReactNode;
 }
@@ -48,35 +52,44 @@ const MENU_WIDTH = 176;
  * A checkbox item (`checked`) toggles on Enter, Space or a click and keeps
  * the menu open.
  */
-export function RowActionsMenu({ actions, label = 'Row actions', triggerClassName = '', icon }: RowActionsMenuProps) {
+export function RowActionsMenu({ actions, label = 'Row actions', triggerClassName = '', icon, align = 'end', triggerRef: anchor }: RowActionsMenuProps) {
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState({ top: 0, left: 0 });
+  const [pos, setPos] = useState({ top: 0, left: 0, maxHeight: 0 });
   const triggerRef = useRef<HTMLButtonElement>(null);
   const overlayHost = useOverlayHost();
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const estHeight = actions.length * 40 + actions.filter(a => a.divider).length * 9 + actions.filter(a => a.description).length * 32 + 8;
-
   const updatePosition = useCallback(() => {
-    if (!triggerRef.current) return;
+    const menu = menuRef.current;
+    if (!triggerRef.current || !menu) return;
     const rect = triggerRef.current.getBoundingClientRect();
-    // The menu's real size once drawn (a description can make it wider than the minimum).
-    const height = menuRef.current?.offsetHeight || estHeight;
-    const width = menuRef.current?.offsetWidth || MENU_WIDTH;
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const openAbove = spaceBelow < height && rect.top > height;
+    // The full list can grow while open, for example when List reveals grouping.
+    const height = menu.scrollHeight + 2;
+    const width = menu.offsetWidth;
+    const below = window.innerHeight - rect.bottom - 12;
+    const above = rect.top - 12;
+    const openAbove = below < height && above > below;
+    const maxHeight = Math.min(window.innerHeight - 16, openAbove ? above : below);
+    const top = openAbove ? rect.top - Math.min(height, maxHeight) - 4 : rect.bottom + 4;
+    const left = align === 'start' ? rect.left : rect.right - width;
     setPos({
-      top: openAbove ? rect.top - height - 4 : rect.bottom + 4,
-      left: Math.max(8, rect.right - width),
+      top: Math.max(8, Math.min(top, window.innerHeight - Math.min(height, maxHeight) - 8)),
+      left: Math.max(8, Math.min(left, window.innerWidth - width - 8)),
+      maxHeight,
     });
-  }, [estHeight]);
+  }, [align]);
+
+  useLayoutEffect(() => {
+    if (open) updatePosition();
+  }, [open, updatePosition, actions.length, label]);
 
   useEffect(() => {
     if (!open) return;
-    updatePosition();
     const items = () => [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]') ?? [])];
     items()[0]?.focus({ preventScroll: true });
-    const onScroll = () => updatePosition();
+    const onScroll = (event: Event) => {
+      if (event.target !== menuRef.current) updatePosition();
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' || e.key === 'Tab') {
         e.preventDefault();
@@ -98,7 +111,7 @@ export function RowActionsMenu({ actions, label = 'Row actions', triggerClassNam
       }
       e.preventDefault();
       e.stopPropagation();
-      list[next].focus({ preventScroll: true });
+      list[next].focus();
     };
     window.addEventListener('resize', updatePosition);
     window.addEventListener('scroll', onScroll, true);
@@ -121,7 +134,7 @@ export function RowActionsMenu({ actions, label = 'Row actions', triggerClassNam
   return (
     <>
       <button
-        ref={triggerRef}
+        ref={mergeRefs(triggerRef, anchor)}
         type="button"
         aria-label={label}
         aria-haspopup="menu"
@@ -145,8 +158,8 @@ export function RowActionsMenu({ actions, label = 'Row actions', triggerClassNam
             data-row-actions=""
             role="menu"
             aria-label={label}
-            className="fixed z-(--z-popover) bg-surface-overlay rounded-lg shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)] border border-white/10 py-1 animate-scaleIn origin-top-right"
-            style={{ top: pos.top, left: pos.left, minWidth: MENU_WIDTH }}
+            className={`fixed z-(--z-popover) w-max max-w-[calc(100vw-1rem)] overflow-y-auto bg-surface-overlay rounded-lg shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)] border border-white/10 py-1 animate-scaleIn ${align === 'start' ? 'origin-top-left' : 'origin-top-right'}`}
+            style={{ ...pos, minWidth: MENU_WIDTH }}
           >
             {actions.map((action) => [
               action.divider && <div key={`${action.label}-divider`} role="separator" className="my-1 border-t border-white/[0.06]" />,

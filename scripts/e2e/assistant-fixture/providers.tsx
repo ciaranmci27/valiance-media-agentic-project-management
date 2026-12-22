@@ -1,5 +1,5 @@
 /** Browser-only substitutes for the surrounding shell. Never imported by the app. */
-import { useSyncExternalStore, type ComponentProps } from 'react';
+import { createContext, useContext, useSyncExternalStore, type ComponentProps } from 'react';
 import { DEMO_ATLAS, DEMO_SCOUT } from '@/lib/demo-agents-home';
 import { DEFAULT_BRAND } from '@/lib/brand';
 import { MODULE_IDS } from '@/lib/modules/registry';
@@ -25,6 +25,10 @@ const store = {
   apiKeys: member || !url.searchParams.has('directory') ? [] : [
     ...url.searchParams.has('manager') ? [{ id: 'mine', name: 'My automation', key_prefix: 'example_personal', created_by: 'owner',
       created_at: '2026-01-01T00:00:00Z', team_member_id: 'owner', scopes: ['projects.read'] }] : [],
+    ...url.searchParams.has('many-keys') ? Array.from({ length: 15 }, (_, i) => ({
+      id: 'personal-' + i, name: 'Automation ' + (i + 2), key_prefix: 'example_' + i, created_by: 'owner',
+      team_member_id: 'owner', scopes: ['projects.read'], created_at: '2026-01-01T12:00:00Z',
+    })) : [],
     { id: 'fixture-key', name: 'Test server', key_prefix: 'example', created_by: 'owner', created_at: '2026-01-01T00:00:00Z', team_member_id: 'owner', scopes: ['agents.host'], last_used_at: new Date().toISOString() }],
   projects: [], visibleProjects: [], tasks: [], agentActivity: [], businessSettings: {}, loadErrors: [],
   projectGoals: [], taskSuggestions: [], timeEntries: [], allTasks: [],
@@ -73,17 +77,23 @@ const settingStore = {
     return response.ok;
   },
 };
-export const useApp = () => url.searchParams.has('autosave') ? settingStore
+export const defaultFilters = store.filters;
+export const ProjectTasksContext = createContext<Record<string, unknown> | null>(null);
+export const fixtureShell = () => url.searchParams.has('autosave') ? settingStore
   : url.searchParams.has('edit') ? editStore
   : url.searchParams.has('with-runs') ? analyticsStore : store;
+export const useApp = () => useContext(ProjectTasksContext) ?? fixtureShell();
 export const useBrand = () => DEFAULT_BRAND;
 export const useAppTimeZone = () => 'America/Phoenix';
-export const useRouter = () => ({
+const router = {
   refresh: () => {},
-  replace: (s: string) => location.replace(url.searchParams.has('manager') && s.startsWith('/ai?')
+  replace: (s: string) => url.pathname === '/project-tasks' && s.startsWith('/tasks/')
+    ? window.dispatchEvent(new CustomEvent('fixture-replace-task', { detail: s }))
+    : location.replace(url.searchParams.has('manager') && s.startsWith('/ai?')
     ? s.replace('/ai?', '/ai?directory&manager&mail&') : s), push: (s: string) => location.assign(s),
   prefetch: (s: string) => window.dispatchEvent(new CustomEvent('route-prefetch', { detail: s })),
-});
+};
+export const useRouter = () => router;
 // Next publishes native history changes to useSearchParams without a reload.
 const replace = history.replaceState.bind(history);
 history.replaceState = (...args) => {

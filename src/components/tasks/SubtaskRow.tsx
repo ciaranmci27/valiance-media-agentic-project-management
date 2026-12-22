@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { Check, Edit, Trash2, UserRound } from 'lucide-react';
+import { Calendar, Check, Edit, Trash2, UserRound } from 'lucide-react';
 import { useReadinessWarning } from './useReadinessWarning';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -22,22 +22,24 @@ import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { useSubtaskMenuActions } from './MakeSubtaskDialog';
 import { SUBTASK_STATUS_RING } from './SubtaskRing';
-import { INLINE_DATE_CLASS, PickField } from './TaskFields';
+import { PickField } from './TaskFields';
 
 interface SubtaskRowProps {
   task: Task;
   parent: Task;
   onOpen: (task: Task) => void;
   className?: string;
+  board?: boolean;
   unread?: boolean;
   context?: string;
   showPriority?: boolean;
   review?: () => void;
 }
 
+const controlSize = 'min-h-9 min-w-8 pointer-coarse:min-h-10 pointer-coarse:min-w-10';
 const focus = 'rounded-md hover:bg-white/[0.06] focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500';
 
-export function SubtaskRow({ task, parent, onOpen, className = '', unread, context, showPriority, review }: SubtaskRowProps) {
+export function SubtaskRow({ task, parent, onOpen, className = '', board = false, unread, context, showPriority, review }: SubtaskRowProps) {
   const { allTasks, team, getProject, updateTask, deleteTask, taskUnread } = useApp();
   const { access, teamMemberId } = useAuth();
   const warm = useTaskWarmer();
@@ -88,87 +90,105 @@ export function SubtaskRow({ task, parent, onOpen, className = '', unread, conte
   const status = TASK_STATUS_LABELS[task.status];
   const dueLabel = task.start_date && task.start_date === task.due_date ? 'Start and due' : 'Due';
   const date = task.due_date ? formatCalendarDay(task.due_date) : 'Add due date';
+  const due = task.due_date ? `${dueLabel} ${date}${overdue ? ', overdue' : ''}` : date;
+  const details = task.start_date && task.start_date !== task.due_date
+    ? `${status} · Start ${formatCalendarDay(task.start_date)}` : status;
+  const dateClass = `max-w-24 px-1 text-center text-xs [overflow-wrap:anywhere] ${overdue ? 'text-red-300' : 'text-zinc-400'}`;
   const changed = unread || taskUnread(task);
+  const menu = {
+    label: `More actions for ${task.title}`,
+    triggerClassName: `flex items-center justify-center ${controlSize}`,
+  };
+  const dateProps = {
+    size: 'sm' as const, compact: true, clearable: true, disabled: saving,
+    minDate: task.start_date || undefined, value: task.due_date || '',
+    onChange: (value: string) => void save({ due_date: value || null }),
+  };
   return (
     <div className={`@container min-w-0 rounded-lg hover:bg-white/[0.03] ${className}`} aria-busy={saving}>
       {readiness.dialog}
-      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] @md:grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-1 px-1 py-0.5">
-        <button
-          type="button"
-          disabled={!rights.edit || saving}
-          aria-label={`Mark "${task.title}" ${done ? 'not done' : 'done'}`}
-          aria-pressed={done}
-          onClick={() => readiness.ask({ status: done ? 'todo' : 'done' })}
-          className={`flex h-10 w-9 items-center justify-center ${focus}`}
-        >
-          <span className={`flex h-4 w-4 items-center justify-center rounded-full ${done ? 'bg-emerald-500' : SUBTASK_STATUS_RING[task.status]}`}>
-            {done && <Check size={12} strokeWidth={3} className="text-white" aria-hidden="true" />}
-          </span>
-        </button>
-        {draft !== null && rights.edit ? (
-          <TextInput
-            size="sm"
-            autoFocus
-            aria-label="Rename subtask"
-            value={draft}
-            readOnly={saving}
-            onChange={setDraft}
-            onBlur={() => void finishRename()}
-            onKeyDown={event => {
-              if (event.key !== 'Escape' && event.key !== 'Enter') return;
-              event.stopPropagation();
-              event.preventDefault();
-              void finishRename(event.key === 'Escape', true);
-            }}
-          />
-        ) : (
-          <button
-            ref={title}
-            type="button"
-            className={`min-w-0 min-h-10 text-left px-1 ${focus}`}
-            {...warm(task.id)}
-            onClick={() => onOpen(task)}
-            aria-keyshortcuts={rights.edit ? 'F2' : undefined}
-            onKeyDown={event => {
-              if (event.key === 'F2' && rights.edit && !saving) {
+      <div className="flex flex-wrap items-center px-0.5">
+        <div className="flex min-w-0 flex-[1_1_5.5rem] items-center">
+          <Tooltip content={details} className="shrink-0">
+            <button
+              type="button"
+              disabled={!rights.edit || saving}
+              aria-label={`Mark "${task.title}" ${done ? 'not done' : 'done'}`}
+              aria-pressed={done}
+              onClick={() => readiness.ask({ status: done ? 'todo' : 'done' })}
+              className={`flex size-8 pointer-coarse:size-10 items-center justify-center ${focus}`}
+            >
+              <span className={`flex h-4 w-4 items-center justify-center rounded-full ${done ? 'bg-emerald-500' : SUBTASK_STATUS_RING[task.status]}`}>
+                {done && <Check size={12} strokeWidth={3} className="text-white" aria-hidden="true" />}
+              </span>
+            </button>
+          </Tooltip>
+          {draft !== null && rights.edit ? (
+            <TextInput
+              size="sm"
+              className="min-w-0 flex-1"
+              autoFocus
+              aria-label="Rename subtask"
+              value={draft}
+              readOnly={saving}
+              onChange={setDraft}
+              onBlur={() => void finishRename()}
+              onKeyDown={event => {
+                if (event.key !== 'Escape' && event.key !== 'Enter') return;
+                event.stopPropagation();
                 event.preventDefault();
-                setDraft(task.title);
-              }
-            }}
-          >
-            <span className={`block break-words text-sm ${done ? 'text-zinc-400 line-through' : 'text-zinc-200'}`}>
-              {changed && <span className="text-brand-300">● <span className="sr-only">Updated </span></span>}
-              {task.title}
-            </span>
-            <span className="block break-words text-xs text-zinc-400">
-              {context || status}
-              {task.start_date && task.start_date !== task.due_date && <span> · Start {formatCalendarDay(task.start_date)}</span>}
-              {overdue && <span className="text-red-300"> · Overdue</span>}
-            </span>
-          </button>
-        )}
-        <div className="col-start-2 col-span-2 row-start-2 @md:col-start-3 @md:col-span-1 @md:row-start-1 flex flex-wrap items-center gap-x-2 pl-1">
+                void finishRename(event.key === 'Escape', true);
+              }}
+            />
+          ) : (
+            <button
+              ref={title}
+              type="button"
+              className={`@container min-w-0 flex-1 min-h-9 pointer-coarse:min-h-10 text-left px-1 py-1 ${focus}`}
+              {...warm(task.id)}
+              onClick={() => onOpen(task)}
+              aria-keyshortcuts={rights.edit ? 'F2' : undefined}
+              onKeyDown={event => {
+                if (event.key === 'F2' && rights.edit && !saving) {
+                  event.preventDefault();
+                  setDraft(task.title);
+                }
+              }}
+            >
+              <span className={`${board ? 'line-clamp-3' : 'line-clamp-2'} [overflow-wrap:anywhere] text-sm ${done ? 'text-zinc-400 line-through' : 'text-zinc-200'}`}>
+                {changed && <span className="text-brand-300">● <span className="sr-only">Updated </span></span>}
+                {task.title}
+              </span>
+              <span className="sr-only"> {details}</span>
+              {board && task.due_date && (
+                <span className={`mt-0.5 flex items-center gap-1 text-xs ${overdue ? 'text-red-300' : 'text-zinc-400'}`}>
+                  <Calendar size={12} aria-hidden="true" className="hidden shrink-0 @[7rem]:block" />
+                  <span className="sr-only">{dueLabel} </span>{date}
+                  {overdue && <span className="sr-only">, overdue</span>}
+                </span>
+              )}
+              {context && <span className="block text-xs text-zinc-400 [overflow-wrap:anywhere]">{context}</span>}
+            </button>
+          )}
+        </div>
+        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end">
           {review && <button type="button" className={`min-h-10 px-1 text-xs text-brand-300 ${focus}`} onClick={review}>Review</button>}
           {showPriority && <PriorityBadge priority={task.priority} />}
-          {task.due_date && rights.edit && <span className="text-xs text-zinc-400">{dueLabel}</span>}
-          {rights.edit ? (
-            <DateInput
-              size="sm"
-              clearable
-              disabled={saving}
-              minDate={task.start_date || undefined}
-              value={task.due_date || ''}
-              placeholder="Add due date"
-              ariaLabel={`${task.title}, ${task.due_date ? dueLabel + ' ' : ''}${date}`}
-              onChange={value => void save({ due_date: value || null })}
-              inputClassName={`${INLINE_DATE_CLASS} min-h-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 ${overdue ? '[&>span]:!text-red-300' : ''}`}
-            />
-          ) : task.due_date && <span className={`text-xs ${overdue ? 'text-red-300' : 'text-zinc-400'}`}>{dueLabel} {date}</span>}
+          {!board && (rights.edit ? (
+            <DateInput {...dateProps} title={due} ariaLabel={`${task.title}, ${due}`} inputClassName={`${controlSize} ${dateClass}`} />
+          ) : task.due_date && (
+            <Tooltip content={due}>
+              <span className={dateClass}>
+                <span className="sr-only">{dueLabel} </span>{date}
+                {overdue && <span className="sr-only">, overdue</span>}
+              </span>
+            </Tooltip>
+          ))}
           <Tooltip content={names}>
             <PickField
               label={`Assignees for ${task.title}, ${names}`}
-              className="shrink-0"
-              triggerClassName={`flex items-center justify-center min-h-10 min-w-10 text-zinc-400 ${focus}`}
+              className="flex min-w-8 justify-center pointer-coarse:min-w-10"
+              triggerClassName={`flex items-center justify-center ${controlSize} text-zinc-400 ${focus}`}
               display={people.length ? <AvatarGroup users={people} max={2} size="xs" /> : <UserRound size={16} aria-label={names} />}
               multiple
               selected={task.assignee_ids}
@@ -178,12 +198,12 @@ export function SubtaskRow({ task, parent, onOpen, className = '', unread, conte
               onChange={assignee_ids => void save({ assignee_ids })}
             />
           </Tooltip>
+          {draft === null && board && rights.edit ? (
+            <DateInput {...dateProps} menu={{ ...menu, actions, dateLabel: task.due_date ? 'Change due date' : 'Add due date' }} />
+          ) : actions.length > 0 && !saving && draft === null && (
+            <RowActionsMenu {...menu} actions={actions} />
+          )}
         </div>
-        {actions.length > 0 && !saving && draft === null && (
-          <div className="col-start-3 row-start-1 @md:col-start-4">
-            <RowActionsMenu actions={actions} label={`More actions for ${task.title}`} triggerClassName="min-h-10 min-w-10 flex items-center justify-center" />
-          </div>
-        )}
       </div>
       {move.dialog}
     </div>

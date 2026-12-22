@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, Maximize2 } from 'lucide-react';
@@ -16,6 +16,7 @@ import { ChatQueueHost } from './ChatQueue';
 import { OPEN_ASK_EVENT, type OpenAskDetail } from '@/lib/chat/app-chat-client';
 import { isAskShortcut, isMacPlatform } from '@/lib/chat/app-chat';
 import {
+  askMode, type AskMode, useTaskPeekId,
   ASK_DOCK_DEFAULT, ASK_DOCK_MAX, ASK_DOCK_MIN, ASK_DOCK_PX, askDockKeyWidth, clampAskDock, parseAskDock, setAskTaskRoute, taskIdFromHref,
 } from '@/lib/panels';
 import { taskPath } from '@/lib/task-path';
@@ -55,9 +56,6 @@ const readDock = () => { try { return parseAskDock(window.localStorage.getItem(D
 const writeDock = (patch: { open?: boolean; width?: number }) => {
   try { window.localStorage.setItem(DOCK_KEY, JSON.stringify({ ...readDock(), ...patch })); } catch { /* private mode */ }
 };
-
-/** Where the panel shows: docked beside the page, over it, or put away with its state kept. */
-type AskMode = 'docked' | 'overlay' | 'parked';
 
 /** Whether the Ask panel is open, for the Ask button's unread dot. */
 export const ASK_STATE_EVENT = 'pm:ask-state';
@@ -161,12 +159,21 @@ function MemberAskHost({ teamMemberId }: { teamMemberId: string }) {
 
   // While it shows, a task opens as its page beside the chat; on a small screen the chat steps aside, state kept.
   const showing = open && !onChatsPage;
+  const peek = useTaskPeekId();
+  const [settled, setSettled] = useState<string | null>(null);
+  if (settled && (!showing || !wide || settled !== peek)) setSettled(null);
   useEffect(() => {
     if (!showing) return;
     return setAskTaskRoute((taskId, fromUrl) => {
       const href = `/tasks/${taskId}`;
-      if (fromUrl) router.replace(href);
-      else router.push(href);
+      if (fromUrl) {
+        // Commit this marker with the route, never ahead of it. On a
+        // cancelled transition the same ?task= remains, so use the overlay.
+        startTransition(() => {
+          router.replace(href);
+          setSettled(taskId);
+        });
+      } else router.push(href);
       if (!window.matchMedia(DOCK_QUERY).matches) { setOpen(false); setParked(true); }
     }, { takeOpen: wide });
   }, [showing, wide, router]);
@@ -198,7 +205,7 @@ function MemberAskHost({ teamMemberId }: { teamMemberId: string }) {
   useEffect(() => { window.dispatchEvent(new CustomEvent(ASK_STATE_EVENT, { detail: { open } })); }, [open]);
 
   // On AI > Chats the page is the chat: the panel stays put away there.
-  const mode: AskMode = !open || onChatsPage ? 'parked' : wide ? 'docked' : 'overlay';
+  const mode = askMode(showing, wide, peek, searchParams.get('task') === settled ? settled : null);
   return (
     <>
       <ChatQueueHost member={teamMemberId} />
@@ -324,10 +331,10 @@ function AskPanel({ mode, dockWidth, onResize, restored, agentId, choosing, onCh
   useEffect(() => {
     const back = wasParked.current && mode !== 'parked';
     wasParked.current = mode === 'parked';
-    if (!back) return;
+    if (!back || restored) return;
     const frame = requestAnimationFrame(() => bodyEl.querySelector<HTMLElement>('textarea, [contenteditable="true"]')?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
-  }, [mode, bodyEl]);
+  }, [mode, bodyEl, restored]);
 
   const content = (
     <>

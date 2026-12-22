@@ -1,5 +1,6 @@
 /** Exercise the actual wizard, owner setup, and personal controls in isolation.
  * The outer shell, navigation and synthetic API responses belong to the test. */
+import { ProjectTasksFixture } from './project-tasks';
 import { QuestionCard } from '@/components/questions/QuestionCard';
 import { startOutbox } from '@/lib/action-outbox';
 import { photoQuestion } from './photo';
@@ -89,6 +90,7 @@ function ActivityRetry() {
 }
 
 const page = () => {
+  if (url.pathname === '/project-tasks') return <ProjectTasksFixture />;
   if (url.searchParams.has('activity-retry')) return <ActivityRetry />;
   if (url.pathname === '/ai/agents/new') return <HireAgentPage />;
   if (url.pathname === '/ai/chat') return <ChatsPage />;

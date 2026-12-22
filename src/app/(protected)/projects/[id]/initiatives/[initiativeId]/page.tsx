@@ -238,8 +238,6 @@ export default function ProjectSectionPage() {
           <ProjectSectionProgressBar progress={progress} done={live.status === 'done'} className="mt-4 max-w-md" />
         </section>
 
-        {/* The page's sections are underline tabs, so the task views'
-            Board, List and Calendar below are the only segmented control (Rule 3). */}
         {segments.length > 1 && (
           <Tabs
             label={`${PROJECT_SECTION_LABEL.singular} views`}

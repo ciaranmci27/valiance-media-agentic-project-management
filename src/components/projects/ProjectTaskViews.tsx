@@ -20,12 +20,11 @@ import { DateInput } from '@/components/ui/inputs/DateInput';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { toast } from '@/components/ui/Toast';
 import { TaskFilterControl, UNASSIGNED_FILTER_ID, NO_PROJECT_SECTION_FILTER_ID } from '@/components/tasks/TaskFilterControl';
-import { UnreadNotice } from '@/components/tasks/TaskUnread';
+import { TaskNotices } from '@/components/tasks/TaskUnread';
 import type { SubtaskMatch } from '@/components/tasks/TaskCard';
 import { useMedia } from '@/lib/use-media';
 import { compatibility, type SavedView, type WorkspaceDefaults } from '@/lib/project-experience';
 import { ProjectSectionPanel } from '@/components/project-sections/ProjectSectionPanel';
-import { ProjectTaskScope, TaskFilterSummary } from './ProjectTaskScope';
 import { ProjectViewOptions } from './ProjectViewOptions';
 import { useInlineProjectTask } from './InlineProjectTask';
 import { calendarRows, projectRows, revealTaskMatches, saveSelected, selectionFor, visibleInSection } from '@/lib/project-rows';
@@ -39,18 +38,11 @@ import { BoardView } from '@/components/views/BoardView';
 import { ListView } from '@/components/views/ListView';
 import { CalendarView } from '@/components/views/CalendarView';
 import { ProjectSectionNamesProvider } from '@/components/project-sections/ProjectSectionBits';
-import { Bone, EmptyCard, Skeleton, SubNav, TabToolbar, ToolbarButton } from './TabLayout';
+import { Bone, EmptyCard, Skeleton, TabToolbar, ToolbarButton } from './TabLayout';
 import { restoreOrder, useUndoTrash } from './useUndoTrash';
 
 const ProjectTimeline = dynamic(() => import('./ProjectTimeline').then(module => module.ProjectTimeline));
 const ScheduleChangePanel = dynamic(() => import('./ScheduleChangePanel').then(module => module.ScheduleChangePanel));
-
-const viewModes: { id: ViewMode; label: string }[] = [
-  { id: 'board', label: 'Board' },
-  { id: 'list', label: 'List' },
-  { id: 'calendar', label: 'Calendar' },
-  { id: 'timeline', label: 'Timeline' },
-];
 
 const NO_PROJECT_SECTIONS = new Map<string, string>();
 
@@ -403,25 +395,29 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
 
   return (
     <ProjectSectionNamesProvider names={projectSectionNames}>
-      {/* Layout and scope stay visible. Infrequent controls live in View options. */}
       <TabToolbar
-        layoutFirst
         search={{
           value: filters.search,
           onChange: v => setFilters({ ...filters, search: v }),
           placeholder: 'Search tasks',
         }}
-        filters={(
-          <SubNav
-            label="Task view"
-            active={viewMode}
-            onChange={setViewMode}
-            items={viewModes.map(mode => ({ key: mode.id, label: mode.label }))}
-          />
-        )}
         extra={<>
-          <ProjectTaskScope member={teamMemberId} ids={filters.assigneeIds}
-            onChange={assigneeIds => setFilters({ ...filters, assigneeIds })} />
+          <ProjectViewOptions projectId={projectId} layout={viewMode} onLayout={setViewMode} group={group}
+            completed={completedCount ? {
+              count: completedCount,
+              visible: !list.collapsed.has('completed'),
+              toggle: () => toggleGroup('completed'),
+            } : undefined}
+            onGroup={next => setChoice({ ...choice, layout: 'list', group: next })}
+            onOpenView={onOpenView && (id => {
+              setChoice({ visit });
+              // Reopening the same link does not change the URL or rerun the page's scope effect.
+              if (saved && saved.id === id) setFilters({ ...defaultFilters, ...saved.filters,
+                assigneeIds: saved.start.scope === 'mine' && teamMemberId ? [teamMemberId] : saved.filters.assigneeIds });
+              onOpenView(id);
+            })}
+            onTemplates={canCreateTasks && !scoped ? () => setManagingTemplates(true) : undefined}
+            onSections={onSections} onAddSection={() => setSectionPanel('new')} />
           {/* Bulk Actions (desktop-only, like the selection that feeds it) */}
           {selectedTaskIds.size > 0 && (
             <div ref={bulkMenuRef} className="relative hidden lg:block">
@@ -532,47 +528,16 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
             </div>
           )}
         </>}
-        actions={<>
-          {onOpenView && onSections && (
-            <ProjectViewOptions projectId={projectId} layout={viewMode} group={group}
-              completed={completedCount ? {
-                count: completedCount,
-                visible: !list.collapsed.has('completed'),
-                toggle: () => toggleGroup('completed'),
-              } : undefined}
-              onGroup={next => setChoice({ ...choice, layout: 'list', group: next })}
-              onOpenView={id => {
-                setChoice({ visit });
-                // Reopening the same link does not change the URL or rerun the page's scope effect.
-                if (saved && saved.id === id) setFilters({ ...defaultFilters, ...saved.filters,
-                  assigneeIds: saved.start.scope === 'mine' && teamMemberId ? [teamMemberId] : saved.filters.assigneeIds });
-                onOpenView(id);
-              }}
-              onTemplates={canCreateTasks && !scoped ? () => setManagingTemplates(true) : undefined}
-              onSections={onSections} onAddSection={() => setSectionPanel('new')} />
-          )}
-          {(allProjectTasks.length > 0 || filtering) && (
-            <TaskFilterControl tasks={everyProjectTask} sections={scoped ? undefined : sections} />
-          )}
-        </>}
+        actions={(allProjectTasks.length > 0 || filtering) && (
+          <TaskFilterControl tasks={everyProjectTask} sections={scoped ? undefined : sections} />
+        )}
         primary={canCreateTasks && (
           <ToolbarButton icon={<Plus />} label="Add task" onClick={() => setNewTask({})} />
         )}
       />
 
-      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden">
-        {saved && (
-          <div className="flex min-w-0 items-center gap-2 text-xs text-zinc-400">
-            <span className="truncate">{saved.name}</span>
-            <Button size="sm" className="shrink-0" variant="ghost" onClick={() => onOpenView?.(null)}>Reset view</Button>
-          </div>
-        )}
-        {matches.sectionState !== 'ready' && initiativeIds.length > 0 ? (
-          <Button size="sm" variant="ghost" onClick={clearFilters}>Clear filters</Button>
-        ) : !noMatches && <TaskFilterSummary filters={{ ...filters, initiativeIds }} member={teamMemberId}
-          team={team} sections={projectSectionNames} onClear={clearFilters} />}
-      </div>
-      <UnreadNotice tasks={allProjectTasks} />
+      <TaskNotices tasks={allProjectTasks} savedView={saved && onOpenView
+        ? { name: saved.name, onReset: () => onOpenView(null) } : undefined} />
       {sectionPanel && canManageSections && (sectionPanel === 'new' || projectSectionNames.has(sectionPanel)) && (
         <ProjectSectionPanel projectId={projectId}
           section={sections.find(s => s.id === sectionPanel)}
@@ -684,7 +649,7 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
         />
       )}
 
-      {/* Add task offers templates. View options also opens their project library. */}
+      {/* Add task offers templates. The layout menu also opens their project library. */}
       {managingTemplates && canCreateTasks && <ProjectTemplatesPanel projectId={projectId} onClose={() => setManagingTemplates(false)} />}
 
 

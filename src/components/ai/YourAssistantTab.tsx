@@ -1,6 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { useFillHeight } from '@/lib/use-fill-height';
 import { useFormSnapshot } from '@/lib/use-form-snapshot';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { Card, CardActions, CardRow } from '@/components/ui/Card';
@@ -56,12 +57,14 @@ function useGuestTools(check: boolean, demo: boolean) {
 
 /** When only two columns fit, keep the personal list beside both connection cards. */
 function Connections({ chat, apps, keys }: { chat?: ReactNode; apps?: ReactNode; keys?: ReactNode }) {
+  const { ref, style } = useFillHeight<HTMLDivElement>({ min: 400 });
   const count = [chat, apps, keys].filter(Boolean).length;
   const columns = count === 3 ? '@[44rem]:grid-cols-2 @[68rem]:grid-cols-3' : count === 2 ? '@[44rem]:grid-cols-2' : '';
   return (
-    <div className="@container">
+    <div ref={ref} style={style} className="@container">
       <SectionsAsCards>
-        <CardRow className={columns}>
+        {/* A minimum lets expanded setup instructions grow the row on short screens. */}
+        <CardRow className={`${columns} lg:@[44rem]:min-h-[var(--fill-h)]`}>
           {chat}
           {apps}
           {keys && <div className={count === 3 ? '@[44rem]:col-start-2 @[44rem]:row-start-1 @[44rem]:row-span-2 @[68rem]:col-start-3 @[68rem]:row-span-1' : ''}>{keys}</div>}

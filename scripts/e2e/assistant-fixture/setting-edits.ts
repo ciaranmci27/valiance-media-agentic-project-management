@@ -188,6 +188,9 @@ async function exerciseProjectDefaults(page: Page, screenshot: (name: string) =>
   await option('List by section').click();
   await section.getByText(/Version 1 is current/).waitFor();
   await select('Group list by').filter({ hasText: 'Section' }).waitFor();
+  for (const name of ['Open on', 'Task layout', 'Starting task filter', 'Group list by']) {
+    assert.equal((await select(name).boundingBox())!.height, 36, name + ' matches the standard Workspace input');
+  }
   await choose('Starting task filter', 'My tasks');
   await section.getByText(/Version 2 is current/).waitFor();
   await toggle('Allow personal pins').click();
@@ -211,6 +214,7 @@ async function exerciseProjectDefaults(page: Page, screenshot: (name: string) =>
   await toggle('Priority column').and(page.locator('[aria-checked=false]:enabled')).waitFor();
   assert.equal(writes.length, 6);
   assert.deepEqual(writes[5], writes[4]);
+  assert.equal((await select('Earlier version').boundingBox())!.height, 36, 'History matches the Workspace inputs');
   await choose('Earlier version', /^Original defaults/);
   await button('Restore version').waitFor();
   assert.equal(writes.length, 6, 'Selecting a historical version only previews the differences');

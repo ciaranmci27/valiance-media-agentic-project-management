@@ -5,7 +5,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { ChevronDown, LogOut, Pause, Play, Search, Trash2 } from 'lucide-react';
+import { ChevronDown, FolderKanban, LogOut, Pause, Play, Search, Trash2 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -74,7 +74,7 @@ async function removeAssignment(projectId: string, agentId: string, demo = false
   invalidateTables(['project_agents']);
 }
 
-interface TakeOff { projectId: string; projectName: string; agentId: string; agentName: string; hasSetup: boolean }
+interface TakeOff { projectId: string; projectName: string; agentId: string; agentName: string; hasSetup: boolean | null }
 
 /**
  * Takes an agent off a project: its project membership goes (the same
@@ -121,7 +121,7 @@ export function useTakeOffProject(options: { demoWrites?: boolean } = {}) {
       onConfirm={() => { if (asking) void takeOff(asking); setAsking(null); }}
       title={asking ? `Take ${asking.agentName} off ${asking.projectName}?` : 'Take it off this project?'}
       message={asking
-        ? `It can no longer open ${asking.projectName} or work its tasks${asking.hasSetup ? ', and its settings and instructions there are removed' : ''}. Adding it back later starts a fresh setup.`
+        ? `It can no longer open ${asking.projectName} or work its tasks${asking.hasSetup === false ? '' : ', and any settings and instructions there are removed'}. Adding it back later starts a fresh setup.`
         : ''}
       confirmLabel="Take off"
       variant="danger"
@@ -131,8 +131,13 @@ export function useTakeOffProject(options: { demoWrites?: boolean } = {}) {
   return { canTakeOff, request: setAsking, dialog };
 }
 
-export function AssignmentList({ rows, mode, canEdit, templateLabels, empty, toolbar, templates, canOpen, flags }: {
+type ProjectMembership = { id: string; name: string; status: string };
+type AssignmentFlags = { suspended?: boolean; noAccess?: boolean; projectStatus?: string };
+
+export function AssignmentList({ rows, memberships, mode, canEdit, templateLabels, empty, toolbar, templates, canOpen, flags }: {
   rows: AssignmentRow[];
+  /** A profile also lists projects without a loaded setup in the same search and page. */
+  memberships?: { projects: ProjectMembership[]; render: (project: ProjectMembership) => ReactNode };
   /** project: rows name agents (a project's Agents tab); agent: rows name projects (a profile). */
   mode: 'project' | 'agent';
   /** One answer for every row, or per row (an agent's owner edits only their own agents' rows). */
@@ -146,7 +151,7 @@ export function AssignmentList({ rows, mode, canEdit, templateLabels, empty, too
   /** Whether the row's title links (an agent's profile opens only for agents.manage and its owners). */
   canOpen?: (row: AssignmentRow) => boolean;
   /** States the row carries beyond its own: the agent is suspended, or has lost its project access. */
-  flags?: (row: AssignmentRow) => { suspended?: boolean; noAccess?: boolean };
+  flags?: (row: AssignmentRow) => AssignmentFlags;
 }) {
   const [q, setQ] = useState('');
   const [pages, setPages] = useState(1);
@@ -165,15 +170,21 @@ export function AssignmentList({ rows, mode, canEdit, templateLabels, empty, too
     return () => window.clearTimeout(timer);
   }, [removed]);
 
+  const projects = memberships?.projects;
+  const count = rows.length + (projects?.length ?? 0);
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    const list = needle
-      ? rows.filter((r) => [r.agent_name, r.project_name, r.agent_role, r.template_key && templateLabels.get(r.template_key)]
-        .some((v) => typeof v === 'string' && v.toLowerCase().includes(needle)))
-      : rows;
-    return [...list].sort((a, b) => Number(a.status === 'paused') - Number(b.status === 'paused')
-      || (mode === 'project' ? a.agent_name : a.project_name ?? '').localeCompare(mode === 'project' ? b.agent_name : b.project_name ?? ''));
-  }, [rows, q, mode, templateLabels]);
+    const list: (AssignmentRow | ProjectMembership)[] = [...rows, ...(projects ?? [])];
+    const title = (r: AssignmentRow | ProjectMembership) => 'agent_id' in r
+      ? mode === 'project' ? r.agent_name : r.project_name ?? ''
+      : r.name;
+    const matches = needle ? list.filter((r) => 'agent_id' in r
+      ? [r.agent_name, r.project_name, r.agent_role, r.template_key && templateLabels.get(r.template_key)]
+        .some((v) => typeof v === 'string' && v.toLowerCase().includes(needle))
+      : r.name.toLowerCase().includes(needle)) : list;
+    return matches.sort((a, b) => Number(a.status === 'paused') - Number(b.status === 'paused')
+      || title(a).localeCompare(title(b)));
+  }, [rows, projects, q, mode, templateLabels]);
   const { shown } = windowOf(filtered, pages, PAGE);
   const keyOf = (r: AssignmentRow) => `${r.project_id}:${r.agent_id}`;
   const schemaOf = (row: AssignmentRow) => (key: string | null) => (key === row.template_key ? row.settings_schema ?? [] : templates?.find((t) => t.key === key)?.schema ?? []);
@@ -193,9 +204,9 @@ export function AssignmentList({ rows, mode, canEdit, templateLabels, empty, too
 
   return (
     <div>
-      {(rows.length > 6 || q || toolbar) && (
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          {(rows.length > 6 || q) && (
+      {(count > 6 || q || toolbar) && (
+        <div className={`mb-4 flex flex-wrap items-center gap-3 ${mode === 'agent' ? 'px-4 lg:px-5' : ''}`}>
+          {(count > 6 || q) && (
             <div className="w-full sm:w-64">
               <TextInput
                 type="search"
@@ -219,11 +230,11 @@ export function AssignmentList({ rows, mode, canEdit, templateLabels, empty, too
         </p>
       )}
 
-      {rows.length === 0 ? empty : filtered.length === 0 ? (
-        <EmptyState compact framed variant="filtered" title="No matching assignments" onClearFilters={() => { setQ(''); setPages(1); }} />
+      {count === 0 ? empty : filtered.length === 0 ? (
+        <EmptyState compact framed variant="filtered" title={mode === 'agent' ? 'No matching projects' : 'No matching assignments'} onClearFilters={() => { setQ(''); setPages(1); }} />
       ) : (
-        <ul className="divide-y divide-white/[0.06] overflow-hidden rounded-2xl bg-white/[0.02] ring-1 ring-inset ring-white/[0.06]">
-          {shown.map((row) => (
+        <ul className={`divide-y divide-white/[0.06] ${mode === 'agent' ? 'border-t border-white/[0.06]' : 'overflow-hidden rounded-2xl bg-white/[0.02] ring-1 ring-inset ring-white/[0.06]'}`}>
+          {shown.map((row) => !('agent_id' in row) ? memberships?.render(row) : (
             <AssignmentItem
               key={keyOf(row)}
               row={row}
@@ -246,7 +257,7 @@ export function AssignmentList({ rows, mode, canEdit, templateLabels, empty, too
           ))}
         </ul>
       )}
-      <ShowMore shown={shown.length} total={filtered.length} step={PAGE} noun="assignments" onMore={() => setPages(pages + 1)} />
+      <ShowMore shown={shown.length} total={filtered.length} step={PAGE} noun={mode === 'agent' ? 'projects' : 'assignments'} onMore={() => setPages(pages + 1)} />
       {takeOff.dialog}
       <ConfirmDialog
         isOpen={!!confirmPaused}
@@ -270,7 +281,7 @@ function AssignmentItem({ row, mode, canEdit, templateLabel, templates, linked, 
   templates?: readonly TemplateChoice[];
   linked: boolean;
   intent?: IntentHandlers;
-  flags: { suspended?: boolean; noAccess?: boolean };
+  flags: AssignmentFlags;
   /** In the demo, change the demo's copy (a project's Agents tab). */
   demoWrites: boolean;
   open: boolean;
@@ -354,41 +365,44 @@ function AssignmentItem({ row, mode, canEdit, templateLabel, templates, linked, 
 
   const title = mode === 'project' ? row.agent_name : row.project_name ?? 'Project';
   const href = mode === 'project' ? `/ai/agents/${row.agent_id}` : `/projects/${row.project_id}?tab=agents`;
-  const titleClass = 'truncate text-sm font-semibold text-white';
+  const titleClass = 'min-w-0 wrap-anywhere text-sm font-semibold text-white';
 
   return (
     <li className={paused || flags.noAccess ? 'bg-white/[0.01]' : ''}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 sm:flex-nowrap sm:px-5">
         {mode === 'project' ? (
           <AgentAvatar id={row.agent_id} name={row.agent_name} src={row.avatar_url} presence={paused ? 'paused' : null} size="md" />
-        ) : null}
-        <div className="min-w-0 flex-1 basis-32 sm:basis-0">
+        ) : <FolderKanban size={16} aria-hidden="true" className="shrink-0 text-zinc-400" />}
+        <div className="min-w-0 flex-1 basis-44 sm:basis-0">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
             {linked
               ? <Link {...intent} href={href} className={`${titleClass} rounded hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500`}>{title}</Link>
               : <span className={titleClass}>{title}</span>}
             {row.agent_role && mode === 'project' && <span className="text-xs text-zinc-400">{roleLabel(row.agent_role)}</span>}
             {paused && <PresencePill presence="paused" />}
+            {mode === 'agent' && !paused && !flags.noAccess && <Pill tone="good">Set up</Pill>}
+            {flags.projectStatus === 'archived' && <Pill tone="neutral">Archived</Pill>}
+            {flags.projectStatus === 'completed' && <Pill tone="neutral">Completed</Pill>}
             {flags.suspended && <Pill tone="problem">Suspended</Pill>}
             {flags.noAccess && <Pill tone="waiting">No access</Pill>}
           </div>
-          <p className="mt-0.5 truncate text-xs text-zinc-500">
+          <p className="mt-0.5 wrap-anywhere text-xs text-zinc-500">
             {flags.noAccess
               ? 'Not on the project any more, so it cannot work here. Remove the setup, or add it back under project members.'
               : [templateLabel ?? 'No template', settingsSummary(row.settings_schema ?? [], row.settings ?? {}), row.instructions?.trim() ? 'Has instructions' : null].filter(Boolean).join(' · ')}
           </p>
         </div>
         <div className="ml-auto flex flex-shrink-0 items-center gap-1">
-          <button
-            type="button"
+          <Button
+            size="sm"
+            variant="secondary"
             onClick={onToggle}
             aria-expanded={open}
             aria-controls={panelId}
-            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
           >
             {canEdit ? 'Settings' : 'Details'}
             <ChevronDown size={14} className={`transition-transform duration-200 ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
-          </button>
+          </Button>
           {(canEdit || onTakeOff) && (
             <RowActionsMenu
               label={`Actions for ${title}`}

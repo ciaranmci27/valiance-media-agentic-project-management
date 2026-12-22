@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { toLocalDateString } from '@/lib/date-utils';
-import { useApp as shell } from '../assistant-fixture/providers';
+import { fixtureShell as shell } from '../assistant-fixture/providers';
 
 const tasks = ['in_review', 'in_progress', 'todo', 'todo'].map((status, index) => ({
   id: String(index), title: 'Task ' + index, project_id: 'sample', assignee_ids: ['owner'],

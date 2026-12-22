@@ -34,10 +34,10 @@ export function RulesSkeleton({ notes, showApproval = true }: { notes: boolean; 
     <Skeleton label="Loading rules" className="space-y-6">
       <CardRow className="lg:grid-cols-2">
         <Card fill title="How it works" icon={<ListChecks />} description={<Bone className="h-4 w-48 max-w-full" />}>
-          <div className="divide-y divide-white/[0.06] rounded-xl bg-white/[0.025] ring-1 ring-inset ring-white/[0.06]">
-            {showApproval && <div className="px-4 py-3.5"><FieldPlaceholder label={AUTONOMY_FIELD_LABEL} /></div>}
+          <div className="divide-y divide-white/[0.06]">
+            {showApproval && <div className="py-3 last:pb-0"><FieldPlaceholder label={AUTONOMY_FIELD_LABEL} /></div>}
             {[0, 1, 2, 3].map(i => (
-              <div key={i} className="space-y-1.5 px-4 py-3.5">
+              <div key={i} className="space-y-1.5 py-3 last:pb-0">
                 <div className="flex items-center gap-2.5">
                   <Bone className="h-6 w-11 shrink-0 rounded-full" />
                   <Bone className="h-4 w-1/2" />
@@ -45,7 +45,7 @@ export function RulesSkeleton({ notes, showApproval = true }: { notes: boolean; 
                 <Bone className="h-4 w-full" />
               </div>
             ))}
-            <div className="px-4 py-3.5"><FieldPlaceholder /></div>
+            <div className="py-3 last:pb-0"><FieldPlaceholder /></div>
           </div>
         </Card>
         <Card fill className={notes ? 'lg:row-span-2' : undefined} title="Limits" icon={<Gauge />} description={<Bone className="h-12 w-56 max-w-full" />}>
@@ -65,18 +65,12 @@ export function RulesSkeleton({ notes, showApproval = true }: { notes: boolean; 
 
 export function ProjectsSkeleton({ canAdd }: { canAdd: boolean }) {
   return (
-    <section aria-labelledby="ap-setup">
-      <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h2 id="ap-setup" className="text-sm font-semibold text-white">Set up</h2>
-          <Bone className="mt-0.5 h-4 w-32" />
-        </div>
-        {canAdd && <Bone className="h-7 w-40 rounded-lg" />}
-      </div>
-      <div className="overflow-hidden rounded-2xl bg-white/[0.02] ring-1 ring-inset ring-white/[0.06]">
-        <SkeletonRows label="Loading projects" action />
-      </div>
-    </section>
+    <Card id="ap-projects" title="Project access" icon={<ICONS.project />} bodyClassName="pb-1"
+      description={<Bone className="h-4 w-48" />}
+      action={canAdd && <Bone className="h-7 w-32 rounded-lg" />}
+    >
+      <SkeletonRows label="Loading projects" action />
+    </Card>
   );
 }
 

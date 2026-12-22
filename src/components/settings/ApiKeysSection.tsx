@@ -212,6 +212,7 @@ export function ApiKeysSection({ scope }: { scope: KeyListScope }) {
   /** The state tabs and the keys on the picked one, for one set of keys (yours, or one person's or agent's). */
   const keysByState = (keys: readonly ApiKey[], who: { own: boolean; agent: boolean; listKey: string }) => {
     const here = stateCounts(keys, now);
+    const emptyClass = mineScope ? (keys.length ? 'min-h-full' : 'grow') : undefined;
     const working = keys.filter((key) => key.permissions !== 'connection' && keyTabOf(key, now) === tab && tab !== 'revoked');
     const ended = keys.filter((key) => keyEnded(key)).sort((a, b) => endedAt(b) - endedAt(a));
     return {
@@ -227,7 +228,7 @@ export function ApiKeysSection({ scope }: { scope: KeyListScope }) {
       list: tab === 'revoked' ? (
         ended.length > 0
           ? <EndedKeyList key={`${who.listKey}-ended`} keys={ended} />
-          : <EmptyState compact icon={<Ban />} title="No revoked keys" description="Revoked and expired keys are kept here for the record." />
+          : <EmptyState compact className={emptyClass} icon={<Ban />} title="No revoked keys" description="Revoked and expired keys are kept here for the record." />
       ) : working.length > 0 ? (
         <KeyList
           key={`${who.listKey}-${tab}`}
@@ -238,11 +239,11 @@ export function ApiKeysSection({ scope }: { scope: KeyListScope }) {
           )}
         />
       ) : tab === 'paused' ? (
-        <EmptyState compact icon={<PauseCircle />} title="No paused keys" description="Pause a key from its menu to stop it for a while without losing it." />
+        <EmptyState compact className={emptyClass} icon={<PauseCircle />} title="No paused keys" description="Pause a key from its menu to stop it for a while without losing it." />
       ) : mineScope && keys.length > 0 ? (
-        <EmptyState compact icon={<KeyRound />} title="No active keys" description="Check paused or revoked keys, or create a new one." />
+        <EmptyState compact className={emptyClass} icon={<KeyRound />} title="No active keys" description="Check paused or revoked keys, or create a new one." />
       ) : mineScope ? (
-        <EmptyState compact icon={<KeyRound />} title="No personal keys yet" description="Create a key if a tool or script asks for one." />
+        <EmptyState compact className={emptyClass} icon={<KeyRound />} title="No personal keys yet" description="Create a key if a tool or script asks for one." />
       ) : who.own ? (
         <EmptyState compact icon={<KeyRound />} title="No keys yet" description="Make one to connect a script, a tool or an AI client." />
       ) : (
@@ -321,7 +322,7 @@ export function ApiKeysSection({ scope }: { scope: KeyListScope }) {
         {apiOffBanner}
 
         {failed ? (
-          <EmptyState compact variant="error" title="Could not load your keys" onRetry={retryFailedLoads} />
+          <EmptyState compact className="grow" variant="error" title="Could not load your keys" onRetry={retryFailedLoads} />
         ) : (
           <div className={mineScope ? 'card-fill-grow flex flex-col' : undefined}>
             {/* Mine, People, Agents for whoever sees everyone's keys; the state tabs sit beside them on Mine. */}

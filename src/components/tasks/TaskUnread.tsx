@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { CirclePlus, History, Mail, MessageSquare, Paperclip, Video, type LucideIcon } from 'lucide-react';
+import { Bookmark, CirclePlus, History, Mail, MessageSquare, Paperclip, Video, type LucideIcon } from 'lucide-react';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -153,12 +153,12 @@ export function UnreadLabel({ task }: { task: Task }) {
   );
 }
 
-/**
- * A quiet line above a project's tasks while any are unread: how many, show
- * only those, mark them all read. Gone when nothing is unread, so a calm
- * project keeps a calm toolbar.
- */
-export function UnreadNotice({ tasks }: { tasks: Task[] }) {
+// The active saved view and unread activity share one banner. The Filter
+// button already reports how many filters are active.
+export function TaskNotices({ tasks, savedView }: {
+  tasks: Task[];
+  savedView?: { name: string; onReset: () => void };
+}) {
   const { markTasksSeen, filters, setFilters } = useApp();
   const cardUnread = useCardUnread();
   const unreadSubtasks = useUnreadSubtasks();
@@ -167,7 +167,8 @@ export function UnreadNotice({ tasks }: { tasks: Task[] }) {
   // Marking all read reads the subtasks behind them too.
   const toMark = [...unreadIds, ...tasks.flatMap((task) => unreadSubtasks(task).map((subtask) => subtask.id))];
   const on = !!filters.unread;
-  if (unreadIds.length === 0 && !on) return null;
+  const showUnread = unreadIds.length > 0 || on;
+  if (!showUnread && !savedView) return null;
 
   const fresh = states.filter(([, state]) => state === 'new').length;
   const changed = states.length - fresh;
@@ -183,23 +184,38 @@ export function UnreadNotice({ tasks }: { tasks: Task[] }) {
   const link = 'rounded font-medium text-brand-300 hover:text-brand-200 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500';
 
   return (
-    <div role="status" className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-brand-500/[0.08] px-3 py-2 text-sm text-zinc-300">
-      <History size={14} className="flex-shrink-0 text-brand-300" aria-hidden="true" />
-      <span>{summary}</span>
-      <button type="button" onClick={() => setFilters({ ...filters, unread: !on })} className={link}>
-        {on ? 'Show every task' : 'Show only these'}
-      </button>
-      {unreadIds.length > 0 && (
-        <button
-          type="button"
-          onClick={() => {
-            setFilters({ ...filters, unread: false });
-            void markTasksSeen(toMark);
-          }}
-          className={link}
-        >
-          Mark all read
-        </button>
+    <div className="mb-4 rounded-lg bg-brand-500/[0.08] text-sm text-zinc-300">
+      {savedView && (
+        <div role="group" aria-label="Current saved view" className="flex items-center gap-2 px-3 py-2.5 sm:gap-3 sm:py-2">
+          <Bookmark size={14} className="shrink-0 text-brand-300" aria-hidden="true" />
+          <Tooltip className="min-w-0" content={<span className="block max-w-64 whitespace-normal wrap-anywhere">{savedView.name}</span>}>
+            <span className="truncate">
+              <span className="text-zinc-400 max-[376px]:sr-only">Saved view · </span>
+              <span className="font-medium">{savedView.name}</span>
+            </span>
+          </Tooltip>
+          <button type="button" className={`${link} shrink-0 max-sm:ml-auto`} onClick={savedView.onReset}>Reset view</button>
+        </div>
+      )}
+      {savedView && showUnread && <div className="mx-3 border-t border-brand-500/15" />}
+      {showUnread && (
+        <div role="status" className="flex items-start gap-2 px-3 py-2.5 sm:gap-3 sm:py-2">
+          <History size={14} className="mt-0.5 shrink-0 text-brand-300" aria-hidden="true" />
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <span className="max-sm:w-full">{summary}</span>
+            <button type="button" onClick={() => setFilters({ ...filters, unread: !on })} className={link}>
+              {on ? 'Show every task' : 'Show only these'}
+            </button>
+            {unreadIds.length > 0 && (
+              <button type="button" className={link} onClick={() => {
+                setFilters({ ...filters, unread: false });
+                void markTasksSeen(toMark);
+              }}>
+                Mark all read
+              </button>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

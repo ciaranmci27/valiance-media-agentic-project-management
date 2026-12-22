@@ -6,9 +6,11 @@ import { useState, useRef, useEffect, useCallback, useId, forwardRef } from 'rea
 import { createPortal } from 'react-dom';
 import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { mergeRefs, labelSizeClass } from './_shared';
+import { formatCalendarDay } from '@/lib/time-format';
 import { useRegion } from '@/lib/region/context';
 import { Select } from './Select';
 import { Tooltip } from '@/components/ui/Tooltip';
+import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 
 /** Accessible, token-based DateInput configuration. */
 export interface DateInputProps {
@@ -32,6 +34,10 @@ export interface DateInputProps {
   maxDate?: string; // ISO date string
   /** Compact calendar shortcut beside a typed date, with direct month and year selection. */
   calendarOnly?: boolean;
+  /** An inline date or calendar icon, with Clear inside the picker. */
+  compact?: boolean;
+  /** Open from a menu instead of adding a second button beside its trigger. */
+  menu?: { label: string; dateLabel: string; actions: RowAction[]; triggerClassName?: string };
   clearable?: boolean;
   required?: boolean;
   name?: string;
@@ -117,6 +123,8 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
     minDate,
     maxDate,
     calendarOnly = false,
+    compact = false,
+    menu,
     clearable = false,
     required,
     name,
@@ -223,7 +231,9 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
 
   const openPicker = () => {
     if (disabled || readOnly) return;
-    const target = parsedValue || today;
+    const initial = parsedValue || today;
+    const target = compact && parsedMin && initial < parsedMin ? parsedMin
+      : compact && parsedMax && initial > parsedMax ? parsedMax : initial;
     preparePopup();
     setViewYear(target.getFullYear());
     setViewMonth(target.getMonth());
@@ -350,7 +360,9 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
     }
   };
 
-  const displayLabel = parsedValue ? toDisplay(parsedValue, locale) : placeholder || 'Select date';
+  const displayLabel = parsedValue
+    ? compact ? formatCalendarDay(value) : toDisplay(parsedValue, locale)
+    : placeholder || 'Select date';
 
   const sizeClasses = `${fieldSize(size)} ${size === 'sm' ? 'px-2.5' : size === 'lg' ? 'px-3.5' : 'px-3'}`;
   const calIconSize = size === 'sm' ? 14 : size === 'lg' ? 20 : 16;
@@ -415,7 +427,13 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
       )}
 
       {/* A hint on hover is the shared Tooltip (DESIGN.md Rule 11), never a native title. */}
-      <Tooltip content={title} disabled={!title} className="w-full">
+      {menu ? (
+        <RowActionsMenu label={menu.label} triggerClassName={menu.triggerClassName} triggerRef={triggerRef}
+          actions={[
+            { label: menu.dateLabel, icon: <Calendar size={14} />, onClick: openPicker, disabled },
+            ...(disabled ? menu.actions.map(action => ({ ...action, disabled: true })) : menu.actions),
+          ]} />
+      ) : <Tooltip content={title} disabled={!title} className="w-full">
         <button
           ref={mergeRefs(triggerRef, forwardedRef)}
           id={inputId}
@@ -439,17 +457,20 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
           onBlur={() => {
             if (!isOpen) onBlur?.();
           }}
-          className={calendarOnly
-            ? 'flex size-7 items-center justify-center rounded-input-sm text-input-text-subtle hover:bg-input-bg-hover focus-visible:outline-2 focus-visible:outline-focus-ring'
-            : `w-full ${sizeClasses} outline-none flex items-center justify-between gap-2 text-left ${fieldChrome(error, disabled)} ${inputClassName || ''}`}
+          className={compact
+            ? `flex items-center justify-center rounded-input-sm hover:bg-input-bg-hover focus-visible:outline-2 focus-visible:outline-focus-ring ${inputClassName || ''}`
+            : calendarOnly
+              ? 'flex size-7 items-center justify-center rounded-input-sm text-input-text-subtle hover:bg-input-bg-hover focus-visible:outline-2 focus-visible:outline-focus-ring'
+              : `w-full ${sizeClasses} outline-none flex items-center justify-between gap-2 text-left ${fieldChrome(error, disabled)} ${inputClassName || ''}`}
         >
-          {!calendarOnly && <span
+          {compact && parsedValue && displayLabel}
+          {!compact && !calendarOnly && <span
             className={`truncate ${parsedValue ? 'text-input-text' : 'text-input-text-placeholder'}`}
           >
             {displayLabel}
           </span>}
-          <div className="flex items-center gap-1 flex-shrink-0">
-            {showClear && (
+          {(!compact || !parsedValue) && <div className="flex items-center gap-1 flex-shrink-0">
+            {!compact && showClear && (
               <span
                 role="button"
                 tabIndex={0}
@@ -468,9 +489,9 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
               </span>
             )}
             <Calendar size={calIconSize} className="text-input-text-placeholder" />
-          </div>
+          </div>}
         </button>
-      </Tooltip>
+      </Tooltip>}
 
       {description && (
         <p id={descId} className="text-xs text-input-text-subtle">
@@ -606,7 +627,20 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
             </div>
 
             {/* Today button */}
-            <div className="mt-2 pt-2 border-t border-input-border-divider">
+            <div className={`mt-2 pt-2 border-t border-input-border-divider ${compact ? 'flex' : ''}`}>
+              {compact && showClear && (
+                <button
+                  type="button"
+                  onClick={event => {
+                    handleClear(event);
+                    setIsOpen(false);
+                    triggerRef.current?.focus();
+                  }}
+                  className="w-full rounded-input-sm py-1 text-xs font-medium text-input-text-subtle hover:bg-input-bg-hover"
+                >
+                  Clear date
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {

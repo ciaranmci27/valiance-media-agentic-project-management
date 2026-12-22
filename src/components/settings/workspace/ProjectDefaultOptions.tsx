@@ -12,18 +12,18 @@ export function ProjectDefaultOptions({ defaults, blocked, change }: {
   return (
     <div className="space-y-4">
       <div className={`grid gap-4 @sm:grid-cols-2 ${defaults.layout === 'list' ? '@4xl:grid-cols-4' : '@2xl:grid-cols-3'}`}>
-        <Select size="sm" label="Open on" value={defaults.landing} disabled={blocked}
+        <Select label="Open on" value={defaults.landing} disabled={blocked}
           options={[{ value: 'overview', label: 'Overview' }, { value: 'tasks', label: 'Tasks' }]}
           onChange={landing => change({ landing: landing as WorkspaceDefaults['landing'] })} />
-        <Select size="sm" label="Task layout" value={defaults.layout} disabled={blocked}
+        <Select label="Task layout" value={defaults.layout} disabled={blocked}
           options={[{ value: 'board', label: 'Board' }, { value: 'list', label: 'List' }, { value: 'calendar', label: 'Calendar' }, { value: 'timeline', label: 'Timeline' }]}
           onChange={layout => change({ layout: layout as WorkspaceDefaults['layout'] })} />
-        <Select size="sm" label="Starting task filter" value={defaults.scope} disabled={blocked}
+        <Select label="Starting task filter" value={defaults.scope} disabled={blocked}
           options={[{ value: 'everyone', label: 'Everyone' }, { value: 'mine', label: 'My tasks' }]}
           helperText={defaults.scope === 'mine' ? 'Each person sees their own assigned tasks first.' : 'Includes unassigned tasks where access allows.'}
           onChange={scope => change({ scope: scope as WorkspaceDefaults['scope'] })} />
         {defaults.layout === 'list' && (
-          <Select size="sm" label="Group list by" value={defaults.group} disabled={blocked}
+          <Select label="Group list by" value={defaults.group} disabled={blocked}
             options={[{ value: 'section', label: 'Section' }, { value: 'status', label: 'Status' }]}
             onChange={group => change({ group: group as WorkspaceDefaults['group'] })} />
         )}

@@ -136,7 +136,7 @@ export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false, anchor }
       />
 
       {read.failed && !view ? (
-        <EmptyState compact variant="error" title="Could not load AI tools" onRetry={read.reload} />
+        <EmptyState compact className="grow" variant="error" title="Could not load AI tools" onRetry={read.reload} />
       ) : view ? (
         <div className="card-fill-grow flex flex-col gap-4">
           {blocked && (
@@ -202,7 +202,7 @@ export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false, anchor }
 
           {view.connections.length === 0 ? (
             !showGuide && !blocked && (
-              <EmptyState compact icon={<ICONS.ai />} title="No AI tools connected yet"
+              <EmptyState compact className="grow" icon={<ICONS.ai />} title="No AI tools connected yet"
                 description="Connect a tool to use it with your projects and tasks." />
             )
           ) : (

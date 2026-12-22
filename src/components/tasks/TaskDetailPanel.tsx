@@ -221,10 +221,10 @@ function Section({ variant, title, afterTitle, icon: Icon, count, action, childr
   );
 }
 
-/** Two page cards in one row of equal height from lg; anywhere else its children as they are. */
+/** Only pair the cards when each can fit its controls beside the details rail and chat. */
 function PagePair({ paired, children }: { paired: boolean; children: ReactNode }) {
   if (!paired) return <>{children}</>;
-  return <CardRow className="gap-6 lg:grid-cols-2">{children}</CardRow>;
+  return <CardRow className="grid-cols-[repeat(auto-fit,minmax(min(100%,21rem),1fr))]">{children}</CardRow>;
 }
 
 /**
@@ -1219,6 +1219,7 @@ export function TaskDetailContent({
     return (
       <>
         <RailLayout
+          fitWidth
           stickyRail
           railFirstOnMobile
           rail={

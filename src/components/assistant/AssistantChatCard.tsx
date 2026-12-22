@@ -38,9 +38,9 @@ export function AssistantChatCard({ connections, assistantName, isDemo, setup = 
       className="scroll-mt-6 overflow-hidden wrap-anywhere" bodyClassName="">
       {!setup && linkedAccountsAnchor}
       {read.failed && !read.data ? (
-        <EmptyState compact variant="error" title="Could not load chat accounts" description="Check your connection and try again." onRetry={read.reload} />
+        <EmptyState compact className="grow" variant="error" title="Could not load chat accounts" description="Check your connection and try again." onRetry={read.reload} />
       ) : !available.length && !accounts.length ? (
-        <EmptyState compact icon={<MessagesSquare />} title="No chat apps set up" description="You can chat in the app. An owner can connect a chat app in Setup." />
+        <EmptyState compact className="grow" icon={<MessagesSquare />} title="No chat apps set up" description="You can chat in the app. An owner can connect a chat app in Setup." />
       ) : (
         <ul className={`${setup ? '' : 'card-scroll'} divide-y divide-white/[0.06] border-t border-white/[0.06]`}>
           {accounts.map(({ identity, connections: bots }) => (

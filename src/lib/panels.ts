@@ -209,18 +209,34 @@ let askTaskRoute: AskTaskRoute | null = null;
 export function setAskTaskRoute(route: AskTaskRoute, { takeOpen = false } = {}): () => void {
   askTaskRoute = route;
   if (takeOpen && current?.kind === 'task') {
-    const id = current.id;
-    // Quietly: the address change that follows closes the peek, so its own history step never races the navigation.
-    current = null;
-    route(id, true);
+    // Keep the peek stationary until the URL changes. Closing now would
+    // race the replacement with the peek's own history.back().
+    route(current.id, true);
   }
   return () => { if (askTaskRoute === route) askTaskRoute = null; };
+}
+
+export function useTaskPeekId() {
+  return useSyncExternalStore(subscribe, () => current?.kind === 'task' ? current.id : null, () => null);
+}
+
+export type AskMode = 'docked' | 'overlay' | 'parked';
+
+/** A dock must not claim any width until the task replaces the peek.
+ * If navigation ended on the same peek, the overlay keeps Ask usable. */
+export function askMode(showing: boolean, wide: boolean, peek: string | null, cancelled: string | null): AskMode {
+  if (!showing) return 'parked';
+  if (!wide) return 'overlay';
+  if (!peek) return 'docked';
+  return peek === cancelled ? 'overlay' : 'parked';
 }
 
 /** Opens a task or section in the record peek (replacing the one open); a task goes to its page while the Ask panel shows. */
 export function openRecord(ref: RecordRef, { fromUrl = false }: { fromUrl?: boolean } = {}) {
   if (ref.kind === 'task' && askTaskRoute) {
-    // Quietly, as above: the navigation's address change closes any peek still showing.
+    // The URL may just be catching up with a peek already being moved.
+    if (fromUrl && current?.kind === 'task' && current.id === ref.id) return;
+    // A different task supersedes the previous record without a history step.
     current = null;
     askTaskRoute(ref.id, fromUrl);
     return;

@@ -216,7 +216,7 @@ export function TaskCard({ task, showTags = true, showSection = true, onView, on
             : matchedIds.size > 0 ? 'bg-white/[0.07]' : 'bg-white/[0.04]'
         }`}
       >
-        <SubtaskRow task={subtask} parent={task} onOpen={child => onView?.(child)} />
+        <SubtaskRow board task={subtask} parent={task} onOpen={child => onView?.(child)} />
       </li>
     );
   };
@@ -448,9 +448,9 @@ export function TaskCard({ task, showTags = true, showSection = true, onView, on
         <div className="min-h-0 overflow-hidden">
           <section
             aria-label={`Subtasks of ${task.title}`}
-            className="-mt-px mx-3 rounded-b-[14px] border border-t-0 border-white/[0.08] bg-white/[0.025] px-2 pb-2 pt-2.5"
+            className="-mt-px mx-1.5 rounded-b-[14px] border border-t-0 border-white/[0.08] bg-white/[0.025] p-1 pt-1.5"
           >
-            <ul className="grid gap-1.5">
+            <ul className="grid gap-1">
               {openSubtasks.map(subtaskRow)}
               {shownDone.map(subtaskRow)}
             </ul>

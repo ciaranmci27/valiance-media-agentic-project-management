@@ -51,10 +51,10 @@ async function exerciseProfileTyping(page: Page) {
   }
 }
 
-export async function exerciseProfileCheck(page: Page) {
+export async function exerciseProfileCheck(page: Page, screenshot: (name: string) => Promise<void>) {
   await exerciseProfileTyping(page);
   await exerciseEmailAccess(page);
-  await exerciseProfileSections(page);
+  await exerciseProfileSections(page, screenshot);
   await exerciseProjectSetup(page);
   await exerciseProfileResume(page);
   const path = '**/api/workspace/agents/test/profile';
@@ -271,7 +271,11 @@ async function exerciseProjectSetup(page: Page) {
   try {
     await page.goto('/ai/agents/test?tab=projects');
     await page.getByRole('link', { name: 'Launch' }).waitFor();
-    const setup = page.getByRole('button', { name: 'Set up', exact: true });
+    const projects = page.getByRole('region', { name: 'Project access', exact: true });
+    assert.equal(await page.getByText('No project setup yet', { exact: true }).count(), 0, 'Membership is not an empty list');
+    const launch = projects.getByRole('listitem').filter({ hasText: 'Launch' });
+    assert(await launch.getByText('Access only', { exact: true }).isVisible(), 'The row distinguishes membership from setup');
+    const setup = launch.getByRole('button', { name: 'Set up', exact: true });
     assert(await setup.isDisabled(), 'Setup waits for template defaults while project links remain available');
     release();
     const retry = page.getByRole('button', { name: 'Try again' });
@@ -292,7 +296,7 @@ async function exerciseProjectSetup(page: Page) {
 }
 
 /** Hold the detail and the selected section separately. Direct links have no hover to warm them. */
-async function exerciseProfileSections(page: Page) {
+async function exerciseProfileSections(page: Page, screenshot: (name: string) => Promise<void>) {
   const sample = demoAgentDetail(DEMO_ATLAS)!;
   const detail = { ...sample, agent: { ...sample.agent, id: 'test' }, is_owner: true, can_manage: true };
   const heading = (name: string) => page.getByRole('heading', { name, exact: true });
@@ -301,7 +305,7 @@ async function exerciseProfileSections(page: Page) {
     ['rules', 'How it works', 'autonomy'],
     ['access', 'Works for', 'access'],
     ['billing', 'Billing', 'billing'],
-    ['projects', 'Set up', ''],
+    ['projects', 'Project access', ''],
     ['overview', 'Try asking', ''],
   ] as const;
   for (const [tab, title, section] of routes) {
@@ -356,6 +360,15 @@ async function exerciseProfileSections(page: Page) {
       releaseDetail();
       await loading('Loading actions').waitFor({ state: 'hidden' });
       assert(Math.abs((await panel.boundingBox())!.y - top) < 2, tab + ' stays in place when the owner actions appear');
+      if (tab === 'projects') {
+        const projects = panel.getByRole('region', { name: 'Project access', exact: true });
+        await projects.getByText('Access only', { exact: true }).waitFor();
+        assert(await projects.getByRole('link').evaluateAll(links => links.length > 0 &&
+          links.every(link => link.scrollWidth <= link.clientWidth + 1)), 'Project names fit without clipping');
+        await screenshot('agent-projects');
+        assert.equal(await projects.getByRole('list').count(), 1, 'Setups and other memberships share a list');
+        assert.equal(await projects.getByRole('listitem').count(), sample.project_access!.projects.length, 'Each project appears once');
+      }
       if (tab === 'rules') {
         await loading('Loading autonomy').waitFor();
         assert(await heading('Limits').isVisible());
@@ -376,7 +389,7 @@ async function exerciseProfileSections(page: Page) {
         await failure.waitFor({ state: 'hidden' });
         await loading('Loading autonomy').waitFor({ state: 'hidden' });
         await page.evaluate(() => history.pushState(null, '', '?tab=projects'));
-        await heading('Set up').waitFor();
+        await heading('Project access').waitFor();
         await page.evaluate(() => history.pushState(null, '', '?tab=rules'));
         await heading(title).waitFor();
         assert.equal(reads.filter(path => path === 'agents/test/autonomy').length, 2, 'Warm Rules reuses the same answer');

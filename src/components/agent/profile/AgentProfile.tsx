@@ -17,7 +17,6 @@ import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { invalidateTables, optimistic, peekRead, setReadData, useRead, warmRead, type ReadState } from '@/lib/query-cache';
-import { ShowMore } from '@/components/ui/ShowMore';
 import { TAB_LABELS, TAB_SUBTITLES, profileSubtitles, ownerGroupState, profileChat, profileDestination, profileProjects } from './profile-state';
 import { useProfileRead } from './ProfileRead';
 import { agentChanges } from '@/lib/agent-optimistic';
@@ -35,7 +34,7 @@ import { groupTargetLabel, type GroupView } from '@/lib/groups';
 import { NO_RUN_FILTERS, backlogLine, runTitle, type RunFeedFilters } from '@/lib/agents-tab';
 import {
   canAddAgentToProject, cleanSettings, presenceOf, projectsLine, roleLabel, settingsDefaults,
-  validateSettings, windowOf,
+  validateSettings,
 } from '@/lib/agents-ui';
 import {
   activeKeys, agentHolds, dropsViewer, escalateDefaultLabel, ownerPickerOptions,
@@ -1077,17 +1076,18 @@ function AgentProjects({ detail, projectAccess, canEdit, suspended, templateLabe
   const [adding, setAdding] = useState(false);
   const [projectId, setProjectId] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
-  const [pages, setPages] = useState(1);
   const [pending, setPending] = useState<PendingSetup | null>(null);
   const agentId = detail.agent.id;
   const agentName = detail.agent.name;
   const assigned = new Set(detail.projects.map((p) => p.project_id));
   const { visible: onProjects, hiddenCount, total } = projectAccess;
-  const onIds = new Set(onProjects.map((p) => p.id));
-  const notSetUp = onProjects.filter((p) => !assigned.has(p.id));
-  const { shown: notSetUpShown } = windowOf(notSetUp, pages, 20);
+  const statuses = new Map(onProjects.map((p) => [p.id, p.status]));
+  const withoutSetupRow = onProjects.filter((p) => !assigned.has(p.id));
+  // Detail only returns the first 100 setups. An unloaded one must not be overwritten with defaults.
+  const setupTotal = detail.projects_total ?? detail.projects.length;
+  const partial = setupTotal > detail.projects.length;
   const viewer = { isOwner: access?.role === 'owner', manageMembers: hasPermission(access, 'project_members.manage') };
-  const elsewhere = visibleProjects.filter((p) => p.status !== 'archived' && !assigned.has(p.id) && !onIds.has(p.id));
+  const elsewhere = visibleProjects.filter((p) => p.status !== 'archived' && !assigned.has(p.id) && !statuses.has(p.id));
   // Putting it on a new project gives it access, so only who may grant that sees them (the server's rule).
   const available = elsewhere.filter((p) => isDemoMode || canAddAgentToProject(viewer, p, agentId)).sort((a, b) => a.name.localeCompare(b.name));
   const withheld = elsewhere.length - available.length;
@@ -1097,7 +1097,7 @@ function AgentProjects({ detail, projectAccess, canEdit, suspended, templateLabe
   const schema = template?.settings ?? [];
   const needsTemplate = !!templateKey && (!template || templates.revalidating || templates.refreshFailed);
   const setupBlocked = !canEdit || !!busy || needsTemplate;
-  const templateNotice = canEdit && needsTemplate && (adding || pending || notSetUp.length > 0) && (
+  const templateNotice = canEdit && needsTemplate && (adding || pending || (!partial && withoutSetupRow.length > 0)) && (
     templates.loading || templates.revalidating ? (
       <Skeleton label="Loading project settings" className="flex h-5 items-center"><Bone className="h-3 w-40" /></Skeleton>
     ) : templates.failed || templates.refreshFailed ? (
@@ -1168,87 +1168,79 @@ function AgentProjects({ detail, projectAccess, canEdit, suspended, templateLabe
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      {suspended && <p className="rounded-xl bg-white/[0.03] px-4 py-3 text-sm text-zinc-400">Project setup is unavailable while {agentName} is suspended.</p>}
-
-      {adding && !pending && (
-        <div className="animate-slideDown grid gap-3 rounded-2xl bg-white/[0.03] p-4 ring-1 ring-inset ring-white/[0.08] sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+    <Card
+      id="ap-projects"
+      title="Project access"
+      icon={<FolderKanban />}
+      bodyClassName="pb-1"
+      description={<>
+        {projectsLine(total, false, setupTotal)}.
+        {hiddenCount > 0 && ` ${hiddenCount} hidden from you.`}
+        {suspended
+          ? ` Project setup is unavailable while ${agentName} is suspended.`
+          : partial
+            ? ` Showing ${detail.projects.length} of ${setupTotal} setups. Open a project’s Agents tab to check the rest.`
+            : withoutSetupRow.length > 0 && ' Access lets the agent work here. Setup adds project settings and instructions.'}
+      </>}
+      action={canEdit && !adding && !pending && available.length > 0 && (
+        <Button size="sm" variant="secondary" icon={<Plus size={13} aria-hidden="true" />} onClick={() => setAdding(true)}>Add to project</Button>
+      )}
+    >
+      {canEdit && adding && !pending && (
+        <div className="animate-slideDown mx-4 mb-4 grid gap-3 rounded-2xl bg-white/[0.03] p-4 ring-1 ring-inset ring-white/[0.08] sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end lg:mx-5">
           <div>
             <Select label="Project" value={projectId} onChange={setProjectId} searchable placeholder="Find a project" options={available.map((p) => ({ value: p.id, label: p.name }))} emptyText="No project you can add it to" />
             {withheld > 0 && <p className="mt-1.5 text-xs text-zinc-500">{withheld} more need an Owner or someone who assigns project members, since it is not on them yet.</p>}
           </div>
           <div className="flex gap-2">
             <Button variant="ghost" onClick={() => setAdding(false)} disabled={!!busy}>Cancel</Button>
-            <Button onClick={() => void setUpOn(projectId, () => { setProjectId(''); setAdding(false); })} disabled={!projectId || setupBlocked}>{busy ? 'Adding' : 'Add'}</Button>
+            <Button onClick={() => void setUpOn(projectId, () => { setProjectId(''); setAdding(false); })} disabled={!available.some(p => p.id === projectId) || setupBlocked}>{busy ? 'Adding' : 'Add'}</Button>
           </div>
           {templateNotice && <div className="sm:col-span-2">{templateNotice}</div>}
         </div>
       )}
-      {pendingPanel}
-
-      <section aria-labelledby="ap-setup">
-        <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
-          <div className="min-w-0">
-            <h2 id="ap-setup" className="text-sm font-semibold text-white">Set up</h2>
-            <p className="mt-0.5 text-xs text-zinc-500">
-              {projectsLine(total, false, detail.projects_total ?? detail.projects.length)}.
-              {hiddenCount > 0 && ` ${hiddenCount} of them ${hiddenCount === 1 ? 'is' : 'are'} hidden from you.`}
-            </p>
-          </div>
-          {canEdit && !adding && available.length > 0 && (
-            <Button size="sm" variant="secondary" icon={<Plus size={13} aria-hidden="true" />} onClick={() => setAdding(true)}>Add to another project</Button>
-          )}
-        </div>
-        {(detail.projects_total ?? 0) > detail.projects.length && (
-          <p className="mb-3 text-xs text-zinc-500">
-            Showing {detail.projects.length} of {detail.projects_total}. Each project&apos;s Agents tab holds the rest.
-          </p>
-        )}
-        <AssignmentList
-          rows={detail.projects}
-          mode="agent"
-          canEdit={canEdit}
-          templateLabels={templateLabels}
-          empty={<EmptyState framed compact icon={<FolderKanban />} title="No project setup yet"
-            description={canEdit && notSetUp.length > 0
-              ? 'It can already work on the projects below. Choose Set up to add settings and instructions.'
-              : 'Project access lets it work without separate settings and instructions.'} />}
-        />
-      </section>
-
-      {notSetUp.length > 0 && (
-        <section aria-labelledby="ap-access">
-          <h2 id="ap-access" className="text-sm font-semibold text-white">On these projects, not set up</h2>
-          {!adding && !pending && templateNotice}
-          {detail.projects.length > 0 && <p className="mt-1 text-xs text-zinc-400">It can work here without separate settings and instructions.</p>}
-          <ul className="mt-3 divide-y divide-white/[0.06] overflow-hidden rounded-2xl bg-white/[0.02] ring-1 ring-inset ring-white/[0.06]">
-            {notSetUpShown.map((p) => (
-              <li key={p.id} className="flex flex-wrap items-center gap-2 px-4 py-3 sm:gap-3 lg:px-5">
-                <Link href={`/projects/${p.id}?tab=agents`} className="min-w-0 flex-1 basis-32 wrap-anywhere rounded text-sm font-medium text-white hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">{p.name}</Link>
-                {p.status !== 'active' && <span className="hidden text-xs capitalize text-zinc-500 sm:inline">{p.status}</span>}
-                {takeOff.canTakeOff(p.id) && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    icon={<LogOut size={13} aria-hidden="true" />}
-                    onClick={() => takeOff.request({ projectId: p.id, projectName: p.name, agentId, agentName, hasSetup: false })}
-                  >
-                    Take off
-                  </Button>
-                )}
-                {canEdit && (
-                  <Button size="sm" variant="secondary" onClick={() => void setUpOn(p.id)} disabled={setupBlocked}>
+      {canEdit && pendingPanel && <div className="mx-4 mb-4 lg:mx-5">{pendingPanel}</div>}
+      {!adding && !pending && templateNotice && <div className="mx-4 mb-3 lg:mx-5">{templateNotice}</div>}
+      <AssignmentList
+        rows={detail.projects}
+        mode="agent"
+        canEdit={canEdit}
+        templateLabels={templateLabels}
+        flags={row => ({
+          projectStatus: statuses.get(row.project_id),
+          noAccess: !!detail.project_access && !statuses.has(row.project_id),
+        })}
+        empty={null}
+        memberships={{
+          projects: withoutSetupRow,
+          render: p => (
+            <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 sm:flex-nowrap sm:px-5">
+              <FolderKanban size={16} aria-hidden="true" className="shrink-0 text-zinc-400" />
+              <div className="flex min-w-0 flex-1 basis-44 flex-wrap items-center gap-x-2 gap-y-1 sm:basis-0">
+                <Link href={`/projects/${p.id}?tab=agents`} className="min-w-0 wrap-anywhere rounded text-sm font-semibold text-white hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">{p.name}</Link>
+                <Pill tone="neutral">{partial ? 'Has access' : 'Access only'}</Pill>
+                {p.status === 'archived' && <Pill>Archived</Pill>}
+                {p.status === 'completed' && <Pill>Completed</Pill>}
+              </div>
+              <div className="ml-auto flex shrink-0 items-center gap-1">
+                {canEdit && !partial && (
+                  <Button size="sm" variant="secondary" onClick={() => void setUpOn(p.id)} disabled={setupBlocked || !!pending || adding}>
                     {busy === p.id ? 'Setting up' : 'Set up'}
                   </Button>
                 )}
-              </li>
-            ))}
-          </ul>
-          <ShowMore shown={notSetUpShown.length} total={notSetUp.length} step={20} noun="projects" onMore={() => setPages(pages + 1)} />
-        </section>
-      )}
+                {takeOff.canTakeOff(p.id) && (
+                  <RowActionsMenu label={`Actions for ${p.name}`} actions={[{
+                    label: 'Take off this project', icon: <LogOut size={14} />, variant: 'danger',
+                    onClick: () => takeOff.request({ projectId: p.id, projectName: p.name, agentId, agentName, hasSetup: partial ? null : false }),
+                  }]} />
+                )}
+              </div>
+            </li>
+          ),
+        }}
+      />
       {takeOff.dialog}
-    </div>
+    </Card>
   );
 }
 

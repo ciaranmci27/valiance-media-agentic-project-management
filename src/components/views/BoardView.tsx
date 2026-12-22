@@ -536,7 +536,7 @@ export function BoardView({ tasks, onAddTask, editable, revealMatches, foldDone 
           <section
             key={column.id}
             aria-label={`${column.title}, ${columnTasks.length} ${columnTasks.length === 1 ? 'task' : 'tasks'}`}
-            className="glass-card w-full lg:flex-1 lg:min-w-[260px] flex flex-col bg-white/[0.06] rounded-xl p-4 pb-0"
+            className="glass-card w-full lg:flex-1 lg:min-w-[260px] lg:pointer-coarse:min-w-72 flex flex-col bg-white/[0.06] rounded-xl p-4 pb-0"
             onDragOver={(e) => handleColumnDragOver(e, column.id)}
             onDragLeave={handleDragLeave}
             onDrop={(e) => handleDrop(e, column.id)}

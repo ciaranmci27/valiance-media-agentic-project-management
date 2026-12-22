@@ -129,7 +129,7 @@ function WorkspaceEditor() {
                 <p className="mt-0.5 text-xs text-zinc-400">Version {revision} is current. Review an earlier version before restoring it.</p>
               </div>
               <div className="w-full @lg:max-w-72">
-                <Select size="sm" ariaLabel="Earlier version" value={version} placeholder="Choose a version" disabled={blocked || !!draft}
+                <Select ariaLabel="Earlier version" value={version} placeholder="Choose a version" disabled={blocked || !!draft}
                   options={[
                     ...history.map(entry => ({ value: String(entry.revision), label: `Version ${entry.revision} · ${entry.defaults.layout} · ${entry.from ? 'New since ' + formatDateTime(entry.from) : 'New and existing projects'}` })),
                     { value: '0', label: 'Original defaults · Overview first' },

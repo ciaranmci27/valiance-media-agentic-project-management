@@ -12,6 +12,7 @@ import { DEMO_ASSISTANT_SERVICE, DEMO_ASSISTANT_SETTINGS, DEMO_MY_ASSISTANT, dem
 import { MODULE_IDS } from '../../src/lib/modules/registry';
 import { photoQuestion } from './assistant-fixture/photo';
 import { exerciseProfileHistory, exerciseProfileLayout, exerciseProfileRecheck } from './assistant-fixture/profile-layout';
+import { exerciseProjectTasks } from './assistant-fixture/project-task-controls';
 import { exerciseSettingEdits } from './assistant-fixture/setting-edits';
 import { exerciseUnifiedProfile } from './assistant-fixture/unified-profile';
 import { exerciseProfileCheck } from './assistant-fixture/profile-check';
@@ -35,7 +36,7 @@ async function assets() {
   for (const name of ['react', 'react-dom']) alias[name] = resolve(require.resolve(name + '/package.json'), '..');
   const js = await build({ entryPoints: [resolve(__dirname, 'assistant-fixture/page.tsx')], tsconfig: 'tsconfig.json',
     bundle: true, write: false, alias, minify: false, loader: { '.css': 'empty' }, define: { 'process.env': JSON.stringify({ NODE_ENV: 'production',
-      ...(process.argv.includes('--analytics') || process.argv.includes('--autosave') ? { NEXT_PUBLIC_SUPABASE_URL: origin, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture-only' } : {}),
+      ...(process.argv.includes('--analytics') || process.argv.includes('--autosave') || process.argv.includes('--project-tasks') ? { NEXT_PUBLIC_SUPABASE_URL: origin, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture-only' } : {}),
     }) } });
   return { dir, css, js: js.outputFiles[0].text };
 }
@@ -190,10 +191,17 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), name + ' overflows');
     if (capture && (!process.argv.includes('--directory') || name.startsWith('directory') || name === 'outage')) {
       await mkdir('.playwright', { recursive: true });
-      await page.screenshot({ path: `.playwright/assistant-${name}-${width}-${theme}.png`, fullPage: true, animations: 'disabled' });
+      await page.screenshot({ path: `.playwright/assistant-${process.argv.includes('--touch') ? 'touch-' : ''}${name}-${width}-${theme}.png`, fullPage: true, animations: 'disabled' });
     }
   };
   try {
+    if (process.argv.includes('--project-tasks')) {
+      await exerciseProjectTasks(page, screenshot, process.argv.includes('--handoff-only'));
+      assert.deepEqual(errors, []);
+      assert.deepEqual(writes, []);
+      console.log('Passed project tasks', width, theme);
+      return;
+    }
     if (process.argv.includes('--autosave')) {
       await exerciseSettingEdits(page, screenshot);
       assert.deepEqual(errors, []);
@@ -235,7 +243,7 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
       assert.deepEqual(writes, []);
       return;
     }
-    await exerciseProfileCheck(page);
+    await exerciseProfileCheck(page, screenshot);
     assert.deepEqual(errors, []);
     assert.deepEqual(writes, []);
     if (profileOnly) {
@@ -426,15 +434,20 @@ async function main() {
   const files = await assets();
   const { path } = findBrowser();
   assert(path);
-  const session = await launch(path, origin);
+  const hasTouch = process.argv.includes('--touch');
+  const session = await launch(path, origin, { hasTouch });
   try {
     const widths = process.argv.includes('--profile-matrix')
       ? [320, 360, 390, 430, 639, 640, 767, 768, 844, 1023, 1024, 1280, 1440, 1920]
+      : process.argv.includes('--project-tasks') ? (hasTouch ? [320, 390, 1024] : [320, 390, 768, 1024, 1280, 1440, 1920])
       : process.argv.includes('--analytics') || process.argv.includes('--unified') ? [320, 390, 768, 1024, 1440, 1920]
       : process.argv.includes('--responsive') || process.argv.includes('--stability') ? [390] : [390, 1920];
     for (const width of widths) for (const theme of ['light', 'dark']) {
       const page = await session.context.newPage();
-      try { await exercise(page, files, width, theme); } finally { await page.close(); }
+      try {
+        if (hasTouch) assert(await page.evaluate(() => matchMedia('(pointer: coarse)').matches));
+        await exercise(page, files, width, theme);
+      } finally { await page.close(); }
     }
   } finally { await session.close(); }
 }
