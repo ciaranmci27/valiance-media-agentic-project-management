@@ -485,6 +485,34 @@ async function main() {
     check('inbox: the thread shows the plan, item by item, and the reply owed',
       shown?.plan?.items.length === 3 && shown.plan.items.some((i) => i.state === 'pending' && i.label.startsWith('New task: Birch audit'))
       && shown.plan.items.some((i) => i.label.startsWith('Note for Acme')) && shown.reply_points?.[0]?.who === 'Dana', shown?.plan);
+
+    // A suggestion names the reminder or lead it changes, only for someone who may see it.
+    const named = await message(db);
+    const [namedReminder] = await q("INSERT INTO pm.reminders (title, owner_id, created_by, source, project_id) VALUES ('Send the hosting quote', $1, $1, 'manual', $2) RETURNING id", [ids.tom, ids.acme]);
+    const [privateReminder] = await q("INSERT INTO pm.reminders (title, owner_id, created_by, source) VALUES ('Toms secret errand', $1, $1, 'manual') RETURNING id", [ids.tom]);
+    const [namedLead] = await q("INSERT INTO pm.leads (name) VALUES ('Harbor Bakery') RETURNING id");
+    const [namedPlan] = await q("INSERT INTO pm.plans (message_id, conversation_id, mode, status, summary) VALUES ($1, $2, 'live', 'applied', 'Names') RETURNING id", [named.message, named.conversation]);
+    const suggest = (position: number, type: string, payload: object) => q(`INSERT INTO pm.plan_items (plan_id, conversation_id, mode, position, type, intent, decision, state, payload)
+      VALUES ($1, $2, 'live', $3, $4, 'change', 'propose', 'pending', $5)`, [namedPlan.id, named.conversation, position, type, JSON.stringify(payload)]);
+    await suggest(0, 'update_reminder', { reminder_id: namedReminder.id, remind_on: '2026-12-28' });
+    await suggest(1, 'complete_reminder', { reminder_id: namedReminder.id });
+    await suggest(2, 'complete_reminder', { reminder_id: privateReminder.id });
+    await suggest(3, 'log_interaction', { lead_id: namedLead.id, title: 'Asked for a quote' });
+    const labels = async (context: typeof ownerCtx) => (await inboxService.threadDetail(context, named.conversation)).messages.find((m) => m.id === named.message)?.plan?.items.map((i) => i.label);
+    const ownerSees = await labels(ownerCtx);
+    check('inbox: a suggestion names the reminder it moves or ticks off, and the lead it notes', JSON.stringify(ownerSees) === JSON.stringify([
+      'Move reminder: Send the hosting quote', 'Tick off reminder: Send the hosting quote', 'Tick off a reminder', 'Note on lead Harbor Bakery: Asked for a quote']), ownerSees);
+    await q('INSERT INTO pm.inbox_access (inbox_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [ids.inbox, ids.tom]);
+    await q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect)
+      SELECT $1, key, 'app', effect FROM (VALUES ('leads.read', 'deny'), ('leads.read_all', 'deny'), ('inbound_email.read', 'allow')) AS v(key, effect) ON CONFLICT DO NOTHING`, [ids.tom]);
+    const tomSees = await labels({ service, access: (await resolveMemberAccess(service, ids.tom))!, memberId: ids.tom });
+    check('inbox: someone who may not read leads sees no lead name, and their own private reminder is named', !!tomSees && !JSON.stringify(tomSees).includes('Harbor Bakery')
+      && tomSees[2] === 'Tick off reminder: Toms secret errand', tomSees);
+    await q('UPDATE pm.reminders SET deleted_at = now() WHERE id = $1', [namedReminder.id]);
+    check('inbox: a reminder in Trash is not named', (await labels(ownerCtx))?.[0] === 'Move a reminder', await labels(ownerCtx));
+    await q('DELETE FROM pm.inbox_access WHERE inbox_id = $1 AND member_id = $2', [ids.inbox, ids.tom]);
+    await q('DELETE FROM pm.team_member_permissions WHERE member_id = $1', [ids.tom]);
+
     await inboxPlans.acceptPlanItem(ownerCtx, contextItem.id as string);
     const [contextRow] = await q("SELECT is_active, source FROM pm.project_context WHERE content = 'Acme closes Dec 20 to Jan 5.'");
     check('inbox: accepting a fact adds it to the project\'s context', contextRow?.is_active === true && contextRow.source === 'agent', contextRow);

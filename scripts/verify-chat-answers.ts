@@ -294,10 +294,12 @@ async function main() {
     for (const [provider, connectionId, action] of [
       ['Telegram', s.telegram, held(4, '/api/v1/projects/example/billing-plan', partial)],
       ['Slack', s.slack, held(5, '/api/v1/webhook-endpoints', 'Not shown: URL')],
+      ['Telegram', s.telegram, held(2, '/api/v1/tasks/example', 'Homepage')],
+      ['Slack', s.slack, held(3, '/api/v1/chat/messages', 'Hello')],
     ] as const) {
       const id = await ask({ kind: 'approval', action });
       const args = { questionId: id, memberId: s.pat, connectionId, room: 2900 };
-      check(provider + ': no buttons or tokens for a held money or access change',
+      check(`${provider}: no buttons or tokens for a held change the message does not show whole (class ${action.details.risk_class})`,
         await answerButtonsFor(service, args) === null && !(await s.q('SELECT 1 FROM pm.chat_answer_tokens WHERE question_id = $1', [id])).length);
       // Simulate a still-valid button that went out on an earlier release.
       const oldButton = randomUUID().replaceAll('-', '').slice(0, 22);
@@ -306,9 +308,14 @@ async function main() {
       const body = form(oldButton);
       const attempt = provider === 'Telegram' ? await press(oldButton)
         : await handleChatAction(service, s.slack, { headers: signed(body), body });
-      check(provider + ': an existing button cannot approve a sensitive request',
+      check(`${provider}: an existing button cannot approve it (class ${action.details.risk_class})`,
         attempt.body?.status === 'not_allowed' && (await question(id)).status === 'open', attempt.body);
     }
+    const comment = held(2, '/api/v1/tasks/example/comments', 'Hello');
+    const whole = await ask({ kind: 'approval', action: { ...comment, details: { ...comment.details, whole_preview: true } } });
+    check('a held change the message shows whole keeps its buttons', (await answerButtonsFor(service, {
+      questionId: whole, memberId: s.pat, connectionId: s.telegram, room: 2900,
+    }))?.buttons[0]?.label === 'Approve');
     const receipt = await ask({ kind: 'approval', action: held(4, '/api/v1/billing/draft-notices/relayed', 'Reminders sent') });
     check('a legacy draft receipt stays answerable in chat', (await answerButtonsFor(service, {
       questionId: receipt, memberId: s.pat, connectionId: s.telegram, room: 2900,

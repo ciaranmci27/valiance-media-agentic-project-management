@@ -1,5 +1,6 @@
 'use client';
 
+import { useInstantSave } from '@/components/ui/useInstantSave';
 import { useId, useRef, useState } from 'react';
 import { CalendarClock, ChevronDown, History } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
@@ -77,6 +78,16 @@ function Schedule({ task, canEdit, onOpen, onPlan }: ScheduleProps) {
     }
   };
 
+  const choices = useInstantSave<boolean>(`task-schedule:${task.id}`);
+  const choose = (patch: { milestone: boolean } | { fixed_date: boolean }) => {
+    const [[field, value]] = Object.entries(patch);
+    setError('');
+    void choices.save(field, value, async () => {
+      if (!await updateTask(task.id, patch)) throw new Error('Could not save this change. Try again.');
+      invalidateTables(['task_schedule_events']);
+    }, setError);
+  };
+
   return (
     <>
       <DetailRow icon={CalendarClock} label="Schedule">
@@ -107,8 +118,8 @@ function Schedule({ task, canEdit, onOpen, onPlan }: ScheduleProps) {
               </div>
               <p className="text-xs leading-relaxed text-zinc-400">Wait days are full working days after the last prerequisite. Editing a date here changes only this task.</p>
               <div className="flex flex-wrap gap-3">
-                <Checkbox size="sm" label="Milestone" checked={!!task.milestone} disabled={saving} onChange={milestone => void save({ milestone })} />
-                <Checkbox size="sm" label="Keep dates fixed when rescheduling" checked={!!task.fixed_date} disabled={saving} onChange={fixed_date => void save({ fixed_date })} />
+                <Checkbox size="sm" label="Milestone" checked={choices.value('milestone', !!task.milestone)} onChange={milestone => choose({ milestone })} />
+                <Checkbox size="sm" label="Keep dates fixed when rescheduling" checked={choices.value('fixed_date', !!task.fixed_date)} onChange={fixed_date => choose({ fixed_date })} />
               </div>
             </>
           ) : <p className="text-xs text-zinc-300">{scheduleSummary(task)} · Wait {task.buffer_days ?? 0} working days</p>}

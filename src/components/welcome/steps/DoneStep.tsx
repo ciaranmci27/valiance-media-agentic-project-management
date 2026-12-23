@@ -56,7 +56,7 @@ export function DoneStep({ openAi, onFinishWithAi, onFinish, onBack, finishing, 
 
   const preset = presetFor(enabled);
   const people = team.filter((member) => member.id !== teamMemberId && member.role !== 'agent').length;
-  const liveProjects = projects.filter((project) => !project.archived_at).length;
+  const liveProjects = projects.filter((project) => project.status !== 'archived').length;
   const branded = brand.name !== DEFAULT_BRAND.name || !!brand.logos.light;
   const billingOn = enabled.includes('billing');
   const billingName = businessSettings?.business_name?.trim();

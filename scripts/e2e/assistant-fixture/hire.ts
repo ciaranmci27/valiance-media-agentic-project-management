@@ -116,10 +116,10 @@ async function exerciseServerCheck(page: Page, next: () => Promise<void>, screen
       case 'key-settings': return reply({ agent_key_lifetime_days: null });
       case 'ai-server':
         await pending;
-        if (++checks === 1) return route.fulfill({ status: 503, json: { success: false, error: 'Offline' } });
+        if (++checks === 1) return route.fulfill({ status: 400, json: { success: false, error: 'Offline' } });
         if (checks === 2) return reply({ ...demoAiServerView(), heartbeat: null });
         await refresh;
-        if (checks === 3) return route.fulfill({ status: 503, json: { success: false, error: 'Offline' } });
+        if (checks === 3) return route.fulfill({ status: 400, json: { success: false, error: 'Offline' } });
         return reply(demoAiServerView());
       default: return route.fallback();
     }

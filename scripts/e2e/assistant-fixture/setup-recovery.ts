@@ -28,7 +28,7 @@ export async function exerciseSetupRecovery(page: Page) {
     const req = route.request();
     const { pathname, searchParams } = new URL(req.url());
     const ok = (data: unknown) => route.fulfill({ json: { success: true, data } });
-    const fail = () => route.fulfill({ status: 500, json: { success: false, error: 'Fixture offline' } });
+    const fail = () => route.fulfill({ status: 400, json: { success: false, error: 'Fixture offline' } });
     switch (pathname.slice('/api/workspace/'.length)) {
       case 'ai-server':
         await settings;

@@ -1,5 +1,7 @@
 'use client';
 
+import { chatConnectionsRead } from '@/lib/reads';
+import { useInstantSave } from '@/components/ui/useInstantSave';
 import { useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown, Trash2 } from 'lucide-react';
 import Modal from '@/components/ui/Modal';
@@ -11,7 +13,7 @@ import { TextInput } from '@/components/ui/inputs/TextInput';
 import { toast } from '@/components/ui/Toast';
 import { useApp } from '@/lib/store';
 import { workspaceApi } from '@/lib/agent-workspace';
-import { invalidateTables } from '@/lib/query-cache';
+import { invalidateTables, setReadData } from '@/lib/query-cache';
 import type { ChatConnectionView, ChatListenMode } from '@/lib/chat/types';
 import { demoBlocked } from './demo';
 
@@ -32,6 +34,7 @@ export function CompanyChatPanel({ connection, isDemo = false }: { connection: C
   const { team } = useApp();
   const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const choices = useInstantSave<string>('chat-connections');
   const [channel, setChannel] = useState('');
   const [channelAgent, setChannelAgent] = useState('');
   const [listen, setListen] = useState<ChatListenMode>('mentions');
@@ -62,6 +65,17 @@ export function CompanyChatPanel({ connection, isDemo = false }: { connection: C
     } finally {
       setBusy(null);
     }
+  };
+
+  const reroute = (route: ChatConnectionView['channels'][number], patch: { agent_id: string } | { listen: ChatListenMode }) => {
+    if (demoBlocked(isDemo)) return;
+    const [[field, value]] = Object.entries(patch);
+    void choices.save(`${route.id}:${field}`, value, async () => {
+      await workspaceApi<ChatConnectionView>(`${base}/channels/${route.id}`, { method: 'PATCH', body: patch });
+      setReadData(chatConnectionsRead, (rows) => (rows ?? []).map((row) => (row.id !== connection.id ? row
+        : { ...row, channels: row.channels.map((item) => (item.id === route.id ? { ...item, ...patch } : item)) })));
+      invalidateTables(['chat_connections']);
+    });
   };
 
   const addChannel = async () => {
@@ -109,10 +123,10 @@ export function CompanyChatPanel({ connection, isDemo = false }: { connection: C
                     <p className="truncate text-sm text-zinc-100">{route.channel_name ?? route.channel_id}</p>
                   </div>
                   <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2">
-                    <div className="min-w-0"><Select size="sm" ariaLabel={`Agent for ${route.channel_name ?? route.channel_id}`} value={route.agent_id} options={agentOptions}
-                      disabled={busy === route.id} onChange={(value) => { if (value !== route.agent_id) void save(route.id, `/channels/${route.id}`, 'PATCH', { agent_id: value }); }} /></div>
-                    <div className="min-w-0"><Select size="sm" ariaLabel={`What ${agentName(route.agent_id)} hears in ${route.channel_name ?? route.channel_id}`} value={route.listen} options={LISTEN_OPTIONS}
-                      disabled={busy === route.id} onChange={(value) => { if (value !== route.listen) void save(route.id, `/channels/${route.id}`, 'PATCH', { listen: value }); }} /></div>
+                    <div className="min-w-0"><Select size="sm" ariaLabel={`Agent for ${route.channel_name ?? route.channel_id}`} value={choices.value(`${route.id}:agent_id`, route.agent_id)} options={agentOptions}
+                      onChange={(value) => reroute(route, { agent_id: value })} /></div>
+                    <div className="min-w-0"><Select size="sm" ariaLabel={`What ${agentName(route.agent_id)} hears in ${route.channel_name ?? route.channel_id}`} value={choices.value(`${route.id}:listen`, route.listen)} options={LISTEN_OPTIONS}
+                      onChange={(value) => reroute(route, { listen: value as ChatListenMode })} /></div>
                     <IconButton size="sm" tone="danger" icon={<Trash2 />} disabled={busy === route.id}
                       label={`Unmap ${route.channel_name ?? route.channel_id}`}
                       onClick={() => void save(route.id, `/channels/${route.id}`, 'DELETE', undefined, 'Channel unmapped')} />

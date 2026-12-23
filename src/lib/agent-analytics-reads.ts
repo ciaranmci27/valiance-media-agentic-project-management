@@ -32,8 +32,6 @@ export const reportReadPolicy = {
     const { code, status, message = '' } = (error ?? {}) as { code?: string; status?: number; message?: string };
     if (status === 401 || status === 403 || code === '42501' || /^PGRST30[123]$/.test(code ?? '')) return 'discard';
     if (code === '57014' && /statement timeout/i.test(message)) return 'retry';
-    if (status === 502 || status === 503 || status === 504) return 'retry';
-    if (!code && /failed to fetch|fetch failed|networkerror|load failed/i.test(message)) return 'retry';
     return undefined;
   },
 } satisfies Partial<Read<unknown>>;

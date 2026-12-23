@@ -148,6 +148,10 @@ async function main() {
     assert.equal(reduced.preview.member.draft_invoices, undefined, 'defaults apply to included features too');
     assert.equal((await reviewFeatures(client, { ...boss, modules: ['agents'] })).preview.member.draft_invoices, undefined);
     assert.equal(await draft(successor), false, 'the preview cannot enable anything');
+    const clientEmail = async (modules: typeof boss.modules) => (await reviewFeatures(client, { ...boss, modules })).defaults
+      .map(row => row.setting).filter(s => s === 'read_history' || s === 'send_updates').sort();
+    assert.deepEqual(await clientEmail(['agents', 'inbox', 'contacts']), ['read_history', 'send_updates']);
+    assert.deepEqual(await clientEmail(['agents', 'inbox']), [], 'an inbox alone brings no client defaults');
     console.log('Managed opt-in, one decision, no sibling scopes, restrictions and rebind checks passed.');
   } finally {
     await server.close();

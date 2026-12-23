@@ -45,7 +45,7 @@ const RULE_ACTIONS = SENDER_RULE_ACTIONS.map((option) => ({
 export function MailRulesSection() {
   const { isDemoMode } = useDemo();
   const client = useMemo(() => inboxClient(isDemoMode), [isDemoMode]);
-  const { rules, loadError, saving, change, reload } = useSenderRules(true, () => announceInboxChange());
+  const { rules, loadError, change, reload } = useSenderRules(true, () => announceInboxChange());
   const addButtonId = useId();
   const senderRef = useRef<HTMLInputElement>(null);
 
@@ -183,7 +183,6 @@ export function MailRulesSection() {
             rules={rules}
             loadError={loadError}
             onRetry={reload}
-            saving={saving}
             onChange={(rule, request) => void change(rule, request)}
             className="max-h-[32rem] overflow-y-auto"
             scrollLabel="Mail rules"

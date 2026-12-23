@@ -2,9 +2,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import type { AccessChannel, AccessContext } from '@/lib/access-control';
 import { accessAllows, accessAllowsProject } from './access';
-import { gateSuggestionApproval, loadAgentAccess } from './agent-access';
+import { gateSuggestionApproval, loadAgentAccess, mayGiveAgentWork, workGiverOf } from './agent-access';
+import { applyClosePolicy, commentSentToReview, loadMemberRules } from './agent-rules';
 import { ApiError, forbidden, notFound } from './errors';
 import { linkApprovedSuggestionEmail } from './suggestion-email';
+import { assertAssigneesCanOpenProject } from './task-guards';
 import { approveSuggestionSchema } from '@/lib/schemas';
 import { composeApprovedTask, declineTaskSuggestion } from '@/lib/supabase/queries';
 import type { AcceptanceCriterion, Task, TaskSuggestion } from '@/lib/types';
@@ -40,6 +42,8 @@ export interface Approver {
 export interface ApprovedSuggestion {
   suggestion: TaskSuggestion;
   task: Task & { url: string };
+  /** People and agents the request also named who could not be put on the task. Left out when there are none. */
+  assignees_left_off?: string[];
 }
 
 /** Waiting on the agent's managers: nothing was made, the suggestion stays pending. */
@@ -94,7 +98,8 @@ export async function approveSuggestion(approver: Approver, id: string, override
     }
   }
 
-  const approved = await approveSuggestionAtomically(service, id, overrides, memberId, { unassigned, suggestion });
+  const others = await otherAssignees(service, access, memberId, suggestion, overrides, assignsOthers);
+  const approved = await approveSuggestionAtomically(service, id, overrides, memberId, { unassigned, suggestion, others });
   // Made from an email: the email is linked to the new task, when the approver reads its inbox.
   // Only for those (no read otherwise); a refusal never undoes the approval.
   if ((approved.suggestion.metadata as Row | null)?.message_id) {
@@ -102,6 +107,34 @@ export async function approveSuggestion(approver: Approver, id: string, override
       .catch((linkError) => console.error('[suggestions] approve: linking the email failed:', linkError));
   }
   return approved;
+}
+
+/** Who else goes on the task, and who the request named that may not. */
+export interface OtherAssignees { add: string[]; leftOff: string[] }
+
+/**
+ * The assignees an agent's request named after the first (the suggestion
+ * holds one). Each joins only when the approver may assign them, they can
+ * open the task's project, and an agent among them may be given work with no
+ * approval asked. A reviewer who picks who does it replaces them all.
+ */
+export async function otherAssignees(service: SupabaseClient, access: AccessContext, memberId: string, suggestion: Row, overrides: ApproveOverrides, assignsOthers: boolean): Promise<OtherAssignees> {
+  const asked = ((suggestion.metadata as Row | null)?.requested as Row | undefined)?.assignee_ids;
+  const result: OtherAssignees = { add: [], leftOff: [] };
+  if (overrides.assigned_to || !Array.isArray(asked)) return result;
+  const projectId = overrides.project_id || (suggestion.project_id as string);
+  for (const id of new Set(asked.filter((value): value is string => typeof value === 'string' && value !== suggestion.assigned_to))) {
+    let fits = id === memberId || assignsOthers;
+    if (fits) {
+      fits = await assertAssigneesCanOpenProject(service, [id], projectId).then(() => true, (error) => {
+        if (error instanceof ApiError) return false;
+        throw error;
+      });
+    }
+    if (fits && id !== memberId) fits = await mayGiveAgentWork(service, id, workGiverOf(access, memberId));
+    (fits ? result.add : result.leftOff).push(id);
+  }
+  return result;
 }
 
 /**
@@ -116,7 +149,7 @@ export async function approveSuggestionAtomically(
   id: string,
   overrides: ApproveOverrides,
   reviewedBy: string,
-  options: { unassigned?: boolean; suggestion?: Row } = {},
+  options: { unassigned?: boolean; suggestion?: Row; others?: OtherAssignees } = {},
 ): Promise<ApprovedSuggestion> {
   let suggestion = options.suggestion;
   if (!suggestion) {
@@ -126,6 +159,10 @@ export async function approveSuggestionAtomically(
     suggestion = data as Row;
   }
   const { taskData, specCriteria, requested } = await composeApprovedTask(service, id, suggestion, overrides, reviewedBy);
+  // Approving new work is not checking finished work: an agent whose rules send done to review still starts there.
+  const proposer = taskData.status === 'done' && suggestion.proposed_by ? await loadMemberRules(service, suggestion.proposed_by as string) : null;
+  const sentToReview = !!proposer && applyClosePolicy(proposer, 'done').sentToReview;
+  if (sentToReview) taskData.status = 'in_review';
   const projectId = taskData.project_id as string;
   // The blockers the agent named: those still live in the task's project.
   const named = Array.isArray(requested.blocked_by_ids) ? requested.blocked_by_ids.filter((b): b is string => typeof b === 'string') : [];
@@ -165,15 +202,29 @@ export async function approveSuggestionAtomically(
     throw error;
   }
   const saved = data as { suggestion: TaskSuggestion; task: Row; criteria: AcceptanceCriterion[]; assigned_to: string | null; parent_task_id: string | null; blocked_by_ids: string[] };
+  const taskId = saved.task.id as string;
+  if (sentToReview && proposer) {
+    await commentSentToReview(service, taskId, proposer).catch((commentError) => console.error('[suggestions] approve: the review note failed:', commentError));
+  }
+  // The task stands with its first assignee: another who cannot join is named in the answer.
+  const assigneeIds = saved.assigned_to ? [saved.assigned_to] : [];
+  const leftOff = [...(options.others?.leftOff ?? [])];
+  for (const memberId of options.others?.add ?? []) {
+    const { error: assignError } = await service.from('task_assignees').insert({ task_id: taskId, member_id: memberId });
+    if (assignError) {
+      console.error('[suggestions] approve: another assignee could not join:', assignError);
+      leftOff.push(memberId);
+    } else assigneeIds.push(memberId);
+  }
   const task = {
     ...saved.task,
-    assignee_ids: saved.assigned_to ? [saved.assigned_to] : [],
+    assignee_ids: assigneeIds,
     comments: [],
     acceptance_criteria: saved.criteria ?? [],
     blocked_by_ids: saved.blocked_by_ids ?? [],
-    url: taskPath(saved.task.id as string),
+    url: taskPath(taskId),
   } as unknown as Task & { url: string };
-  return { suggestion: saved.suggestion, task };
+  return { suggestion: saved.suggestion, task, ...(leftOff.length ? { assignees_left_off: leftOff } : {}) };
 }
 
 /** Declines one suggestion ("not this one", no reason, no lesson), as the approver. */

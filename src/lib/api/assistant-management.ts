@@ -3,10 +3,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { isModuleEnabled, type AccessContext } from '@/lib/access-control';
 import { ASSISTANT_SWITCHES, SWITCH_WORDS, readSwitches, type AssistantSwitch } from '@/lib/assistant';
-import { actionRules, assistantPolicy, type AssistantPolicyInput } from '@/lib/assistant-actions';
+import { actionInWorkspace, actionRules, assistantPolicy, type AssistantPolicyInput } from '@/lib/assistant-actions';
 import { featureHref, type DelegationSummary, type FeatureHelp, type FeatureMode, type FeatureOption, type PersonalOptions } from '@/lib/assistant-management';
-import { moduleOfPermission, MODULES, type ModuleId } from '@/lib/modules/registry';
-import { resolveMemberAccess } from './access';
+import { checkMemberAccess, resolveMemberAccess } from './access';
 import { findPersonalAgent, readStylePreferences, updateMyAssistant } from './assistant';
 import { assistantViews, type keyAssistantPolicy } from './assistant-access';
 import { assistantKeyManagement } from './assistant-connections';
@@ -44,8 +43,7 @@ function guard(person: AccessContext, owner = false) {
 }
 
 function visible(person: AccessContext, setting: AssistantSwitch) {
-  const on = (m: ModuleId | 'core'): boolean => m === 'core' || (isModuleEnabled(person, m) && MODULES[m].dependsOn.every(on));
-  return Object.values(actionRules).some(rule => rule.setting === setting && rule.any.some(p => on(moduleOfPermission(p))));
+  return Object.keys(actionRules).some(id => actionRules[id].setting === setting && actionInWorkspace(person, id));
 }
 
 function prerequisites(ids: string[]) {
@@ -126,7 +124,7 @@ async function snapshot(db: SupabaseClient, person: AccessContext) {
   const agentId = (await findPersonalAgent(db, person.member_id))?.id as string | undefined;
   if (!agentId) throw notFound('Assistant');
   const [agent, pref, keys, views, modes, rows, denied, kind, workspace] = await Promise.all([
-    resolveMemberAccess(db, agentId), readStylePreferences(db, agentId, false, person.member_id),
+    checkMemberAccess(db, agentId), readStylePreferences(db, agentId, false, person.member_id),
     db.from('api_keys').select('id, scopes, permissions, created_by_key_id, expires_at, paused_at, disabled_at, rotated_from')
       .eq('team_member_id', agentId).is('revoked_at', null).order('created_at', { ascending: false }).order('id').limit(50),
     assistantViews(db, agentId, person, { running: true }), delegationDefaults(db), delegationRows(db, agentId),

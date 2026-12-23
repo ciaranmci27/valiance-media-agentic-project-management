@@ -437,13 +437,15 @@ export interface AssistantChatMessage {
   /** The first earlier message in this conversation it quotes. Absent otherwise. Deprecated: read quotes. */
   quote_of?: string;
   /**
-   * Sent from the app quoting parts of earlier messages in this conversation,
-   * in order: each quoted message, who wrote it (the person or an agent) and
-   * their name, the quoted words, and the person's reply tied to that quote.
+   * What it quotes, in order: parts of earlier messages in this conversation
+   * (sent from the app), or the message it replies to in Telegram or Discord.
+   * Each quoted message (message_id null when it is not one of this
+   * conversation's), who wrote it (a person or an agent) and their name, the
+   * quoted words, and the person's reply tied to that quote.
    * text carries them too, as "> <author> wrote:" quote lines, each reply,
    * then the general message. Absent otherwise.
    */
-  quotes?: { message_id: string; from: 'person' | 'agent'; author: string; excerpt: string; note: string }[];
+  quotes?: { message_id: string | null; from: 'person' | 'agent'; author: string; excerpt: string; note: string }[];
 }
 
 /** The words the app sends on its own. Plain and short; the link is the one-time link. */

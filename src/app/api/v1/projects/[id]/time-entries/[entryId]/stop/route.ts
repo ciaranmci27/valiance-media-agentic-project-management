@@ -6,7 +6,8 @@ import { logAudit } from '@/lib/api/audit';
 import { evaluateBudgetAlerts } from '@/lib/email/client-notifications';
 import { budgetAlertsEnabled } from '@/lib/api/budget-alerts';
 import type { TimeSegment } from '@/lib/types';
-import { apiKeyAllows, sanitizeTimeEntryForAccess } from '@/lib/api/access';
+import { sanitizeTimeEntryForAccess } from '@/lib/api/access';
+import { timeReach } from '@/lib/api/time-entries';
 
 export const POST = withApi(async ({ supabase, params, apiKeyId, teamMemberId, access, scopes }) => {
   const { id, entryId } = params as any;
@@ -20,9 +21,7 @@ export const POST = withApi(async ({ supabase, params, apiKeyId, teamMemberId, a
     .maybeSingle();
 
   if (!before) throw notFound('Time entry');
-  if (!apiKeyAllows(access, scopes, 'time.manage_all') && before.member_id !== teamMemberId) {
-    throw notFound('Time entry');
-  }
+  if (!timeReach(access, scopes, teamMemberId).canChange(before)) throw notFound('Time entry');
   if (before.end_time) throw badRequest('Timer is already finalized');
 
   // Close any open segment before finalizing so segments stays consistent.

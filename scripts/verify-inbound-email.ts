@@ -2355,6 +2355,9 @@ async function main() {
       check('budget: a trimmed message reads in full by its own id', oldest.status === 200 && oldest.body.data.new_text === paragraph(1) && oldest.body.data.text === paragraph(1), oldest.body.data?.new_text?.length);
       const wider = await read(newest, '?max_chars=200000');
       check('budget: a larger max_chars shows more of the thread', wider.status === 200 && wider.body.data.thread.trimmed_messages < ld.thread.trimmed_messages && JSON.stringify(wider.body.data).length <= 200_000, wider.body.data?.thread?.trimmed_messages);
+      const readOn = await read(newest, `?text_offset=${ld.next_text_offset}`);
+      check('budget: the note says how to read on, and the next part starts where this one stopped', ld.truncation_note.includes(`text_offset=${ld.next_text_offset}`)
+        && ld.next_text_offset === ld.text.length && readOn.status === 200 && wider.body.data.text.startsWith(ld.text + readOn.body.data.text.slice(0, 500)), ld.truncation_note);
       check('budget: max_chars must be a whole number', (await read(newest, '?max_chars=lots')).status === 400);
       // A reminder from a message the bounded read trimmed still reaches the triage context.
       const contextRoute = await import('../src/app/api/v1/inbox/messages/[id]/context/route');

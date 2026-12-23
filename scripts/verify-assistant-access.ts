@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { API_ENDPOINT_PERMISSIONS, type AccessContext } from '../src/lib/access-control';
-import { MODULE_IDS } from '../src/lib/modules/registry';
+import { MODULE_IDS, PRESETS } from '../src/lib/modules/registry';
 import { DEFAULT_PREFERENCES, DEFAULT_SWITCHES, INBOX_PLAN_OPTIONS, SWITCH_GROUPS, ASSISTANT_SWITCHES, preferencesToContext, readSwitches } from '../src/lib/assistant';
 import { actionRules, assistantPolicy, type AssistantPolicyInput } from '../src/lib/assistant-actions';
 
@@ -65,8 +65,16 @@ for (const moduleId of MODULE_IDS) {
   }
   if (moduleId === 'billing' || moduleId === 'time') assert.ok(!policy.actions.some(id => /^(invoices|retainers|reports)\./.test(id)));
   if (moduleId === 'contacts' || moduleId === 'sales') assert.ok(!policy.actions.some(id => /^(leads|proposals)\./.test(id)));
+  // Client email goes to a client contact: no Contacts, nothing about clients to offer.
+  if (moduleId === 'contacts') assert.ok(!policy.configurable.some(s => s === 'read_history' || s === 'send_updates'));
   if (moduleId === 'portal') assert.ok(!policy.actions.includes('portal.publish'));
 }
+// An internal team with an inbox (the preset for companies without clients) sees no client-facing group.
+const internal = evaluate({ agent: { ...agent, modules: PRESETS.team.modules }, person: { ...person, modules: PRESETS.team.modules } });
+for (const label of ['Client updates', 'Client portal', 'Contacts', 'Sales', 'Billing']) {
+  assert.deepEqual(SWITCH_GROUPS.find(g => g.label === label)!.switches.filter(s => internal.configurable.includes(s)), [], label);
+}
+assert.ok(internal.configurable.includes('sort_inbox'));
 assert.equal(evaluate({ hasInbox: false }).inboxSetup, true);
 assert.ok(!evaluate({ hasInbox: false }).configurable.includes('sort_inbox'));
 assert.ok(!evaluate({ supported: ['inbox.read'] }).configurable.includes('sort_inbox'));

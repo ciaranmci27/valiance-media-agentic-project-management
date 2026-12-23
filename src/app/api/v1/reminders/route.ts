@@ -9,6 +9,7 @@ import {
   createReminder,
   createReminderSchema,
   REMINDER_SELECT,
+  standingPerson,
   visibleReminderFilter,
 } from '@/lib/api/reminders';
 import { postgrestList, trashedProjectIds } from '@/lib/supabase/trash';
@@ -63,7 +64,9 @@ export const GET = withApi(async ({ supabase, searchParams, teamMemberId, access
   const trashedTasks = await trashedTasksWithReminders(supabase);
   if (trashedTasks.length) query = query.or(`task_id.is.null,task_id.not.in.${postgrestList(trashedTasks)}`);
   if (status !== 'all') query = query.eq('status', status);
-  if (owner === 'me') query = query.eq('owner_id', teamMemberId);
+  // To a personal assistant, "me" is its person too: their reminders are the ones it keeps.
+  const person = standingPerson(access);
+  if (owner === 'me') query = person ? query.in('owner_id', [teamMemberId, person]) : query.eq('owner_id', teamMemberId);
   if (taskId) query = query.eq('task_id', taskId);
   if (projectId) query = query.eq('project_id', projectId);
   if (dueBy) query = query.lte('remind_on', dueBy);
@@ -79,7 +82,8 @@ export const GET = withApi(async ({ supabase, searchParams, teamMemberId, access
 
 /**
  * Write a reminder: on a task, on a project, or standalone. It is the
- * caller's unless owner_id names someone (agents and task managers only).
+ * caller's (a personal assistant's is its person's) unless owner_id names
+ * someone (agents and task managers only).
  */
 export const POST = withApi(async ({ supabase, body, teamMemberId, access, apiKeyId }) => {
   if (!teamMemberId) throw badRequest('API key must be linked to a team member to write reminders');

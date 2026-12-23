@@ -87,3 +87,15 @@ export async function assertSuggestionEmailReadable(
   const inboxId = (data as { inbox_id: string } | null)?.inbox_id;
   if (!inboxId || !(await readableInboxIdsFor(service, input.memberId, input.access, 'api')).includes(inboxId)) throw refused();
 }
+
+/**
+ * A caller's metadata without `requested`: what a task asked for, kept while
+ * it waits as a suggestion (suggestInstead checked it) and applied on
+ * approval without being shown. An edit keeps what is stored.
+ */
+export function ownMetadata(sent: unknown, stored?: unknown): Record<string, unknown> {
+  const own = { ...(sent as Record<string, unknown> | null | undefined) };
+  delete own.requested;
+  const kept = (stored as Record<string, unknown> | null | undefined)?.requested;
+  return kept === undefined ? own : { ...own, requested: kept };
+}

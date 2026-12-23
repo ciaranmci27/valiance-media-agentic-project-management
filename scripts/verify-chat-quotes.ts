@@ -89,6 +89,8 @@ function pureChecks() {
       ],
     });
     check('compose: each quote, its reply, then the general text', composed === '> Atlas wrote:\n> You have 4 in progress, 2 due this week.\nMove the Acme one to next week.\n\n> Atlas wrote:\n> Happy Innovations\nWho owns this?\n\nAnd send me the summary tomorrow.', composed);
+    check('compose: words quoted in Telegram or Discord that are no message here read the same', plain.composeQuotedText({ text: 'Pay it', quotes: [{ message_id: null, excerpt: 'Due Friday', note: '', from: 'other', author: 'Ben' }] })
+      === '> Ben wrote:\n> Due Friday\n\nPay it' && plain.readStoredQuotes([{ message_id: null, excerpt: 'Due Friday', from: 'other' }])[0]?.from === 'other');
     check('compose: without quotes, the text as is', plain.composeQuotedText({ text: 'Hello', quotes: null }) === 'Hello');
 
     // ── Retention: only the two chat lines change ───────────────────────

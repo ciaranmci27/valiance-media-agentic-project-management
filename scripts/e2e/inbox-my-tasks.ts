@@ -885,7 +885,7 @@ async function chatSetupRecovery(page: Page, role: 'owner' | 'member') {
   await page.route('**/api/workspace/notification-preferences', route => route.fulfill({
     json: { data: { in_app: {}, email: {}, chat: {}, chat_enabled: false, email_enabled: true, chat_available: false, email_available: true } },
   }), { times: 1 });
-  await page.route(assistant, route => route.fulfill({ status: 503, json: { error: 'Unavailable' } }), { times: 1 });
+  await page.route(assistant, route => route.fulfill({ status: 400, json: { error: 'Unavailable' } }), { times: 1 });
   await page.goto('/preferences?' + role, { waitUntil: 'domcontentloaded' });
   await chat.waitFor();
   assert.equal(await missing.count(), 0, 'A failed chat check cannot establish that the bot is missing');

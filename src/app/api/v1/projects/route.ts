@@ -1,3 +1,4 @@
+import { NextResponse } from 'next/server';
 import { withApi } from '@/lib/api/middleware';
 import { created, paginated } from '@/lib/api/response';
 import { createProjectSchema } from '@/lib/schemas';
@@ -13,7 +14,8 @@ export const GET = withApi(async ({ supabase, searchParams, access }) => {
   const order = searchParams.get('order') === 'asc';
   const search = searchParams.get('search');
   const status = searchParams.get('status');
-  const includeArchived = searchParams.get('include_archived') === 'true';
+  // Asking for archived projects by status includes them.
+  const includeArchived = searchParams.get('include_archived') === 'true' || status === 'archived';
 
   // Archived projects are finished but readable; projects in Trash are deleted
   // and never listed, whatever include_archived says.
@@ -58,7 +60,8 @@ export const GET = withApi(async ({ supabase, searchParams, access }) => {
 
 export const POST = withApi(async ({ supabase, body, apiKeyId, teamMemberId, access, scopes, principalPersonal }) => {
   // The one create path (lib/api/project-create.ts), also behind project setup.
-  const project = await createProjectFromApi(supabase, { access, scopes, teamMemberId, principalPersonal }, body as Record<string, unknown>);
+  const { project, ignored } = await createProjectFromApi(supabase, { access, scopes, teamMemberId, principalPersonal }, body as Record<string, unknown>);
   logAudit(supabase, { method: 'POST', endpoint: '/api/v1/projects', entityType: 'project', entityId: project.id, apiKeyId, teamMemberId, requestBody: body, afterSnapshot: project, statusCode: 201 });
-  return created(project);
+  if (ignored.length === 0) return created(project);
+  return NextResponse.json({ success: true, data: project, meta: { ignored_fields: ignored } }, { status: 201 });
 }, { schema: createProjectSchema, permission: 'projects.manage' });

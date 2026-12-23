@@ -60,7 +60,8 @@ export function useProjectExperience(projectId?: string | null) {
   const read = experienceRead(isDemoMode, member, access?.role, projectId);
   const state = useRead(member && projectId !== null ? read : null);
 
-  async function save(write: ExperienceWrite): Promise<boolean> {
+  /** The saved answer, or false when it was not saved. */
+  async function save(write: ExperienceWrite): Promise<ExperienceData | false> {
     if (!state.data?.ready || pending.current) return false;
     const parsed = experienceWriteSchema.safeParse(write);
     if (!parsed.success || (write.scope === 'workspace' ? projectId : projectId !== write.projectId)) {
@@ -80,7 +81,7 @@ export function useProjectExperience(projectId?: string | null) {
       }
       invalidateTables(tables);
       setReadData(read, () => next);
-      return true;
+      return next;
     } catch (error) {
       toast('error', error instanceof Error ? error.message : 'Could not save the project view.');
       state.reload();

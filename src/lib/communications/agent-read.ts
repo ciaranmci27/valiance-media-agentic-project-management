@@ -59,6 +59,29 @@ export function cutToFit(text: string, room: number): { value: string; truncated
   return { value, truncated: true };
 }
 
+/** text_offset from a query string: a whole number from 0; absent is null (the email itself, not a part). */
+export function readOffset(raw: string | null | undefined): number | null {
+  if (raw == null || raw.trim() === '') return null;
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 0) throw badRequest('text_offset must be a whole number, 0 or more');
+  return value;
+}
+
+/** Where reading on starts after text[..end]: never between the two halves of an emoji. */
+export const readOnFrom = (text: string, end: number) => (/[\uD800-\uDBFF]/.test(text.charAt(end - 1)) ? end - 1 : end);
+
+/**
+ * One part of a long email's text, from text_offset (max_chars bounds the
+ * answer): next_text_offset is where the next part starts, null at the end.
+ */
+export function textPart(email: { id: unknown; subject: unknown }, full: string, offset: number, maxChars: number) {
+  const head = { id: email.id, subject: email.subject ?? null, text_offset: offset, text_length: full.length };
+  const shown = cutToFit(full.slice(offset, offset + maxChars), Math.max(2_000, maxChars - jsonSize(head) - 100)).value;
+  const end = offset + shown.length;
+  const next = end < full.length ? readOnFrom(full, end) : null;
+  return { ...head, text: next == null ? shown : shown.slice(0, next - offset), text_truncated: next != null, next_text_offset: next };
+}
+
 /** Whitespace is not text, as the app reads a body (readableBody in email/prepare.ts). */
 const filled = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
 
@@ -526,15 +549,17 @@ function addressingFor(person: Set<string> | null, recipients: Row[], currentId:
  * memberId: the caller's member (the key's), for inbox.handled_by_me: it
  * handles the inbox directly or through a group, as handled=me reads it.
  * maxChars: the read's budget (READ_BUDGET, max_chars); the default when left out.
+ * textOffset: only the part of the email's text from there (textPart).
  */
-export async function messageDetail(supabase: SupabaseClient, message: AccessibleMessage, access?: AccessContext | null, memberId?: string | null, options: { maxChars?: number } = {}): Promise<Row> {
+export async function messageDetail(supabase: SupabaseClient, message: AccessibleMessage, access?: AccessContext | null, memberId?: string | null, options: { maxChars?: number; textOffset?: number | null } = {}): Promise<Row> {
   // An agent read an email body: outside content. For 60 minutes a fully
   // autonomous agent asks before outward changes (lib/api/autonomy.ts).
   if (access?.role === 'agent' && memberId) afterResponse('outside content mark', () => markOutsideContent(supabase, memberId));
-  return narrowDetailToReach(await fullMessageDetail(supabase, message, memberId ?? null, options.maxChars ?? READ_BUDGET.default, access), access);
+  const detail = await fullMessageDetail(supabase, message, memberId ?? null, options.maxChars ?? READ_BUDGET.default, access, options.textOffset ?? null);
+  return options.textOffset == null ? narrowDetailToReach(detail, access) : detail;
 }
 
-async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMessage, memberId: string | null, maxChars: number, access?: AccessContext | null): Promise<Row> {
+async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMessage, memberId: string | null, maxChars: number, access: AccessContext | null | undefined, textOffset: number | null): Promise<Row> {
   const [inbox, thread, threadMessages, meeting, handling] = await Promise.all([
     comms(supabase).from('inboxes').select('id, name, address, agent_readable_types').eq('id', message.inbox_id).single(),
     comms(supabase).from('conversations').select('id, subject_normalized, project_id, project_source, project_address_id, summary, last_message_at').eq('id', message.thread_id).single(),
@@ -555,6 +580,15 @@ async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMe
   if (thread.error) throw isGoneError(thread.error) ? notFound('Email') : thread.error;
   const readable = new Set((inbox.data.agent_readable_types ?? []) as string[]);
   if (access && actingForOf(access) && threadMessages.some(isVerificationMail)) throw notFound('Email');
+  const currentRow = threadMessages.find((row) => row.id === message.id);
+  if (!currentRow) throw notFound('Email');
+  // Long tracking links come out first, so a cut keeps the words.
+  const plainText = (row: Row) => compactLinks((row.text_body as string | null) ?? null);
+  const htmlAsText = (row: Row) => compactLinks(row.html_body ? htmlToText(row.html_body as string) : null);
+  if (textOffset != null) {
+    const words = plainText(currentRow);
+    return textPart(currentRow as { id: unknown; subject: unknown }, (filled(words) ? words : htmlAsText(currentRow)) ?? '', textOffset, maxChars);
+  }
   const ids = threadMessages.map((row) => row.id as string);
 
   const [recipients, triage, links, attachments, candidates, answers] = await Promise.all([
@@ -659,9 +693,6 @@ async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMe
         }),
     };
   };
-  // Long tracking links come out first, so a cut keeps the words.
-  const plainText = (row: Row) => compactLinks((row.text_body as string | null) ?? null);
-  const htmlAsText = (row: Row) => compactLinks(row.html_body ? htmlToText(row.html_body as string) : null);
 
   /**
    * Another message of the conversation: its own words (new_text) only; its
@@ -687,8 +718,6 @@ async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMe
     return { ...threadPresent(row), is_current: false, new_text: own, new_text_truncated: false, text: fallback.value, text_truncated: fallback.truncated, text_omitted: false, html_text: null, html_text_truncated: false, html_text_omitted: true };
   };
 
-  const currentRow = threadMessages.find((row) => row.id === message.id);
-  if (!currentRow) throw notFound('Email');
   const candidateIds = [...new Set(candidates.map((row) => row.project_id as string))];
   const currentIndex = threadMessages.indexOf(currentRow);
   const [drafts, reviews, person] = await Promise.all([
@@ -712,12 +741,14 @@ async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMe
   const assemble = (shown: Row[], trimmed: Row[], body: { new_text: string | null; new_text_truncated: boolean; text: string | null; text_truncated: boolean; html_text: string | null; html_text_truncated: boolean }) => {
     const truncated = trimmed.length > 0 || body.new_text_truncated || body.text_truncated || body.html_text_truncated
       || shown.some((entry) => entry.new_text_truncated === true);
+    const cut = body.html_text_truncated ? body.html_text : body.text_truncated ? body.text : null;
+    const next = cut == null ? null : readOnFrom(cut, cut.length);
     return {
       ...present(currentRow),
       // Whether this read left anything out to stay under max_chars, and what to do then.
       payload_truncated: truncated,
       truncation_note: truncated
-        ? `Cut to stay under max_chars (${maxChars}). ${trimmed.length ? `The oldest ${trimmed.length} message(s) of the conversation were left out (thread.trimmed_messages, trimmed_message_ids). ` : ''}Read one message in full with GET /api/v1/inbox/messages/{id} (get_email), or ask for more with max_chars. Never ask a person about a trimmed read.`
+        ? `Cut to stay under max_chars (${maxChars}). ${trimmed.length ? `The oldest ${trimmed.length} message(s) of the conversation were left out (thread.trimmed_messages, trimmed_message_ids). ` : ''}${next == null ? '' : `Read on in this email's text with text_offset=${next} (next_text_offset), until it is null. `}Read an earlier message in full by its id with GET /api/v1/inbox/messages/{id} (get_email). Never ask a person about a trimmed read.`
         : null,
       // Where the inbox's own person stands on this email; null when the inbox has no person.
       addressing: addressingFor(person, recipients, message.id, new Set(threadMessages.slice(0, currentIndex).map((row) => row.id as string))),
@@ -779,6 +810,8 @@ async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMe
       text_truncated: body.text_truncated,
       html_text: body.html_text,
       html_text_truncated: body.html_text_truncated,
+      // Where text (html_text when text has no words) goes on: text_offset for the next part; null when it is whole.
+      next_text_offset: next,
       // html_text is left out when text has the words.
       html_text_omitted: textHasWords && !!currentRow.html_body,
     };
@@ -798,7 +831,7 @@ async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMe
   const threadFirst = filled(newText.value) && currentRow.is_forward !== true;
   // The whole text keeps a little room either way, so its start is always there.
   let body = wholeBody == null ? { value: null as string | null, truncated: false }
-    : cutToFit(wholeBody, Math.max(0, threadFirst ? Math.min(room, 2_000) : room));
+    : cutToFit(wholeBody, Math.max(0, threadFirst ? Math.min(room, 3_000) : room));
   room -= body.value == null ? 0 : jsonSize(body.value);
   let firstShown = others.length;
   for (let i = others.length - 1; i >= 0; i -= 1) {

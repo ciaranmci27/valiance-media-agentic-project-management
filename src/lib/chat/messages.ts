@@ -276,7 +276,7 @@ function present(row: Row, found: Lookups): AssistantChatMessage {
     ...(context?.view ? { context: context.view } : {}),
     ...(context?.refs.length ? { refs: context.refs } : {}),
     ...(quoteOf ? { quote_of: quoteOf } : {}),
-    ...(quotes.length ? { quotes: quotes.map((quote) => ({ message_id: quote.message_id, from: quote.from === 'me' ? 'person' as const : 'agent' as const, author: quote.author, excerpt: quote.excerpt, note: quote.note })) } : {}),
+    ...(quotes.length ? { quotes: quotes.map((quote) => ({ message_id: quote.message_id, from: quote.from === 'agent' ? 'agent' as const : 'person' as const, author: quote.author, excerpt: quote.excerpt, note: quote.note })) } : {}),
   };
 }
 

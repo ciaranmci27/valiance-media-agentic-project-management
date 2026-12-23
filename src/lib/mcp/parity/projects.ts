@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { API_ENDPOINT_PERMISSIONS } from '@/lib/access-control';
 import { deliverySchema } from '@/lib/schemas/projects';
+import { portalSectionOrder } from '@/lib/schemas/portal';
 import { calendarDate } from '@/lib/schemas/shared';
 import { idempotencyKeyInput, routeTool, type PmTool } from '../core';
 import { atLeastOne, id, limit, page } from './shared';
@@ -64,7 +65,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
     name: 'archive_project',
     lead: 'Archive a finished project.',
     progressLabel: 'Archiving a project',
-    detail: 'Hidden from active lists, still readable; nothing is deleted. unarchive_project brings it back to the lists. To delete it, delete_project moves it to Trash.',
+    detail: 'Sets status archived, as the app does. Hidden from active lists, still readable; nothing is deleted. unarchive_project brings it back with the status it had. To delete it, delete_project moves it to Trash. Answers { archived: true, archived_at, status }.',
     input: z.object({ project_id: id('project_id') }).strict(),
     permission: 'projects.manage',
     method: 'POST',
@@ -76,7 +77,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
     name: 'unarchive_project',
     lead: 'Bring an archived project back to the lists.',
     progressLabel: 'Unarchiving a project',
-    detail: 'Clears archived_at. Answers { archived: false }.',
+    detail: 'Gives back the status it had before (active when unknown). Answers { archived: false, status }.',
     input: z.object({ project_id: id('project_id') }).strict(),
     permission: 'projects.manage',
     method: 'DELETE',
@@ -197,7 +198,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
     name: 'link_project_contact',
     lead: 'Link a contact to a project with a role.',
     progressLabel: 'Linking a project contact',
-    detail: 'role such as client, stakeholder or custom (then custom_role); is_primary_client marks the one the portal and invoices address. Find contacts with list_contacts.',
+    detail: 'role such as client, stakeholder or custom (then custom_role); is_primary_client marks the one the portal and invoices address, and replaces the current one. A contact already on the project can be sent again only to make it the primary client; otherwise use update_project_contact. Find contacts with list_contacts.',
     input: z.object({
       project_id: id('project_id'),
       contact_id: id('contact_id'),
@@ -215,7 +216,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
     name: 'update_project_contact',
     lead: "Change a contact's role on a project.",
     progressLabel: 'Updating a project contact',
-    detail: 'role, custom_role, or is_primary_client.',
+    detail: 'role, custom_role, or is_primary_client (true replaces the current primary client). contact_id is the contact, or its link from list_project_contacts.',
     input: z.object({
       project_id: id('project_id'),
       contact_id: id('contact_id'),
@@ -232,7 +233,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
     name: 'unlink_project_contact',
     lead: 'Take a contact off a project.',
     progressLabel: 'Unlinking a project contact',
-    detail: 'The contact itself stays in Contacts.',
+    detail: 'The contact itself stays in Contacts. contact_id is the contact, or its link from list_project_contacts.',
     input: z.object({ project_id: id('project_id'), contact_id: id('contact_id') }).strict(),
     permission: 'contacts.manage',
     method: 'DELETE',
@@ -301,7 +302,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
     name: 'update_portal_settings',
     lead: "Change a project's client portal settings.",
     progressLabel: 'Updating portal settings',
-    detail: 'enabled, welcome_message, accent_color, the show_* switches and section_order. The PIN is set in the app or over REST, never through a tool. What a client sees changes at once.',
+    detail: 'enabled, welcome_message, accent_color, the show_* switches (show_credentials lets the client send you logins) and section_order (all six switch names, top to bottom: one left out is not shown). The PIN is set in the app or over REST, never through a tool. What a client sees changes at once.',
     input: z.object({
       project_id: id('project_id'),
       enabled: z.boolean().optional(),
@@ -311,7 +312,9 @@ export const PROJECTS_TOOLS: PmTool[] = [
       show_files: z.boolean().optional(),
       show_hours: z.boolean().optional(),
       show_updates: z.boolean().optional(),
+      show_credentials: z.boolean().optional(),
       show_invoices: z.boolean().optional(),
+      section_order: portalSectionOrder.optional(),
     }).strict().refine((value) => Object.keys(value).length > 1, 'Send something to change'),
     permission: 'portal.manage',
     method: 'PUT',

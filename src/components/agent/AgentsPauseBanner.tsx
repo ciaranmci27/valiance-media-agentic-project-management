@@ -1,11 +1,12 @@
 'use client';
 
+import { instantSave } from '@/lib/instant-save';
 import { useState } from 'react';
 import { PauseCircle, PlayCircle } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { workspaceApi } from '@/lib/agent-workspace';
-import { invalidateTables, optimistic, setReadData, useRead } from '@/lib/query-cache';
+import { setReadData, useRead } from '@/lib/query-cache';
 import { agentsPauseDemoRead, agentsPauseRead } from '@/lib/reads';
 import type { AgentsPauseState } from '@/lib/audit-log';
 import { Button } from '@/components/ui/Button';
@@ -22,7 +23,6 @@ export function useAgentsPause() {
   const { isDemoMode } = useDemo();
   // The demo has its own switch, flipped in the browser only, so the roster's paused state can be seen.
   const read = useRead(isDemoMode ? agentsPauseDemoRead : agentsPauseRead);
-  const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const canSwitch = access?.role === 'owner';
 
@@ -33,21 +33,18 @@ export function useAgentsPause() {
       return;
     }
     // The banner and every roster card switch at once; a refusal switches them back.
-    setBusy(true);
     setConfirming(false);
     const shown: AgentsPauseState = { paused_at: paused ? new Date().toISOString() : null, paused_by: null };
     try {
-      const next = await optimistic(
-        { applies: (key) => key === agentsPauseRead.key, apply: (data) => ((data as AgentsPauseState | undefined)?.paused_at ? !paused : paused) ? shown : data },
-        () => workspaceApi<AgentsPauseState>('/api/workspace/agents-pause', { method: 'PUT', body: { paused } }),
-      );
-      setReadData(agentsPauseRead, () => next);
-      invalidateTables(['business_settings']);
+      await instantSave({
+        read: agentsPauseRead,
+        apply: (state: AgentsPauseState, change: boolean) => (!!state?.paused_at === change ? state : shown),
+        send: (change) => workspaceApi<AgentsPauseState>('/api/workspace/agents-pause', { method: 'PUT', body: { paused: change } }),
+        tables: ['business_settings'],
+      }, paused);
       toast('success', paused ? 'Every agent is paused' : 'Agents are working again. Ones paused one by one stay paused.');
     } catch (error) {
       toast('error', error instanceof Error ? error.message : 'Could not change it. Try again.');
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -63,7 +60,7 @@ export function useAgentsPause() {
     />
   );
 
-  return { state: read.data ?? null, loading: read.loading, failed: read.failed, busy, canSwitch, pause: () => setConfirming(true), resume: () => void setPaused(false), confirm };
+  return { state: read.data ?? null, loading: read.loading, failed: read.failed, canSwitch, pause: () => setConfirming(true), resume: () => void setPaused(false), confirm };
 }
 
 export function pausedLine(state: AgentsPauseState): string {
@@ -85,7 +82,7 @@ export function AgentsPauseBanner() {
         <span>{pausedLine(pause.state)} They read and report only; every other change they try is refused.</span>
       </p>
       {pause.canSwitch && (
-        <Button size="sm" variant="secondary" icon={<PlayCircle size={14} aria-hidden="true" />} onClick={pause.resume} disabled={pause.busy}>
+        <Button size="sm" variant="secondary" icon={<PlayCircle size={14} aria-hidden="true" />} onClick={pause.resume}>
           Resume agents
         </Button>
       )}

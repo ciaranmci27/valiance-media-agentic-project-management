@@ -684,7 +684,6 @@ function OverviewStatus({ agentId, data, name, sampleWorkspacePause, templateLab
                 restoreBusy={restoreBusy}
                 canResumeAll={agentsPause.canSwitch && !sampleWorkspacePause}
                 onResumeAll={agentsPause.resume}
-                resumeBusy={agentsPause.busy}
                 canEditLimits={isDemoMode || isWorkspaceOwner}
                 onOpenLimits={openLimits}
               />
@@ -728,7 +727,7 @@ function OverviewStatus({ agentId, data, name, sampleWorkspacePause, templateLab
  * Restore (an Owner, for a retired agent), Reactivate, Resume agents (an Owner), Open Limits. Its own pause is undone
  * by the Resume button beside the header.
  */
-function HoldsList({ holds, name, canReactivate, onReactivate, canRestore, onRestore, restoreBusy, canResumeAll, onResumeAll, resumeBusy, canEditLimits, onOpenLimits }: {
+function HoldsList({ holds, name, canReactivate, onReactivate, canRestore, onRestore, restoreBusy, canResumeAll, onResumeAll, canEditLimits, onOpenLimits }: {
   holds: AgentHold[];
   name: string;
   canReactivate: boolean;
@@ -738,7 +737,6 @@ function HoldsList({ holds, name, canReactivate, onReactivate, canRestore, onRes
   restoreBusy: boolean;
   canResumeAll: boolean;
   onResumeAll: () => void;
-  resumeBusy: boolean;
   canEditLimits: boolean;
   onOpenLimits: () => void;
 }) {
@@ -766,7 +764,7 @@ function HoldsList({ holds, name, canReactivate, onReactivate, canRestore, onRes
           tone: 'amber',
           icon: <PauseCircle size={16} aria-hidden="true" />,
           text: `Every agent is paused${hold.by ? ` by ${hold.by}` : ''}${ago(hold.at)}. ${name} reads and reports only until they are resumed.`,
-          action: canResumeAll ? <Button size="sm" variant="secondary" icon={<PlayCircle size={14} aria-hidden="true" />} onClick={onResumeAll} disabled={resumeBusy}>Resume agents</Button> : undefined,
+          action: canResumeAll ? <Button size="sm" variant="secondary" icon={<PlayCircle size={14} aria-hidden="true" />} onClick={onResumeAll}>Resume agents</Button> : undefined,
         };
       case 'person_paused':
         return {

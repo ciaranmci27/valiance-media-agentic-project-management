@@ -478,6 +478,42 @@ async function main() {
       && long.data.text.length <= 8001 && long.data.text_truncated === true && long.data.new_text_truncated === true && long.data.html_text_omitted === true
       && long.data.payload_truncated === true && long.data.thread.messages.length >= 2 && long.data.thread.messages.length <= 8
       && long.data.thread.messages.every((m: Loose) => m.text === null && (m.new_text === null ? m.is_current === true : m.new_text.length <= 801)), long.error ?? JSON.stringify(long).length);
+    check('bounding: over MCP the note names the next part, not max_chars', long.data.next_text_offset === long.data.text.length && long.data.truncation_note.includes(`text_offset=${long.data.text.length}`)
+      && !/ask for more with max_chars/.test(long.data.truncation_note) && /Never ask a person/.test(long.data.truncation_note), long.data?.truncation_note);
+
+    // ---- One email longer than an answer, read in parts ----------------------------------------------
+    // An emoji sits across the first cut: neither half is ever sent alone.
+    const words = `${'a'.repeat(7999)}\u{1F600}${Array.from({ length: 2500 }, (_, i) => ` "line ${i}"\n`).join('')}THE END`;
+    const parts = async (messageId: string, field: string) => {
+      const first = await tool(keys.scout, 'get_email', { message_id: messageId });
+      let whole = first.data[field].slice(0, first.data.next_text_offset);
+      const answers: Loose[] = [];
+      for (let next = first.data.next_text_offset; next != null && answers.length < 20; next = answers[answers.length - 1].data?.next_text_offset) {
+        answers.push(await tool(keys.scout, 'get_email', { message_id: messageId, text_offset: next, max_chars: 200_000 }));
+        whole += answers[answers.length - 1].data?.text;
+      }
+      return { whole, answers };
+    };
+    await q('UPDATE pm.messages SET text_body = $2, new_text = NULL WHERE id = $1', [longId, words]);
+    const inParts = await parts(longId, 'text');
+    const firstCut = (await tool(keys.scout, 'get_email', { message_id: longId, max_chars: 200_000 })).data;
+    check('parts: a cut made here is flagged with where to read on and a note that is true for this tool', firstCut.next_text_offset === 7999 && firstCut.payload_truncated === true
+      && firstCut.truncation_note.includes('text_offset=7999') && firstCut.truncation_note.includes('whatever max_chars is'), firstCut.truncation_note);
+    check('parts: the parts of a long email are its whole text, none lost or repeated', inParts.whole === words, { got: inParts.whole.length, want: words.length, parts: inParts.answers.length });
+    check('parts: every part keeps the bound of the first read, whatever max_chars says, and says where it stands', inParts.answers.length > 3
+      && inParts.answers.every((part) => part.ok === true && JSON.stringify(part.data).length <= 8000 && part.data.text_length === words.length && !('thread' in part.data)),
+    inParts.answers.map((part) => part.error ?? JSON.stringify(part.data).length));
+    await q("UPDATE pm.messages SET text_body = E'\\n', html_body = $2 WHERE id = $1", [longId, `<p>${'word '.repeat(4000)}</p><p>THE END</p>`]);
+    const htmlParts = await parts(longId, 'html_text');
+    check('parts: an HTML-only email reads on in its HTML as text', htmlParts.answers.length > 1 && htmlParts.whole.endsWith('THE END') && htmlParts.answers.every((part) => part.ok === true), htmlParts.whole.length);
+    const past = await tool(keys.scout, 'get_email', { message_id: longId, text_offset: 900_000 });
+    check('parts: past the end is empty, with nothing after it', past.ok === true && past.data.text === '' && past.data.next_text_offset === null, past);
+    const restPart = await restCall(rest.detail.GET, 'GET', `/api/v1/inbox/messages/${longId}?text_offset=100`, keys.scout, { id: longId });
+    const badPart = await restCall(rest.detail.GET, 'GET', `/api/v1/inbox/messages/${longId}?text_offset=-1`, keys.scout, { id: longId });
+    const notMine = await tool(keys.scout, 'get_email', { message_id: ids.mB, text_offset: 0 });
+    check('parts: REST takes text_offset, refuses a wrong one, and an inbox you cannot read stays 404', restPart.status === 200 && restPart.body.data.text_offset === 100
+      && restPart.body.data.next_text_offset === null && badPart.status === 400 && notMine.ok === false && notMine.status === 404, { bad: badPart.body, notMine });
+    await q("UPDATE pm.messages SET text_body = $2, new_text = $2, html_body = NULL WHERE id = $1", [longId, `${LONG_MESSAGES - 1}:${'w'.repeat(20_000)}`]);
     const longContext = await tool(keys.scout, 'get_email_triage_context', { message_id: longId });
     check('bounding: the triage context of a long thread reads too', longContext.ok === true && JSON.stringify(longContext).length < 40_000, longContext.error);
 

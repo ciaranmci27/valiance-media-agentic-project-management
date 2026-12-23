@@ -2576,7 +2576,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     customRole: string | null,
     isPrimaryClient: boolean
   ) => {
-    const optimisticId = clientUuid();
+    const before = projectContacts;
+    // Already on the project: made the primary client, its role kept.
+    const linked = before.find(pc => pc.project_id === projectId && pc.contact_id === contactId);
+    if (linked) {
+      role = linked.role;
+      customRole = linked.custom_role;
+    }
+    const optimisticId = linked?.id ?? clientUuid();
     const now = new Date().toISOString();
     const contact = contacts.find(c => c.id === contactId);
     const optimistic: ProjectContact = {
@@ -2586,12 +2593,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       role,
       custom_role: customRole,
       is_primary_client: isPrimaryClient,
-      created_at: now,
+      created_at: linked?.created_at ?? now,
       contact,
     };
 
     setProjectContacts(prev => {
-      let updated = [...prev];
+      let updated = prev.filter(pc => pc.id !== optimisticId);
       // If setting as primary, unset existing primary on this project
       if (isPrimaryClient) {
         updated = updated.map(pc =>
@@ -2614,10 +2621,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       return true;
     } catch {
-      setProjectContacts(prev => prev.filter(pc => pc.id !== optimisticId));
-      // Clearing the previous primary and inserting the link are separate
-      // writes. A failed insert cannot tell us which primary remains.
-      toast('error', 'Could not confirm the project contact');
+      // One transaction: a failure leaves the current primary client in place.
+      setProjectContacts(rollbackScope(before, pc => pc.project_id === projectId));
+      toast('error', 'Could not save the project contact');
       return false;
     }
   };

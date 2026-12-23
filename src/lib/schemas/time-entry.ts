@@ -15,6 +15,9 @@ export const startTimerSchema = z.object({
   task_ids: z.array(z.string().uuid('Invalid task')).optional(),
   // The copy of an agent whose timer this is (its instance_id): each copy keeps its own.
   instance_id: instanceIdSchema.optional(),
+  // Kept only so the route can refuse one time sent alone (a timer starts now).
+  start_time: z.string().nullable().optional(),
+  end_time: z.string().nullable().optional(),
 });
 
 // Manual entry: log a past time range

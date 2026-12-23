@@ -128,7 +128,7 @@ export const WORK_TOOLS: PmTool[] = [
     name: 'update_time_entry',
     lead: 'Edit a time entry: times, description, work type, tasks.',
     progressLabel: 'Updating a time entry',
-    detail: 'start_time and end_time (ISO times), description, work_type client or internal, and task_ids (replaces the linked tasks). Your own entry while it is not approved, or anyone\'s with time.manage_all; approved or invoiced time is refused with the reason. Start and stop a timer with timer.',
+    detail: 'start_time and end_time (ISO times), description, work_type client or internal, and task_ids (replaces the linked tasks). New times keep the pauses, so breaks are never billed; one that falls in a break settles on the work beside it, so read the times in the answer. On a running or paused timer start_time corrects its start; stop it with timer before changing its end. Your own entry while it is not approved, or anyone\'s with time.manage_all; a personal assistant changes its person\'s time and never anyone else\'s. Approved or invoiced time is refused with the reason. Start and stop a timer with timer.',
     input: z.object({
       project_id: id('project_id'),
       entry_id: id('entry_id'),

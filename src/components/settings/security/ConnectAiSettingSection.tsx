@@ -1,5 +1,6 @@
 'use client';
 
+import { useInstantSave } from '@/components/ui/useInstantSave';
 import { useState } from 'react';
 import { ICONS } from '@/lib/icons';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
@@ -37,27 +38,26 @@ const OFF_CONFIRM: Record<Switch, { title: string; message: string; label: strin
  */
 export function ConnectAiSettingSection() {
   const read = useRead(connectAiSettingRead);
-  const [busy, setBusy] = useState(false);
+  const switches = useInstantSave<boolean>('connect-ai');
   const [confirming, setConfirming] = useState<Switch | null>(null);
 
-  const set = async (which: Switch, on: boolean) => {
-    setBusy(true);
-    try {
+  const set = (which: Switch, on: boolean) => {
+    setConfirming(null);
+    void switches.save(which, on, async () => {
       const next = await workspaceApi<{ ready: boolean; enabled: boolean; api_enabled: boolean }>('/api/workspace/connect-ai', { method: 'PUT', body: { [which]: on } });
       setReadData(connectAiSettingRead, () => next);
       invalidateTables(['business_settings']);
       toast('success', on ? (which === 'api_enabled' ? 'Keys, agents and AI tools are on' : 'People can connect AI tools') : OFF_CONFIRM[which].done);
-    } catch (error) {
-      toast('error', error instanceof Error ? error.message : 'Could not change it. Try again.');
-    } finally {
-      setBusy(false);
-      setConfirming(null);
-    }
+    });
   };
   // Turning something on acts at once; turning it off stops tools and keys for everyone, so it asks.
-  const flip = (which: Switch, on: boolean) => (on ? void set(which, true) : setConfirming(which));
+  const flip = (which: Switch, on: boolean) => (on ? set(which, true) : setConfirming(which));
 
-  const data = read.data;
+  const data = read.data && {
+    ...read.data,
+    api_enabled: switches.value('api_enabled', read.data.api_enabled),
+    enabled: switches.value('enabled', read.data.enabled),
+  };
   return (
     <section className="glass-card h-full rounded-xl p-4 lg:p-5" aria-labelledby="connect-ai-setting-heading">
       <SettingsSectionHeader
@@ -73,7 +73,6 @@ export function ConnectAiSettingSection() {
           <div id="api-access" className="scroll-mt-6">
             <Toggle
               checked={data.api_enabled}
-              disabled={busy}
               onChange={(on) => flip('api_enabled', on)}
               label="Let keys, agents and AI tools in"
               description={data.api_enabled
@@ -88,7 +87,6 @@ export function ConnectAiSettingSection() {
           ) : (
             <Toggle
               checked={data.enabled}
-              disabled={busy}
               onChange={(on) => flip('enabled', on)}
               label="Let people connect AI tools"
               description={data.enabled
@@ -101,7 +99,7 @@ export function ConnectAiSettingSection() {
       <ConfirmDialog
         isOpen={!!confirming}
         onClose={() => setConfirming(null)}
-        onConfirm={() => { if (confirming) void set(confirming, false); }}
+        onConfirm={() => { if (confirming) set(confirming, false); }}
         title={confirming ? OFF_CONFIRM[confirming].title : ''}
         message={confirming ? OFF_CONFIRM[confirming].message : ''}
         confirmLabel={confirming ? OFF_CONFIRM[confirming].label : 'Turn off'}

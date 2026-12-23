@@ -69,7 +69,8 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
       invoiceDrafts = true;
     } else if (route.request().method() !== 'GET') return route.fallback();
     reads.push(resource);
-    if (failOnce.delete(resource)) return route.abort('failed');
+    // A passing failure retries itself, so this one is an answer.
+    if (failOnce.delete(resource)) return route.fulfill({ status: 400, json: { success: false, error: 'Unavailable' } });
     const ok = (data: unknown) => route.fulfill({ json: { success: true, data } });
     switch (resource) {
       case 'connect-ai': return ok({ ready: true, enabled: true, api_enabled: true });

@@ -16,6 +16,7 @@ import { connectionKind, openCredentials, loadConnection } from './connections';
 import { chatAdapter, type ChatAdapter, type ChatCredentials, type ParsedInbound } from './providers';
 import { CHAT_WORDS, QUIET_WORDS } from './types';
 import { assistantMessagePayload, chatMessagePayload } from './messages';
+import { excerptInMessageWords, quoteExcerpt, type StoredChatQuote } from './plain-text';
 import { isNewTopicCommand, isNewTopicMessage, startTopic } from './topics';
 
 /**
@@ -267,18 +268,56 @@ export async function handleChatInbound(
 const missingColumn = (error: { code?: string } | null | undefined) => !!error && (error.code === '42703' || error.code === 'PGRST204');
 
 /**
+ * What a Telegram or Discord message quotes, as an in-app message stores it
+ * (chat_messages.quotes): the words the provider sent with it, cut to one
+ * excerpt. It names our own message only when that is in this conversation
+ * with this agent and holds those words, so it opens in the app; else
+ * message_id is null.
+ */
+async function quotesOf(service: SupabaseClient, connection: Row, parsed: Message, fields: Row): Promise<StoredChatQuote[] | null> {
+  const quote = parsed.quote;
+  // Half an emoji at the cut, or a control character, is no valid JSON for the database.
+  const clean = (text: string) => text.replace(/[\p{Cc}\p{Cs}]/gu, '');
+  const excerpt = quote ? clean(quoteExcerpt(quote.text)) : '';
+  if (!quote || !excerpt) return null;
+  let source: Row | null = null;
+  if (parsed.replyToMessageId && fields.agent_id) {
+    const { data } = await service.from('chat_messages').select('id, direction, member_id, text, quotes')
+      .eq('connection_id', connection.id).eq('conversation_id', parsed.conversationId).eq('external_message_id', parsed.replyToMessageId)
+      .eq('agent_id', fields.agent_id).order('created_at', { ascending: false }).limit(1);
+    source = ((data ?? []) as Row[])[0] ?? null;
+  }
+  const mine = quote.authorId === parsed.userId;
+  const writer = mine ? fields.member_id : source?.direction === 'outbound' ? fields.agent_id : source?.member_id;
+  const { data: member } = writer ? await service.from('team_members').select('name').eq('id', writer).maybeSingle() : { data: null };
+  const name = clean(String((member as Row | null)?.name || quote.authorName || '').replace(/\s+/g, ' ')).trim().slice(0, 80);
+  return [{
+    message_id: source && excerptInMessageWords(excerpt, source, source.direction === 'inbound') ? source.id as string : null,
+    excerpt, note: '',
+    from: mine ? 'me' : quote.bot ? 'agent' : 'other',
+    author: name || (quote.bot ? 'Agent' : 'Someone'),
+  }];
+}
+
+/**
  * Records an inbound message; a race with a retry (the same dedupe key) is a
- * duplicate (null). Its files go with it; on a database before
- * 20261125001500 (no attachments column) it is recorded without them.
+ * duplicate (null). Its files and what it quotes go with it; on a database
+ * before 20261206500000 (no quotes column) or 20261125001500 (no attachments
+ * column) it is recorded without them.
  */
 function recorder(service: SupabaseClient, connection: Row, parsed: Message) {
   return async (fields: Row): Promise<string | null> => {
+    const quotes = await quotesOf(service, connection, parsed, fields);
     const row: Row = {
       connection_id: connection.id, direction: 'inbound', conversation_id: parsed.conversationId, thread_id: parsed.threadId,
       external_message_id: parsed.messageId, external_user_id: parsed.userId, dedupe_key: parsed.dedupeKey, text: parsed.text.slice(0, 40000),
-      ...(parsed.attachments?.length ? { attachments: parsed.attachments.slice(0, 20) } : {}), ...fields,
+      ...(parsed.attachments?.length ? { attachments: parsed.attachments.slice(0, 20) } : {}), ...(quotes ? { quotes } : {}), ...fields,
     };
     let { data, error } = await service.from('chat_messages').insert(row).select('id').single();
+    if (missingColumn(error) && 'quotes' in row) {
+      delete row.quotes;
+      ({ data, error } = await service.from('chat_messages').insert(row).select('id').single());
+    }
     if (missingColumn(error) && 'attachments' in row) {
       delete row.attachments;
       ({ data, error } = await service.from('chat_messages').insert(row).select('id').single());

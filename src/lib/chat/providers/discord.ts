@@ -256,6 +256,17 @@ async function sendAsWebhook(hook: { id: string; token: string }, message: Outbo
   return first;
 }
 
+/** A message's words: a bot's mention is the address, not words; a person's reads as @name. */
+function readableText(raw: string, mentioned: unknown): string {
+  const people: Loose[] = Array.isArray(mentioned) ? mentioned : [];
+  const byId = new Map(people.filter((user) => typeof user?.id === 'string').map((user) => [user.id as string, user]));
+  return raw.replace(/<@!?(\d{5,25})>/g, (_token: string, id: string) => {
+    const user = byId.get(id);
+    if (!user || user.bot) return '';
+    return `@${user.global_name || user.username || 'someone'}`;
+  }).replace(/[ \t]{2,}/g, ' ').trim();
+}
+
 export const discordAdapter: ChatAdapter = {
   provider: 'discord',
   identityProvider: 'discord',
@@ -286,18 +297,13 @@ export const discordAdapter: ChatAdapter = {
 
     const raw = typeof message.content === 'string' ? message.content : '';
     const people: Loose[] = Array.isArray(message.mentions) ? message.mentions : [];
-    const byId = new Map(people.filter((user) => typeof user?.id === 'string').map((user) => [user.id as string, user]));
-    const mentions = new Set<string>(byId.keys());
+    const mentions = new Set<string>(people.map((user) => user?.id).filter((id): id is string => typeof id === 'string'));
     for (const match of raw.matchAll(/<@!?(\d{5,25})>/g)) mentions.add(match[1]);
     const replied = message.referenced_message;
     if (typeof replied?.author?.id === 'string') mentions.add(replied.author.id);
     if (typeof replied?.application_id === 'string') mentions.add(replied.application_id);
-    // A bot's mention is the address, not words; a person's reads as @name.
-    const text = raw.replace(/<@!?(\d{5,25})>/g, (_token: string, id: string) => {
-      const user = byId.get(id);
-      if (!user || user.bot) return '';
-      return `@${user.global_name || user.username || 'someone'}`;
-    }).replace(/[ \t]{2,}/g, ' ').trim();
+    const text = readableText(raw, people);
+    const quoted = typeof replied?.content === 'string' ? readableText(replied.content, replied.mentions) : '';
     const attachments = discordAttachments(message.attachments, Number(message.flags ?? 0));
     if (!text && attachments.length === 0) return { kind: 'ignore', reason: 'empty' };
 
@@ -322,6 +328,12 @@ export const discordAdapter: ChatAdapter = {
       ...(attachments.length ? { attachments } : {}),
       replyToMessageId: typeof replied?.id === 'string' ? replied.id
         : typeof message.message_reference?.message_id === 'string' ? message.message_reference.message_id : null,
+      ...(quoted ? { quote: {
+        text: quoted,
+        authorId: typeof replied.author?.id === 'string' ? replied.author.id : null,
+        authorName: replied.author?.global_name || replied.author?.username || null,
+        bot: replied.author?.bot === true || !!replied.webhook_id,
+      } } : {}),
     };
   },
 

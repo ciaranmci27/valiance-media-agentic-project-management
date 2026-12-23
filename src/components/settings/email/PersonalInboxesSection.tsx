@@ -1,14 +1,14 @@
 'use client';
 
+import { useInstantSave } from '@/components/ui/useInstantSave';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Loader2, Users } from 'lucide-react';
+import { AlertTriangle, Users } from 'lucide-react';
 import { Pill } from '@/components/ui/Pill';
 import { SkeletonRows } from '@/components/ui/Skeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Toggle } from '@/components/ui/inputs/Toggle';
 import { Tooltip } from '@/components/ui/Tooltip';
-import { toast } from '@/components/ui/Toast';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { relativeTime } from '@/components/settings/EmailConnectChecklist';
 import { useSettingsAccess } from '@/components/settings/settings-groups';
@@ -45,9 +45,7 @@ export function PersonalInboxesSection() {
   const [ownersRead, setOwnersRead] = useState<boolean | null>(null);
   const generation = useRef(0);
   const invalidate = useCallback(() => { generation.current++; }, []);
-  const [policySaving, setPolicySaving] = useState(false);
-  const [togglingIds, setTogglingIds] = useState<ReadonlySet<string>>(new Set());
-  const togglingRef = useRef(new Set<string>());
+  const policy = useInstantSave<boolean>('personal-inboxes', 'Could not save the setting');
   const [offTarget, setOffTarget] = useState<PersonalInboxHealth | null>(null);
 
   const load = useCallback(async (quiet = false) => {
@@ -80,45 +78,21 @@ export function PersonalInboxesSection() {
     void load(true);
   }, [emailsRefreshSignal, load]);
 
-  const savePolicy = async (next: boolean) => {
-    setPolicySaving(true);
-    try {
-      const result = await client.setPersonalPolicy(next);
-      invalidate();
-      setOwnersRead(result.owners_read_personal);
-      announceInboxChange();
-      toast('success', result.owners_read_personal ? 'Owners can read personal inboxes' : 'Owners no longer have automatic access');
-    } catch (error) {
-      toast('error', errorMessage(error, 'Could not save the setting'));
-    } finally {
-      setPolicySaving(false);
-    }
-  };
+  const savePolicy = (next: boolean) => void policy.save('owners', next, async () => {
+    const result = await client.setPersonalPolicy(next);
+    invalidate();
+    setOwnersRead(result.owners_read_personal);
+    announceInboxChange();
+  });
 
-  const setToggling = (id: string, on: boolean) => {
-    if (on) togglingRef.current.add(id);
-    else togglingRef.current.delete(id);
-    setTogglingIds(new Set(togglingRef.current));
-  };
-
-  const toggle = async (inbox: PersonalInboxHealth) => {
-    if (togglingRef.current.has(inbox.id)) return;
-    setToggling(inbox.id, true);
-    try {
-      const updated = await client.switchPersonal(inbox.id, !inbox.enabled);
-      invalidate();
-      setInboxes((list) => list.map((item) => (item.id === updated.id ? updated : item)));
-      announceInboxChange();
-      toast('success', `${ownerLabel(updated)} turned ${updated.enabled ? 'on' : 'off'}`);
-    } catch (error) {
-      toast('error', errorMessage(error, 'Could not change the inbox'));
-    } finally {
-      setToggling(inbox.id, false);
-    }
-  };
+  const toggle = (inbox: PersonalInboxHealth) => void policy.save(inbox.id, !inbox.enabled, async () => {
+    const updated = await client.switchPersonal(inbox.id, !inbox.enabled);
+    invalidate();
+    setInboxes((list) => list.map((item) => (item.id === updated.id ? updated : item)));
+    announceInboxChange();
+  });
 
   const requestToggle = (inbox: PersonalInboxHealth) => {
-    if (togglingRef.current.has(inbox.id)) return;
     if (inbox.enabled) setOffTarget(inbox);
     else void toggle(inbox);
   };
@@ -145,11 +119,9 @@ export function PersonalInboxesSection() {
             aria-labelledby="owners-read-personal-label"
             aria-describedby="owners-read-personal-description"
             className="mt-0.5 flex-shrink-0"
-            checked={ownersRead}
-            onChange={(checked) => {
-              if (isOwner && !policySaving) void savePolicy(checked);
-            }}
-            disabled={!isOwner || policySaving || loading}
+            checked={policy.value('owners', ownersRead)}
+            onChange={savePolicy}
+            disabled={!isOwner}
           />
         </div>
       )}
@@ -160,10 +132,10 @@ export function PersonalInboxesSection() {
         <EmptyState compact variant="error" title="Couldn’t load personal inboxes" description={loadError} onRetry={() => void load()} />
       ) : inboxes.length > 0 ? (
         <ul className="border border-white/[0.08] rounded-lg divide-y divide-white/[0.06]">
-          {inboxes.map((inbox) => {
+          {inboxes.map((stored) => {
+            const inbox = { ...stored, enabled: policy.value(stored.id, stored.enabled) };
             const status = inboxStatus(inbox);
             const error = status.tone === 'problem' && currentError(inbox);
-            const toggling = togglingIds.has(inbox.id);
             return (
               <li key={inbox.id} className="px-4 py-4 space-y-2">
                 <div className="flex items-start gap-3">
@@ -174,17 +146,11 @@ export function PersonalInboxesSection() {
                     <p title={inbox.address} className="mt-0.5 break-all font-mono text-xs text-zinc-400">{inbox.address}</p>
                   </div>
                   <div className="flex items-center gap-2 flex-shrink-0">
-                    {toggling && (
-                      <Loader2 size={14} className="animate-spin text-zinc-400 motion-reduce:animate-none" role="status" aria-label={`Saving ${ownerLabel(inbox)}`} />
-                    )}
                     <Tooltip content={inbox.enabled ? 'Turn off' : 'Turn on'}>
                       <Toggle
                         size="sm"
                         checked={inbox.enabled}
-                        onChange={() => {
-                          if (!toggling) requestToggle(inbox);
-                        }}
-                        aria-disabled={toggling || undefined}
+                        onChange={() => requestToggle(inbox)}
                         aria-label={`Receive mail for ${ownerLabel(inbox)}`}
                       />
                     </Tooltip>

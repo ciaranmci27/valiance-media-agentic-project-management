@@ -491,7 +491,7 @@ function buildThreads(): InboxThreadDetail[] {
               demoItem('06', { type: 'comment', intent: 'change', label: 'Comment on Brand guidelines document', task_id: 'e5e5e5e5-0003-4000-8000-000000000003', target_title: 'Brand guidelines document', body: 'David: legal needs until the 15th to sign off on the guidelines.' }),
               demoItem('07', { type: 'attach_file', intent: 'change', label: 'Files on Brand guidelines document', task_id: 'e5e5e5e5-0003-4000-8000-000000000003', target_title: 'Brand guidelines document', file_count: 2 }),
               demoItem('08', { type: 'add_reminder', intent: 'waiting_on', title: 'Confirm the photo shoot date with David', label: 'Reminder: Confirm the photo shoot date with David', remind_on: '2026-12-09', remind_at: '09:00' }),
-              demoItem('09', { type: 'update_reminder', intent: 'change', label: 'Move a reminder', changes: [{ field: 'remind_on', to: '2026-12-10' }, { field: 'remind_at', to: '14:00' }] }),
+              demoItem('09', { type: 'update_reminder', intent: 'change', label: 'Move reminder: Send David the launch plan', changes: [{ field: 'remind_on', to: '2026-12-10' }, { field: 'remind_at', to: '14:00' }] }),
               demoItem('10', { type: 'create_lead', intent: 'new_business', label: 'New lead: Dana Lee', project_id: null, lead: { name: 'Dana Lee', company: 'Acme Labs' }, decision_reason: 'From a prospect, not a client yet, so it waits for your OK.' }),
               demoItem('11', { type: 'file_project', intent: 'context', label: `File on ${PROJECT_NAMES[CREST]}` }),
               demoItem('12', { type: 'propose_mapping', intent: 'context', label: `Remember david@crestfinancial.com for ${PROJECT_NAMES[CREST]}` }),

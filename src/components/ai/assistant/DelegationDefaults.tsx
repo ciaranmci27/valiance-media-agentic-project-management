@@ -11,12 +11,14 @@ import { GroupLabel } from '@/components/ui/GroupLabel';
 import { Pill } from '@/components/ui/Pill';
 import { ShowMore, SHOW_MORE_STEP } from '@/components/ui/ShowMore';
 import { Select } from '@/components/ui/inputs/Select';
+import { useInstantSave } from '@/components/ui/useInstantSave';
 import { workspaceApi } from '@/lib/agent-workspace';
 import { SWITCH_GROUPS, SWITCH_WORDS } from '@/lib/assistant';
 import type { DelegationSummary, FeatureMode } from '@/lib/assistant-management';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { invalidateTables, setReadData, useRead, type Read } from '@/lib/query-cache';
+import { inLane } from '@/lib/instant-save';
 import { accessImpact, opensAccess } from '@/lib/setup/delegation-preview';
 
 const path = '/api/workspace/assistants/access';
@@ -47,6 +49,7 @@ export function DelegationDefaults() {
   const [error, setError] = useState('');
   const [result, setResult] = useState('');
   const [reviewing, setReviewing] = useState(false);
+  const rules = useInstantSave<FeatureMode>('assistant-delegation');
   const [example, setExample] = useState<'member' | 'limited'>('member');
   const [shown, setShown] = useState(SHOW_MORE_STEP);
 
@@ -69,16 +72,24 @@ export function DelegationDefaults() {
     </Card>
   );
 
+  const send = async (change: Change) => {
+    const next = await workspaceApi<DelegationSummary>(path, { method: 'POST', body: change });
+    invalidateTables(['assistant_preferences', 'assistant_delegation_defaults', 'assistant_delegations']);
+    setReadData(query, () => next);
+  };
   const save = async (change: Change) => {
+    if ('mode' in change) {
+      setError('');
+      await rules.save(change.setting, change.mode, () => send(change), message => { setError(message); reload(); });
+      return;
+    }
     if (busy) return;
     setBusy(true);
     setError('');
     setResult('');
     try {
-      const next = await workspaceApi<DelegationSummary>(path, { method: 'POST', body: change });
-      invalidateTables(['assistant_preferences', 'assistant_delegation_defaults', 'assistant_delegations']);
-      setReadData(query, () => next);
-      setResult('mode' in change ? 'Workspace default saved.' : {
+      await inLane('assistant-delegation', () => send(change));
+      setResult({
         approve: 'Approved. The person still needs to enable this feature.',
         decline: 'Request declined.', revoke: 'Extra access revoked.',
       }[change.decision]);
@@ -91,9 +102,10 @@ export function DelegationDefaults() {
   };
 
   const changeRule = (row: Rule, mode: FeatureMode) => {
-    if (mode === row.mode) return;
+    const current = rules.value(row.setting, row.mode);
+    if (mode === current) return;
     const change = { setting: row.setting, mode };
-    if (!opensAccess(row.mode, mode)) {
+    if (!opensAccess(current, mode)) {
       void save(change);
       return;
     }
@@ -164,13 +176,13 @@ export function DelegationDefaults() {
           {!data.defaults.length && <p className="mt-3 text-sm">No additional features are available for this workspace.</p>}
           <div className="mt-4 space-y-6 gap-6 @4xl:columns-2">
             {SWITCH_GROUPS.map((group) => {
-              const rules = data.defaults.filter((row) => group.switches.includes(row.setting));
-              if (!rules.length) return null;
+              const listed = data.defaults.filter((row) => group.switches.includes(row.setting));
+              if (!listed.length) return null;
               return (
                 <section key={group.label} className="min-w-0 break-inside-avoid">
                   <GroupLabel as="h3">{group.label}</GroupLabel>
                   <ul className="divide-y divide-white/[0.06]">
-                    {rules.map((row) => (
+                    {listed.map((row) => (
                       <li className="flex flex-wrap items-center justify-between gap-3 py-3" key={row.setting}>
                         <div className="min-w-0 grow basis-44">
                           <p className="text-sm font-medium text-white">{SWITCH_WORDS[row.setting].label}</p>
@@ -181,7 +193,7 @@ export function DelegationDefaults() {
                           </p>}
                         </div>
                         <Select className="w-full sm:w-48" size="sm" ariaLabel={`Default for ${SWITCH_WORDS[row.setting].label}`}
-                          value={row.mode} options={modes} disabled={busy} onChange={(value) => changeRule(row, value as FeatureMode)} />
+                          value={rules.value(row.setting, row.mode)} options={modes} onChange={(value) => changeRule(row, value as FeatureMode)} />
                       </li>
                     ))}
                   </ul>

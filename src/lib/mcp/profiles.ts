@@ -44,7 +44,7 @@ export const CORE_AGENT_PROFILES: AgentProfileDefinition[] = defineAgentProfiles
       'add_subtask', 'update_subtask',
       'list_reminders', 'add_reminder', 'update_reminder',
       'list_notifications', 'mark_notifications_done',
-      'ask_human', 'get_question',
+      'ask_human', 'get_question', 'cancel_question',
       'list_inbox_threads', 'get_inbox_thread', 'list_reply_drafts', 'write_reply_draft',
       // Sort my inbox: a person can switch it on, so the assistant must be able to sort.
       'get_triage_queue', 'get_email_triage_context', 'submit_triage_plan',
@@ -60,7 +60,7 @@ export const CORE_AGENT_PROFILES: AgentProfileDefinition[] = defineAgentProfiles
       'list_projects', 'get_project', 'get_project_context', 'add_project_context', 'add_project_member',
       'search_tasks', 'get_task', 'create_task', 'update_task', 'add_task_comment', 'delegate_task',
       'list_team',
-      'list_questions', 'answer_question', 'get_approval', 'ask_human', 'get_question',
+      'list_questions', 'answer_question', 'get_approval', 'ask_human', 'get_question', 'cancel_question',
       'list_runs', 'get_run',
       'notify_owner', 'search_context',
     ],
@@ -77,7 +77,7 @@ export const CORE_AGENT_PROFILES: AgentProfileDefinition[] = defineAgentProfiles
       'task_timer', 'hand_off_task',
       // Runs show on the Runs page and as a task's latest run; approvals are how a builder waits on a person for a risky step.
       'start_run', 'update_run', 'finish_run', 'request_approval', 'get_approval',
-      'ask_human', 'get_question', 'search_context',
+      'ask_human', 'get_question', 'cancel_question', 'search_context',
     ],
   },
   {
@@ -88,7 +88,7 @@ export const CORE_AGENT_PROFILES: AgentProfileDefinition[] = defineAgentProfiles
       'list_review_targets', 'record_verdict',
       'get_task_brief', 'get_task', 'list_task_comments', 'add_task_comment', 'list_task_reviews',
       'get_project_context',
-      'list_questions', 'answer_question', 'ask_human', 'get_question', 'search_context',
+      'list_questions', 'answer_question', 'ask_human', 'get_question', 'cancel_question', 'search_context',
     ],
   },
   {
@@ -100,7 +100,7 @@ export const CORE_AGENT_PROFILES: AgentProfileDefinition[] = defineAgentProfiles
       'search_tasks', 'get_task', 'get_task_brief', 'list_task_comments', 'get_audit_history',
       // Suggestions are its only project writes and wait for a person, so an auditor never changes a project itself.
       'list_task_suggestions', 'get_task_suggestion', 'create_task_suggestion', 'update_task_suggestion',
-      'notify_owner', 'ask_human', 'get_question', 'search_context',
+      'notify_owner', 'ask_human', 'get_question', 'cancel_question', 'search_context',
     ],
   },
   {
@@ -109,7 +109,7 @@ export const CORE_AGENT_PROFILES: AgentProfileDefinition[] = defineAgentProfiles
     description: 'Works in another system (an accounting app): checks its status, records runs and usage, beats, and asks people before actions they must allow. Fewer tools, faster turns.',
     tools: [
       'get_my_status', 'heartbeat', 'start_run', 'update_run', 'finish_run', 'log_activity',
-      'request_approval', 'get_approval', 'ask_human', 'get_question', 'search_context',
+      'request_approval', 'get_approval', 'ask_human', 'get_question', 'cancel_question', 'search_context',
     ],
   },
 ]);

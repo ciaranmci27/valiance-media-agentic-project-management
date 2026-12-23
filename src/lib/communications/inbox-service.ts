@@ -7,7 +7,8 @@ import { z } from 'zod';
 import { forgetStoredAnswers } from './requeued';
 import { linkMaker } from './link-maker';
 import { API_ENDPOINT_PERMISSION_SET, hasPermission, isModuleEnabled, type AccessChannel, type AccessContext, type PermissionKey } from '@/lib/access-control';
-import { accessAllows, accessAllowsProject, apiKeyAllows } from '@/lib/api/access';
+import { accessAllows, accessAllowsEntity, accessAllowsProject, apiKeyAllows } from '@/lib/api/access';
+import { canSeeReminder, type ReminderRow } from '@/lib/api/reminders';
 import { fetchAllRows } from '@/lib/supabase/fetch-all';
 import { getActorClient } from '@/lib/api/supabase-service';
 import { DEFAULT_ITEM_COLOR } from '@/lib/brand';
@@ -1638,7 +1639,7 @@ function planItemBody(item: Row): string | null {
   return typeof text === 'string' && text.trim() ? text.trim() : null;
 }
 
-function planItemLabel(item: Row, project: (id: string) => string | null, task: (id: string) => string | null): string {
+function planItemLabel(item: Row, project: (id: string) => string | null, task: (id: string) => string | null, target: string | null): string {
   const payload = (item.payload ?? {}) as Row;
   const taskName = item.task_id ? task(item.task_id as string) ?? 'a task' : 'a task';
   const projectName = item.project_id ? project(item.project_id as string) ?? 'a project' : 'a project';
@@ -1653,8 +1654,11 @@ function planItemLabel(item: Row, project: (id: string) => string | null, task: 
     case 'comment': return `Comment on ${taskName}`;
     case 'attach_file': return `Files on ${taskName}`;
     case 'add_reminder': return `Reminder: ${payload.title}${payload.remind_on ? ` (${payload.remind_on})` : ''}`;
-    case 'update_reminder': return 'Move a reminder';
-    case 'complete_reminder': return 'Tick off a reminder';
+    case 'update_reminder': {
+      const verb = payload.remind_on !== undefined || payload.remind_at !== undefined ? 'Move' : 'Change';
+      return target ? `${verb} reminder: ${target}` : `${verb} a reminder`;
+    }
+    case 'complete_reminder': return target ? `Tick off reminder: ${target}` : 'Tick off a reminder';
     case 'link_task': return `Link ${taskName}`;
     case 'file_project': return `File on ${projectName}`;
     case 'reply_owed': return `Reply owed to ${payload.who}: ${payload.what}`;
@@ -1663,7 +1667,7 @@ function planItemLabel(item: Row, project: (id: string) => string | null, task: 
     case 'add_context': return `Note for ${projectName}: ${payload.content}`;
     case 'propose_mapping': return `Remember ${payload.address ?? payload.domain} for ${projectName}`;
     case 'create_lead': return `New lead: ${payload.name}`;
-    case 'log_interaction': return `Lead note: ${payload.title}`;
+    case 'log_interaction': return target ? `Note on lead ${target}: ${payload.title}` : `Lead note: ${payload.title}`;
     case 'ask': return String(payload.question ?? 'A question');
     default: return String(item.type);
   }
@@ -1679,6 +1683,51 @@ interface PlanItemLookups {
   member: (id: string) => string | null;
   /** A task's due date and priority now, when read and within reach: what a change moves from. */
   taskNow?: (id: string) => { due_date: string | null; priority: string | null } | undefined;
+  /** The reminder or lead it changes, by name, when within reach. */
+  target?: (item: Row) => string | null;
+}
+
+/** The reminder or lead a plan item changes. */
+function reminderOf(item: Row): string | null {
+  const id = ((item.payload ?? {}) as Row).reminder_id;
+  return ['update_reminder', 'complete_reminder'].includes(item.type as string) && typeof id === 'string' ? id : null;
+}
+function leadOf(item: Row): string | null {
+  const id = ((item.payload ?? {}) as Row).lead_id;
+  return item.type === 'log_interaction' && typeof id === 'string' ? id : null;
+}
+
+/**
+ * The names of the reminders and leads these items change. One the viewer
+ * could not open themselves (someone's private reminder, another person's
+ * lead, one in Trash) gets no name.
+ */
+async function planTargets(ctx: InboxContext, items: Row[]): Promise<NonNullable<PlanItemLookups['target']>> {
+  const some = (ids: (string | null)[]) => [...new Set(ids.filter((id): id is string => !!id))];
+  // In the app reminders need no permission of their own; a key needs its scope.
+  const reminderIds = !ctx.scopes || inboxAllows(ctx, 'reminders.manage_own') ? some(items.map(reminderOf)) : [];
+  const leadIds = inboxAllows(ctx, 'leads.read') ? some(items.map(leadOf)) : [];
+  const names = new Map<string, string>();
+  await Promise.all([
+    reminderIds.length ? many<Row & ReminderRow & { title: string; task: { deleted_at: string | null } | null; project: { deleted_at: string | null } | null }>(ctx.service.from('reminders')
+      .select('id, title, owner_id, created_by, project_id, task_id, remind_on, remind_at, status, task:tasks(deleted_at), project:projects(deleted_at)')
+      .in('id', reminderIds).is('deleted_at', null)).then((rows) => {
+        for (const row of rows) {
+          // The app shows someone their own and those on projects they open; a key also those it wrote.
+          const seen = ctx.scopes ? canSeeReminder(ctx.access, ctx.memberId, row)
+            : row.owner_id === ctx.memberId || (!!row.project_id && inboxReaches(ctx, row.project_id));
+          if (seen && !row.task?.deleted_at && !row.project?.deleted_at) names.set(row.id, row.title);
+        }
+      }) : null,
+    leadIds.length ? many<{ id: string; name: string }>(ctx.service.from('leads').select('id, name').in('id', leadIds).is('deleted_at', null))
+      .then((rows) => Promise.all(rows.map(async (row) => {
+        // Acting for a person, the agent's own assignments are no reach of theirs.
+        const seen = ctx.access.principal_id ? accessAllows(ctx.access, 'leads.read_all', inboxChannel(ctx))
+          : await accessAllowsEntity(ctx.service, ctx.access, ctx.memberId, 'lead', row.id, inboxChannel(ctx));
+        if (seen) names.set(row.id, row.name);
+      }))) : null,
+  ]);
+  return (item) => names.get(reminderOf(item) ?? leadOf(item) ?? '') ?? null;
 }
 
 /** A change's project, named: the projects a suggestion would move a task to. */
@@ -1774,7 +1823,7 @@ function presentPlanItem(item: Row, project: (id: string) => string | null, task
     decision: item.decision as InboxPlanItem['decision'],
     decision_reason: (item.decision_reason as string | null) ?? null,
     state: item.state as InboxPlanItem['state'],
-    label: planItemLabel(item, project, task),
+    label: planItemLabel(item, project, task, lookups.target?.(item) ?? null),
     evidence: (item.evidence as string | null) ?? null,
     project_id: (item.project_id as string | null) ?? null,
     project_name: item.project_id ? project(item.project_id as string) : null,
@@ -1831,13 +1880,14 @@ export async function presentPlanItems(ctx: InboxContext, rows: Row[], options: 
     return item.type === 'create_task' && typeof parent === 'number' && typeof item.plan_id === 'string'
       && !rows.some((row) => row.plan_id === item.plan_id && row.position === parent) ? [{ plan: item.plan_id, position: parent }] : [];
   });
-  const [names, people, parents] = await Promise.all([
+  const [names, people, parents, target] = await Promise.all([
     projectNames(ctx, [...rows.map((item) => item.project_id as string | null), ...changedProjectIds(rows)]),
     memberNames(ctx.service, suggestedAssignees(rows)),
     wanted.length
       ? many<Row>(comms(ctx.service).from('plan_items').select('id, plan_id, position, payload')
         .in('plan_id', [...new Set(wanted.map((w) => w.plan))]).in('position', [...new Set(wanted.map((w) => w.position))]))
       : Promise.resolve([] as Row[]),
+    planTargets(ctx, rows),
   ]);
   const known = [...rows, ...parents];
   return rows.map((item) => presentPlanItem(item, (projectId) => projectLabel(ctx, names, projectId), (taskId) => {
@@ -1850,6 +1900,7 @@ export async function presentPlanItems(ctx: InboxContext, rows: Row[], options: 
     sibling: (planId, position) => known.find((row) => row.plan_id === planId && row.position === position),
     member: (id) => people.get(id) ?? null,
     taskNow: (taskId) => tasks.find((t) => t.id === taskId && inboxReaches(ctx, t.project_id)),
+    target,
   }));
 }
 
@@ -1878,6 +1929,7 @@ async function threadPlans(ctx: InboxContext, threadId: string, messageIds: stri
     many<Row & InboxReplyPoint & { message_id: string | null }>(comms(ctx.service).from('reply_points')
       .select('id, message_id, who, what, kind, by_when, urgent, to_agent, note, state').eq('conversation_id', threadId).order('created_at')),
   ]);
+  const target = await planTargets(ctx, items);
   return {
     taskIds: items.flatMap((item) => [item.task_id, ((item.payload ?? {}) as Row).parent_task_id] as (string | null | undefined)[])
       .filter((id): id is string => typeof id === 'string' && !!id),
@@ -1887,7 +1939,7 @@ async function threadPlans(ctx: InboxContext, threadId: string, messageIds: stri
     forMessage(messageId: string, project: (id: string) => string | null, task: (id: string) => string | null,
       done: { task: (id: string) => boolean; reminder: (id: string) => boolean }, member: (id: string) => string | null,
       taskNow?: PlanItemLookups['taskNow']): InboxPlan | null {
-      const lookups: PlanItemLookups = { sibling: (planId, position) => items.find((item) => item.plan_id === planId && item.position === position), member, taskNow };
+      const lookups: PlanItemLookups = { sibling: (planId, position) => items.find((item) => item.plan_id === planId && item.position === position), member, taskNow, target };
       const present = (one: (typeof plans)[number]): InboxPlan => ({
         id: one.id,
         status: one.status,

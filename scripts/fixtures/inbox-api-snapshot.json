@@ -4386,6 +4386,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -5210,6 +5211,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -5445,6 +5447,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -5649,6 +5652,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -6454,6 +6458,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": true
    }
   },
@@ -6661,6 +6666,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -6895,6 +6901,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -7101,6 +7108,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -7320,6 +7328,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -8144,6 +8153,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -8942,6 +8952,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -9688,6 +9699,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -9988,6 +10000,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -10288,6 +10301,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -10588,6 +10602,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -11310,6 +11325,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -11486,6 +11502,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -11705,6 +11722,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -11911,6 +11929,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -12145,6 +12164,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -12392,6 +12412,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -12617,6 +12638,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -12864,6 +12886,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -13083,6 +13106,7 @@
     "text_truncated": false,
     "html_text": "See below\n\n---------- Forwarded message ---------\nFrom: Vera Lane <vera@verastudio.example>\nDate: Mon, Oct 5, 2026\nSubject: Photos\n\nThree photos.",
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -13302,6 +13326,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -13596,6 +13621,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -13772,6 +13798,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -13982,6 +14009,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -14158,6 +14186,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -14362,6 +14391,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -14598,6 +14628,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -14818,6 +14849,7 @@
     "text_truncated": false,
     "html_text": "Hi Planner,\n\nHere is the link to the new logo: logo folder https://files.example/logo.\n\nPlease update the header & footer.",
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -15147,6 +15179,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -15476,6 +15509,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -16300,6 +16334,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -16506,6 +16541,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -17242,6 +17278,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -17592,6 +17629,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -17942,6 +17980,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -18148,6 +18187,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -18354,6 +18394,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -18634,6 +18675,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -18964,6 +19006,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -19703,6 +19746,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -19900,6 +19944,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -20112,6 +20157,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -20324,6 +20370,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -20528,6 +20575,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -20814,6 +20862,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -21030,6 +21079,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -21242,6 +21292,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -21500,6 +21551,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -21800,6 +21852,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -22100,6 +22153,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -22400,6 +22454,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -22698,6 +22753,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -23004,6 +23060,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -23180,6 +23237,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -23460,6 +23518,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -23695,6 +23754,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -23988,6 +24048,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -24213,6 +24274,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -24502,6 +24564,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -25224,6 +25287,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -25440,6 +25504,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -26162,6 +26227,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -26338,6 +26404,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -26514,6 +26581,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -26718,6 +26786,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -26894,6 +26963,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   },
@@ -27100,6 +27170,7 @@
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
+    "next_text_offset": null,
     "html_text_omitted": false
    }
   }

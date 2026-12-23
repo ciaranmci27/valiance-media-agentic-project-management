@@ -50,7 +50,7 @@ export function sanitizeSearch(value: string): string {
 const ALLOWED_SORT_COLUMNS: Record<string, ReadonlySet<string>> = {
   projects: new Set(['created_at', 'updated_at', 'name', 'status']),
   tasks: new Set(['created_at', 'updated_at', 'title', 'status', 'priority', 'due_date']),
-  leads: new Set(['created_at', 'updated_at', 'name', 'email', 'company', 'status', 'source', 'value']),
+  leads: new Set(['created_at', 'updated_at', 'name', 'email', 'company', 'status', 'source']),
   contacts: new Set(['created_at', 'updated_at', 'name', 'email', 'company']),
 };
 

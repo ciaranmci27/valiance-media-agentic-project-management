@@ -1,6 +1,7 @@
 import { type PermissionKey } from '@/lib/access-control';
 import { needsWriteReview, reviewWrite, type InvoiceSnapshot, type WriteReview } from '@/lib/agent-write-preview';
-import type { ReviewReference } from '@/lib/agent-write-targets';
+import { everydayText } from '@/lib/agent-write-fields';
+import { reviewRoute, type ReviewReference } from '@/lib/agent-write-targets';
 import { invoiceDraftTarget } from '@/lib/invoice-draft-path';
 import { readableInboxIdsFor } from '@/lib/communications/inbox-visibility';
 import type { ApprovalAction } from '@/lib/questions';
@@ -9,6 +10,7 @@ import { reviewPhoto, sharePhotoPath } from './assistant-photo';
 import { writeApproverRefusal } from './autonomy';
 import type { QuestionsContext } from './questions';
 import { connectionNames } from './review-connections';
+import { everydayNames } from './review-everyday';
 import { projectNames } from './review-projects';
 import { workNames } from './review-work';
 
@@ -17,7 +19,7 @@ type Pending = {
   id: string; question_id: string; agent_id: string; method: string; path: string; query: string; risk_class: number; body: unknown;
 };
 
-type RecordName = { name: string; parent?: string };
+type RecordName = { name: string; parent?: string | string[]; everydayOnly?: boolean };
 
 /** A recipient, an account or a record named in a route is never selected by
  * a user-supplied table name. Check access for the viewer in this channel. */
@@ -36,6 +38,9 @@ async function lookup(ctx: QuestionsContext, kind: ReviewReference, ids: string[
     case 'entityFile': case 'lead': case 'leadContact': case 'leadField': case 'interaction': case 'proposal':
     case 'reminder': case 'schedule': case 'asanaPerson':
       return workNames(ctx, kind, ids);
+    case 'message': case 'conversation': case 'emailFile': case 'sorted': case 'planItem': case 'replyPoint': case 'replyDraft': case 'senderRule': case 'chatMessage':
+    case 'activity': case 'communication': case 'suggestion': case 'templateDraft': case 'templateRun': case 'importJob': case 'trash': case 'dateChange':
+      return everydayNames(ctx, kind, ids);
     case 'member': case 'agent': case 'inboxMember': case 'group': {
       if (access.role === 'guest' || !(has('team.read') || has('team.manage'))) break;
       if (kind !== 'group') {
@@ -106,8 +111,16 @@ async function namesFor(ctx: QuestionsContext, kind: ReviewReference, requested:
     const batch = await lookup(ctx, kind, ids.slice(i, i + 100));
     for (const [id, row] of batch) {
       const name = row.name?.trim();
-      if (!name || /[\r\n]|:\/\/|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}|\b(?:pk_live_|sk_live_|Bearer )/i.test(name)) continue;
-      names.set(id, row);
+      if (!name) continue;
+      if (!/[\r\n]|:\/\/|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}|\b(?:pk_live_|sk_live_|Bearer )/i.test(name)) {
+        names.set(id, row);
+        continue;
+      }
+      // A task or subject may hold a link. An everyday change still names it,
+      // without the scheme, unless it carries a credential. Access, money and
+      // deletion keep refusing such a name.
+      const said = everydayText(name.replace(/\s+/g, ' '));
+      if (said) names.set(id, { ...row, name: said.replace(/\b[a-z][a-z\d+.-]*:\/\//gi, ''), everydayOnly: true });
     }
   }
   return names;
@@ -176,9 +189,10 @@ export async function pendingReviews(ctx: QuestionsContext, questions: ReviewReq
           ? drafts.get(invoiceDraftTarget(write.path)?.invoice ?? '') : undefined,
         resolve(kind, id, parent) {
           const row = names.get(kind)?.get(id);
+          if (row?.everydayOnly && !reviewRoute(write.method, write.path)?.everyday) return null;
           // Membership routes name two independent records. Every other
           // nested record must actually belong to its immediate parent.
-          if (parent && !['agent', 'member', 'inboxMember'].includes(kind) && row?.parent !== parent) return null;
+          if (parent && !['agent', 'member', 'inboxMember'].includes(kind) && ![row?.parent].flat().includes(parent)) return null;
           return row?.name;
         },
       }));

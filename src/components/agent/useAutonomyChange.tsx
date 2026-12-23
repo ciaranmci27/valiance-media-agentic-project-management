@@ -32,8 +32,8 @@ export function useAutonomyChange(
       variant="default"
       title="Allow more autonomy?"
       message={pending.to === 'autonomous'
-        ? 'This agent can send client emails and post updates without asking first. Money, deletion and access changes still need approval.'
-        : 'This agent can make internal changes, like updating tasks, without asking first. Client messages and sensitive changes still need approval.'}
+        ? 'This agent can send emails and post updates without asking first. Money, deletion and access changes still need approval.'
+        : 'This agent can make internal changes, like updating tasks, without asking first. Messages outside the company and sensitive changes still need approval.'}
       confirmLabel="Allow"
       onClose={() => setPending(null)}
       onConfirm={() => {

@@ -155,7 +155,7 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
             description={view.capabilities?.configurable.length
               ? 'Pick what it does for you. Each switch saves at once. You can change it later in Settings.'
               : 'Review saved access for features you can no longer use.'}>
-            <AssistantControls setup assistant={assistant} capabilities={view.capabilities} isDemo={isDemo} busy={busy} onSaving={setBusy} />
+            <AssistantControls setup assistant={assistant} capabilities={view.capabilities} isDemo={isDemo} />
             {!guest && assistant.preferences.switches.sort_inbox && view.capabilities?.configurable.includes('sort_inbox') &&
               <AssistantRoutines assistant={assistant} triageOnly />}
             <StepFooter onBack={back} onNext={() => void finishStep('may_do', 'done')} busy={busy} error={error} />
@@ -169,7 +169,7 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
             ) : (
               <MyInboxSetup onDone={() => setConnecting(false)} doneLabel="Choose inboxes" guideLink={EMAIL_GUIDES.myInboxFromAssistant} returnTo={ASSISTANT_SETUP_RETURN} />
             ) : (
-              <AssistantInboxes assistant={assistant} onReadyChange={setInboxReady} busy={busy} onSaving={setBusy} />
+              <AssistantInboxes assistant={assistant} onReadyChange={setInboxReady} />
             )}
             <StepFooter onBack={back} busy={busy} error={error}
               onNext={!connecting && inboxReady ? () => void finishStep('inbox', 'done') : undefined}

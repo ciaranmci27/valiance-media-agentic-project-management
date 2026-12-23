@@ -10,8 +10,9 @@ import { fetchMemberBillingMultiplier, resolveProjectHourlyRate, TIME_ENTRY_SELE
 import { assertTasksInProject, withLiveTaskIds } from '@/lib/api/task-guards';
 import { apiKeyAllows, sanitizeTimeEntryForAccess } from '@/lib/api/access';
 import { enforceCopiesLimit } from '@/lib/api/agent-copies';
+import { OTHERS_TIME_MESSAGE, timeReach } from '@/lib/api/time-entries';
 
-// POST body: either a manual entry (start_time + end_time) or a timer start (no end_time)
+// POST body: either a manual entry (start_time + end_time) or a timer start (neither)
 const postSchema = z.union([createTimeEntrySchema, startTimerSchema]);
 
 export const GET = withApi(async ({ supabase, params, searchParams, access, teamMemberId, scopes }) => {
@@ -24,9 +25,11 @@ export const GET = withApi(async ({ supabase, params, searchParams, access, team
 
   // Optional filters
   const requestedMemberId = searchParams.get('member_id');
-  const memberId = apiKeyAllows(access, scopes, 'time.read_all')
-    ? requestedMemberId
-    : teamMemberId;
+  const reach = timeReach(access, scopes, teamMemberId);
+  // Naming itself, a personal assistant means the time it keeps: its person's too.
+  const memberIds = !apiKeyAllows(access, scopes, 'time.read_all') || requestedMemberId === teamMemberId
+    ? reach.own
+    : requestedMemberId ? [requestedMemberId] : null;
   const running = searchParams.get('running'); // "true" = only running timers
   // One copy's entries (an agent running several copies at once).
   const instanceId = searchParams.get('instance_id');
@@ -42,7 +45,7 @@ export const GET = withApi(async ({ supabase, params, searchParams, access, team
     .is('deleted_at', null)
     .order('start_time', { ascending: false });
 
-  if (memberId) query = query.eq('member_id', memberId);
+  if (memberIds) query = query.in('member_id', memberIds);
   if (running === 'true') query = query.is('end_time', null);
   if (running === 'false') query = query.not('end_time', 'is', null);
   if (taskId) query = query.eq('time_entry_tasks.task_id', taskId);
@@ -98,11 +101,15 @@ function applyTimezone(timestamp: string, timezone: string): string {
 export const POST = withApi(async ({ supabase, params, body, apiKeyId, teamMemberId, access, scopes }) => {
   const { id } = params as any;
   const requestedEntry = body as z.infer<typeof postSchema>;
+  // One time alone is neither: never answer it with a timer started now.
+  if (!requestedEntry.start_time !== !requestedEntry.end_time) {
+    throw badRequest('Send start_time and end_time together to log finished time, or neither to start a live timer now. To correct a running timer\'s start, PATCH its start_time.', { reason: 'time_range_incomplete' });
+  }
+  const reach = timeReach(access, scopes, teamMemberId);
+  if (reach.person && !reach.own.includes(requestedEntry.member_id)) throw forbidden(`${OTHERS_TIME_MESSAGE} Send theirs as member_id.`, { reason: 'others_time' });
   const entry = {
     ...requestedEntry,
-    member_id: apiKeyAllows(access, scopes, 'time.manage_all')
-      ? requestedEntry.member_id
-      : teamMemberId,
+    member_id: reach.managesOthers ? requestedEntry.member_id : reach.ownerId,
   };
 
   // Verify project exists
@@ -120,7 +127,7 @@ export const POST = withApi(async ({ supabase, params, body, apiKeyId, teamMembe
   if (instance && targetMember.role !== 'agent') {
     throw new ApiError(422, 'VALIDATION_ERROR', `instance_id names a copy of an agent; ${targetMember.name ?? 'this member'} is a person. Leave it out.`, { reason: 'instance_id_agents_only' });
   }
-  if (entry.member_id !== teamMemberId) {
+  if (entry.member_id !== reach.ownerId) {
     const { data: assignment } = await supabase.from('project_members').select('project_id').eq('project_id', id).eq('member_id', entry.member_id).maybeSingle();
     if (!assignment) throw forbidden('Team member is not assigned to this project');
   }
@@ -163,7 +170,7 @@ export const POST = withApi(async ({ supabase, params, body, apiKeyId, teamMembe
     const { data: member } = await supabase
       .from('team_members')
       .select('timezone')
-      .eq('id', teamMemberId)
+      .eq('id', reach.ownerId)
       .maybeSingle();
     if (member?.timezone && member.timezone !== 'UTC') {
       timezone = member.timezone;

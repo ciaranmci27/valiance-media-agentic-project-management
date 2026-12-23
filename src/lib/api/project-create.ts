@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AccessContext } from '@/lib/access-control';
 import { insertProject, patchProject } from '@/lib/supabase/queries';
 import { accessAllows, apiKeyAllows, sanitizeProjectForAccess } from './access';
-import { DELIVERY_CREATE_ERROR, deliverySchema, projectDatesSchema } from '@/lib/schemas/projects';
+import { createProjectSchema, DELIVERY_CREATE_ERROR, deliverySchema, projectDatesSchema } from '@/lib/schemas/projects';
 import { forbidden } from './errors';
 
 /**
@@ -14,7 +14,8 @@ import { forbidden } from './errors';
  *   the agent fields agents.manage (left out otherwise); member_ids need
  *   project_members.manage (otherwise the creator alone is on it), and each
  *   must be an active member.
- * - Over the API: the same field rules on the key's scopes; member_ids
+ * - Over the API: the same field rules on the key's scopes, with each field
+ *   left out named in the answer (meta.ignored_fields); member_ids
  *   without project_members.manage are refused; a contact needs
  *   contacts.manage and is made inline when one is sent.
  */
@@ -90,15 +91,22 @@ export async function createProjectFromSession(
   }
 }
 
+/** What the create schema fills in: a field at its default was not lost when it is left alone. */
+const CREATE_DEFAULTS: Record<string, unknown> = createProjectSchema.parse({ name: 'Defaults' });
+
+/** A field a write left alone, and the permission it needs. */
+export interface IgnoredField { field: string; needs: string }
+
 /**
  * The API's create (POST /api/v1/projects), on a body already parsed by
- * createProjectSchema. Answers the project. Throws ApiError.
+ * createProjectSchema. Answers the project, and what it left alone (the
+ * same meta.ignored_fields a project update answers). Throws ApiError.
  */
 export async function createProjectFromApi(
   supabase: SupabaseClient,
   ctx: { access: AccessContext; scopes: string[]; teamMemberId: string; principalPersonal?: boolean },
   body: Record<string, unknown>,
-): Promise<Record<string, unknown> & { id: string }> {
+): Promise<{ project: Record<string, unknown> & { id: string }; ignored: IgnoredField[] }> {
   const { access, scopes, teamMemberId } = ctx;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the parsed body is read field by field
   const { member_ids, contact_id, contact, ...projectData } = body as any;
@@ -111,12 +119,15 @@ export async function createProjectFromApi(
   if (contact && !apiKeyAllows(access, scopes, 'contacts.manage')) {
     throw forbidden('Creating a project contact requires the contacts.manage API scope');
   }
-  if (!apiKeyAllows(access, scopes, 'billing.manage')) {
-    for (const field of BILLING_FIELDS) delete projectData[field];
-  }
-  if (!apiKeyAllows(access, scopes, 'agents.manage')) {
-    for (const field of AGENT_FIELDS) delete projectData[field];
-  }
+  const ignored: IgnoredField[] = [];
+  const leaveAlone = (fields: readonly string[], needs: string) => {
+    for (const field of fields) {
+      if ((projectData[field] ?? null) !== (CREATE_DEFAULTS[field] ?? null)) ignored.push({ field, needs });
+      delete projectData[field];
+    }
+  };
+  if (!apiKeyAllows(access, scopes, 'billing.manage')) leaveAlone(BILLING_FIELDS, 'billing.manage');
+  if (!apiKeyAllows(access, scopes, 'agents.manage')) leaveAlone(AGENT_FIELDS, 'agents.manage');
 
   // Resolve contact: use existing contact_id, or create a new contact inline
   let resolvedContactId = contact_id || null;
@@ -138,5 +149,6 @@ export async function createProjectFromApi(
     resolvedContactId = newContact.id;
   }
 
-  return insertProject(supabase, projectData, member_ids || [], resolvedContactId) as unknown as Promise<Record<string, unknown> & { id: string }>;
+  const project = await insertProject(supabase, projectData, member_ids || [], resolvedContactId);
+  return { project: project as unknown as Record<string, unknown> & { id: string }, ignored };
 }

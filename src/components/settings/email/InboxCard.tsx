@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { AlertTriangle, Loader2, Pencil, Users } from 'lucide-react';
+import { AlertTriangle, Pencil, Users } from 'lucide-react';
 import { IconButton } from '@/components/ui/IconButton';
 import { useDemo } from '@/lib/demo-context';
 import { Pill } from '@/components/ui/Pill';
@@ -51,7 +51,7 @@ export function InboxCard({
   projects?: { id: string; name: string }[];
   /** A link opened it: marked until the page is left. */
   highlighted?: boolean;
-  /** Its switch is saving: the switch and Edit keep focus but take no input. */
+  /** Its switch is saving: Edit waits, so the form never starts from the old state. The switch itself never waits. */
   toggling: boolean;
   /** Its edit form is open: the switch waits until the form is saved or closed. */
   editing: boolean;
@@ -87,7 +87,6 @@ export function InboxCard({
   const status = inboxStatus(inbox, isDemoMode);
   const error = status.tone === 'problem' && currentError(inbox);
   const count = inbox.project_address_count;
-  const switchLocked = toggling || editing;
 
   return (
     <li id={inboxRowId(inbox.id)} tabIndex={-1}
@@ -103,9 +102,6 @@ export function InboxCard({
           </div>
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
-          {toggling && (
-            <Loader2 size={14} className="animate-spin text-zinc-400 motion-reduce:animate-none" role="status" aria-label={`Saving ${inbox.name}`} />
-          )}
           {onMembers && <IconButton icon={<Users />} size="sm" label={`Who reads ${inbox.name}`} onClick={onMembers} />}
           <Tooltip content="Edit">
             <button
@@ -126,9 +122,9 @@ export function InboxCard({
               size="sm"
               checked={inbox.enabled}
               onChange={() => {
-                if (!switchLocked) onToggle();
+                if (!editing) onToggle();
               }}
-              aria-disabled={switchLocked || undefined}
+              aria-disabled={editing || undefined}
               aria-label={`Receive mail for ${inbox.name}`}
             />
           </Tooltip>

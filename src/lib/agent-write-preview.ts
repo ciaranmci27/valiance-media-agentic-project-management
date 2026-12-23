@@ -1,3 +1,4 @@
+import { everydayKey, everydayRule, everydayText, fileSize, isRecordId } from './agent-write-fields';
 import { isProjectViewWrite, logoTarget, reviewRoute, targetLabels, type ReviewReference } from './agent-write-targets';
 import { invoiceDraftTarget } from './invoice-draft-path';
 import { invoiceRequestSchema } from './schemas/assistant-invoice';
@@ -9,12 +10,26 @@ export function isDraftReceipt(method: unknown, path: unknown): boolean {
   return method === 'POST' && typeof path === 'string' && /^\/api\/v1\/billing\/draft-notices\/relayed\/?$/.test(path);
 }
 
-/** A short notification can never stand in for a financial or access review. */
-export function needsWriteReview(action?: { type: string; details?: Record<string, unknown> | null } | null): boolean {
+type HeldAction = { type: string; details?: Record<string, unknown> | null } | null;
+
+/** A short notification can never stand in for the whole change: every held
+ * write but a reminder receipt is read as it was sent. */
+export function needsWriteReview(action?: HeldAction): boolean {
   if (action?.type !== 'agent.write') return false;
   const details = action.details;
   if (details?.personal_delivery === true) return true;
-  return !isDraftReceipt(details?.method, details?.path) && ![1, 2, 3].includes(Number(details?.risk_class));
+  return !isDraftReceipt(details?.method, details?.path) && Number(details?.risk_class) !== 1;
+}
+
+/** Money, access and an assistant's deliveries: the record names stay in the viewer's own review. */
+export function isSensitiveWrite(action?: HeldAction): boolean {
+  return needsWriteReview(action) && (action?.details?.personal_delivery === true || ![2, 3].includes(Number(action?.details?.risk_class)));
+}
+
+/** The gate found that the notification already says all of it (wholePreview),
+ * so it can be decided where it is read, in a chat too. */
+export function previewIsWhole(action?: HeldAction): boolean {
+  return action?.details?.whole_preview === true && needsWriteReview(action) && !isSensitiveWrite(action);
 }
 
 export const RECEIPT_EFFECT = 'Future checks skip these reminders. No invoice is changed or sent.';
@@ -142,6 +157,13 @@ const wording = new Map(Object.entries({
   key_ids: 'API keys', identities: 'Identity', handlers: 'Handler',
 }));
 
+// Only the everyday review uses these words.
+const everydayWording = new Map(Object.entries({
+  assignee_ids: 'Assignees', task_ids: 'Tasks', blocked_by_ids: 'Waits on', entry_ids: 'Time entries', ids: 'Suggestions', user_id: 'Written as',
+  subtask_ids: 'Subtasks in order', content_base64: 'File content', attachment_ids: 'Attachments', triage_ids: 'Emails', cc: 'Cc', bcc: 'Bcc',
+  pin: 'PIN', member_ids: 'Members', project_ids: 'Projects', project_id: 'Project', batch: 'Undo',
+}));
+
 const uuid = /\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b/i;
 
 function labelFor(key: string): string {
@@ -182,7 +204,7 @@ function displayValue(key: string, value: unknown): string | null {
 function projectViewRows(body: unknown, add: (label: string, value: string | null) => void,
   resolve: (kind: ReviewReference, id: string, parent?: string) => string | null) {
   const parsed = experienceWriteSchema.safeParse(body);
-  if (!parsed.success || parsed.data.scope !== 'project') {
+  if (!parsed.success || parsed.data.scope === 'workspace') {
     // Only a person can set workspace defaults, even on a legacy request.
     add(parsed.success && parsed.data.scope === 'workspace' ? 'Workspace defaults (owner only)' : 'Shared project settings', null);
     return;
@@ -190,6 +212,7 @@ function projectViewRows(body: unknown, add: (label: string, value: string | nul
   const { projectId, settings } = parsed.data;
   const project = resolve('project', projectId);
   add('Project', project);
+  if (parsed.data.scope === 'personal') add('Who sees it', 'Only the agent itself');
   // Still collect the references on the first pass, before names are loaded.
   const show = (label: string, value: string | null) => {
     if (project) add(label, value?.trim() && !/[\r\n]|:\/\//.test(value) && !uuid.test(value) ? value : null);
@@ -280,9 +303,12 @@ export function reviewWrite(body: unknown, reviewer?: Reviewer): WriteReview {
     hidden.add(label);
     blocked = true;
   };
-  let remaining = 12000;
+  const route = reviewer && reviewRoute(reviewer.method, reviewer.path);
+  // A held body is at most 256 KB, so an everyday change is always shown whole.
+  let remaining = route?.everyday ? 300_000 : 12000;
+  const rowLimit = route?.everyday ? 1000 : 120;
   const add = (label: string, value: string | null) => {
-    if (value === null || value.length + label.length > remaining || rows.length >= 120) {
+    if (value === null || value.length + label.length > remaining || rows.length >= rowLimit) {
       withhold(label);
       return;
     }
@@ -294,7 +320,6 @@ export function reviewWrite(body: unknown, reviewer?: Reviewer): WriteReview {
     const name = reviewer?.resolve(kind, value.toLowerCase(), parent);
     return name?.trim() || null;
   };
-  const route = reviewer && reviewRoute(reviewer.method, reviewer.path);
   if (reviewer && !route) withhold('Action');
   if (reviewer && route) {
     if (route.logo) add('Logo', logoTarget(reviewer.query ?? ''));
@@ -361,12 +386,62 @@ export function reviewWrite(body: unknown, reviewer?: Reviewer): WriteReview {
       }
     }
   }
+  /** An internal or outward change: everything sent, each reference by its name. */
+  function everyday(record: unknown, prefix: string, depth: number) {
+    if (!record || typeof record !== 'object' || Array.isArray(record) || depth > 6) return withhold(prefix.trim() || 'Request details');
+    const none = reviewer?.method === 'POST' ? 'None' : 'Clear';
+    const map = (value: object, label: string, key: string, level: number) => {
+      for (const [name, item] of Object.entries(value)) {
+        const said = everydayKey(name);
+        const row = `${label} · ${said ?? 'Other field'}`;
+        if (!said || level > 6) withhold(row);
+        else if (item === null || item === '') add(row, none);
+        else if (isRecordId(item)) {
+          const rule = everydayRule(name);
+          const kind = rule && typeof rule === 'object' ? rule.ref : key === 'roles' || key === 'values' ? 'member' : null;
+          add(row, kind && resolve(kind, item));
+        } else if (Array.isArray(item)) {
+          const texts = item.map(everydayText);
+          add(row, texts.includes(null) ? null : texts.join(', ') || none);
+        } else if (typeof item === 'object') map(item, row, key, level + 1);
+        else add(row, everydayText(item));
+      }
+    };
+    for (const [key, value] of Object.entries(record)) {
+      const label = prefix + (everydayWording.get(key) ?? labelFor(key));
+      const rule = everydayRule(key, value, record as Record<string, unknown>, reviewer?.path);
+      if (rule === null) withhold(label);
+      else if (rule === 'private') hidden.add(label);
+      else if (rule === 'file') {
+        const size = fileSize(value);
+        add(label, size && `${size}. The content is not shown here.`);
+      } else if (value === null || value === '' || (Array.isArray(value) && value.length === 0)) add(label, none);
+      else if (rule === 'secret') add(label, 'Set to a new value, not shown here');
+      else if (rule === 'map') map(value as object, label, key, depth);
+      else if (typeof rule === 'object') {
+        const ids = Array.isArray(value) ? value : [value];
+        const names = ids.slice(0, 500).map(id => resolve(rule.ref, id));
+        add(label, ids.length > 500 || names.includes(null) ? null : names.join(', '));
+      } else if (isRecordId(value)) add(label, key === 'assignee' ? resolve('member', value) : null);
+      else if (Array.isArray(value)) {
+        if (value.some(item => item && typeof item === 'object')) value.forEach((item, i) => everyday(item, `${label} ${i + 1} · `, depth + 1));
+        else {
+          const texts = value.map(everydayText);
+          add(label, texts.includes(null) ? null : texts.join(texts.some(text => text!.includes(',')) ? '\n' : ', '));
+        }
+      } else if (typeof value === 'object') everyday(value, label + ' · ', depth + 1);
+      else add(label, everydayText(value));
+    }
+  }
   if (reviewer && isProjectViewWrite(reviewer.method, reviewer.path)) projectViewRows(body, add, resolve);
   else if (reviewer && reviewer.method === 'POST' && invoiceDraftTarget(reviewer.path)) invoiceRows(body, reviewer.path, reviewer.invoice, add);
   else if (reviewer && /\/client-notifications\/?$/.test(reviewer.path)) {
     const email = assistantClientUpdate.safeParse(body);
-    if (!email.success) withhold('Client update');
-    else {
+    if (!email.success) {
+      // A company agent may send the other kinds, in words an assistant may not use.
+      add('Delivery', 'Email to the project’s client.');
+      everyday(body, '', 0);
+    } else {
       add('To', email.data.recipient);
       add('Subject', ASSISTANT_UPDATE_SUBJECT);
       add('Message', email.data.summary);
@@ -374,18 +449,35 @@ export function reviewWrite(body: unknown, reviewer?: Reviewer): WriteReview {
     }
   } else if (reviewer && /\/portal\/updates\/?$/.test(reviewer.path)) {
     const post = assistantPortalUpdate.safeParse(body);
-    if (!post.success) withhold('Portal update');
+    add('Audience', 'Everyone with access to this project’s client portal');
+    if (!post.success) everyday(body, '', 0);
     else {
-      add('Audience', 'Everyone with access to this project’s client portal');
       add('Type', post.data.update_type);
       add('Title', post.data.title);
       if (post.data.content) add('Message', post.data.content);
     }
+  } else if (route?.everyday) {
+    if (body !== null && body !== undefined) everyday(body, '', 0);
   } else if (body !== null && body !== undefined) visit(body, '', 0);
   const names = [...hidden];
   if (rows.length === targetCount && names.length > 0) blocked = true;
   return { ...(route && { action: route.action }), rows, hidden: names.length > 12 ? [...names.slice(0, 12), `${names.length - 12} more fields`] : names,
     ...(blocked ? { blocked: true } : {}) };
+}
+
+/** Whether a notification already says the whole change: one text, uncut, on
+ * the one record its summary names. `actor` may sign it with its own id. */
+export function wholePreview(write: { method: string; path: string; body: unknown; actor: string }, preview: string | null): boolean {
+  if (!preview || !write.body || typeof write.body !== 'object' || Array.isArray(write.body)) return false;
+  const sent = Object.entries(write.body).filter(([key, value]) => !(key === 'user_id' && value === write.actor));
+  if (sent.length !== 1 || typeof sent[0][1] !== 'string' || sent[0][1].replace(/\s+/g, ' ').trim() !== preview) return false;
+  const review = reviewWrite(Object.fromEntries(sent), { ...write, resolve: () => 'Record' });
+  return !review.blocked && !review.hidden.length && reviewRoute(write.method, write.path)?.targets.length === 1;
+}
+
+/** The names of what else a write sends, for a notification that shows one text of it. */
+export function otherFields(body: Record<string, unknown>, shown: string): string[] {
+  return Object.keys(body).filter(key => key !== shown && key !== 'user_id').map(key => everydayWording.get(key) ?? labelFor(key));
 }
 
 export function reviewText(review: WriteReview): string {

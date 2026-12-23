@@ -26,7 +26,7 @@ export function ProjectsStep({ onNext, onSkip, onBack }: WizardStepProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const live = projects.filter((project) => !project.archived_at);
+  const live = projects.filter((project) => project.status !== 'archived');
 
   const submit = async () => {
     const existing = new Set(live.map((project) => project.name.trim().toLowerCase()));

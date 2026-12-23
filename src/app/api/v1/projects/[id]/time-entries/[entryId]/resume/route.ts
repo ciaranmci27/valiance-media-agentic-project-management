@@ -4,7 +4,8 @@ import { notFound, badRequest } from '@/lib/api/errors';
 import { logAudit } from '@/lib/api/audit';
 import { isStalePause } from '@/lib/time-entry-utils';
 import type { TimeSegment } from '@/lib/types';
-import { apiKeyAllows, sanitizeTimeEntryForAccess } from '@/lib/api/access';
+import { sanitizeTimeEntryForAccess } from '@/lib/api/access';
+import { timeReach } from '@/lib/api/time-entries';
 import { enforceCopiesLimit } from '@/lib/api/agent-copies';
 
 export const POST = withApi(async ({ supabase, params, apiKeyId, teamMemberId, access, scopes }) => {
@@ -19,9 +20,7 @@ export const POST = withApi(async ({ supabase, params, apiKeyId, teamMemberId, a
     .maybeSingle();
 
   if (!before) throw notFound('Time entry');
-  if (!apiKeyAllows(access, scopes, 'time.manage_all') && before.member_id !== teamMemberId) {
-    throw notFound('Time entry');
-  }
+  if (!timeReach(access, scopes, teamMemberId).canChange(before)) throw notFound('Time entry');
   if (before.end_time) throw badRequest('Timer is already finalized');
 
   const segments: TimeSegment[] = Array.isArray(before.segments) ? before.segments : [];

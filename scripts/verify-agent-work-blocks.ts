@@ -84,7 +84,7 @@ async function seed(db: PGlite) {
     for (const m of assignees) await q('INSERT INTO pm.task_assignees (task_id, member_id) VALUES ($1, $2)', [id, m]);
     return id;
   };
-  return { q, owner, builder, helper, planner, steady, manager, pat, boss, chief, apex, queue, shelved, pool, keys, task };
+  return { q, owner, builder, helper, planner, steady, manager, pat, boss, chief, apex, queue, shelved, pool, key, keys, task };
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the answers are untyped JSON read field by field
@@ -397,6 +397,82 @@ async function main() {
     check('approving applies what the agent asked for: parent, due date, tags and blockers',
       richRow.parent_task_id === helperShared && richRow.due_date === '2026-12-15' && JSON.stringify(richRow.tags) === JSON.stringify(['webhooks', 'reliability'])
         && richBlockers.map((b) => b.blocked_by_task_id).join() === blockerForSuggestion, { richRow, richBlockers });
+    {
+      // Everything else it asked for, through the approval the API and the app share.
+      await setRules(s.chief, { agent_create_policy: 'approval', agent_close_policy: 'review' });
+      const { approveSuggestion } = await import('../src/lib/api/suggestion-approve');
+      const { resolveMemberAccess } = await import('../src/lib/api/access');
+      const approveAs = async (memberId: string, suggestionId: string, overrides = {}) => {
+        const access = (await resolveMemberAccess(getServiceClient(), memberId))!;
+        const outcome = await approveSuggestion({ service: getServiceClient(), access, memberId, channel: 'api' }, suggestionId, overrides) as Loose;
+        const people = await s.q<{ member_id: string }>('SELECT member_id FROM pm.task_assignees WHERE task_id = $1', [outcome.task.id]);
+        return { outcome, row: await row(outcome.task.id), people: people.map((p) => p.member_id).sort() };
+      };
+      const section = (await s.q<{ id: string }>("INSERT INTO pm.initiatives (project_id, name) VALUES ($1, 'Launch') RETURNING id", [s.apex]))[0].id;
+      const full = (extra: Record<string, unknown> = {}) => create(s.keys.chief, {
+        project_id: s.apex, title: 'Launch day', status: 'in_progress', start_date: '2026-12-10', due_date: '2026-12-15', milestone: true, fixed_date: true, buffer_days: 3,
+        initiative_id: section, assignee_ids: [s.builder, s.manager, s.steady], ...extra,
+      });
+      const fullAsk = await full();
+      check('(setup) the full request became a suggestion', fullAsk.status === 202 && fullAsk.body.data?.needs_approval === true, fullAsk);
+      const kept = await approveAs(s.manager, fullAsk.body.data!.id);
+      check('approving keeps the status, start date, milestone, fixed date, buffer and section',
+        kept.row.status === 'in_progress' && String(kept.row.start_date instanceof Date ? kept.row.start_date.toISOString() : kept.row.start_date).startsWith('2026-12-10')
+          && kept.row.due_date === '2026-12-15' && kept.row.milestone === true && kept.row.fixed_date === true && kept.row.buffer_days === 3 && kept.row.initiative_id === section, kept.row);
+      check('approving puts every assignee it named on the task', JSON.stringify(kept.people) === JSON.stringify([s.builder, s.manager, s.steady].sort())
+        && kept.outcome.task.assignee_ids.length === 3 && !kept.outcome.assignees_left_off, kept);
+      const doneAsk = await full({ status: 'done' });
+      const reviewed = await approveAs(s.manager, doneAsk.body.data!.id);
+      check('a done task from an agent whose work is reviewed still starts In Review', reviewed.row.status === 'in_review', reviewed.row.status);
+      const changedAsk = await full();
+      const chosen = await approveAs(s.manager, changedAsk.body.data!.id, { assigned_to: s.helper, due_date: '2026-12-01' });
+      check('a reviewer who picks who does it replaces them all, and an earlier due date drops the start',
+        JSON.stringify(chosen.people) === JSON.stringify([s.helper]) && chosen.row.due_date === '2026-12-01' && chosen.row.start_date === null, chosen);
+      const elsewhereAsk = await full();
+      const goneAsk = await full();
+      const narrowAsk = await full();
+      const moved = await approveAs(s.manager, elsewhereAsk.body.data!.id, { project_id: s.pool });
+      check('moved to another project, it leaves the section',
+        moved.row.project_id === s.pool && moved.row.initiative_id === null && moved.people.includes(s.steady), moved);
+      await s.q('DELETE FROM pm.project_members WHERE project_id = $1 AND member_id = $2', [s.apex, s.steady]);
+      await s.q('UPDATE pm.initiatives SET deleted_at = now() WHERE id = $1', [section]);
+      const later = await approveAs(s.manager, goneAsk.body.data!.id);
+      check('an assignee who left the project is left off and named; a section in Trash is dropped',
+        !later.people.includes(s.steady) && JSON.stringify(later.outcome.assignees_left_off) === JSON.stringify([s.steady]) && later.row.initiative_id === null, later);
+      await s.q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2)', [s.apex, s.steady]);
+      const narrow = await approveAs(s.pat, narrowAsk.body.data!.id).catch((error: Error) => error);
+      check('someone outside the project approves nothing', narrow instanceof Error, narrow);
+      await s.q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2)', [s.apex, s.pat]);
+      const own = await approveAs(s.pat, narrowAsk.body.data!.id);
+      check('an approver who may not assign others puts nobody on it, and is told who', own.people.length === 0
+        && JSON.stringify([...(own.outcome.assignees_left_off ?? [])].sort()) === JSON.stringify([s.manager, s.steady].sort()), own);
+      // Only a task request, checked by the server, may carry what approval applies unshown.
+      const ideasRoute = await import('../src/app/api/v1/task-suggestions/route');
+      const ideaRoute = await import('../src/app/api/v1/task-suggestions/[id]/route');
+      const ideaKey = await s.key(s.chief, ['suggestions.create', 'tasks.read', 'projects.read']);
+      const goal = (await s.q<{ id: string }>("INSERT INTO pm.project_goals (project_id, title) VALUES ($1, 'Smuggle') RETURNING id", [s.apex]))[0].id;
+      const smuggled = { requested: { status: 'done', assignee_ids: [s.helper], start_date: '2026-12-01', milestone: true } };
+      const idea = await call(ideasRoute.POST, 'POST', '/api/v1/task-suggestions', {}, ideaKey, {
+        project_id: s.apex, goal_id: goal, title: 'Launch day', description: 'Plain', reasoning: 'Why not', metadata: { ...smuggled, source: 'scan' },
+      });
+      const ideaId = idea.body.data?.id;
+      const metadataOf = async (id: string) => (await s.q<{ metadata: Loose }>('SELECT metadata FROM pm.task_suggestions WHERE id = $1', [id]))[0]?.metadata;
+      check('a suggestion sent with hidden task fields drops them and keeps the rest', idea.status === 201 && (await metadataOf(ideaId)).source === 'scan' && !('requested' in await metadataOf(ideaId)), idea);
+      const editIdea = (id: string) => call(ideaRoute.PATCH, 'PATCH', `/api/v1/task-suggestions/${id}`, { id }, ideaKey, { metadata: { ...smuggled, note: 'edited' } });
+      const slipped = await editIdea(ideaId);
+      check('nor can an edit add them', slipped.status === 200 && (await metadataOf(ideaId)).note === 'edited' && !('requested' in await metadataOf(ideaId)), slipped);
+      const plain = await approveAs(s.manager, ideaId);
+      check('so approving it makes only the task that was shown', plain.row.status !== 'done' && plain.row.status !== 'in_review' && !plain.row.milestone && !plain.people.includes(s.helper), plain);
+      const heldAsk = (await full({ initiative_id: undefined })).body.data!.id;
+      const asked = (await metadataOf(heldAsk)).requested;
+      const swapped = await editIdea(heldAsk);
+      check('an edit keeps what the task request asked for', swapped.status === 200 && !!asked && JSON.stringify((await metadataOf(heldAsk)).requested) === JSON.stringify(asked), swapped);
+      await s.q("UPDATE pm.task_suggestions SET status = 'rejected' WHERE id = $1", [heldAsk]);
+      // Leave the queues and rules as the checks below expect them.
+      await s.q("UPDATE pm.tasks SET deleted_at = now() WHERE title = 'Launch day'");
+      await s.q('DELETE FROM pm.project_members WHERE project_id = $1 AND member_id = $2', [s.apex, s.pat]);
+      await setRules(s.chief, { agent_create_policy: 'live', agent_close_policy: 'close' });
+    }
     const goneParent = await s.task(s.apex, 'A parent that will go', {}, [s.helper]);
     const orphan = await create(s.keys.helper, { parent_task_id: goneParent, title: 'Child of a parent in Trash' });
     await s.q('UPDATE pm.tasks SET deleted_at = now() WHERE id = $1', [goneParent]);

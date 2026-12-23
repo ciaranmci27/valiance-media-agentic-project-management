@@ -8,7 +8,8 @@ import { workspaceApi } from '@/lib/agent-workspace';
 import { returnToQueue } from './chat-queue-store';
 import { chatTimings } from './chat-timings';
 import { excerptInMessageWords } from './plain-text';
-import type { AppChatContext, AppChatMessageView, AppChatQuoteView, AppChatRef, AppChatRefItem, AppChatSendInput, AppChatThread, AppChatTopicStart, AppChatTopics } from './app-chat';
+import type { AppChatContext, AppChatMessageView, AppChatRef, AppChatRefItem, AppChatSendInput, AppChatThread, AppChatTopicStart, AppChatTopics } from './app-chat';
+import type { QuoteDraft } from './compose';
 import type { AppChatFileInput, AppChatFileView } from './app-files-shared';
 
 /**
@@ -58,7 +59,7 @@ export interface OutboxItem {
   /** Deprecated (older saved entries and the files retry): the message it quotes whole. New sends carry quotes. */
   quoteOf: string | null;
   /** What it quotes, in order, each with the reply tied to it (shown on it at once; sent as the server's quotes). */
-  quotes?: AppChatQuoteView[];
+  quotes?: QuoteDraft[];
   at: string;
   state: 'sending' | 'failed';
   error?: string;
@@ -139,7 +140,7 @@ function bodyOf(item: ChatMeta): AppChatSendInput {
 }
 
 /** Freeze the text, selected sources and uploads together, even when waiting. */
-export function makeChatMessage(agentId: string, text: string, context: AppChatContext | null, extra: { refs?: AppChatRef[]; quoteOf?: string | null; quotes?: AppChatQuoteView[]; files?: AppChatFileInput[]; previews?: AppChatFileView[]; retryOf?: string } = {}): ChatMeta {
+export function makeChatMessage(agentId: string, text: string, context: AppChatContext | null, extra: { refs?: AppChatRef[]; quoteOf?: string | null; quotes?: QuoteDraft[]; files?: AppChatFileInput[]; previews?: AppChatFileView[]; retryOf?: string } = {}): ChatMeta {
   const refs = extra.refs ?? [];
   // The context shown on it at once: the first task or project it points at, else the one given.
   const first = refs.find((ref) => ref.kind === 'task' || ref.kind === 'project');
@@ -255,7 +256,7 @@ export function chatMessageFrom(agentId: string, messageId: string): 'me' | 'age
  * message that is not loaded. A read that fails keeps the quote (sending
  * says if it is gone).
  */
-export async function goneChatQuotes<T extends Pick<AppChatQuoteView, 'message_id' | 'excerpt'>>(agentId: string, quotes: readonly T[]): Promise<T[]> {
+export async function goneChatQuotes<T extends Pick<QuoteDraft, 'message_id' | 'excerpt'>>(agentId: string, quotes: readonly T[]): Promise<T[]> {
   const loaded = new Map<string, OwnWords>((peekRead(appChatThreadRead(agentId))?.messages ?? []).map((message) => [message.id.toLowerCase(), message]));
   const ids = [...new Set(quotes.map((quote) => quote.message_id.toLowerCase()))].filter((id) => !loaded.has(id));
   const fetched = new Map<string, OwnWords | null>();

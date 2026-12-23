@@ -7,7 +7,7 @@ import { forbidden, badRequest, notFound } from '@/lib/api/errors';
 import { insertTaskSuggestion } from '@/lib/supabase/queries';
 import { logAudit } from '@/lib/api/audit';
 import { accessAllows, accessAllowsProject } from '@/lib/api/access';
-import { assertSuggestionEmailReadable } from '@/lib/api/suggestion-email';
+import { assertSuggestionEmailReadable, ownMetadata } from '@/lib/api/suggestion-email';
 import { postgrestList, trashedProjectIds } from '@/lib/supabase/trash';
 import { gateAgentWork, workGiverOf } from '@/lib/api/agent-access';
 
@@ -116,6 +116,7 @@ export const POST = withApi(async ({ supabase, body, apiKeyId, teamMemberId, acc
 
   const suggestion = await insertTaskSuggestion(supabase, {
     ...suggestionBody,
+    metadata: ownMetadata(suggestionBody.metadata),
     ...(bundleKey ? { bundle_key: bundleKey } : {}),
     proposed_by: teamMemberId,
     status: 'pending',

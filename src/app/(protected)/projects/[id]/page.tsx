@@ -36,7 +36,7 @@ import {
   projectSectionsRead, projectPaymentsRead, projectsModeRead, useBillingToday,
 } from '@/lib/reads';
 import { isRunning } from '@/lib/time-entry-utils';
-import { hasPermission, canOpenInbox } from '@/lib/access-control';
+import { hasPermission, canOpenInbox, canReadClientEmail } from '@/lib/access-control';
 import { ProjectAgentsTab } from '@/components/agent/ProjectAgentsTab';
 import { HomeProjectPill } from '@/components/projects/HomeProjectPill';
 import { HiddenByHomeOnly } from '@/components/projects/HiddenByHomeOnly';
@@ -94,7 +94,7 @@ function ProjectDetail({ projectId }: { projectId: string }) {
   const canManageProject = hasPermission(access, 'projects.manage');
   const canReadContacts = hasPermission(access, 'contacts.read') || hasPermission(access, 'contacts.read_all');
   const canReadPortal = hasPermission(access, 'portal.read') || hasPermission(access, 'portal.manage');
-  const canReadCommunications = hasPermission(access, 'communications.read') || hasPermission(access, 'communications.manage');
+  const canReadCommunications = canReadClientEmail(access);
   const canReadInbox = canOpenInbox(access);
   const canReadCredentials = hasPermission(access, 'credentials.reveal_shared') || hasPermission(access, 'credentials.manage');
   const canReadForecast = hasPermission(access, 'invoices.read');

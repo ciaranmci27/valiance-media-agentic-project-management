@@ -48,14 +48,14 @@ export function KeyLifetimeSection({ agentsOn }: { agentsOn: boolean }) {
           method: 'PATCH', body: { personal_key_lifetime_days: keyLifetimeDays(personal!) },
         });
         if (peekReadBase(personalKeyLifetimeRead) === personalRead.data) setReadData(personalKeyLifetimeRead, () => next);
-        setPersonal(null);
+        setPersonal((edit) => (edit === personal ? null : edit));
       }
       if (agentChanged) {
         const next = await workspaceApi<{ agent_key_lifetime_days: number | null }>('/api/workspace/key-settings', {
           method: 'PATCH', body: { agent_key_lifetime_days: keyLifetimeDays(agent!) },
         });
         if (peekReadBase(agentKeyLifetimeRead) === agentRead.data) setReadData(agentKeyLifetimeRead, () => next);
-        setAgent(null);
+        setAgent((edit) => (edit === agent ? null : edit));
       }
       invalidateTables(['business_settings', 'api_audit_log']);
     } finally {
@@ -78,7 +78,6 @@ export function KeyLifetimeSection({ agentsOn }: { agentsOn: boolean }) {
           <Select
             label="People's keys"
             value={personal!}
-            disabled={busy}
             onChange={setPersonal}
             options={keyLifetimeSettingOptions(personalDays ?? null)}
             helperText="New keys start here, and a rotated key keeps its own length within it. Only an Owner can make one that lasts longer."
@@ -87,7 +86,6 @@ export function KeyLifetimeSection({ agentsOn }: { agentsOn: boolean }) {
             <Select
               label="AI agent keys"
               value={agent!}
-              disabled={busy}
               onChange={setAgent}
               options={agentKeyLifetimeSettingOptions(agentDays ?? null)}
               helperText="Every new company agent key lasts this long, and so does each key a rotation makes. Replace it before it ends to keep the agent connected."

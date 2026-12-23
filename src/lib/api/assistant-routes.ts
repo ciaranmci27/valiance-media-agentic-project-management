@@ -47,6 +47,8 @@ allow(body => ['chat.attachments.read', 'files.read', 'files.upload', body.proje
 allow(['questions.read'], 'GET questions', 'GET questions/:', 'GET approvals', 'GET approvals/:');
 // Questions can embed executable actions (e.g. changing project settings).
 allow((body) => body.action ? null : [], 'POST questions');
+// Only one it asked itself: the handler checks who is asking.
+allow([], 'POST questions/:/cancel');
 
 allow(['team.read'], 'GET team-members', 'GET team-members/:');
 allow(['projects.read'], 'GET projects', 'GET projects/:', 'GET team-members/:/profile', 'GET agents/me/projects', 'GET projects/:/agents');
@@ -235,7 +237,7 @@ allow((body) => Object.keys(body).every(key => proposalText.has(key)
   || (Object.hasOwn(proposalDefaults, key) && body[key] === proposalDefaults[key])) ? ['proposals.edit'] : null, 'POST leads/:/proposals');
 allow((body) => Object.keys(body).every(key => proposalText.has(key)) ? ['proposals.edit'] : null, 'PATCH leads/:/proposals/:');
 
-allow(['invoices.read'], 'GET invoices', 'GET projects/:/invoices', 'GET projects/:/invoices/:', 'GET projects/:/invoices/:/payments');
+allow(['invoices.read'], 'GET invoices', 'GET projects/:/invoices', 'GET projects/:/invoices/:', 'GET projects/:/invoices/:/payments', 'GET projects/:/unbilled-hours');
 allow(['invoices.draft'], 'POST projects/:/invoice-drafts', 'POST projects/:/invoice-drafts/:');
 allow(['invoices.notices'], 'GET billing/draft-notices', 'POST billing/draft-notices/relayed');
 allow(['retainers.read', 'invoices.read'], 'GET projects/:/retainers');
@@ -300,4 +302,10 @@ export function assistantRouteActions(method: string, path: string, body?: unkno
   if (actions?.includes('inbox.drafts') && !actions.includes('inbox.read') && draftOnly.has(routeKey)) return ['inbox.drafts'];
   const policy = routes.get(routeKey);
   return policy ? policy(record(body), new URLSearchParams(question < 0 ? '' : path.slice(question + 1))) : null;
+}
+
+/** The fields that close a route the assistant may otherwise use, each on its own. Empty when the whole route is closed. */
+export function assistantRefusedFields(method: string, path: string, body: unknown): string[] {
+  if (!assistantRouteActions(method, path)) return [];
+  return Object.entries(record(body)).filter(([field, value]) => !assistantRouteActions(method, path, { [field]: value })).map(([field]) => field);
 }

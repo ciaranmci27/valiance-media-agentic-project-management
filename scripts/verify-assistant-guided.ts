@@ -13,7 +13,8 @@ async function verify() {
       NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fake-anon-key', NEXT_PUBLIC_APP_URL: 'http://localhost' });
     const mcp = await import('../src/app/api/mcp/route');
     const { getServiceClient } = await import('../src/lib/api/supabase-service');
-    const { resolveMemberAccess } = await import('../src/lib/api/access');
+    const { checkMemberAccess, resolveMemberAccess } = await import('../src/lib/api/access');
+    const { createPmClient } = await import('../src/lib/supabase/pm-client');
     const { chooseFeature, readPersonalOptions, reviewFeatures, decideFeature } = await import('../src/lib/api/assistant-management');
     const { assistantCapabilities } = await import('../src/lib/api/assistant-access');
     const { assistantMcpSupport } = await import('../src/lib/mcp/assistant-support');
@@ -39,6 +40,11 @@ async function verify() {
       VALUES ($1,$2,$3,$4,'stock','{triage}','{}')`, [key, agent, person, report]);
     const boss = (await resolveMemberAccess(client, owner))!;
     const me = (await resolveMemberAccess(client, person))!;
+    // A database that cannot answer is not a lost permission: screens retry a 503, and a gate still stays shut.
+    const down = createPmClient('http://127.0.0.1:9', 'fake-service-key');
+    await assert.rejects(checkMemberAccess(down, person), { statusCode: 503 });
+    assert.equal(await resolveMemberAccess(down, person), null);
+    assert.equal(await checkMemberAccess(client, randomUUID()), null);
     const rights = () => assistantCapabilities(client, agent, me, { running: true });
     type Setting = Parameters<typeof chooseFeature>[2]['setting'];
     const change = async (setting: Setting, action: 'adopt'|'request'|'enable'|'disable') => {

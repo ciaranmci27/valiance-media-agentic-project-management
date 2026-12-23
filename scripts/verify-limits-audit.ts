@@ -459,6 +459,9 @@ async function main() {
     await finishRun(s.keys.bolt.secret, under.body.data.id);
     const before = await count("SELECT count(*)::int AS n FROM pm.team_member_notifications WHERE entity_id = $1 AND title LIKE '%spent its budget%'", [s.bolt]);
     const over = await usage(s.keys.bolt.secret, 'u-over-1', 1.5);
+    // The notice is sent after the answer: on a busy machine it takes longer than one settle.
+    const spent = () => count("SELECT count(*)::int AS n FROM pm.team_member_notifications WHERE entity_id = $1 AND title LIKE '%spent its budget%'", [s.bolt]);
+    for (let i = 0; i < 40 && !(await spent()); i++) await settle();
     await settle();
     const recorded = await count("SELECT count(*)::int AS n FROM pm.agent_activities WHERE agent_id = $1 AND metadata->>'source_usage_id' = 'u-over-1'", [s.bolt]);
     const told = (await s.q<Loose>("SELECT user_id FROM pm.team_member_notifications WHERE entity_id = $1 AND title LIKE '%spent its budget%'", [s.bolt])).map((r: Loose) => r.user_id);

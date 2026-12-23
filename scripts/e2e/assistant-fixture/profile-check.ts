@@ -258,7 +258,7 @@ async function exerciseProjectSetup(page: Page) {
     if (path === 'agents/test') return reply(detail);
     if (path === 'agent-templates') {
       await pending;
-      if (++tries === 1) return route.fulfill({ status: 503, json: { success: false, error: 'Offline' } });
+      if (++tries === 1) return route.fulfill({ status: 400, json: { success: false, error: 'Offline' } });
       if (tries === 2) return reply({ templates: [] });
       return reply({ templates: [{ key: 'writer', label: 'Writer', settings: [
         { key: 'tone', label: 'Tone', type: 'text', default: 'friendly' },
@@ -324,7 +324,7 @@ async function exerciseProfileSections(page: Page, screenshot: (name: string) =>
       if (path === 'agents/test/' + section) await waitSection;
       if (path === 'agents/test/billing') return reply({ may_bill: false, project_ids: [], projects: 'all', billing_multiplier: 1, hourly_rate: null });
       if (path === 'agents/test/autonomy' && tab === 'rules' && reads.filter(p => p === path).length === 1) {
-        return route.fulfill({ status: 500, json: { success: false, error: 'Interrupted' } });
+        return route.fulfill({ status: 400, json: { success: false, error: 'Interrupted' } });
       }
       if (path === 'agents/test/autonomy') {
         if (route.request().method() === 'PUT') {

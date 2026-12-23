@@ -364,11 +364,18 @@ export async function myAssistantView(service: SupabaseClient, memberId: string,
   ]);
   const base: MyAssistantView = { enabled: settings.enabled, label: settings.label, agents_on: agentsOn, assistant: null, connections: [] };
   if (!agent) return base;
+  // Recheck the switch with the agent’s current state before releasing held chat.
+  const statesRead = statesOf(service, [agent]);
+  const preferencesRead = readStylePreferences(service, agent.id, false, memberId).then(result => result.preferences);
+  const inboxesRead = accessAllows(access, 'inbound_email.personal', 'app') ? personalInboxIds(service, memberId) : Promise.resolve([]);
+  // Most of what decides the controls does not depend on the answers above, so it starts with them.
+  const capabilityRead = assistantCapabilities(service, agent.id, access, {
+    switches: preferencesRead.then(({ switches }) => switches),
+    running: statesRead.then(all => all.get(agent.id)!.state === 'working'), inboxIds: inboxesRead,
+  });
+  capabilityRead.catch(() => undefined); // Handled below, once the page's own reads are in.
   const [states, preferences, inboxes, connections, person, setup] = await Promise.all([
-    // Recheck the switch with the agent’s current state before releasing held chat.
-    statesOf(service, [agent]),
-    readStylePreferences(service, agent.id, false, memberId).then(result => result.preferences),
-    accessAllows(access, 'inbound_email.personal', 'app') ? personalInboxIds(service, memberId) : [],
+    statesRead, preferencesRead, inboxesRead,
     personalConnections(service),
     service.from('team_members').select('id, name, role').eq('id', memberId).maybeSingle().then(({ data }) => data as Row | null),
     readSetupStored(service, agent.id),
@@ -383,10 +390,7 @@ export async function myAssistantView(service: SupabaseClient, memberId: string,
     : 'admin' as const;
   // Finish notification and held-chat work even if a capability read fails.
   const [fixerResult, capabilityResult] = await Promise.allSettled([
-    fixerRead,
-    assistantCapabilities(service, agent.id, access, {
-      switches: preferences.switches, running: state === 'working', inboxIds: inboxes,
-    }),
+    fixerRead, capabilityRead,
     state === 'working' && deliverHeldChatSafely(service, agent.id),
   ]);
   if (fixerResult.status === 'rejected') throw fixerResult.reason;

@@ -111,7 +111,7 @@ export const CRM_TOOLS: PmTool[] = [
     name: 'update_lead',
     lead: "Change a lead's details or stage.",
     progressLabel: 'Updating a lead',
-    detail: 'Send only what changes: name, email, phone, company, source, status (new, contacted, qualified, proposal, won, lost), notes, assigned_to, contact_id. member_ids replaces the whole list. To make it a project, use convert_lead instead of status won.',
+    detail: 'Send only what changes: name, email, phone, company, source, status (new, contacted, qualified, proposal, won, lost), notes, assigned_to, contact_id. member_ids replaces the whole list. A new name, email, phone or company also reaches the linked contact when it still had the old value and you may edit contacts; meta.linked_contact says what changed there and what did not. To make it a project, use convert_lead instead of status won.',
     input: updateLeadSchema.extend({ lead_id: id('lead_id') }).strict().refine(atLeastOne(keysOf(updateLeadSchema)), sendOne),
     permission: 'leads.manage',
     method: 'PATCH',
@@ -603,7 +603,7 @@ export const CRM_TOOLS: PmTool[] = [
     name: 'review_time_entries',
     lead: "Approve or reject people's finished time on a project.",
     progressLabel: 'Reviewing time entries',
-    detail: 'Needs time.approve, which agents never hold by default. entry_ids: pending, finished entries in this project; decision approved or rejected, reason optional. Nobody approves their own time. Answers the entries reviewed.',
+    detail: 'Needs time.approve, which agents never hold by default. entry_ids: finished entries in this project, pending or rejected; decision approved or rejected, reason optional. Nobody approves their own time. Answers the entries; meta.skipped names any left as they were (already approved, or still running) and why.',
     input: z.object({
       project_id: id('project_id'),
       entry_ids: z.array(id('entry_ids')).min(1),

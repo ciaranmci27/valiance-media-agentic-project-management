@@ -293,7 +293,7 @@ export function MyInboxSetup({ initial, onDone, doneLabel = 'Done', intro = true
 
         {step === 'assistant' && assistant && inbox && (
           <StepPanel stepKey="my-assistant" title="Should your assistant sort it?" description="Optional. You can receive mail without automatic sorting.">
-            <InboxSorting assistant={assistant} isDemo={isDemoMode} busy={busy} onSaving={setBusy} />
+            <InboxSorting assistant={assistant} isDemo={isDemoMode} />
             <StepFooter onBack={() => setStep('forward')} onNext={() => setStep('done')} busy={busy} />
           </StepPanel>
         )}

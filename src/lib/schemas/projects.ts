@@ -27,6 +27,16 @@ export const projectDatesSchema = z.object({
 
 export const DELIVERY_CREATE_ERROR = 'Set delivery details after creating the project.';
 const patchOnly = z.never({ error: DELIVERY_CREATE_ERROR }).optional();
+/** Billing, as the Edit project panel sets it. */
+const projectBilling = {
+  hourly_rate: z.number().min(0).max(99_999_999).nullable().optional(),
+  budget_type: z.enum(['hours', 'amount']).nullable().optional(),
+  budget_value: z.number().min(0).max(9_999_999_999).nullable().optional(),
+  billing_address: z.string().max(2000).nullable().optional(),
+  billing_email: z.string().max(320).nullable().optional(),
+  tax_rate: z.number().min(0).max(100).nullable().optional(),
+};
+
 export const createProjectSchema = z.object({
   lead_id: patchOnly,
   project_brief: patchOnly,
@@ -42,6 +52,8 @@ export const createProjectSchema = z.object({
   hourly_tracking: z.boolean().default(false),
   time_tracking_enabled: z.boolean().default(false),
   client_time_billing: z.enum(['hourly', 'included']).default('included'),
+  // Billing, as an update takes it; only with billing.manage on the key (else listed in meta.ignored_fields).
+  ...projectBilling,
   autonomous_enabled: z.boolean().default(false),
   auto_merge_enabled: z.boolean().default(false),
   integration_branch: z.string().trim().min(1).default('dev'),
@@ -81,11 +93,6 @@ export const updateProjectSchema = z.object({
   suggestions_per_cycle: z.number().int().min(1).optional(),
   repo_path: z.string().nullable().optional(),
   member_ids: z.array(z.string().uuid()).optional(),
-  // Billing, as the Edit project panel sets it; only with billing.manage on the key (else listed in meta.ignored_fields).
-  hourly_rate: z.number().min(0).max(99_999_999).nullable().optional(),
-  budget_type: z.enum(['hours', 'amount']).nullable().optional(),
-  budget_value: z.number().min(0).max(9_999_999_999).nullable().optional(),
-  billing_address: z.string().max(2000).nullable().optional(),
-  billing_email: z.string().max(320).nullable().optional(),
-  tax_rate: z.number().min(0).max(100).nullable().optional(),
+  // Only with billing.manage on the key (else listed in meta.ignored_fields).
+  ...projectBilling,
 }).refine(orderedDates, dateIssue);

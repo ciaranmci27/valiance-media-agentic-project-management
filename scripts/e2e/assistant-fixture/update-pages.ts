@@ -9,7 +9,7 @@ export async function exerciseUpdateRetry(page: Page, screen: (name: string) => 
     const before = new URL(route.request().url()).searchParams.get('before');
     if (before) {
       seen.push(before);
-      if (seen.length === 1) return route.fulfill({ status: 503, json: { success: false, error: 'offline' } });
+      if (seen.length === 1) return route.fulfill({ status: 400, json: { success: false, error: 'offline' } });
     }
     const items = Array.from({ length: before ? 10 : 5 }, (_, index) => {
       const n = index + (before ? 6 : 1);

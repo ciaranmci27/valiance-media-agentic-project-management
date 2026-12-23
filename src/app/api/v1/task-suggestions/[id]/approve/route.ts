@@ -3,13 +3,13 @@ import { success } from '@/lib/api/response';
 import { approveSuggestionSchema } from '@/lib/schemas';
 import { requireAgentsEnabled } from '@/lib/api/agents';
 import { notFound, badRequest, forbidden } from '@/lib/api/errors';
-import { approveSuggestionAtomically } from '@/lib/api/suggestion-approve';
+import { approveSuggestionAtomically, otherAssignees, type ApproveOverrides } from '@/lib/api/suggestion-approve';
 import { logAudit } from '@/lib/api/audit';
-import { accessAllowsProject } from '@/lib/api/access';
+import { accessAllowsProject, apiKeyAllows } from '@/lib/api/access';
 import { linkApprovedSuggestionEmail } from '@/lib/api/suggestion-email';
 import { gateSuggestionApproval } from '@/lib/api/agent-access';
 
-export const POST = withApi<any, { id: string }>(async ({ supabase, params, body, apiKeyId, teamMemberId, access }) => {
+export const POST = withApi<any, { id: string }>(async ({ supabase, params, body, apiKeyId, teamMemberId, access, scopes }) => {
   requireAgentsEnabled(access);
 
   const { data: before } = await supabase
@@ -32,7 +32,9 @@ export const POST = withApi<any, { id: string }>(async ({ supabase, params, body
 
   const reviewedBy = teamMemberId || apiKeyId;
   // One transaction: never approved with no task (lib/api/suggestion-approve.ts).
-  const result = await approveSuggestionAtomically(supabase, params.id, (body || {}) as any, reviewedBy, { suggestion: before });
+  const overrides = (body || {}) as ApproveOverrides;
+  const others = await otherAssignees(supabase, access, teamMemberId, before, overrides, apiKeyAllows(access, scopes, 'tasks.manage_all'));
+  const result = await approveSuggestionAtomically(supabase, params.id, overrides, reviewedBy, { suggestion: before, others });
   // Made from an email: the email is linked to the new task, when the approver reads its inbox.
   if (teamMemberId) await linkApprovedSuggestionEmail(supabase, { suggestionId: params.id, memberId: teamMemberId, access, channel: 'api' })
     .catch((error) => console.error('[suggestions] approve: linking the email failed:', error));
@@ -50,5 +52,5 @@ export const POST = withApi<any, { id: string }>(async ({ supabase, params, body
     statusCode: 200,
   });
 
-  return success({ suggestion: result.suggestion, task: result.task });
+  return success({ suggestion: result.suggestion, task: result.task, ...(result.assignees_left_off ? { assignees_left_off: result.assignees_left_off } : {}) });
 }, { schema: approveSuggestionSchema, permission: 'suggestions.manage' });

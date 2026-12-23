@@ -1,7 +1,7 @@
 'use client';
 
 import { useAuth } from '@/lib/auth-context';
-import { canOpenInbox, hasPermission, isModuleEnabled } from '@/lib/access-control';
+import { canOpenInbox, canReadClientEmail, hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { useCustomProjectTabs } from '@/lib/extensions/hooks';
 import { PROJECT_SECTION_LABEL } from '@/lib/project-sections';
 import { projectTabLayout, type ProjectCoreView, type ProjectTabLayoutTab, type ProjectView } from '@/lib/project-tabs';
@@ -38,7 +38,7 @@ export function useProjectViews(project: Project | undefined) {
   const canEditProject = canManageProject || hasPermission(access, 'project_members.manage');
   const canReadFiles = hasPermission(access, 'files.read');
   const canReadPortal = hasPermission(access, 'portal.read') || hasPermission(access, 'portal.manage');
-  const canReadCommunications = hasPermission(access, 'communications.read') || hasPermission(access, 'communications.manage');
+  const canReadCommunications = canReadClientEmail(access);
   const canReadInbox = canOpenInbox(access);
   const canReadCredentials = hasPermission(access, 'credentials.reveal_shared') || hasPermission(access, 'credentials.manage');
   const canReadInvoices = hasPermission(access, 'invoices.read') || hasPermission(access, 'invoices.manage');

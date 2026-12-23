@@ -6,6 +6,7 @@ import * as retainerAmounts from '@/app/api/v1/projects/[id]/retainers/[retainer
 import * as retainerPeriods from '@/app/api/v1/projects/[id]/retainers/[retainerId]/periods/route';
 import * as retainerDuePeriods from '@/app/api/v1/projects/[id]/retainers/due-periods/route';
 import * as billingPlan from '@/app/api/v1/projects/[id]/billing-plan/route';
+import * as unbilledHours from '@/app/api/v1/projects/[id]/unbilled-hours/route';
 import * as invoiceDetails from '@/app/api/v1/billing/invoice-details/route';
 import * as hourApprovals from '@/app/api/v1/time/hour-approvals/route';
 import * as payRates from '@/app/api/v1/payroll/rates/route';
@@ -22,6 +23,8 @@ export const MONEY_ROUTE_MODULES: Record<string, Partial<Record<HttpMethod, unkn
   '/api/v1/projects/{id}/retainers/due-periods': retainerDuePeriods,
   // Billing plan
   '/api/v1/projects/{id}/billing-plan': billingPlan,
+  // Hours not billed yet
+  '/api/v1/projects/{id}/unbilled-hours': unbilledHours,
   // Company invoice details
   '/api/v1/billing/invoice-details': invoiceDetails,
   // Hour approvals

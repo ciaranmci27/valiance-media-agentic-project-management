@@ -77,6 +77,8 @@ export async function insertProject(
       suggestions_per_cycle: project.suggestions_per_cycle ?? 2,
       repo_path: project.repo_path ?? null,
       created_by: project.created_by,
+      ...Object.fromEntries((['time_tracking_enabled', 'client_time_billing', 'hourly_rate', 'budget_type', 'budget_value', 'billing_address', 'billing_email', 'tax_rate'] as const)
+        .filter((field) => project[field] !== undefined).map((field) => [field, project[field]])),
     })
     .select()
     .single();
@@ -644,6 +646,7 @@ export async function fetchAllProjectContacts(supabase: SupabaseClient) {
   return (data || []) as ProjectContact[];
 }
 
+/** Links a contact. As primary client it replaces the current one in one transaction, promoting the contact's link when it has one. */
 export async function addProjectContact(
   supabase: SupabaseClient,
   projectId: string,
@@ -652,26 +655,12 @@ export async function addProjectContact(
   customRole: string | null,
   isPrimaryClient: boolean
 ) {
-  // If setting as primary client, unset existing primary on this project first
-  if (isPrimaryClient) {
-    await supabase
-      .from('project_contacts')
-      .update({ is_primary_client: false })
-      .eq('project_id', projectId)
-      .eq('is_primary_client', true);
-  }
-
-  const { data, error } = await supabase
-    .from('project_contacts')
-    .insert({
-      project_id: projectId,
-      contact_id: contactId,
-      role,
-      custom_role: customRole,
-      is_primary_client: isPrimaryClient,
-    })
-    .select('*, contact:contacts(*)')
-    .single();
+  const { data, error } = await supabase.rpc('save_project_contact', {
+    p_project: projectId,
+    p_link: null,
+    p_contact: contactId,
+    p_fields: { role, custom_role: customRole, is_primary_client: isPrimaryClient },
+  });
 
   if (error) throw error;
   return data as ProjectContact;
@@ -683,21 +672,12 @@ export async function updateProjectContact(
   projectId: string,
   updates: Partial<Pick<ProjectContact, 'role' | 'custom_role' | 'is_primary_client'>>
 ) {
-  // If setting as primary client, unset existing primary on this project first
-  if (updates.is_primary_client) {
-    await supabase
-      .from('project_contacts')
-      .update({ is_primary_client: false })
-      .eq('project_id', projectId)
-      .eq('is_primary_client', true);
-  }
-
-  const { data, error } = await supabase
-    .from('project_contacts')
-    .update(updates)
-    .eq('id', id)
-    .select('*, contact:contacts(*)')
-    .single();
+  const { data, error } = await supabase.rpc('save_project_contact', {
+    p_project: projectId,
+    p_link: id,
+    p_contact: null,
+    p_fields: updates,
+  });
 
   if (error) throw error;
   return data as ProjectContact;
@@ -1269,18 +1249,12 @@ export async function upsertPortalSettings(
     const { data, error } = await supabase
       .from('portal_settings')
       .insert({
+        enabled: false,
+        accent_color: DEFAULT_ITEM_COLOR,
+        // Every setting sent is saved; the rest take the column defaults.
+        ...settings,
         project_id: projectId,
         token,
-        enabled: settings.enabled ?? false,
-        pin: settings.pin ?? null,
-        welcome_message: settings.welcome_message ?? '',
-        logo_url: settings.logo_url ?? '',
-        accent_color: settings.accent_color ?? DEFAULT_ITEM_COLOR,
-        show_progress: settings.show_progress ?? true,
-        show_files: settings.show_files ?? true,
-        show_hours: settings.show_hours ?? true,
-        show_updates: settings.show_updates ?? true,
-        section_order: settings.section_order ?? ['show_progress', 'show_hours', 'show_updates', 'show_files', 'show_credentials', 'show_invoices'],
       })
       .select()
       .single();
@@ -1999,17 +1973,19 @@ export async function composeApprovedTask(
   // What an agent asked for when its rules turned its new task into this
   // suggestion: applied on approval, where it still fits.
   const requested = (metadata.requested && typeof metadata.requested === 'object' ? metadata.requested : {}) as {
-    due_date?: unknown; tags?: unknown; blocked_by_ids?: unknown; parent_task_id?: unknown;
+    status?: unknown; start_date?: unknown; due_date?: unknown; milestone?: unknown; fixed_date?: unknown; buffer_days?: unknown;
+    tags?: unknown; assignee_ids?: unknown; blocked_by_ids?: unknown; parent_task_id?: unknown; initiative_id?: unknown;
   };
   const requestedTags = Array.isArray(requested.tags) ? requested.tags.filter((tag): tag is string => typeof tag === 'string') : [];
   const composedDescription = proposedFix ? `${suggestion.description}\n\nProposed fix: ${proposedFix}` : suggestion.description;
+  const dueDate = taskOverrides.due_date || (typeof requested.due_date === 'string' ? requested.due_date : null);
   const taskData: Record<string, any> = {
     project_id: taskOverrides.project_id || suggestion.project_id,
     title: suggestion.title,
     description: composedDescription,
-    status: 'todo' as const,
+    status: (typeof requested.status === 'string' ? requested.status : 'todo') as Task['status'],
     priority: (taskOverrides.priority || suggestion.priority) as Task['priority'],
-    due_date: taskOverrides.due_date || (typeof requested.due_date === 'string' ? requested.due_date : null),
+    due_date: dueDate,
     tags: requestedTags,
     source_task_suggestion_id: id,
     project_goal_id: suggestion.goal_id,
@@ -2020,6 +1996,25 @@ export async function composeApprovedTask(
   };
   if (resolvedTaskType) taskData.task_type = resolvedTaskType;
   if (resolvedReadiness) taskData.ai_readiness = resolvedReadiness;
+  // A due date the reviewer moved before the asked start drops the start: the two cannot both stand.
+  if (typeof requested.start_date === 'string' && requested.start_date && !(dueDate && requested.start_date > dueDate)) {
+    taskData.start_date = requested.start_date;
+  }
+  if (typeof requested.milestone === 'boolean') taskData.milestone = requested.milestone;
+  if (typeof requested.fixed_date === 'boolean') taskData.fixed_date = requested.fixed_date;
+  if (typeof requested.buffer_days === 'number') taskData.buffer_days = requested.buffer_days;
+  // The section, while it is still one of the task's project (a subtask takes its parent's, set by the database).
+  if (typeof requested.initiative_id === 'string') {
+    const { data: section, error: sectionError } = await supabase
+      .from('initiatives')
+      .select('id')
+      .eq('id', requested.initiative_id)
+      .eq('project_id', taskData.project_id)
+      .is('deleted_at', null)
+      .maybeSingle();
+    if (sectionError) throw sectionError;
+    if (section) taskData.initiative_id = requested.initiative_id;
+  }
   // A suggestion an agent made in place of a task (its rules need approval)
   // may carry an incident key: the task takes it, unless an open task in the
   // project took it meanwhile (then the repeats are counted there).
@@ -2971,15 +2966,19 @@ export async function fetchProjectInvoice(supabase: SupabaseClient, id: string) 
   return data ? hydrateInvoice(data as Record<string, unknown>) : null;
 }
 
-export async function fetchAllProjectInvoices(supabase: SupabaseClient) {
-  const data = await fetchAllRows((from, to, count) => supabase
-    .from('project_invoices')
-    .select(INVOICE_COLUMNS, { count })
-    .is('deleted_at', null)
-    .is('invoice_payments.deleted_at', null)
-    .order('date', { ascending: false })
-    .order('id')
-    .range(from, to));
+/** Every invoice, or every one of a project's. */
+export async function fetchAllProjectInvoices(supabase: SupabaseClient, projectId?: string) {
+  const data = await fetchAllRows((from, to, count) => {
+    const query = supabase
+      .from('project_invoices')
+      .select(INVOICE_COLUMNS, { count })
+      .is('deleted_at', null)
+      .is('invoice_payments.deleted_at', null);
+    return (projectId ? query.eq('project_id', projectId) : query)
+      .order('date', { ascending: false })
+      .order('id')
+      .range(from, to);
+  });
   // Hydrate line_items via lazy synthesis so consumers always see a populated array.
   return data.map((row) => hydrateInvoice(row as Record<string, unknown>));
 }

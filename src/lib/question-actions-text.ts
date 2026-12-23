@@ -1,4 +1,4 @@
-import { heldReceipt, needsWriteReview } from './agent-write-preview';
+import { heldReceipt, isSensitiveWrite } from './agent-write-preview';
 import { reviewRoute } from './agent-write-targets';
 
 /**
@@ -38,7 +38,7 @@ function effect(action: ActionForWords, projectName: string | null, personName?:
     // Correct old sensitive summaries that named the parent. Other writes
     // can share a route and have different effects based on the request body.
     const { method, path } = action.details;
-    const route = needsWriteReview(action) && typeof method === 'string' && typeof path === 'string'
+    const route = isSensitiveWrite(action) && typeof method === 'string' && typeof path === 'string'
       ? reviewRoute(method, path) : null;
     const does = heldReceipt(action.details) ?? route?.action
       ?? (typeof action.details.does === 'string' && action.details.does.trim() ? action.details.does.trim() : 'make this change');

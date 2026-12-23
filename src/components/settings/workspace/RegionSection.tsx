@@ -118,10 +118,10 @@ export function RegionSection({ onDirty }: { onDirty: (dirty: boolean) => void }
               <legend className="sr-only">Region settings</legend>
               <RegionFields
                 value={form}
-                disabled={!!migration || saving}
+                disabled={!!migration}
                 onChange={(patch) => {
                   const next = { ...form, ...patch };
-                  setDraft(sameRegion(next, saved) ? null : next);
+                  setDraft(!saving && sameRegion(next, saved) ? null : next);
                   setLine(null);
                 }}
                 currencyHint={`New invoices, retainers and billing plans use ${form.currency}. Existing ones keep their currency. Rates and budgets display in ${form.currency} without conversion.`}

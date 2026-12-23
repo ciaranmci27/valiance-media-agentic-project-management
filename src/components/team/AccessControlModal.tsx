@@ -1,5 +1,6 @@
 'use client';
 
+import { inLane } from '@/lib/instant-save';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Checkbox } from '@/components/ui/inputs/Checkbox';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -68,7 +69,8 @@ function AccessEditor({ team, initialMemberId, kind = 'people', onClose }: Acces
   const [preferredChannel, setChannel] = useState<AccessChannel>('app');
   const [readState, setReadState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [attempt, setAttempt] = useState(0);
-  const pending = useRef(new Set<string>());
+  const pending = useRef(new Map<string, number>());
+  const changes = useRef(0);
   const [saving, setSaving] = useState(new Set<string>());
   const needsRefresh = useRef(false);
 
@@ -158,15 +160,17 @@ function AccessEditor({ team, initialMemberId, kind = 'people', onClose }: Acces
 
   const update = async (permission: PermissionKey, value: boolean | PermissionEffect | null) => {
     const key = cellKey(permission);
-    if (readState !== 'ready' || pending.current.has(key) || (targetType === 'member' && !selectedMember)) return;
-    pending.current.add(key);
-    setSaving(new Set(pending.current));
+    if (readState !== 'ready' || (targetType === 'member' && !selectedMember)) return;
+    const change = ++changes.current;
+    pending.current.set(key, change);
+    setSaving(new Set(pending.current.keys()));
     const priorRole = roleHas(permission);
     const priorMember = memberOverride(permission);
     if (targetType === 'role') setData((current) => applyRole(current, permission, Boolean(value)));
     else setData((current) => applyMember(current, permission, value as PermissionEffect | null));
     try {
-      const response = await fetch('/api/workspace/access', {
+      // In the order they were made: the last choice for a permission is the one that stays.
+      const response = await inLane('access-grid', () => fetch('/api/workspace/access', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
@@ -186,18 +190,20 @@ function AccessEditor({ team, initialMemberId, kind = 'people', onClose }: Acces
                 effect: value,
               },
         ),
-      });
+      }));
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || 'Permission update failed');
     } catch (error) {
       // Revert only this permission (functional, so other in-flight edits survive).
+      needsRefresh.current = true;
+      // A newer choice for it is already on its way.
+      if (pending.current.get(key) !== change) return;
       if (targetType === 'role') setData((current) => applyRole(current, permission, priorRole));
       else setData((current) => applyMember(current, permission, priorMember));
       toast('error', error instanceof Error ? error.message : 'Permission update failed');
-      needsRefresh.current = true;
     } finally {
-      pending.current.delete(key);
-      setSaving(new Set(pending.current));
+      if (pending.current.get(key) === change) pending.current.delete(key);
+      setSaving(new Set(pending.current.keys()));
       if (needsRefresh.current && !pending.current.size) {
         needsRefresh.current = false;
         reload();
@@ -368,7 +374,6 @@ function AccessEditor({ team, initialMemberId, kind = 'people', onClose }: Acces
                               <Select
                                 size="sm"
                                 ariaLabel={permission.label}
-                                ariaDisabled={busy}
                                 value={override ?? 'inherit'}
                                 options={[
                                   { value: 'inherit', label: `Inherit (${inherited ? 'on' : 'off'})` },
@@ -379,7 +384,7 @@ function AccessEditor({ team, initialMemberId, kind = 'people', onClose }: Acces
                               />
                             </>
                           ) : (
-                            <Checkbox label={label} description={description} checked={roleOn} disabled={busy}
+                            <Checkbox label={label} description={description} checked={roleOn}
                               onChange={checked => void update(permission.key, checked)} />
                           )}
                         </div>

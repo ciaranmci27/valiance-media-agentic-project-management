@@ -6,7 +6,7 @@ import { forbidden, notFound } from '@/lib/api/errors';
 import { patchTaskSuggestion } from '@/lib/supabase/queries';
 import { logAudit } from '@/lib/api/audit';
 import { accessAllows, accessAllowsProject } from '@/lib/api/access';
-import { assertSuggestionEmailReadable } from '@/lib/api/suggestion-email';
+import { assertSuggestionEmailReadable, ownMetadata } from '@/lib/api/suggestion-email';
 
 export const GET = withApi<unknown, { id: string }>(async ({ supabase, params, access }) => {
   requireAgentsEnabled(access);
@@ -50,7 +50,8 @@ export const PATCH = withApi<any, { id: string }>(async ({ supabase, params, bod
     await assertSuggestionEmailReadable(supabase, { memberId: teamMemberId, access, metadata: body.metadata });
   }
 
-  const updated = await patchTaskSuggestion(supabase, params.id, body);
+  const updated = await patchTaskSuggestion(supabase, params.id,
+    body?.metadata ? { ...body, metadata: ownMetadata(body.metadata, before.metadata) } : body);
 
   logAudit(supabase, {
     method: 'PATCH',

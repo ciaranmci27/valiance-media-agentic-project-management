@@ -70,6 +70,8 @@ const assistantCreateDetails = z.object({
 const agentWriteDetails = z.object({
   pending_write_id: z.uuid(),
   personal_delivery: z.literal(true).optional(),
+  // The notification says the whole change (agent-write-preview.ts), so a chat button may decide it.
+  whole_preview: z.literal(true).optional(),
   agent_id: z.uuid(),
   agent_name: z.string().max(200),
   risk_class: z.number().int().min(1).max(5),

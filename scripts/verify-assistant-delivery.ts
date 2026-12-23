@@ -5,15 +5,19 @@ import nodemailer from 'nodemailer';
 import { NextRequest } from 'next/server';
 import { startFakePostgrest } from './fake-postgrest';
 import { createFullSchemaDatabase } from './full-schema-db';
-import { needsWriteReview } from '../src/lib/agent-write-preview';
+import { isSensitiveWrite, needsWriteReview } from '../src/lib/agent-write-preview';
 import { assistantClientUpdate, assistantPortalUpdate } from '../src/lib/schemas/assistant-delivery';
 
 async function main() {
   const person = randomUUID(), agent = randomUUID(), key = randomUUID(), project = randomUUID(), contact = randomUUID();
   const path = `/api/v1/projects/${project}/`;
   const target = { type: 'agent.write', details: { risk_class: 3, method: 'POST', path: path + 'client-notifications' } };
-  assert.equal(needsWriteReview(target), false);
-  assert.equal(needsWriteReview({ ...target, details: { ...target.details, personal_delivery: true } }), true);
+  // Both are read whole before Approve; only a personal delivery keeps its names out of the shared question.
+  for (const personal of [false, true]) {
+    const action = personal ? { ...target, details: { ...target.details, personal_delivery: true } } : target;
+    assert.equal(needsWriteReview(action), true);
+    assert.equal(isSensitiveWrite(action), personal);
+  }
   for (const link of ['view at client.example.com/open', 'https://example.test/', 'javascript:run()', 'www.example.com', '/portal/token']) {
     assert.equal(assistantPortalUpdate.safeParse({ title: 'Update', content: link }).success, false, link);
     assert.equal(assistantClientUpdate.safeParse({ type: 'project_summary', contact_id: contact, recipient: 'a@example.test', summary: link }).success, false, link);

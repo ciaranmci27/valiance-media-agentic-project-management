@@ -32,7 +32,12 @@ import { createRequire } from 'node:module';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { z } from 'zod';
-import { previewFieldPolicy, reviewWrite } from '../src/lib/agent-write-preview';
+import { everydayRule, hasEverydayRule } from '../src/lib/agent-write-fields';
+import { isSensitiveWrite, needsWriteReview, previewFieldPolicy, previewIsWhole, reviewWrite, wholePreview } from '../src/lib/agent-write-preview';
+import { reviewRoute } from '../src/lib/agent-write-targets';
+import { chatFinishSchema } from '../src/lib/chat/stream';
+import { createProjectSchema } from '../src/lib/schemas/projects';
+import { templateDocumentSchema, templatePatchSchema } from '../src/lib/task-templates';
 import { NextRequest } from 'next/server';
 import { createFullSchemaDatabase, SCHEMA_PATH, schemaAt, schemaBeforeMigration } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
@@ -184,6 +189,20 @@ function libRefusals(routeSource: string, handler: string): { all: boolean; fiel
 
 // Capture the schemas actually registered by the route modules. Register real
 // handlers without calling them or dispatching any requests.
+const PHOTO_ROUTES = new Set(['POST /api/v1/workspace/brand/logo', 'POST /api/v1/agents/{id}/picture', 'POST /api/v1/team-members/{id}/avatar',
+  'POST /api/v1/contacts/{id}/photo', 'POST /api/v1/chat/messages/{id}/attachments/{n}/share']);
+/** A real path for a route pattern, each parameter as `ids` hands them out. */
+function concrete(pattern: string, ids: string[] = []) {
+  const path = pattern.replace(/\{[^}]+\}/g, token => {
+    const part = token === '{key}' || token === '{value}' ? 'writer' : token === '{type}' ? 'tasks' : pattern.includes('/asana/people/') ? '123456' : id(ids.length + 1);
+    ids.push(part);
+    return part;
+  });
+  // A record in Trash is named by its type and id together.
+  if (pattern.includes('/trash/')) ids.splice(0, 2, ids[0] + '/' + ids[1]);
+  return path;
+}
+
 function checkApprovalFields(routes: string[]) {
   const load = createRequire(__filename);
   const modulePath = load.resolve('../src/lib/api/middleware');
@@ -191,17 +210,20 @@ function checkApprovalFields(routes: string[]) {
   const middleware = load.cache[modulePath]!;
   const schemas = new Map<unknown, z.ZodType | undefined>();
   const overlooked = new Set<string>();
+  const ruled = (field: string, everyday: boolean) => (everyday ? hasEverydayRule(field) : previewFieldPolicy(field) !== 'unknown');
   const inspected = new Set<string>();
   let schemaCount = 0;
-  function visit(input: z.core.JSONSchema.JSONSchema) {
+  function visit(input: z.core.JSONSchema.JSONSchema, everyday: boolean) {
     for (const [field, child] of Object.entries(input.properties ?? {})) {
-      if (previewFieldPolicy(field) === 'unknown') overlooked.add(field);
-      if (typeof child === 'object') visit(child);
+      // An agent's project settings are free-form and may grant access: they stay unapprovable.
+      if (!ruled(field, everyday) && !(everyday && field === 'settings')) overlooked.add(field);
+      // Named but never shown: what is inside it is not read.
+      if (typeof child === 'object' && !(everyday && everydayRule(field) === 'private')) visit(child, everyday);
     }
     const items = input.items;
-    if (items && !Array.isArray(items) && typeof items === 'object') visit(items);
+    if (items && !Array.isArray(items) && typeof items === 'object') visit(items, everyday);
     for (const branch of [...input.anyOf ?? [], ...input.allOf ?? [], ...input.oneOf ?? []]) {
-      if (typeof branch === 'object') visit(branch);
+      if (typeof branch === 'object') visit(branch, everyday);
     }
   }
   try {
@@ -213,27 +235,91 @@ function checkApprovalFields(routes: string[]) {
     middleware.exports = { ...original, withApi: capture };
     for (const route of routes) {
       const [method, path] = route.split(' ');
-      if (riskOf(method, path).class < 4 || isPeopleOnlyWrite(method, path)) continue;
-      // A multipart logo is read from FormData, not a JSON request schema.
-      if (route === 'POST /api/v1/workspace/brand/logo') continue;
+      if (riskOf(method, path).class < 2 || isPeopleOnlyWrite(method, path)) continue;
+      // A photo is read from the request's bytes, and a shared chat photo has its own review.
+      if (PHOTO_ROUTES.has(route)) continue;
+      const everyday = !!reviewRoute(method, concrete(path))?.everyday;
       const file = join(__dirname, '../src/app', path.replace(/\{([^}]+)\}/g, '[$1]'), 'route.ts');
       const handler = load(file)[method];
-      if (!schemas.has(handler)) {
+      // Finish wraps its handler to close the stream; its schema is chatFinishSchema.
+      const wrapped = route === 'POST /api/v1/chat/messages/{id}/finish' ? chatFinishSchema : undefined;
+      // Template bodies are checked against these inside the handler.
+      const inner = route === 'POST /api/v1/task-templates' ? templateDocumentSchema : route === 'PATCH /api/v1/task-templates/{id}' ? templatePatchSchema
+        : route === 'POST /api/v1/projects/setup' ? createProjectSchema : undefined;
+      if (inner) visit(z.toJSONSchema(inner, { io: 'input', unrepresentable: 'any' }), everyday);
+      if (!schemas.has(handler) && !wrapped) {
         overlooked.add(route);
         continue;
       }
       inspected.add(route);
-      const schema = schemas.get(handler);
+      const schema = wrapped ?? schemas.get(handler);
       if (!schema) continue;
       schemaCount++;
-      visit(z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }));
+      visit(z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }), everyday);
     }
   } finally {
     middleware.exports = original;
   }
-  check('every agent money or access request field has a display or privacy rule',
-    inspected.size > 75 && schemaCount > 50 && overlooked.size === 0,
+  check('every field an agent can send in a held write has a display or privacy rule',
+    inspected.size > 170 && schemaCount > 120 && overlooked.size === 0,
     { routes: inspected.size, schemas: schemaCount, missing: [...overlooked] });
+}
+
+/** What the approver of an internal or outward change reads, field by field. */
+function everydayRules() {
+  const names: Record<string, string> = { [id(1)]: 'Homepage', [id(2)]: 'Ben', [id(3)]: 'Ada', [id(4)]: 'Footer', [id(5)]: 'Acme Site' };
+  const review = (method: string, path: string, body: unknown) => reviewWrite(body, { method, path: '/api/v1' + path, resolve: (_, key) => names[key] ?? null });
+  const shown = (r: ReturnType<typeof review>, label: string) => r.rows.find(row => row.label === label)?.value;
+  const task = `/tasks/${id(1)}`;
+  const edit = review('PATCH', task, {
+    title: 'New homepage', priority: 'high', due_date: null, tags: ['web', 'launch'], assignee_ids: [id(2), id(3)], blocked_by_ids: [id(4)], description: '[Brief](https://docs.example.com/a?id=7)\n- one', milestone: true,
+  });
+  check('every value and name of a task edit is shown, and it can be approved', !edit.blocked && edit.hidden.length === 0 && edit.action === 'edit a task'
+    && shown(edit, 'Task') === 'Homepage' && shown(edit, 'Title') === 'New homepage' && shown(edit, 'Priority') === 'high' && shown(edit, 'Due') === 'Clear'
+    && shown(edit, 'Tags') === 'web, launch' && shown(edit, 'Assignees') === 'Ben, Ada' && shown(edit, 'Waits on') === 'Footer' && shown(edit, 'Milestone') === 'Yes'
+    && shown(edit, 'Description') === '[Brief](https://docs.example.com/a?id=7)\n- one' && !JSON.stringify(edit).includes('00000000-'), edit);
+  const unknown = review('PATCH', task, { title: 'Fine', launch_code: 'swordfish' });
+  check('a field without a rule is named, never shown, and stops the approval', unknown.blocked === true && unknown.hidden.includes('Launch code') && !JSON.stringify(unknown).includes('swordfish'), unknown);
+  const missing = review('PATCH', task, { assignee_ids: [id(2), id(9)] });
+  check('a person the approver cannot name stops the approval', missing.blocked === true && missing.hidden.includes('Assignees') && !JSON.stringify(missing).includes(id(9)), missing);
+  for (const secret of ['Use sk_live_abcdef123456', 'See https://files.example.com/a.pdf?token=abc123', 'Bearer abcdef0123456789abcdef', 'https://sam:hunter2@example.com/']) {
+    const leak = review('POST', task + '/comments', { text: secret });
+    check('text with a credential or a signed link is not repeated or approvable: ' + secret.slice(0, 12), leak.blocked === true && leak.hidden.includes('Text') && !leak.rows.some(row => row.value.includes(secret)), leak);
+  }
+  const portal = review('PUT', `/projects/${id(5)}/portal`, { pin: '4821', show_invoices: true });
+  check('a new portal PIN is said, never shown', !portal.blocked && shown(portal, 'PIN') === 'Set to a new value, not shown here' && shown(portal, 'Show invoices') === 'Yes' && !JSON.stringify(portal).includes('4821'), portal);
+  const pinOff = review('PUT', `/projects/${id(5)}/portal`, { pin: null });
+  check('removing the portal PIN is said, also when it is the only change', !pinOff.blocked && shown(pinOff, 'PIN') === 'Clear', pinOff);
+  const mailAsk = (conversation: number) => review('POST', '/notifications', { user_id: id(2), type: 'inbox_question', title: 'Which banner?', conversation_id: id(conversation) });
+  check('the email a notification is about is named, and one that cannot be named stops it', !mailAsk(1).blocked && shown(mailAsk(1), 'Conversation') === 'Homepage'
+    && mailAsk(9).blocked === true && mailAsk(9).hidden.includes('Conversation'), [mailAsk(1), mailAsk(9)]);
+  const time = review('POST', `/projects/${id(5)}/time-entries`, { member_id: id(2), start_time: '2026-12-01T09:00:00Z', end_time: '2026-12-01T17:00:00Z', task_ids: [id(1)] });
+  check('logged time shows whose it is, when and on what', !time.blocked && shown(time, 'Member') === 'Ben' && shown(time, 'Tasks') === 'Homepage'
+    && /9:00/.test(shown(time, 'Start time') ?? '') && /5:00/.test(shown(time, 'End time') ?? ''), time);
+  const run = review('POST', `/task-templates/${id(4)}/run`, { project_id: id(5), roles: { designer: id(2), writer: 'runner' }, values: { product: 'Kettle', api_key: 'abc' }, key_dates: { launch: '2027-03-01' } });
+  check('template roles, values and dates are read by name, and a value named like a secret is not', run.blocked === true && shown(run, 'Roles · designer') === 'Ben'
+    && shown(run, 'Values · product') === 'Kettle' && shown(run, 'Key dates · launch') === '2027-03-01' && !JSON.stringify(run).includes('"abc"'), run);
+  const plan = review('POST', `/inbox/messages/${id(1)}/plan`, { summary: 'Asks for a change', items: [{ intent: 'change', type: 'update_task', task_id: id(4), changes: { due_date: '2027-01-05' } }] });
+  check('each step on an email is shown with the record it changes', !plan.blocked && shown(plan, 'Items 1 · Task') === 'Footer' && shown(plan, 'Items 1 · Changes · Due') === '2027-01-05', plan);
+  const welcome = review('POST', `/projects/${id(5)}/client-notifications`, { type: 'portal_welcome' });
+  check('a company agent’s other client emails can be reviewed', !welcome.blocked && shown(welcome, 'Type') === 'portal_welcome' && shown(welcome, 'Project') === 'Acme Site', welcome);
+  const view = review('PUT', '/project-experience', { scope: 'personal', projectId: id(5), revision: 1, settings: { start: { layout: 'calendar' } } });
+  check('an agent’s own project view says only it sees it', !view.blocked && shown(view, 'Project') === 'Acme Site' && shown(view, 'Who sees it') === 'Only the agent itself' && shown(view, 'Layout') === 'Calendar', view);
+  const file = review('POST', task + '/files', { name: 'logo.png', content_base64: 'A'.repeat(4096) });
+  check('an uploaded file shows its name and size, not its content', !file.blocked && shown(file, 'File content')?.startsWith('3 KB') === true && !JSON.stringify(file).includes('AAAA'), file);
+  check('a retainer period is said as the invoice draft it makes', reviewRoute('POST', `/api/v1/projects/${id(1)}/retainers/${id(2)}/periods`)?.action === 'draft a retainer invoice');
+
+  const details = (risk_class: number, more: object = {}) => ({ type: 'agent.write', details: { risk_class, method: 'POST', path: '/api/v1' + task + '/comments', ...more } });
+  check('every held write needs its review, but only money, access and personal deliveries are sensitive',
+    [2, 3, 4, 5].every(risk => needsWriteReview(details(risk))) && !needsWriteReview(details(1)) && !isSensitiveWrite(details(2)) && !isSensitiveWrite(details(3))
+    && isSensitiveWrite(details(4)) && isSensitiveWrite(details(3, { personal_delivery: true })));
+  check('no marker makes a sensitive notification the whole change', previewIsWhole(details(2, { whole_preview: true })) && !previewIsWhole(details(2))
+    && !previewIsWhole(details(4, { whole_preview: true })) && !previewIsWhole(details(3, { whole_preview: true, personal_delivery: true })));
+  const whole = (body: unknown, preview: string, path = task + '/comments') => wholePreview({ method: 'POST', path: '/api/v1' + path, body, actor: id(8) }, preview);
+  check('one uncut text on one record is the whole change, and nothing else is', whole({ user_id: id(8), text: 'Hello' }, 'Hello') && !whole({ user_id: id(2), text: 'Hello' }, 'Hello')
+    && !whole({ text: 'Hello', notify: true }, 'Hello') && !whole({ text: 'Hello there' }, 'Hello') && !whole({ text: 'Hello' }, 'Hello', '/chat/messages'));
+  check('a notification that shows one text says what else is sent', writePreview({ title: 'Homepage', due_date: '2026-12-05', secret_field: 'x' }, false)
+    === 'Homepage Also: Due, Secret field. Review all changes in My Tasks.', writePreview({ title: 'Homepage', due_date: '2026-12-05', secret_field: 'x' }, false));
 }
 
 function pureRules() {
@@ -243,13 +329,9 @@ function pureRules() {
   const missingTargets: string[] = [];
   for (const route of routes) {
     const [method, pattern] = route.split(' ');
-    if (riskOf(method, pattern).class < 4 || isPeopleOnlyWrite(method, pattern)) continue;
+    if (riskOf(method, pattern).class < 2 || isPeopleOnlyWrite(method, pattern) || route.endsWith('/attachments/{n}/share')) continue;
     const ids: string[] = [];
-    const path = pattern.replace(/\{[^}]+\}/g, token => {
-      const key = token === '{key}' || token === '{value}' ? 'writer' : pattern.includes('/asana/') ? '123456' : id(ids.length + 1);
-      ids.push(key);
-      return key;
-    });
+    const path = concrete(pattern, ids);
     const target = { path, method, query: path.endsWith('/brand/logo') ? '?kind=favicon' : '' };
     const label = (key: string) => 'Record ' + ids.indexOf(key);
     const body = path === '/api/v1/project-experience' ? { scope: 'project', revision: 1, projectId: id(9), settings: {} }
@@ -265,7 +347,7 @@ function pureRules() {
       if (!partial.blocked) missingTargets.push(route + ' allows a missing target');
     }
   }
-  check('every sensitive agent route describes its action and verifies every target', missingTargets.length === 0, missingTargets);
+  check('every held agent route describes its action and verifies every target', missingTargets.length === 0, missingTargets);
   const logo = (method: string, query: string) => reviewWrite(null, {
     method, path: '/api/v1/workspace/brand/logo', query, resolve: () => null,
   });
@@ -277,6 +359,7 @@ function pureRules() {
   check('an unknown sensitive URL cannot be approved', !!reviewWrite({}, {
     path: '/api/v1/new-setting/' + id(2), method: 'DELETE', resolve: () => 'Anything',
   }).blocked);
+  everydayRules();
   checkApprovalFields(routes);
   const untagged = routes.filter((route) => !WRITE_RISK[route] && !route.startsWith('DELETE '));
   check('classes: every v1 write route on disk has its class (tagged, or a DELETE)', routes.length > 300 && untagged.length === 0, { count: routes.length, untagged });
@@ -688,6 +771,10 @@ async function main() {
         ['Ben', 'Acme Site', 'https://hooks.example.com/pm'].every(v => values?.includes(v))
         && !review?.action.details.preview.includes('hooks.example.com') && !review?.write_review.blocked, values);
       check('another member gets no itemized destinations', !(await pendingQuestion(LOGINS.ben, hookId))?.write_review);
+      await q("UPDATE pm.projects SET name = 'Acme https://acme.example' WHERE id = $1", [project]);
+      const linkedProject = (await pendingQuestion(LOGINS.olivia, hookId))?.write_review;
+      await q("UPDATE pm.projects SET name = 'Acme Site' WHERE id = $1", [project]);
+      check('an access change still refuses a name that holds a link', linkedProject?.blocked && !JSON.stringify(linkedProject.rows).includes('acme.example'), linkedProject);
       await q('UPDATE pm.projects SET deleted_at = now() WHERE id = $1', [project]);
       const goneProject = (await pendingQuestion(LOGINS.olivia, hookId))?.write_review;
       check('a webhook for a project in Trash cannot be approved or reveal its name',
@@ -775,6 +862,92 @@ async function main() {
     const approval = (await q('SELECT asked_by, performs, action FROM pm.questions WHERE id = $1', [pending?.approval_id]))[0];
     check('gate: the approval is asked by the agent, says what it does and previews the body', approval?.asked_by === aria && approval?.performs?.type === 'agent.write'
       && approval?.action?.summary === 'comment on a task: task "Homepage" in Acme Site' && approval?.performs?.details?.preview === 'Held for approval' && approval?.performs?.details?.risk_class === 2, approval);
+    const heldReview = await pendingQuestion(LOGINS.ana, pending?.approval_id);
+    check('review: the manager reads the task, the author and the whole comment', !heldReview?.write_review?.blocked
+      && heldReview?.write_review?.rows.map((row: Loose) => `${row.label}: ${row.value}`).sort().join('; ') === 'Task: Homepage; Text: Held for approval; Written as: Aria'
+      && approval?.performs?.details?.whole_preview === true, heldReview?.write_review);
+    check('review: someone who only sees the project gets none', !(await pendingQuestion(LOGINS.ben, pending?.approval_id))?.write_review);
+    // A project contact goes by its link or by the contact, which other projects may have too.
+    const linkRoute = await import('../src/app/api/v1/projects/[id]/contacts/[contactId]/route');
+    const contactKey = await key(aria, ['contacts.manage', 'contacts.read', 'projects.read']);
+    const otherSite = (await q("INSERT INTO pm.projects (name) VALUES ('Other Site') RETURNING id"))[0].id;
+    const client = (await q("INSERT INTO pm.contacts (name) VALUES ('Nora Client') RETURNING id"))[0].id;
+    const clientLink = (await q("INSERT INTO pm.project_contacts (project_id, contact_id, role) VALUES ($1, $2, 'Client') RETURNING id", [project, client]))[0].id;
+    await q("INSERT INTO pm.project_contacts (project_id, contact_id, role) VALUES ($1, $2, 'Client')", [otherSite, client]);
+    for (const [name, named] of [['link', clientLink], ['contact', client]]) {
+      const asked = (await v1(linkRoute.PATCH, 'PATCH', `/api/v1/projects/${project}/contacts/${named}`, contactKey, { role: 'Billing' }, { id: project, contactId: named })).body?.data?.approval_id;
+      const change = asked && (await pendingQuestion(LOGINS.ana, asked))?.write_review;
+      check(`review: a project contact named by its ${name} id can be approved`, change && !change.blocked
+        && ['Nora Client', 'Billing', 'Acme Site'].every(value => change.rows.some((row: Loose) => row.value === value)), change ?? asked);
+      if (asked) await answer(LOGINS.ana, asked, 'reject');
+    }
+    await q('DELETE FROM pm.project_contacts WHERE id = $1', [clientLink]);
+    const stray = (await v1(linkRoute.PATCH, 'PATCH', `/api/v1/projects/${project}/contacts/${client}`, contactKey, { role: 'Partner' }, { id: project, contactId: client })).body?.data?.approval_id;
+    const strayReview = stray && (await pendingQuestion(LOGINS.ana, stray))?.write_review;
+    check('review: a contact only another project has is not named and cannot be approved', !!stray && strayReview?.blocked && !JSON.stringify(strayReview).includes('Nora'), strayReview ?? stray);
+    if (stray) await answer(LOGINS.ana, stray, 'reject');
+    const editTask = (body: unknown) => v1(taskRoute.PATCH, 'PATCH', `/api/v1/tasks/${task}`, keys.aria, body, { id: task });
+    const edit = (await editTask({ priority: 'high', due_date: '2027-01-15', assignee_ids: [ben], description: 'Ready' })).body?.data?.approval_id;
+    const editAsk = await pendingQuestion(LOGINS.ana, edit);
+    const editRows = Object.fromEntries((editAsk?.write_review?.rows ?? []).map((row: Loose) => [row.label, row.value]));
+    check('review: a held task edit shows every change by name', !editAsk?.write_review?.blocked && editAsk?.write_review?.action === 'edit a task' && editRows.Priority === 'high'
+      && editRows.Due === '2027-01-15' && editRows.Assignees === 'Ben' && editRows.Description === 'Ready', editAsk?.write_review);
+    check('review: its notification says there is more, and never counts as the whole change', /Also: Priority, Due, Assignees/.test(editAsk?.action?.details?.preview ?? '')
+      && !editAsk?.action?.details?.whole_preview, editAsk?.action?.details);
+    const edited = await answer(LOGINS.ana, edit, 'approve');
+    const changed = (await q('SELECT priority, description FROM pm.tasks WHERE id = $1', [task]))[0];
+    check('review: once read, approving makes exactly that change', edited.status === 200 && changed.priority === 'high' && changed.description === 'Ready', edited.body?.data?.performed ?? edited.body);
+    // A title that holds a link or a line break still names its task; a signed link does not.
+    const titled = async (title: string, tag: string) => {
+      await q('UPDATE pm.tasks SET title = $2 WHERE id = $1', [task, title]);
+      const asked = (await editTask({ tags: [tag] })).body?.data?.approval_id;
+      const result = (await pendingQuestion(LOGINS.ana, asked))?.write_review;
+      await answer(LOGINS.ana, asked, 'reject');
+      return result;
+    };
+    const linked = await titled('Fix https://acme.example/pricing\nbefore launch', 'one');
+    const signed = await titled('Fix https://acme.example/a?token=abc123', 'two');
+    await q("UPDATE pm.tasks SET title = 'Homepage' WHERE id = $1", [task]);
+    check('review: a task whose title holds a link can be approved, named without the scheme', linked && !linked.blocked
+      && linked.rows.some((row: Loose) => row.label === 'Task' && row.value === 'Fix acme.example/pricing before launch'), linked);
+    check('review: a title with a signed link is not repeated, and stops the approval', signed?.blocked && !JSON.stringify(signed).includes('abc123'), signed);
+    const odd = (await editTask({ title: 'Renamed', launch_code: 'swordfish' })).body?.data?.approval_id;
+    const oddAsk = await pendingQuestion(LOGINS.ana, odd);
+    const oddYes = await answer(LOGINS.ana, odd, 'approve');
+    check('review: an unknown field is named and cannot be approved, in the app or past it', oddAsk?.write_review?.blocked && oddAsk.write_review.hidden.includes('Launch code')
+      && !JSON.stringify(oddAsk).includes('swordfish') && oddYes.status === 403 && /could not be verified/.test(oddYes.body?.error ?? '')
+      && (await q('SELECT title FROM pm.tasks WHERE id = $1', [task]))[0].title === 'Homepage', { review: oddAsk?.write_review, status: oddYes.status, body: oddYes.body });
+    check('review: it can still be declined', (await answer(LOGINS.ana, odd, 'reject')).status === 200);
+    // From chat: the comment its message shows whole, never an edit it only sums up.
+    const { answerQuestion } = await import('../src/lib/api/questions');
+    const { resolveMemberAccess } = await import('../src/lib/api/access');
+    const service = getServiceClient();
+    const anaInChat = { db: service, access: (await resolveMemberAccess(service, ana))!, memberId: ana, channel: 'app' as const, via: 'chat' as const };
+    const inChat = (question: string) => answerQuestion(anaInChat, question, { choice: 'approve' }).then(() => 'approved', (e: Loose) => e?.details?.reason ?? String(e));
+    const byChat = [await inChat((await comment('Said in chat')).body?.data?.approval_id), await inChat((await editTask({ title: 'Sent to chat', priority: 'low' })).body?.data?.approval_id)];
+    check('review: a chat button approves only what its message shows whole', byChat[0] === 'approved' && byChat[1] === 'review_in_app' && (await commentCount('Said in chat')) === 1, byChat);
+    // Records only these writes name, each by its screen's own permission.
+    const { everydayNames } = await import('../src/lib/api/review-everyday');
+    const goal = (await q("INSERT INTO pm.project_goals (project_id, title) VALUES ($1, 'Launch') RETURNING id", [project]))[0].id;
+    const idea = (await q(`INSERT INTO pm.task_suggestions (project_id, goal_id, proposed_by, title, description, reasoning) VALUES ($1, $2, $3, 'Add a sitemap', 'd', 'r') RETURNING id`, [project, goal, aria]))[0].id;
+    const hiddenGoal = (await q("INSERT INTO pm.project_goals (project_id, title) VALUES ($1, 'Secret') RETURNING id", [outside]))[0].id;
+    const hiddenIdea = (await q(`INSERT INTO pm.task_suggestions (project_id, goal_id, proposed_by, title, description, reasoning) VALUES ($1, $2, $3, 'Private idea', 'd', 'r') RETURNING id`, [outside, hiddenGoal, aria]))[0].id;
+    const binned = (await q("INSERT INTO pm.tasks (project_id, title, deleted_at) VALUES ($1, 'Old page', now()) RETURNING id", [project]))[0].id;
+    const box = (await q("INSERT INTO pm.inboxes (name, address) VALUES ('Hello', 'hello@agency.example') RETURNING id"))[0].id;
+    await q('INSERT INTO pm.inbox_access (inbox_id, member_id) VALUES ($1, $2)', [box, olivia]);
+    const mail = (await q(`INSERT INTO pm.messages (inbox_id, provider, provider_email_id, internet_message_id, subject) VALUES ($1, 'test', 'm1', 'm1@example.com', 'New banner') RETURNING id`, [box]))[0].id;
+    await q("INSERT INTO pm.participants (message_id, kind, address, name) VALUES ($1, 'from', 'dana@client.example', 'Dana')", [mail]);
+    const names = async (memberId: string, kind: Parameters<typeof everydayNames>[1], ids: string[]) =>
+      [...(await everydayNames({ db: service, access: (await resolveMemberAccess(service, memberId))!, memberId, channel: 'app' }, kind, ids)).values()].map(row => row.name);
+    const talk = (await q("INSERT INTO pm.conversations (inbox_id, subject_normalized, channel, last_message_at) VALUES ($1, 'new banner', 'email', now()) RETURNING id", [box]))[0].id;
+    check('review: an email conversation is named only for who may open its inbox', (await names(olivia, 'conversation', [talk])).join() === 'new banner'
+      && (await names(ana, 'conversation', [talk])).length === 0);
+    const seen = {
+      owner: [await names(olivia, 'suggestion', [idea]), await names(olivia, 'trash', [`tasks/${binned}`]), await names(olivia, 'message', [mail])],
+      member: [await names(ana, 'suggestion', [hiddenIdea]), await names(ana, 'message', [mail])],
+    };
+    check('review: a suggestion, a record in Trash and an email are named for who may open them, and no one else', seen.owner[0].join() === 'Add a sitemap'
+      && seen.owner[1][0]?.includes('Old page') && /New banner · Dana/.test(seen.owner[2][0] ?? '') && seen.member.every(list => list.length === 0), seen);
     const again = await comment('Held for approval');
     check('gate: the same write again gets the same approval', again.status === 202 && again.body?.data?.approval_id === pending?.approval_id, again.body);
     const idem = { 'idempotency-key': 'retry-1' };
@@ -853,8 +1026,12 @@ async function main() {
       && (await answer(LOGINS.olivia, del.body?.data?.approval_id, 'reject')).status === 200, unavailable.status);
     const missingTask = await comment('The task vanished');
     await q('UPDATE pm.tasks SET deleted_at = now() WHERE id = $1', [task]);
-    const fourxx = await answer(LOGINS.ana, missingTask.body?.data?.approval_id, 'approve');
+    const trashed = await answer(LOGINS.ana, missingTask.body?.data?.approval_id, 'approve');
     await q('UPDATE pm.tasks SET deleted_at = NULL WHERE id = $1', [task]);
+    check('a comment on a task that reached Trash after the request cannot be approved', trashed.status === 403 && (await commentCount('The task vanished')) === 0
+      && (await answer(LOGINS.ana, missingTask.body?.data?.approval_id, 'reject')).status === 200, trashed.body);
+    const backwards = await editTask({ start_date: '2027-06-01', due_date: '2027-05-01' });
+    const fourxx = await answer(LOGINS.ana, backwards.body?.data?.approval_id, 'approve');
     check('run: a 4xx when run answers failed with its reason, and the approval stays answered', fourxx.status === 200 && fourxx.body?.data?.performed?.status === 'failed'
       && fourxx.body?.data?.status === 'answered', fourxx.body);
 

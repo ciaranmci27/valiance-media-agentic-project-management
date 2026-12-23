@@ -28,6 +28,7 @@ export async function moneyArea(h: Harness) {
   const ownerKey = await key(members.owner, MONEY);
   const agentKey = await key(members.agent, MONEY);
   const readOnlyScopeKey = await key(members.owner, ['projects.read', 'projects.read_all', 'invoices.read']);
+  await unbilledHoursArea(h, readOnlyScopeKey, P2);
   const base = `/api/v1/projects/${P}/retainers`;
 
   // -- Retainers: create ------------------------------------------------------
@@ -156,4 +157,76 @@ export async function moneyArea(h: Harness) {
     await q('UPDATE pm.business_settings SET business_name = $1, payment_terms = $2, payment_instructions = $3, auto_approve_human_hours = $4',
       [original.business_name, original.payment_terms, original.payment_instructions, original.auto_approve_human_hours]);
   }
+}
+
+/** Unbilled hours: the invoice form's own numbers, for whoever may read invoices, on projects they open. */
+async function unbilledHoursArea(h: Harness, readKey: string, flatProject: string) {
+  const { q, key, call, tool, check, members } = h;
+  const route = await import('../../src/app/api/v1/projects/[id]/unbilled-hours/route');
+  const { unbilledHours } = await import('../../src/lib/invoice-summary');
+  const { fetchAllProjectInvoices, fetchTimeEntriesByProject } = await import('../../src/lib/supabase/queries');
+  const { getServiceClient } = await import('../../src/lib/api/supabase-service');
+  const id = async (sql: string, args: unknown[]) => (await q<{ id: string }>(`${sql} RETURNING id`, args))[0].id;
+  // Money rows are written as the server writes them.
+  await q("SELECT set_config('request.jwt.claim.role', 'service_role', false)");
+  const project = await id("INSERT INTO pm.projects (name, hourly_tracking, client_time_billing, hourly_rate) VALUES ('Unbilled Co', true, 'hourly', 100)", []);
+  await q("UPDATE pm.team_members SET timezone = 'America/Los_Angeles', timezone_set = true WHERE id = $1", [members.owner]);
+  const session = (member: string, start: string, end: string, work = 'client') => id(`INSERT INTO pm.project_time_entries (project_id, member_id, start_time, end_time, segments, hourly_rate, work_type)
+    VALUES ($1, $2, $3::timestamptz, $4::timestamptz, jsonb_build_array(jsonb_build_object('start', $3::text, 'end', $4::text)), 100, $5)`, [project, member, start, end, work]);
+  await session(members.owner, '2026-03-02T17:00:00Z', '2026-03-02T20:00:00Z');
+  const second = await session(members.member, '2026-03-10T17:00:00Z', '2026-03-10T21:00:00Z');
+  // March 19 in the reader's zone, March 20 in UTC.
+  await session(members.owner, '2026-03-20T02:00:00Z', '2026-03-20T04:00:00Z');
+  await session(members.owner, '2026-03-25T17:00:00Z', '2026-03-25T18:00:00Z', 'internal');
+  // An agent's hours wait for approval.
+  await session(members.agent, '2026-03-26T17:00:00Z', '2026-03-26T22:00:00Z');
+  const invoice = (number: string, status: string, amount: number, line: string) => id(`INSERT INTO pm.project_invoices (project_id, invoice_number, amount, status, invoice_type, date, paid_date, line_items)
+    VALUES ($1, $2, $3, $4, 'hourly', '2026-04-01', CASE WHEN $4 = 'paid' THEN date '2026-04-02' END, $5::jsonb)`,
+  [project, number, amount, status, JSON.stringify([{ id: line, item_type: 'hourly', description: 'Hours', amount, position: 0 }])]);
+  await invoice('UB-1', 'paid', 200, 'paid-line');
+  const draft = await invoice('UB-2', 'draft', 150, 'draft-line');
+  await q(`INSERT INTO pm.invoice_time_entry_allocations (invoice_id, line_item_id, time_entry_id, start_offset_hours, allocated_hours, allocated_amount)
+    VALUES ($1, 'draft-line', $2, 0, 1.5, 150)`, [draft, second]);
+  await q("SELECT set_config('request.jwt.claim.role', '', false)");
+
+  const read = (query = '', secret = readKey, target = project) => call(route.GET, secret, 'GET', `/api/v1/projects/${target}/unbilled-hours${query}`, { id: target });
+  const all = await read();
+  // 9 approved client hours, less 2 paid and 1.5 a draft holds.
+  check('money: unbilled hours leave out paid, drafted, internal and unapproved time', all.status === 200 && all.json.data?.hours === 5.5 && all.json.data?.amount === 550
+    && all.json.data?.sessions === 3 && all.json.data?.bills_by_the_hour === true && all.json.data?.first_day === '2026-03-02' && all.json.data?.last_day === '2026-03-19'
+    && all.json.data?.timezone === 'America/Los_Angeles' && /^[A-Z]{3}$/.test(all.json.data?.currency ?? ''), all.json);
+  const service = getServiceClient();
+  const row = (await service.from('projects').select('*').eq('id', project).single()).data;
+  const [invoices, entries] = [await fetchAllProjectInvoices(service, project), await fetchTimeEntriesByProject(service, project)];
+  for (const [from, to, hours] of [['2026-03-10', '2026-03-19', 4.5], ['2026-03-20', '2026-03-31', 0], ['2026-03-01', '2026-03-05', 1]] as const) {
+    const answer = await read(`?from=${from}&to=${to}`);
+    const form = unbilledHours(row, invoices, entries, { from, to, timezone: 'America/Los_Angeles' }).draft;
+    check(`money: unbilled hours ${from} to ${to} are what the invoice form offers`, answer.json.data?.hours === hours && answer.json.data?.amount === hours * 100
+      && (form?.hours ?? 0) === hours && (form?.amount ?? 0) === hours * 100, { body: answer.json, form });
+  }
+  const overMcp = await tool(readKey, 'get_unbilled_hours', { project_id: project, from: '2026-03-10', to: '2026-03-19' });
+  check('money mcp: get_unbilled_hours answers the same', overMcp.listed && overMcp.result.ok === true && overMcp.result.data?.hours === 4.5 && overMcp.result.data?.amount === 450, overMcp.result);
+  check('money: unbilled hours never say who worked', !JSON.stringify(all.json).includes(members.member), all.json);
+  const flat = await read('', readKey, flatProject);
+  check('money: a project that does not bill time says so', flat.status === 200 && flat.json.data?.bills_by_the_hour === false && flat.json.data?.hours === 0, flat.json);
+  const wrong = await Promise.all([read('?from=2026-02-30'), read('?from=2026-03-02&to=2026-03-01')]);
+  check('money: a day that does not exist, or a period backwards, is refused', wrong.every((answer) => answer.status === 400), wrong.map((answer) => answer.json));
+
+  await q("INSERT INTO pm.workspace_modules (module_id, enabled) VALUES ('billing', false) ON CONFLICT (module_id) DO UPDATE SET enabled = false");
+  try {
+    const off = await read();
+    const offTool = await tool(readKey, 'get_unbilled_hours', { project_id: project });
+    check('money: with Client invoicing off, unbilled hours are closed', off.status >= 400 && !off.json.data && !offTool.listed && offTool.result.ok !== true, { off: off.json, offTool });
+  } finally {
+    await q("UPDATE pm.workspace_modules SET enabled = true WHERE module_id = 'billing'");
+  }
+  const noInvoices = await read('', await key(members.owner, ['projects.read', 'projects.read_all', 'time.read_all']));
+  check('money: unbilled hours need invoices.read', noInvoices.status === 403, noInvoices.json);
+  const agentScoped = await tool(await key(members.agent, ['projects.read', 'invoices.read']), 'get_unbilled_hours', { project_id: project });
+  check('money mcp: an agent not allowed to read invoices gets nothing', !agentScoped.listed && agentScoped.result.ok !== true, agentScoped.result);
+  await q("INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect) VALUES ($1, 'invoices.read', 'api', 'allow') ON CONFLICT DO NOTHING", [members.agent]);
+  const outside = await read('', await key(members.agent, ['projects.read', 'invoices.read']));
+  check('money: nor does a reader who cannot open the project', outside.status === 403 && outside.json.error?.details?.reason === 'project_scope', outside.json);
+  await q("DELETE FROM pm.team_member_permissions WHERE member_id = $1 AND permission_key = 'invoices.read'", [members.agent]);
+  await q("UPDATE pm.team_members SET timezone = 'UTC', timezone_set = false WHERE id = $1", [members.owner]);
 }

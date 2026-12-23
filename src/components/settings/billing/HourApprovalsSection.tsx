@@ -1,10 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useInstantSave } from '@/components/ui/useInstantSave';
 import { ClipboardCheck } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { Toggle } from '@/components/ui/inputs/Toggle';
-import { toast } from '@/components/ui/Toast';
 import { useDemo } from '@/lib/demo-context';
 import { useAuth } from '@/lib/auth-context';
 import { isModuleEnabled } from '@/lib/access-control';
@@ -25,18 +24,9 @@ export function HourApprovalsSection() {
   const isPayOn = isModuleEnabled(access, 'team_pay');
   const isAgentsOn = isModuleEnabled(access, 'agents');
 
-  const autoApprove = businessSettings?.auto_approve_human_hours ?? true;
-  const [saving, setSaving] = useState(false);
-  const toggle = async (next: boolean) => {
-    if (saving) return;
-    setSaving(true);
-    try {
-      const saved = await updateBusinessSettings({ auto_approve_human_hours: next });
-      if (saved) toast('success', next ? 'Hours now approve as logged' : 'Hours now wait for review');
-    } finally {
-      setSaving(false);
-    }
-  };
+  const switches = useInstantSave<boolean>('business-settings');
+  const autoApprove = switches.value('hours', businessSettings?.auto_approve_human_hours ?? true);
+  const toggle = (next: boolean) => void switches.save('hours', next, () => updateBusinessSettings({ auto_approve_human_hours: next }));
 
   const countsToward = isInvoicingOn && isPayOn ? 'invoices and pay' : isInvoicingOn ? 'invoices' : 'pay';
 
@@ -65,7 +55,7 @@ export function HourApprovalsSection() {
         <Toggle
           checked={autoApprove}
           onChange={toggle}
-          disabled={saving || isDemoMode || !businessSettings}
+          disabled={isDemoMode || !businessSettings}
           aria-label="Auto-approve people's hours"
           className="mt-0.5 flex-shrink-0"
         />

@@ -6,7 +6,7 @@ import { sessionUser, type SessionUser } from '@/lib/supabase/session-user';
 import { getActorClient, getServiceClient } from '@/lib/api/supabase-service';
 import { readEnabledModules } from '@/lib/modules/server';
 import { moduleOfPermission, type ModuleId } from '@/lib/modules/registry';
-import { MODULE_OFF, moduleOffMessage } from '@/lib/api/errors';
+import { ApiError, MODULE_OFF, moduleOffMessage } from '@/lib/api/errors';
 import { accessMemoKey, memoized } from '@/lib/api/request-memo';
 
 export interface SessionAccessResult {
@@ -40,7 +40,24 @@ function isSchemaMissingError(
   return message.includes('does not exist') || message.includes('schema cache');
 }
 
-export async function resolveMemberAccess(
+/** The database could not say who someone is. Never the same as "no access": the caller refuses for now, and asking again may work. */
+function accessUnavailable(error: { code?: string | null; message?: string | null } | null, step: string) {
+  console.error('[access] could not check access:', step, error?.code || error?.message || 'no answer');
+  return new ApiError(503, 'SERVICE_UNAVAILABLE', 'Could not check your access just now. Try again.');
+}
+
+/** What a member may do, or null when they may do nothing. A failed check also reads as null: closed. */
+export async function resolveMemberAccess(service: SupabaseClient, memberId: string): Promise<AccessContext | null> {
+  try {
+    return await checkMemberAccess(service, memberId);
+  } catch (error) {
+    if (error instanceof ApiError && error.statusCode === 503) return null;
+    throw error;
+  }
+}
+
+/** The same, but a check that failed throws a 503, so a screen can retry instead of saying access was taken away. */
+export async function checkMemberAccess(
   service: SupabaseClient,
   memberId: string,
 ): Promise<AccessContext | null> {
@@ -67,7 +84,7 @@ async function resolveMemberAccessFresh(
   // before the additive authorization migration is applied. It is only safe to
   // enter when the schema is genuinely missing; any other error fails closed.
   if (memberResult.error) {
-    if (!isSchemaMissingError(memberResult.error)) return null;
+    if (!isSchemaMissingError(memberResult.error)) throw accessUnavailable(memberResult.error, 'member');
     const { data: legacyMember } = await service
       .from('team_members')
       .select('id, role')
@@ -100,7 +117,7 @@ async function resolveMemberAccessFresh(
   // A personal agent never holds more than its person, whoever asks.
   const person: string | null = delegate ?? null;
   if (!person) return access;
-  const personAccess = await resolveMemberAccess(service, person);
+  const personAccess = await checkMemberAccess(service, person);
   if (!personAccess || personAccess.role === 'agent') return null;
   return personalAgentAccess(access, personAccess);
 }
@@ -187,7 +204,7 @@ async function accessForMember(
   ]);
 
   // Which parts of the app are switched on decides what any permission means.
-  if (!modules) return null;
+  if (!modules) throw accessUnavailable(null, 'features');
 
   // An admin running against the pre-migration schema should retain the legacy
   // management experience. New roles remain closed by default until migrated.
@@ -196,7 +213,7 @@ async function accessForMember(
   // suspension state (already read above) is always honored.
   if (role !== 'owner' && (roleResult.error || overrideResult.error)) {
     const errors = [roleResult.error, overrideResult.error].filter(Boolean);
-    if (!errors.every((err) => isSchemaMissingError(err))) return null;
+    if (!errors.every((err) => isSchemaMissingError(err))) throw accessUnavailable(errors.find((err) => !isSchemaMissingError(err)) ?? null, 'permissions');
     const legacyManagement = role === 'admin';
     return {
       member_id: member.id,
@@ -208,6 +225,9 @@ async function accessForMember(
       modules,
     };
   }
+
+  // Missing rows here would read as "on no projects", which is a different answer.
+  if (projectResult.error && !isSchemaMissingError(projectResult.error)) throw accessUnavailable(projectResult.error, 'projects');
 
   const roleRows = roleResult.data;
   const overrideRows = overrideResult.data;
@@ -500,7 +520,13 @@ export async function requireSessionAccess(options?: {
   memberColumns?: string;
 }): Promise<SessionAccessResponse> {
   const sessionClient = await createClient();
-  const user = await sessionUser(sessionClient);
+  const user = await sessionUser(sessionClient, { unavailable: 'throw' }).catch((error: unknown) => {
+    console.error('[access] could not check the session:', (error as { message?: string } | null)?.message ?? 'no answer');
+    return 'unavailable' as const;
+  });
+  if (user === 'unavailable') {
+    return { data: null, error: NextResponse.json({ error: 'Could not check your sign-in just now. Try again.' }, { status: 503 }) };
+  }
   if (!user) {
     return { data: null, error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
   }
@@ -521,19 +547,25 @@ export async function requireSessionAccess(options?: {
   let member: { id: string } | null = null;
   let memberRow: Record<string, unknown> | null = null;
   let access: AccessContext | null = null;
-  if (lookup.error && isSchemaMissingError(lookup.error)) {
-    const { data: legacyMember } = await service
-      .from('team_members')
-      .select('id')
-      .eq('auth_user_id', user.id)
-      .maybeSingle();
-    member = legacyMember;
-    if (member) access = await resolveMemberAccess(service, member.id);
-  } else if (lookup.data) {
-    const row = lookup.data as unknown as { id: string; role: string; status: string | null } & Record<string, unknown>;
-    member = row;
-    memberRow = options?.memberColumns ? row : null;
-    access = await accessForMember(service, row);
+  try {
+    if (lookup.error && !isSchemaMissingError(lookup.error)) throw accessUnavailable(lookup.error, 'session');
+    if (lookup.error && isSchemaMissingError(lookup.error)) {
+      const { data: legacyMember } = await service
+        .from('team_members')
+        .select('id')
+        .eq('auth_user_id', user.id)
+        .maybeSingle();
+      member = legacyMember;
+      if (member) access = await checkMemberAccess(service, member.id);
+    } else if (lookup.data) {
+      const row = lookup.data as unknown as { id: string; role: string; status: string | null } & Record<string, unknown>;
+      member = row;
+      memberRow = options?.memberColumns ? row : null;
+      access = await accessForMember(service, row);
+    }
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    return { data: null, error: NextResponse.json({ error: error.message }, { status: error.statusCode }) };
   }
   if (!member) {
     return { data: null, error: NextResponse.json({ error: 'Team member not found' }, { status: 403 }) };

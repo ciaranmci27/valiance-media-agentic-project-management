@@ -330,7 +330,7 @@ check('with it, all three in order',
 check('a level someone else set still shows as chosen',
   labels(autonomyChoices({ level: 'autonomous', may_set: ['ask_all', 'ask_risky'] })).includes('Fully autonomous'));
 check('each choice carries its one-line description',
-  autonomyChoices({ level: 'ask_risky', may_set: ['ask_risky'] })[0].detail === 'Asks before emailing clients, posting outside, money, deleting or access.');
+  autonomyChoices({ level: 'ask_risky', may_set: ['ask_risky'] })[0].detail === 'Asks before emailing or posting outside, money, deleting or access.');
 check('nobody who may set nothing can change it', !mayChangeAutonomy({ level: 'ask_risky', may_set: [] }) && !mayChangeAutonomy({ level: 'ask_risky', may_set: ['ask_risky'] }) && mayChangeAutonomy({ level: 'autonomous', may_set: ['ask_all', 'ask_risky'] }));
 check('the undo line', autonomyChangedLine('Aria', 'ask_risky') === 'Aria now asks for risky things');
 check('the Overview pill: only off the default',

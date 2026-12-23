@@ -1,13 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useInstantSave } from '@/components/ui/useInstantSave';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Bot, Loader2, User } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import Modal from '@/components/ui/Modal';
 import { Select } from '@/components/ui/inputs/Select';
 import { Toggle } from '@/components/ui/Toggle';
 import { Tooltip } from '@/components/ui/Tooltip';
-import { toast } from '@/components/ui/Toast';
 import { useDemo } from '@/lib/demo-context';
 import { inboxClient } from '@/lib/communications/inbox-client';
 import type { InboxSenderRule } from '@/lib/communications/inbox-rules';
@@ -31,9 +31,7 @@ export function useSenderRules(active: boolean, onChanged: () => void) {
   const [rules, setRules] = useState<InboxSenderRule[] | null>(null);
   /** Why the list could not load; the list shows it with Retry. */
   const [loadError, setLoadError] = useState<string | null>(null);
-  /** Rules with a change in flight: one change per rule at a time. */
-  const [saving, setSaving] = useState<ReadonlySet<string>>(new Set());
-  const savingRef = useRef(new Set<string>());
+  const choices = useInstantSave<string | boolean>('sender-rules', 'Could not change the rule');
 
   const load = useCallback(async () => {
     try {
@@ -44,26 +42,27 @@ export function useSenderRules(active: boolean, onChanged: () => void) {
     }
   }, [client]);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (active) void load();
   }, [active, load]);
 
-  const change = async (rule: InboxSenderRule, request: RuleChange) => {
-    if (savingRef.current.has(rule.id)) return;
-    savingRef.current.add(rule.id);
-    setSaving(new Set(savingRef.current));
-    try {
-      const { rule: updated } = await client.updateSenderRule(rule.id, request);
-      setRules((current) => current?.map((row) => (row.id === updated.id ? updated : row)) ?? current);
-      onChanged();
-    } catch (err) {
-      toast('error', err instanceof Error ? err.message : 'Could not change the rule');
-    } finally {
-      savingRef.current.delete(rule.id);
-      setSaving(new Set(savingRef.current));
+  const change = (rule: InboxSenderRule, request: RuleChange) => {
+    for (const [field, value] of Object.entries(request) as [keyof RuleChange, string | boolean][]) {
+      void choices.save(`${rule.id}:${field}`, value, async () => {
+        const { rule: updated } = await client.updateSenderRule(rule.id, { [field]: value });
+        setRules((current) => current?.map((row) => (row.id === updated.id ? updated : row)) ?? current);
+        onChanged();
+      });
     }
   };
+  // The rules as chosen, while each change saves behind them.
+  const shown = rules?.map((rule) => ({
+    ...rule,
+    action: choices.value(`${rule.id}:action`, rule.action) as InboxSenderRule['action'],
+    disabled_at: choices.value(`${rule.id}:enabled`, !rule.disabled_at) ? null : rule.disabled_at ?? new Date().toISOString(),
+  })) ?? null;
 
-  return { rules, loadError, saving, change, reload: load };
+  return { rules: shown, loadError, change, reload: load };
 }
 
 /**
@@ -75,7 +74,6 @@ export function SenderRulesList({
   rules,
   loadError = null,
   onRetry,
-  saving,
   onChange,
   className = '',
   scrollLabel,
@@ -84,8 +82,6 @@ export function SenderRulesList({
   /** The list could not load: shown with Retry instead of an empty list. */
   loadError?: string | null;
   onRetry?: () => Promise<void> | void;
-  /** Rules with a change in flight. */
-  saving: ReadonlySet<string>;
   onChange: (rule: InboxSenderRule, request: RuleChange) => void;
   /** Extra classes on the list, such as a max height. */
   className?: string;
@@ -114,8 +110,6 @@ export function SenderRulesList({
       >
         {rules.map((rule) => {
           const off = !!rule.disabled_at;
-          // While a rule saves its controls keep focus but take no input.
-          const busy = saving.has(rule.id);
           const Source = rule.source === 'agent' ? Bot : User;
           return (
             <li key={rule.id} className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 ${off ? 'opacity-60' : ''}`}>
@@ -133,9 +127,6 @@ export function SenderRulesList({
                   <span aria-hidden="true">·</span>
                   <span>{rule.hit_count} {rule.hit_count === 1 ? 'email' : 'emails'} sorted</span>
                   {off && <><span aria-hidden="true">·</span><span>Off</span></>}
-                  {busy && (
-                    <Loader2 size={11} className="animate-spin motion-reduce:animate-none" role="status" aria-label={`Saving the rule for ${rule.label}`} />
-                  )}
                 </p>
                 {rule.reason && <p className="sr-only">Why: {rule.reason}</p>}
               </div>
@@ -147,15 +138,11 @@ export function SenderRulesList({
                   options={ACTION_OPTIONS}
                   size="sm"
                   disabled={off}
-                  ariaDisabled={busy}
                 />
               </div>
               <Toggle
                 checked={!off}
-                onChange={(checked) => {
-                  if (!busy) onChange(rule, { enabled: checked });
-                }}
-                aria-disabled={busy || undefined}
+                onChange={(enabled) => onChange(rule, { enabled })}
                 aria-label={`Rule for ${rule.label}`}
               />
             </li>
@@ -172,7 +159,7 @@ export function SenderRulesList({
  * spotting a pattern.
  */
 export function SenderRulesManager({ isOpen, onClose, onChanged }: { isOpen: boolean; onClose: () => void; onChanged: () => void }) {
-  const { rules, loadError, saving, change, reload } = useSenderRules(isOpen, onChanged);
+  const { rules, loadError, change, reload } = useSenderRules(isOpen, onChanged);
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Mail rules" size="2xl">
@@ -180,7 +167,6 @@ export function SenderRulesManager({ isOpen, onClose, onChanged }: { isOpen: boo
         rules={rules}
         loadError={loadError}
         onRetry={reload}
-        saving={saving}
         onChange={(rule, request) => void change(rule, request)}
       />
     </Modal>

@@ -185,7 +185,6 @@ export function AssistantHome({ view, assistant, tools, checking, management, ..
       ]);
     }
   };
-  const [savingSort, setSavingSort] = useState(false);
   const [restarting, setRestarting] = useState(false);
 
   const [dirty, setDirty] = useState(false);
@@ -265,7 +264,7 @@ export function AssistantHome({ view, assistant, tools, checking, management, ..
     preview: { available: false, reason: null, delivery: '' },
   } : undefined;
   const settings = (
-    <AssistantSettingsCard assistant={assistant} capabilities={capabilities} isDemo={isDemoMode} savingSort={savingSort} onSavingSort={setSavingSort}
+    <AssistantSettingsCard assistant={assistant} capabilities={capabilities} isDemo={isDemoMode}
         action={!isDemoMode && (deferred || progress.finished) && (
           <Button size="sm" variant="secondary" onClick={restart} disabled={restarting} icon={<RotateCcw size={13} aria-hidden="true" />}>
             {deferred ? 'Continue setup' : 'Run setup again'}

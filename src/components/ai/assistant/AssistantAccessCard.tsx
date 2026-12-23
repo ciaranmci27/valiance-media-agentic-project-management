@@ -12,10 +12,13 @@ import { Pill } from '@/components/ui/Pill';
 import { SkeletonRows } from '@/components/ui/Skeleton';
 import { EMAIL_PAGES } from '@/components/settings/settings-groups';
 import { workspaceApi } from '@/lib/agent-workspace';
-import { SWITCH_WORDS, type MyAssistantView } from '@/lib/assistant';
+import { SWITCH_WORDS, type AssistantSwitch, type MyAssistantView } from '@/lib/assistant';
+import { ASSISTANT_LANE, saveMyAssistant, sendCurrent } from '@/components/assistant/assistant-api';
 import type { FeatureOption, PersonalOptions } from '@/lib/assistant-management';
 import { useAuth } from '@/lib/auth-context';
-import { invalidateTables, setReadData, useRead, type Read } from '@/lib/query-cache';
+import { inLane } from '@/lib/instant-save';
+import { loadRead, setReadData, useRead, type Read } from '@/lib/query-cache';
+import { myAssistantRead } from '@/lib/reads';
 import { accessImpact } from '@/lib/setup/delegation-preview';
 
 const path = '/api/workspace/assistant/access';
@@ -27,13 +30,20 @@ export function assistantAccessRead(memberId: string, agentId: string): Read<Per
   return { key: `assistant-access:${memberId}:${agentId}`, ttlMs: 15_000, tables, load: () => workspaceApi(path) };
 }
 
+/** Still what the person said yes to: the same step, and nothing added to it. */
+function sameOffer(shown: PersonalOptions, latest: PersonalOptions, feature?: FeatureOption) {
+  if (latest.agent_id !== shown.agent_id) return false;
+  if (!feature) return !!latest.adoption;
+  const now = latest.options.find(row => row.setting === feature.setting);
+  return !!now && now.action === feature.action && now.includes.every(s => feature.includes.includes(s))
+    && now.actions.every(action => feature.actions.includes(action));
+}
+
 /** Choices that need confirmation share their category with switches that save immediately. */
-export function AssistantAccessCard({ assistant, capabilities, isDemo = false, busy: saving = false, onSaving = () => {} }: {
+export function AssistantAccessCard({ assistant, capabilities, isDemo = false }: {
   assistant: NonNullable<MyAssistantView['assistant']>;
   capabilities?: MyAssistantView['capabilities'];
   isDemo?: boolean;
-  busy?: boolean;
-  onSaving?: (saving: boolean) => void;
 }) {
   const { teamMemberId, access } = useAuth();
   const params = useSearchParams();
@@ -42,8 +52,12 @@ export function AssistantAccessCard({ assistant, capabilities, isDemo = false, b
   const data = query && !failed && view?.agent_id === assistant.id ? view : undefined;
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const [busy, setBusy] = useState(false);
+  // Agreed to and being granted: these switches already show on.
+  const [granting, setGranting] = useState<ReadonlySet<AssistantSwitch>>(new Set());
+  const release = (settings: readonly AssistantSwitch[]) => setGranting(all => new Set([...all].filter(s => !settings.includes(s))));
   const [error, setError] = useState('');
   const [result, setResult] = useState('');
+  const [offered, setOffered] = useState<string | null>(null);
   const id = params.get('tab') === 'assistant' && params.get('view') === 'settings' ? params.get('action') : null;
   const target = id && data?.options.find(row => row.actions.includes(id));
   const anchor = target ? 'assistant-action-' + id : null;
@@ -61,36 +75,65 @@ export function AssistantAccessCard({ assistant, capabilities, isDemo = false, b
 
   const save = async ({ snapshot, feature }: Confirmation) => {
     setConfirm(null);
-    if (!query || !data || busy || saving) return;
+    if (!query || busy) return;
     setError('');
     setResult('');
-    if (snapshot.version !== data.version) {
-      setError('Access changed. Check your choices again.');
-      return;
-    }
-    setBusy(true);
+    const enabling = feature?.action === 'enable' && feature.setting !== 'sort_inbox';
+    const turningOn = enabling ? [feature.setting, ...feature.includes.filter(s => s !== 'sort_inbox')] : [];
+    if (enabling) setGranting(all => new Set([...all, ...turningOn]));
+    else setBusy(true);
     try {
-      const next = await workspaceApi<PersonalOptions>(path, { method: 'POST', body: {
-        action: feature?.action ?? 'adopt', agent_id: snapshot.agent_id, version: snapshot.version, setting: feature?.setting ?? 'manual',
-      } });
-      invalidateTables(['assistant_preferences', 'assistant_delegations']);
-      setReadData(query, () => next);
-      setResult(!feature ? 'Guided settings are ready. Choose which features to add.'
+      await inLane(ASSISTANT_LANE, async () => {
+        const next = await sendCurrent(query, snapshot, latest => sameOffer(snapshot, latest, feature), latest =>
+          workspaceApi<PersonalOptions>(path, { method: 'POST', body: {
+            action: feature?.action ?? 'adopt', agent_id: latest.agent_id, version: latest.version, setting: feature?.setting ?? 'manual',
+          } }));
+        // The switch moves from offered to working in one step, never through a gap.
+        await loadRead(myAssistantRead(false), { force: true }).catch(() => undefined);
+        setReadData(query, () => next);
+      }, ['assistant_preferences', 'assistant_delegations']);
+      if (!enabling) setResult(!feature ? 'Guided settings are ready. Choose which features to add.'
         : feature.action === 'request' ? 'Your request went to the workspace owners.'
-        : feature.setting === 'sort_inbox' ? 'Sorting is available. Choose which inboxes to share, then turn on sorting.'
-        : SWITCH_WORDS[feature.setting].label + ' enabled.');
+        : 'Sorting is available. Choose which inboxes to share, then turn on sorting.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Couldn’t confirm the change. Refresh before trying again.');
       reload();
     } finally {
-      setBusy(false);
+      release(turningOn);
+      if (!enabling) setBusy(false);
     }
   };
+  // Changed their mind while access was on its way: it goes off again right behind it.
+  const turnOff = (setting: AssistantSwitch) => {
+    release([setting]);
+    saveMyAssistant(false, { switches: { [setting]: false } })
+      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Could not save. Try again.'));
+  };
+
+  // A switch that already works is the only control for its feature, even when
+  // part of it needs more access. Turning it on asks for that part too. A link
+  // to that part opens the same question once, since the switch may be on.
+  const isConfigurable = (row: FeatureOption) => !!capabilities?.configurable.includes(row.setting);
+  const addsAccess = (row: FeatureOption) => isConfigurable(row) && (row.action === 'enable' || row.action === 'request');
+  const linked = target && addsAccess(target)
+    && (target.action === 'request' || target.setting === 'sort_inbox' || assistant.preferences.switches[target.setting]);
+  if (data && linked && offered !== id) {
+    setOffered(id);
+    setConfirm({ snapshot: data, feature: target });
+  }
+  // What a feature brings with it, leaving out what is already on.
+  const includesNote = (row: FeatureOption) => {
+    const added = row.includes.filter(s => !(capabilities?.configurable.includes(s) && assistant.preferences.switches[s]));
+    return added.length ? `Includes ${added.map(s => SWITCH_WORDS[s].label).join(', ')}.` : undefined;
+  };
+  const grants = data && new Map(rows.filter(row => addsAccess(row) && row.action === 'enable')
+    .map(row => [row.setting, { note: includesNote(row), choose: () => setConfirm({ snapshot: data, feature: row }) }] as const));
 
   const option = confirm?.feature;
   const request = option?.action === 'request';
-  const extras = data && new Map(rows.map(row => {
-    const configurable = capabilities?.configurable.includes(row.setting);
+  const extras = data && new Map(rows.filter(row => !addsAccess(row)).map(row => {
+    const configurable = isConfigurable(row);
+    const includes = includesNote(row);
     const words = SWITCH_WORDS[row.setting];
     const choose = () => setConfirm({ snapshot: data, feature: row });
     // A new grant can turn on the feature in one step. Sorting is different:
@@ -99,8 +142,9 @@ export function AssistantAccessCard({ assistant, capabilities, isDemo = false, b
     return [row.setting, (
       <div key={row.setting} id={row === target ? anchor ?? undefined : undefined} tabIndex={-1} className="scroll-mt-24 focus:outline-none focus:ring-2 focus:ring-brand-500">
         {canEnable ? (
-          <Toggle label={words.label} checked={false} disabled={busy || saving} onChange={choose}
-            description={<>{words.help}{row.includes.length > 0 && <> Includes {row.includes.map(s => SWITCH_WORDS[s].label).join(', ')}.</>}</>} />
+          <Toggle label={words.label} checked={granting.has(row.setting)}
+            onChange={on => (on ? choose() : turnOff(row.setting))}
+            description={[words.help, includes].filter(Boolean).join(' ')} />
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 flex-1 basis-48">
@@ -108,7 +152,7 @@ export function AssistantAccessCard({ assistant, capabilities, isDemo = false, b
                 <p className="text-sm font-medium text-input-text">{SWITCH_WORDS[row.setting].label}</p>
                 <p className="mt-1 text-xs text-zinc-400">{SWITCH_WORDS[row.setting].help}</p>
               </>}
-              {row.includes.length > 0 && <p className="mt-1 text-xs text-zinc-400">Includes {row.includes.map(s => SWITCH_WORDS[s].label).join(', ')}</p>}
+              {includes && <p className="mt-1 text-xs text-zinc-400">{includes}</p>}
               {row.reason === 'declined' && <p className="mt-1 text-xs text-zinc-400">An owner declined the previous request.</p>}
             </div>
             {row.action === 'pending' ? <Pill tone="waiting">Waiting for an owner</Pill>
@@ -116,8 +160,8 @@ export function AssistantAccessCard({ assistant, capabilities, isDemo = false, b
               : row.action === 'connect' && capabilities?.inboxSetup ? null
               : row.action === 'connect' ? <Button size="sm" variant="secondary" href={assistant.has_personal_inbox ? '#sort-inbox' : EMAIL_PAGES.mine}>
                 {assistant.has_personal_inbox ? 'Choose inboxes' : 'Connect inbox'}</Button>
-              : <Button size="sm" variant="secondary" disabled={busy || saving} onClick={choose}>
-                {row.action === 'request' ? 'Request access' : 'Enable'}</Button>}
+              : <Button size="sm" variant="secondary" disabled={busy} onClick={choose}>
+                {row.action === 'request' ? 'Request access' : 'Set up'}</Button>}
           </div>
         )}
       </div>
@@ -126,8 +170,8 @@ export function AssistantAccessCard({ assistant, capabilities, isDemo = false, b
 
   return (
     <>
-      <AssistantControls assistant={assistant} capabilities={capabilities} isDemo={isDemo} busy={saving || busy}
-        onSaving={onSaving} extras={extras} refresh={rows.length ? refresh : null} />
+      <AssistantControls assistant={assistant} capabilities={capabilities} isDemo={isDemo}
+        extras={extras} grants={grants} granting={granting} onTurnOff={turnOff} refresh={extras?.size ? refresh : null} />
       {query && (failed || (view && !data)) ? (
         <EmptyState framed variant="error" title="Couldn’t load additional features" description="Check your connection and try again." onRetry={reload} />
       ) : query && !data && (
@@ -140,15 +184,15 @@ export function AssistantAccessCard({ assistant, capabilities, isDemo = false, b
             {(busy || result) && <p role="status" className="text-sm text-zinc-300">{busy ? 'Saving your choice' : result}</p>}
             {data?.adoption && <div id={target && target.reason === 'manual' ? anchor ?? undefined : undefined} tabIndex={-1} className="space-y-3 wrap-anywhere">
               <p className="text-sm text-zinc-300">{assistant.name} was connected manually. Use guided settings to add features here. You’ll choose each one separately.</p>
-              <Button size="sm" variant="secondary" disabled={busy || saving} onClick={() => setConfirm({ snapshot: data })}>Use guided settings</Button>
+              <Button size="sm" variant="secondary" disabled={busy} onClick={() => setConfirm({ snapshot: data })}>Use guided settings</Button>
             </div>}
           </div>
-          {!rows.length && refresh}
+          {!extras?.size && refresh}
         </Card>
       )}
       {data && confirm && <ConfirmDialog isOpen variant="default" title={option ? SWITCH_WORDS[option.setting].label + '?' : `Use guided settings for ${assistant.name}?`}
         message={option ? accessImpact(option.setting, option.includes) + (request
-          ? ' An owner will review this request. You choose when to enable it after approval.'
+          ? (option.reason === 'declined' ? ' An owner declined the previous request.' : '') + ' An owner will review this request. You choose when to enable it after approval.'
           : option.setting === 'sort_inbox' ? ' This lets you set up sorting. Choose your inboxes separately.' : '')
           : 'This connects your current installation to guided settings. Its permissions, sign-in and renewal stay the same. You can still manage the connection yourself.'}
         confirmLabel={!option ? 'Use guided settings' : request ? 'Send request' : 'Enable'}

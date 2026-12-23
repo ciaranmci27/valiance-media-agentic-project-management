@@ -1,5 +1,5 @@
 import { invoiceDraftTarget } from '@/lib/invoice-draft-path';
-import { isDraftReceipt, readablePreview, receiptSummary, RECEIPT_EFFECT, reviewText, reviewWrite } from '@/lib/agent-write-preview';
+import { isDraftReceipt, otherFields, readablePreview, receiptSummary, RECEIPT_EFFECT, reviewText, reviewWrite, wholePreview } from '@/lib/agent-write-preview';
 import { logoKind, reviewRoute } from '@/lib/agent-write-targets';
 import { createHash } from 'node:crypto';
 import { NextRequest } from 'next/server';
@@ -190,10 +190,16 @@ export function writePreview(body: unknown, sensitive = true): string | null {
   if (!body || typeof body !== 'object') return null;
   const record = body as Record<string, unknown>;
   if (!sensitive) {
-    const words = ['text', 'message', 'body', 'content', 'subject', 'title', 'name', 'summary', 'description']
-      .map(key => record[key]).find(value => typeof value === 'string' && value.trim());
-    const text = readablePreview(words);
-    if (text) return text.length > PREVIEW_MAX ? text.slice(0, PREVIEW_MAX - 1) + '…' : text;
+    const key = ['text', 'message', 'body', 'content', 'subject', 'title', 'name', 'summary', 'description']
+      .find(name => typeof record[name] === 'string' && (record[name] as string).trim());
+    const text = key && readablePreview(record[key]);
+    if (text) {
+      // One text is never passed off as the whole change.
+      const others = otherFields(record, key);
+      const rest = others.length ? ` Also: ${others.slice(0, 6).join(', ')}${others.length > 6 ? ` and ${others.length - 6} more` : ''}. Review all changes in My Tasks.` : '';
+      const room = PREVIEW_MAX - rest.length;
+      return (text.length > room ? text.slice(0, room - 1) + '…' : text) + rest;
+    }
   }
   const review = reviewWrite(body);
   const facts = reviewText(review);
@@ -476,6 +482,8 @@ export async function autonomyGate(db: SupabaseClient, input: AutonomyGateInput)
       does, method: input.method, path: input.pathname, permissions: input.permissions, via: input.via,
       ...(target ? { target: { type: target.type, id: target.id, title: target.title, project: target.project } } : {}),
       ...(preview ? { preview } : {}),
+      ...(!receipt && !personalDelivery && risk.class < 4 && target?.title && wholePreview({ method: input.method, path: input.pathname, body, actor: agent.id }, preview)
+        ? { whole_preview: true } : {}),
     };
     const performs: Performs = { type: AGENT_WRITE_ACTION, details, on_choice: 'approve', summary: does };
     const to = await approverFor(db, agent, performs, risk.class);

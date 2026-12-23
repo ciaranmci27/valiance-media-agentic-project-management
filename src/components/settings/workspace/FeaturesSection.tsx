@@ -77,7 +77,7 @@ export function FeaturesSection() {
   };
 
   const onToggle = (id: ModuleId, next: boolean) => {
-    if (saving || migration) return;
+    if (migration) return;
     const label = MODULES[id].label;
     if (next) {
       const alsoOn = requirementsOf(id).filter((mod) => !on.has(mod));
@@ -97,7 +97,7 @@ export function FeaturesSection() {
   };
 
   const onPreset = (id: PresetId) => {
-    if (saving || migration) return;
+    if (migration) return;
     const preset = PRESETS[id];
     const next = MODULE_IDS.filter((mod) => preset.modules.includes(mod));
     const text = next.length === MODULE_IDS.length

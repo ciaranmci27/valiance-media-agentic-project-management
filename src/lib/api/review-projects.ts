@@ -29,8 +29,8 @@ type Row = {
 
 /** One batch per reference kind. Each query checks the immediate parent. For
  * a nested record, the same read also returns the owning project's Trash state. */
-export async function projectNames(ctx: QuestionsContext, kind: ProjectRef, ids: string[]): Promise<Map<string, { name: string; parent?: string }>> {
-  const names = new Map<string, { name: string; parent?: string }>();
+export async function projectNames(ctx: QuestionsContext, kind: ProjectRef, ids: string[]): Promise<Map<string, { name: string; parent?: string | string[] }>> {
+  const names = new Map<string, { name: string; parent?: string | string[] }>();
   if (!ids.length) return names;
   const { db, access, channel, memberId } = ctx;
   const caller = { memberId, access, scopes: channel === 'app' ? null : ctx.scopes ?? [] };
@@ -48,7 +48,7 @@ export async function projectNames(ctx: QuestionsContext, kind: ProjectRef, ids:
       if (nested && project?.deleted_at !== null) continue;
       if (kind === 'entry' && row.project_id !== project?.id) continue;
       const name = label(row)?.trim();
-      if (!name || /[\r\n]|:\/\/|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/i.test(name)) continue;
+      if (!name) continue; // write-reviews decides what may be shown
       const parent = kind === 'project' ? undefined : nested ? row.parent?.id : project?.id;
       if (kind !== 'project' && !parent) continue;
       names.set(row.id, { name, ...(parent ? { parent } : {}) });
@@ -65,6 +65,15 @@ export async function projectNames(ctx: QuestionsContext, kind: ProjectRef, ids:
     case 'projectContact':
       if (has('contacts.read')) await read(db.from('project_contacts').select('id, project:projects!inner(id), contact:contacts!inner(name)')
         .in('id', ids).is('project.deleted_at', null).is('contact.deleted_at', null), r => r.contact?.name);
+      // The route also takes the contact's own id, which may be linked to several projects.
+      if (has('contacts.read')) {
+        const { data } = await db.from('project_contacts').select('contact_id, project_id, project:projects!inner(id), contact:contacts!inner(name)')
+          .in('contact_id', ids).is('project.deleted_at', null).is('contact.deleted_at', null);
+        for (const row of (data ?? []) as unknown as { contact_id: string; project_id: string; contact: { name: string } }[]) {
+          if (!reachable(row.project_id)) continue;
+          names.set(row.contact_id, { name: row.contact.name, parent: [names.get(row.contact_id)?.parent ?? [], row.project_id].flat() });
+        }
+      }
       break;
     case 'projectNote':
       // No note body, file path or context from a different scope in an approval.

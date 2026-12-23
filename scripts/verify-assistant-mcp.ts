@@ -155,6 +155,19 @@ async function verify() {
     assert.equal(read.data?.new_text, 'Requested email', JSON.stringify(read));
     assert.ok(!JSON.stringify(read).includes('Other text'));
     assert.equal((await call('get_email', { message_id: unrelated })).status, 404);
+    // A long request reads on in its own words only: never the whole text, which quotes the conversation.
+    const own = `${'My own words. '.repeat(1500)}THE END`;
+    await query('UPDATE pm.messages SET new_text=$2, text_body=$3 WHERE id=$1', [source, own, `${own} Quoted: Other text`]);
+    const long = (await call('get_email', { message_id: source })).data;
+    let whole = long.new_text.slice(0, long.next_text_offset);
+    for (let next = long.next_text_offset, n = 0; next != null && n < 20; n += 1) {
+      const part = (await call('get_email', { message_id: source, text_offset: next })).data;
+      assert.deepEqual(Object.keys(part).sort(), ['id', 'next_text_offset', 'subject', 'text', 'text_length', 'text_offset', 'text_truncated']);
+      whole += part.text;
+      next = part.next_text_offset;
+    }
+    assert.equal(whole, own);
+    assert.equal((await call('get_email', { message_id: unrelated, text_offset: 0 })).status, 404);
     assert.equal((await call('write_reply_draft', { draft_id: draft, body: 'Thanks' })).data.status, 'ready');
     assert.equal((await call('get_email', { message_id: source })).status, 404);
     await query(`UPDATE pm.assistant_preferences SET switches='{"read_work":true,"sort_inbox":true}' WHERE agent_id=$1`, [agent]);

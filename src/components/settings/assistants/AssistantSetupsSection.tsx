@@ -1,5 +1,6 @@
 'use client';
 
+import { useInstantSave } from '@/components/ui/useInstantSave';
 import { useMemo, useState } from 'react';
 import { AlertTriangle, Trash2, UsersRound } from 'lucide-react';
 import { ICONS } from '@/lib/icons';
@@ -15,8 +16,8 @@ import { Toggle } from '@/components/ui/inputs/Toggle';
 import { toast } from '@/components/ui/Toast';
 import { workspaceApi, WorkspaceApiError } from '@/lib/agent-workspace';
 import { useDemo } from '@/lib/demo-context';
-import { invalidateTables, useRead } from '@/lib/query-cache';
-import { allGroupsRead, assistantSetupsReadFor } from '@/lib/reads';
+import { invalidateTables, useRead, setReadData } from '@/lib/query-cache';
+import { allGroupsRead, assistantSetupsReadFor, assistantSetupsRead } from '@/lib/reads';
 import { skippedSetupWords, type AssistantSetupView, type ProvisionPreview } from '@/lib/assistant';
 import { demoBlocked } from './demo';
 
@@ -62,6 +63,7 @@ export function AssistantSetupsSection() {
   const setups = useMemo(() => read.data ?? [], [read.data]);
   const [adding, setAdding] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
+  const switches = useInstantSave<boolean>('assistant-setups');
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof previewAssignments>> | null>(null);
   const [shown, setShown] = useState(SHOW_MORE_STEP);
   const people = useMemo(() => recipients(preview?.agents ?? []), [preview]);
@@ -96,11 +98,17 @@ export function AssistantSetupsSection() {
     setPreview(null);
     refresh();
   });
-  const toggle = (setup: AssistantSetupView, enabled: boolean) => run(setup.id, async () => {
-    await workspaceApi(`/api/workspace/assistants/setups/${setup.id}`, { method: 'PATCH', body: { enabled } });
+  const toggle = (setup: AssistantSetupView, enabled: boolean) => {
+    if (demoBlocked(isDemoMode)) return;
+    // The list was made from the rules as they were.
     setPreview(null);
-    refresh();
-  });
+    setResult(null);
+    void switches.save(setup.id, enabled, async () => {
+      await workspaceApi(`/api/workspace/assistants/setups/${setup.id}`, { method: 'PATCH', body: { enabled } });
+      setReadData(assistantSetupsRead, (rows) => (rows ?? []).map((row) => (row.id === setup.id ? { ...row, enabled } : row)));
+      refresh();
+    });
+  };
   const remove = (setup: AssistantSetupView) => run(setup.id, async () => {
     await workspaceApi(`/api/workspace/assistants/setups/${setup.id}`, { method: 'DELETE' });
     setPreview(null);
@@ -145,7 +153,7 @@ export function AssistantSetupsSection() {
 
   const label = (setup: AssistantSetupView) => setup.match_role ? ROLE_WORDS[setup.match_role] ?? setup.match_role : setup.match_group_name ?? 'A removed group';
   const rules = new Map(setups.map((setup) => [setup.id, setup]));
-  const enabledCount = setups.filter((setup) => setup.enabled).length;
+  const enabledCount = setups.filter((setup) => switches.value(setup.id, setup.enabled)).length;
 
   return (
     <section className="glass-card h-full rounded-xl p-4 lg:p-5" aria-labelledby="assistant-setups-heading">
@@ -171,7 +179,7 @@ export function AssistantSetupsSection() {
                 )}
               </div>
               <div className="flex flex-shrink-0 items-center gap-2">
-                <Toggle size="sm" checked={setup.enabled} disabled={!!busy} onChange={(value) => void toggle(setup, value)} aria-label={`${label(setup)} get an assistant`} />
+                <Toggle size="sm" checked={switches.value(setup.id, setup.enabled)} onChange={(value) => void toggle(setup, value)} aria-label={`${label(setup)} get an assistant`} />
                 <IconButton size="sm" tone="danger" icon={<Trash2 />} disabled={!!busy}
                   label={`Stop giving ${label(setup)} an assistant`} onClick={() => void remove(setup)} />
               </div>

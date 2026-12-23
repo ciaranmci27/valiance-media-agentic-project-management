@@ -1,7 +1,8 @@
 'use client';
 
+import { useInstantSave } from '@/components/ui/useInstantSave';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Inbox, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, Inbox, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Pill } from '@/components/ui/Pill';
 import { SkeletonRows } from '@/components/ui/Skeleton';
 import { EmailEditPanel } from './EmailEditPanel';
@@ -103,8 +104,10 @@ export function PersonalInboxSection({ initial }: { initial?: MyInboxList }) {
   const [addressError, setAddressError] = useState<string | undefined>(undefined);
   const [saving, setSaving] = useState(false);
 
-  const [togglingIds, setTogglingIds] = useState<ReadonlySet<string>>(new Set());
-  const togglingRef = useRef(new Set<string>());
+  const switches = useInstantSave<boolean>('inbox-switches', 'Could not change your inbox');
+  const [repairing, setRepairing] = useState<string | null>(null);
+  const inboxesRef = useRef(inboxes);
+  useEffect(() => { inboxesRef.current = inboxes; }, [inboxes]);
   const [offTarget, setOffTarget] = useState<InboxSettings | null>(null);
   const [removeTarget, setRemoveTarget] = useState<InboxSettings | null>(null);
 
@@ -160,7 +163,7 @@ export function PersonalInboxSection({ initial }: { initial?: MyInboxList }) {
   // ─── Form ───────────────────────────────────────────────────────────────────
 
   const openForm = (inbox: InboxSettings | null) => {
-    if (inbox && togglingRef.current.has(inbox.id)) return;
+    if (inbox && switches.saving(inbox.id)) return;
     setForm(inbox
       ? { address: inbox.address, handler: inbox.handler_member_id ?? NOBODY, access_member_ids: inbox.access_member_ids.filter((id) => id !== inbox.handler_member_id), auto_apply: inbox.auto_apply }
       : { address: '', handler: NOBODY, access_member_ids: [], auto_apply: false });
@@ -205,31 +208,15 @@ export function PersonalInboxSection({ initial }: { initial?: MyInboxList }) {
 
   // ─── Switch and remove ──────────────────────────────────────────────────────
 
-  const setToggling = (id: string, on: boolean) => {
-    if (on) togglingRef.current.add(id);
-    else togglingRef.current.delete(id);
-    setTogglingIds(new Set(togglingRef.current));
-  };
-
-  const toggle = async (target: InboxSettings) => {
-    if (togglingRef.current.has(target.id)) return;
-    const inbox = inboxes.find((item) => item.id === target.id) ?? target;
-    setToggling(inbox.id, true);
-    try {
-      const updated = await client.updateMine(inbox.id, inputOfInbox(inbox, !inbox.enabled));
-      setInboxes((list) => list.map((item) => (item.id === updated.id ? updated : item)));
-      announceInboxChange();
-      toast('success', updated.enabled ? 'Your inbox is on' : 'Your inbox is off');
-    } catch (error) {
-      toast('error', errorMessage(error, 'Could not change your inbox'));
-    } finally {
-      setToggling(inbox.id, false);
-    }
-  };
+  const toggle = (target: InboxSettings) => void switches.save(target.id, !target.enabled, async () => {
+    const inbox = inboxesRef.current.find((item) => item.id === target.id) ?? target;
+    const updated = await client.updateMine(inbox.id, inputOfInbox(inbox, !target.enabled));
+    setInboxes((list) => list.map((item) => (item.id === updated.id ? updated : item)));
+    announceInboxChange();
+  });
 
   /** Turning off drops mail, so it asks first; turning on does not. */
   const requestToggle = (inbox: InboxSettings) => {
-    if (togglingRef.current.has(inbox.id)) return;
     if (inbox.enabled) setOffTarget(inbox);
     else void toggle(inbox);
   };
@@ -310,21 +297,21 @@ export function PersonalInboxSection({ initial }: { initial?: MyInboxList }) {
             {inboxes.map((inbox) => (
               <MyInboxCard
                 key={inbox.id}
-                inbox={inbox}
+                inbox={{ ...inbox, enabled: switches.value(inbox.id, inbox.enabled) }}
                 team={team}
                 sorting={sorting}
-                toggling={togglingIds.has(inbox.id)}
+                toggling={switches.saving(inbox.id) || repairing === inbox.id}
                 editing={formOpen && editing?.id === inbox.id}
                 repair={!isDemoMode && relay && (
-                  <WorkspaceRelayRepair inbox={inbox} relay={relay} disabled={togglingIds.has(inbox.id) || editing?.id === inbox.id}
-                    onBusy={(busy) => setToggling(inbox.id, busy)}
+                  <WorkspaceRelayRepair inbox={inbox} relay={relay} disabled={switches.saving(inbox.id) || repairing === inbox.id || editing?.id === inbox.id}
+                    onBusy={(busy) => setRepairing(busy ? inbox.id : null)}
                     onSaved={(updated) => {
                       generation.current++;
                       setInboxes((list) => list.map((row) => row.id === updated.id ? updated : row));
                     }} />
                 )}
                 onEdit={() => openForm(inbox)}
-                onToggle={() => requestToggle(inbox)}
+                onToggle={() => requestToggle({ ...inbox, enabled: switches.value(inbox.id, inbox.enabled) })}
                 onRemove={() => setRemoveTarget(inbox)}
               />
             ))}
@@ -500,7 +487,6 @@ function MyInboxCard({
   const { isDemoMode } = useDemo();
   const status = inboxStatus(inbox, isDemoMode);
   const error = status.tone === 'problem' && currentError(inbox);
-  const switchLocked = toggling || editing;
 
   return (
     <li className="px-4 py-4 space-y-3">
@@ -518,9 +504,6 @@ function MyInboxCard({
           ) : null}
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
-          {toggling && (
-            <Loader2 size={14} className="animate-spin text-zinc-400 motion-reduce:animate-none" role="status" aria-label={`Saving ${inbox.address}`} />
-          )}
           {inbox.message_count === 0 && (
             <Tooltip content="Remove">
               <button
@@ -553,9 +536,9 @@ function MyInboxCard({
               size="sm"
               checked={inbox.enabled}
               onChange={() => {
-                if (!switchLocked) onToggle();
+                if (!editing) onToggle();
               }}
-              aria-disabled={switchLocked || undefined}
+              aria-disabled={editing || undefined}
               aria-label={`Receive mail for ${inbox.address}`}
             />
           </Tooltip>

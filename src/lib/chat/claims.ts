@@ -4,6 +4,7 @@ import { instanceIdSchema } from '@/lib/agent-runs';
 import { ApiError, badRequest, notFound } from '@/lib/api/errors';
 import { MAX_LEASE_MINUTES } from '@/lib/api/claims';
 import { attachmentViews } from './messages';
+import { composeQuotedText } from './plain-text';
 import { summaryInTopic, topicContext } from './topics';
 
 /**
@@ -198,8 +199,8 @@ export const CONVERSATION_MESSAGES_MAX = 200;
 
 const CONVERSATION_COLUMNS = 'id, connection_id, conversation_id, thread_key, holder_agent_id, holder_instance, claimed_at, claim_expires_at, summary, summary_updated_at, summary_by, created_at, last_message_at';
 const ROW_COLUMNS = 'id, direction, status, conversation_id, thread_id, external_message_id, member_id, agent_id, is_request, is_direct, text, created_at, attachments, reply_to_id, chat_conversation_id, claim_instance, claimed_at, claim_expires_at, dedupe_key';
-/** With what its voice notes said (20261212600000). */
-const TRANSCRIPT_ROW_COLUMNS = `${ROW_COLUMNS}, transcript`;
+/** With what it quotes (20261206500000) and what its voice notes said (20261212600000). */
+const TRANSCRIPT_ROW_COLUMNS = `${ROW_COLUMNS}, quotes, transcript`;
 const missingColumn = (error: { code?: string } | null | undefined) => !!error && (error.code === '42703' || error.code === 'PGRST204');
 
 /**
@@ -276,7 +277,8 @@ export async function getChatConversation(service: SupabaseClient, agentId: stri
       id: row.id as string,
       direction: row.direction as 'inbound' | 'outbound',
       status: row.status as string,
-      text: row.text as string,
+      // With what it quotes, as every other read an agent makes of it.
+      text: composeQuotedText(row),
       created_at: row.created_at as string,
       person: row.member_id ? { id: row.member_id as string, name: names.get(row.member_id) ?? '' } : null,
       agent_id: (row.agent_id as string | null) ?? null,

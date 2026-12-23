@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AccessContext } from '@/lib/access-control';
 import { accessAllows, accessAllowsProject, resolveMemberAccess } from './access';
 import { ApiError, badRequest, forbidden, notFound } from './errors';
+import { apiRequestContext } from './request-context';
 import { loadAccessibleMessage } from '@/lib/communications/agent-access';
 import { defaultAssigneeIds, inboxDefaults } from '@/lib/communications/inbox-handlers';
 import { comms } from '@/lib/communications/db';
@@ -56,7 +57,21 @@ export interface ReminderRow {
   status: 'open' | 'done';
 }
 
+/**
+ * The person a personal assistant works for, on its own standing key. Null for
+ * everyone else, and for an agent acting for someone with X-Act-For: that is a
+ * short loan of reach, not a standing relationship, so it keeps the narrow rule.
+ */
+export function standingPerson(access: AccessContext): string | null {
+  const request = apiRequestContext.getStore();
+  return access.role === 'agent' && access.principal_id && request?.personal && !request.actFor ? access.principal_id : null;
+}
+
 export function canSeeReminder(access: AccessContext, memberId: string, row: ReminderRow): boolean {
+  // A personal assistant keeps its person's list: their private reminders and
+  // the ones it wrote. One on a project still needs that project.
+  const person = standingPerson(access);
+  if (person && !row.project_id) return [memberId, person].includes(row.owner_id) || row.created_by === memberId;
   // Acting for a person (X-Act-For), the agent's own reminders are no reach
   // of theirs: only reminders on projects both reach.
   const own = !access.principal_id && (row.owner_id === memberId || row.created_by === memberId);
@@ -70,8 +85,12 @@ export function canDeleteReminder(access: AccessContext, memberId: string, row: 
 
 /** The `.or()` filter for every reminder the caller may see. */
 export function visibleReminderFilter(access: AccessContext, memberId: string): string {
-  // Acting for a person, only reminders on projects both reach (see canSeeReminder).
-  const own = access.principal_id ? 'id.is.null' : `owner_id.eq.${memberId},created_by.eq.${memberId}`;
+  // Acting for a person, only reminders on projects both reach; a personal
+  // assistant also its person's private ones (see canSeeReminder).
+  const person = standingPerson(access);
+  const own = person
+    ? [`owner_id.eq.${person}`, `owner_id.eq.${memberId}`, `created_by.eq.${memberId}`].map((mine) => `and(project_id.is.null,${mine})`).join(',')
+    : access.principal_id ? 'id.is.null' : `owner_id.eq.${memberId},created_by.eq.${memberId}`;
   if (accessAllows(access, 'projects.read_all', 'api')) return `${own},project_id.not.is.null`;
   const projects = accessAllows(access, 'projects.read', 'api') ? access.project_ids : [];
   return projects.length ? `${own},project_id.in.(${projects.join(',')})` : own;
@@ -192,8 +211,9 @@ export async function changeReminderOwner(
 
 /**
  * Write a reminder as a member: on a task, on a project, or standalone. It is
- * theirs unless owner_id names someone (agents and task managers only) who
- * can open its project. One an email sets lands only on a project in that
+ * theirs (a personal assistant's is its person's, so it rings them) unless
+ * owner_id names someone (agents and task managers only) who can open its
+ * project. One an email sets lands only on a project in that
  * email's scope. fallbackOwnerId: who it is for instead when owner_id is a
  * default (an inbox's assignee) that cannot open the project.
  */
@@ -211,7 +231,8 @@ export async function createReminder(
       if (fallbackId === undefined || !isOwnerCannotOpen(err)) throw err;
       return resolveReminderOwner(supabase, access, memberId, fallbackId, place.project_id);
     });
-  const namedOwner = input.owner_id !== undefined ? await ownerOr(input.owner_id, options.fallbackOwnerId) : null;
+  const named = input.owner_id ?? standingPerson(access) ?? undefined;
+  const namedOwner = named !== undefined ? await ownerOr(named, options.fallbackOwnerId) : null;
   // An email the key cannot read is 404, like one that does not exist.
   const sourceMessage = input.source_message_id ? await loadAccessibleMessage(supabase, memberId, access, input.source_message_id) : null;
   // An agent's reminder from an email that names no owner is for the email's inbox default

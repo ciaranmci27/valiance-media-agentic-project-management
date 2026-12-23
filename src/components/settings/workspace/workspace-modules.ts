@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
+import { inLane } from '@/lib/instant-save';
 import { setReadData, useRead, type Read } from '@/lib/query-cache';
 import { MODULE_IDS, MODULES, type ModuleId } from '@/lib/modules/registry';
 
@@ -73,7 +74,9 @@ export function useModuleSwitch() {
   // again, and if the refresh fails the saved set stays shown. Read through a
   // ref, so an Undo made from an earlier render still ties to today's access.
   const [pending, setPending] = useState<{ modules: ModuleId[]; baseKey: string } | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [saves, setSaves] = useState(0);
+  const saving = saves > 0;
+  const latest = useRef(0);
   const baseKeyRef = useRef(baseKey);
   useEffect(() => { baseKeyRef.current = baseKey; }, [baseKey]);
   const enabled = pending && (saving || pending.baseKey === baseKey) ? pending.modules : base;
@@ -84,26 +87,27 @@ export function useModuleSwitch() {
       return { ok: true };
     }
     setPending({ modules: next, baseKey: baseKeyRef.current });
-    setSaving(true);
+    const change = ++latest.current;
+    setSaves((count) => count + 1);
     try {
-      const response = await fetch('/api/workspace/modules', {
+      // Each change carries the whole set as shown, so later ones build on it and go in order.
+      const saved = await inLane('workspace-modules', async () => parse(await fetch('/api/workspace/modules', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ modules: next, ...(options.completeSetup ? { completeSetup: true } : {}) }),
-      });
-      const saved = await parse(response);
+      })));
       setReadData<WorkspaceModulesState>(workspaceModulesRead, () => ({ status: 'ready', ...saved }));
-      setPending({ modules: saved.modules, baseKey: baseKeyRef.current });
+      if (change === latest.current) setPending({ modules: saved.modules, baseKey: baseKeyRef.current });
       // This tab reshapes now; the others follow through realtime.
       await refreshAccess().catch(() => {});
       return { ok: true };
     } catch (error) {
-      setPending(null);
+      if (change === latest.current) setPending(null);
       const migration = error instanceof MigrationMissingError;
       if (migration) setReadData<WorkspaceModulesState>(workspaceModulesRead, () => ({ status: 'migration', message: error.message }));
       return { ok: false, message: error instanceof Error ? error.message : 'Could not save.', migration };
     } finally {
-      setSaving(false);
+      setSaves((count) => count - 1);
     }
   }, [isDemoMode, refreshAccess, setDemoModules]);
 

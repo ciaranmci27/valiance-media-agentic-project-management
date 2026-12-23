@@ -104,11 +104,12 @@ export function quoteExcerpt(plain: string): string {
 
 /** One quote as stored with a message (pm.chat_messages.quotes) and as composed for an agent. */
 export interface StoredChatQuote {
-  message_id: string;
+  /** The quoted message; null when the app has no message of this conversation with those words (one quoted in Telegram or Discord). */
+  message_id: string | null;
   excerpt: string;
   note: string;
-  /** Who wrote the quoted message, from the person's side. */
-  from: 'me' | 'agent';
+  /** Who wrote the quoted message, from the person's side: other is someone else in Telegram or Discord. */
+  from: 'me' | 'agent' | 'other';
   /** Their name when it was quoted. */
   author: string;
 }
@@ -118,12 +119,12 @@ export function readStoredQuotes(value: unknown): StoredChatQuote[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
     const v = item as Record<string, unknown> | null;
-    if (!v || typeof v !== 'object' || typeof v.message_id !== 'string' || typeof v.excerpt !== 'string') return [];
+    if (!v || typeof v !== 'object' || (v.message_id !== null && typeof v.message_id !== 'string') || typeof v.excerpt !== 'string') return [];
     return [{
       message_id: v.message_id,
       excerpt: v.excerpt,
       note: typeof v.note === 'string' ? v.note : '',
-      from: v.from === 'me' ? 'me' as const : 'agent' as const,
+      from: v.from === 'me' || v.from === 'other' ? v.from : 'agent' as const,
       author: typeof v.author === 'string' && v.author.trim() ? v.author : (v.from === 'me' ? 'You' : 'Agent'),
     }];
   });

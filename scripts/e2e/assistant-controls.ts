@@ -14,6 +14,7 @@ import { photoQuestion } from './assistant-fixture/photo';
 import { exerciseProfileHistory, exerciseProfileLayout, exerciseProfileRecheck } from './assistant-fixture/profile-layout';
 import { exerciseProjectTasks } from './assistant-fixture/project-task-controls';
 import { exerciseSettingEdits } from './assistant-fixture/setting-edits';
+import { exerciseSwitches } from './assistant-fixture/switches';
 import { exerciseUnifiedProfile } from './assistant-fixture/unified-profile';
 import { exerciseProfileCheck } from './assistant-fixture/profile-check';
 import { exerciseDirectory } from './assistant-fixture/directory';
@@ -61,7 +62,7 @@ async function exercisePersonalInbox(page: Page) {
       assert.equal(route.request().method(), 'GET');
       count++;
       await pending;
-      if (retry && count === 1) return route.fulfill({ status: 503, json: { error: 'Try again' } });
+      if (retry && count === 1) return route.fulfill({ status: 400, json: { error: 'Try again' } });
       return route.fulfill({ json: { data: { inboxes, owners_read_personal: false, relay_domain: 'relay.test' } } });
     });
     try {
@@ -209,6 +210,13 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
       console.log('Passed settings autosave', width, theme);
       return;
     }
+    if (process.argv.includes('--switches')) {
+      await exerciseSwitches(page, screenshot);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(writes, []);
+      console.log('Passed one switch per feature', width, theme);
+      return;
+    }
     if (process.argv.includes('--unified')) {
       await exerciseUnifiedProfile(page, screenshot);
       assert.deepEqual(errors, []);
@@ -291,6 +299,12 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
     await combo.click();
     assert.equal(await page.getByText('Sort my inbox').count(), 0);
     await page.getByText('Look up projects', { exact: true }).click();
+    // Only the switch says so now, and exerciseSwitches checks that.
+    const enable = async () => {
+      const granted = page.waitForResponse(response => response.url().endsWith('/assistant/access') && response.request().method() === 'POST');
+      await page.getByRole('dialog').getByRole('button', { name: 'Enable' }).click();
+      await granted;
+    };
     const review = page.getByRole('link', { name: 'Review access request' });
     assert.equal(await review.getAttribute('href'), link);
     await screenshot('goal');
@@ -318,8 +332,7 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
     await page.goto(link + '&mail');
     await page.getByRole('switch', { name: 'Read work' }).click();
     assert.deepEqual(writes, [], 'Read access requires confirmation after approval');
-    await page.getByRole('dialog').getByRole('button', { name: 'Enable' }).click();
-    await page.getByText('Read work enabled.').waitFor();
+    await enable();
     assert.deepEqual(writes.pop(), { agent_id, version: 'enable', action: 'enable', setting: 'read_work' });
     const inbox = page.getByRole('switch', { name: /work@example.test/ });
     await inbox.click();
@@ -348,8 +361,7 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
     await page.getByText('Look up teammates', { exact: true }).waitFor();
     await page.getByRole('switch', { name: 'Look up teammates' }).click();
     assert.deepEqual(writes, [], 'Team lookup requires confirmation');
-    await page.getByRole('dialog').getByRole('button', { name: 'Enable' }).click();
-    await page.getByText('Look up teammates enabled.').waitFor();
+    await enable();
     assert.deepEqual(writes.pop(), { agent_id, version: 'team', action: 'enable', setting: 'read_team' });
 
     drafts = true;
@@ -435,6 +447,10 @@ async function main() {
   const { path } = findBrowser();
   assert(path);
   const hasTouch = process.argv.includes('--touch');
+  // One width or theme per process lets them run side by side.
+  const option = (name: string) => process.argv.find(arg => arg.startsWith(`--${name}=`))?.split('=')[1];
+  const only = Number(option('width')) || null;
+  const themes = (['light', 'dark'] as const).filter(theme => (option('theme') ?? theme) === theme);
   const session = await launch(path, origin, { hasTouch });
   try {
     const widths = process.argv.includes('--profile-matrix')
@@ -442,7 +458,7 @@ async function main() {
       : process.argv.includes('--project-tasks') ? (hasTouch ? [320, 390, 1024] : [320, 390, 768, 1024, 1280, 1440, 1920])
       : process.argv.includes('--analytics') || process.argv.includes('--unified') ? [320, 390, 768, 1024, 1440, 1920]
       : process.argv.includes('--responsive') || process.argv.includes('--stability') ? [390] : [390, 1920];
-    for (const width of widths) for (const theme of ['light', 'dark']) {
+    for (const width of only ? [only] : widths) for (const theme of themes) {
       const page = await session.context.newPage();
       try {
         if (hasTouch) assert(await page.evaluate(() => matchMedia('(pointer: coarse)').matches));

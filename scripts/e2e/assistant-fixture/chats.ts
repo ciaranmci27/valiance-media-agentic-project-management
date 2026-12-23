@@ -19,7 +19,7 @@ export async function exerciseChats(page: Page) {
     if (path === 'search') {
       const term = searchParams.get('q') ?? '';
       queries.push(term);
-      if (queries.length === 1) return route.fulfill({ status: 503, json: { success: false } });
+      if (queries.length === 1) return route.fulfill({ status: 400, json: { success: false } });
       return ok({ results: term === 'deploy' ? [{ agent, message }] : [] });
     }
     conversations.push(path);

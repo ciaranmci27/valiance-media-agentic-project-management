@@ -26,14 +26,17 @@ const groupIcons: Record<string, typeof User> = {
 };
 
 /** Both setup and settings use the same list. Saved preferences are never evidence of access. */
-export function AssistantControls({ assistant, capabilities, isDemo, busy, onSaving, setup = false, extras, refresh }: {
+export function AssistantControls({ assistant, capabilities, isDemo, setup = false, extras, grants, granting, onTurnOff, refresh }: {
   assistant: NonNullable<MyAssistantView['assistant']>;
   capabilities: MyAssistantView['capabilities'];
   isDemo: boolean;
-  busy: boolean;
-  onSaving: (saving: boolean) => void;
   setup?: boolean;
   extras?: ReadonlyMap<AssistantSwitch, ReactNode>;
+  /** Switches that need more access to turn on fully: turning one on asks for it first. */
+  grants?: ReadonlyMap<AssistantSwitch, { note?: string; choose: () => void }>;
+  /** Being granted now, so already shown on. Turning one off waits for its access, then removes it. */
+  granting?: ReadonlySet<AssistantSwitch>;
+  onTurnOff?: (key: AssistantSwitch) => void;
   refresh?: ReactNode;
 }) {
   const params = useSearchParams();
@@ -54,15 +57,13 @@ export function AssistantControls({ assistant, capabilities, isDemo, busy, onSav
   const choices = mail && !!capabilities && assistant.has_personal_inbox;
   const connect = mail && inboxSetup && !choices;
   const save = async (switches: Partial<AssistantSwitches>) => {
-    if (isDemo || busy) return;
-    onSaving(true);
+    if (isDemo) return;
+    // With the tap, never after the save: a line arriving late would move the next switch.
+    setExample((Object.keys(switches) as AssistantSwitch[]).find(key => switches[key]));
     try {
       await saveMyAssistant(false, { switches });
-      setExample((Object.keys(switches) as AssistantSwitch[]).find(key => switches[key]));
     } catch (failure) {
       toast('error', failure instanceof Error ? failure.message : 'Could not save. Try again.');
-    } finally {
-      onSaving(false);
     }
   };
 
@@ -81,22 +82,27 @@ export function AssistantControls({ assistant, capabilities, isDemo, busy, onSav
           <li key={key} id={setup ? undefined : 'assistant-switch-' + key} tabIndex={setup ? undefined : -1}
             className="scroll-mt-24 space-y-2 py-3 last:pb-0 focus:outline-none focus:ring-2 focus:ring-brand-500">
             {configurable.includes(key) && (key === 'sort_inbox' ? (
-              <InboxSorting anchored assistant={assistant} isDemo={isDemo} busy={busy} onSaving={onSaving}
-                onSaved={enabled => setExample(enabled ? key : undefined)} />
+              <InboxSorting anchored assistant={assistant} isDemo={isDemo}
+                onChoose={enabled => setExample(enabled ? key : undefined)} />
             ) : (
               <div id={!setup && key === 'draft_replies' ? 'draft-replies' : undefined} className="scroll-mt-24">
                 <Toggle
-                  checked={assistant.preferences.switches[key]}
-                  onChange={(value) => void save({ [key]: value })}
-                  disabled={isDemo || busy}
+                  checked={assistant.preferences.switches[key] || !!granting?.has(key)}
+                  onChange={(value) => {
+                    const grant = value && grants?.get(key);
+                    if (grant) grant.choose();
+                    else if (!value && granting?.has(key)) onTurnOff?.(key);
+                    else void save({ [key]: value });
+                  }}
+                  disabled={isDemo}
                   label={SWITCH_WORDS[key].label}
-                  description={SWITCH_WORDS[key].help}
+                  description={[SWITCH_WORDS[key].help, !assistant.preferences.switches[key] && grants?.get(key)?.note].filter(Boolean).join(' ')}
                 />
               </div>
             ))}
             {extras?.get(key)}
             {capabilities && example === key && assistant.state === 'working' &&
-              <ExamplePrompts agentId={assistant.id} examples={assistantExamples(capabilities, key)} chatWorks={!isDemo && !busy} />}
+              <ExamplePrompts agentId={assistant.id} examples={assistantExamples(capabilities, key)} chatWorks={!isDemo} />}
           </li>
         ))}
       </ul>
@@ -117,7 +123,7 @@ export function AssistantControls({ assistant, capabilities, isDemo, busy, onSav
       )}>
         {inbox && choices && (
           <div id="sort-inbox" tabIndex={-1} className="scroll-mt-24 border-b border-white/[0.06] pb-3 last:border-0 last:pb-0">
-            <AssistantInboxes assistant={assistant} busy={busy} onSaving={onSaving} />
+            <AssistantInboxes assistant={assistant} />
           </div>
         )}
         {inbox && connect && <p className="text-xs text-zinc-400">Connect a personal inbox, then choose what to share.</p>}
@@ -129,7 +135,7 @@ export function AssistantControls({ assistant, capabilities, isDemo, busy, onSav
     <RemoveSavedAccess
       key={[assistant.id, ...revocable].join('/')}
       count={revocable.length}
-      disabled={isDemo || busy}
+      disabled={isDemo}
       onRemove={() => void save(Object.fromEntries(revocable.map(key => [key, false])))}
     />
   );

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import {
   ChatProviderError, cleanFileName, cleanMimeType, countOrNull, downloadCapped, postJson, postJsonQuick, safeEqual, secondsToMs, tooLarge,
-  type ChatAdapter, type ChatCredentials, type ConnectResult, type InboundAttachment, type ParsedInbound,
+  type ChatAdapter, type ChatCredentials, type ConnectResult, type InboundAttachment, type InboundQuote, type ParsedInbound,
 } from './adapter';
 
 /**
@@ -106,6 +106,7 @@ export const telegramAdapter: ChatAdapter = {
     // Opening the bot sends /start: that is a hello.
     const text = /^\/start(\s|$)/.test(raw) ? (raw.replace(/^\/start\s*/, '') || 'hi') : raw;
     const replied = message.reply_to_message?.message_id;
+    const quote = telegramQuote(message);
     return {
       kind: 'message',
       dedupeKey: `update:${update.update_id}`,
@@ -120,6 +121,7 @@ export const telegramAdapter: ChatAdapter = {
       ...(attachments.length && message.message_id !== undefined && /^[\w-]{1,64}$/.test(String(message.media_group_id ?? ''))
         ? { albumId: String(message.media_group_id) } : {}),
       replyToMessageId: replied !== undefined ? String(replied) : null,
+      ...(quote ? { quote } : {}),
       direct: message.chat?.type === 'private',
       // In a group: a reply to a bot's message, or a /command. A mention of
       // this bot's handle is checked in inbound, which knows the handle.
@@ -299,6 +301,28 @@ export const telegramAdapter: ChatAdapter = {
     return { body: got.body, size: got.size, mimeType: got.mimeType };
   },
 };
+
+/**
+ * What a message quotes: the part its sender picked (quote), else the whole
+ * message it replies to. A reply to a message in another chat (external_reply)
+ * carries only the picked part and where it came from.
+ */
+function telegramQuote(message: Loose): InboundQuote | null {
+  const replied = message.reply_to_message;
+  const text = [message.quote?.text, replied?.text, replied?.caption].find((words) => typeof words === 'string' && words.trim());
+  if (!text) return null;
+  const origin = message.external_reply?.origin;
+  const user = replied ? replied.from : origin?.sender_user;
+  const chat = replied ? replied.sender_chat : origin?.sender_chat ?? origin?.chat;
+  const name = chat?.title ?? ([user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.username || origin?.sender_user_name);
+  return {
+    text,
+    // An anonymous admin or a channel posts as the chat: from is then a stand-in, not a person.
+    authorId: !chat && user?.id !== undefined ? String(user.id) : null,
+    authorName: typeof name === 'string' ? name : null,
+    bot: !chat && user?.is_bot === true,
+  };
+}
 
 /** Telegram's files on a message, each with its file_id; a photo is its largest size. */
 export function telegramAttachments(message: Loose): InboundAttachment[] {

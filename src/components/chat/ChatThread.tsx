@@ -17,7 +17,8 @@ import {
 } from '@/lib/chat/app-chat';
 import { markAppChatRead, makeChatMessage, postChatMessage, takeBackAppChat, useOutbox } from '@/lib/chat/app-chat-client';
 import { findQuoteRange, firstUnreadId, joinPages, refsOfMessage, sortMessages } from '@/lib/chat/chat-ui';
-import { ownWords } from '@/lib/chat/plain-text';
+import type { QuoteDraft } from '@/lib/chat/compose';
+import { composeQuotedText, ownWords } from '@/lib/chat/plain-text';
 import { Button } from '@/components/ui/Button';
 import { toast } from '@/components/ui/Toast';
 import { CountBadge } from '@/components/ui/CountBadge';
@@ -370,12 +371,14 @@ export function ChatThread({ agentId, agentHint, target, context, pageContext, o
       composer.current?.quote({ id: message.id, text: ownWords(message), from, author: from === 'me' ? 'You' : reach.current.agentName ?? 'Agent' });
     },
     jumpToQuote: async (quote: AppChatQuoteView) => {
-      const jump = reach.current.reveal(quote.message_id);
+      const source = quote.message_id;
+      if (!source) return false;
+      const jump = reach.current.reveal(source);
       const ok = await jump.done;
       // A cancelled jump says nothing about whether the quote still exists.
       if (jump.signal.aborted) return true;
       if (!ok) return false;
-      setQuoteSource(quote.message_id);
+      setQuoteSource(source);
       let timer: number | undefined;
       const clearQuote = () => {
         window.clearTimeout(timer);
@@ -386,10 +389,10 @@ export function ChatThread({ agentId, agentHint, target, context, pageContext, o
       // Once the source is on screen (and unfolded), its words light up for two seconds.
       requestAnimationFrame(() => requestAnimationFrame(() => {
         if (jump.signal.aborted) return;
-        const message = root.current?.querySelector(`[data-message-id="${CSS.escape(quote.message_id)}"]`);
+        const message = root.current?.querySelector(`[data-message-id="${CSS.escape(source)}"]`);
         const ranges = message && highlightsSupported() ? rangesIn(message, '[data-quotable]', (text) => { const at = findQuoteRange(text, quote.excerpt); return at ? [at] : []; }, true) : [];
         if (ranges.length) { ensureHighlightStyles(); CSS.highlights.set('chat-quote', new Highlight(...ranges)); }
-        else reach.current.flashFor(quote.message_id, jump.signal);
+        else reach.current.flashFor(source, jump.signal);
         timer = window.setTimeout(clearQuote, 2000);
       }));
       return true;
@@ -478,8 +481,11 @@ export function ChatThread({ agentId, agentHint, target, context, pageContext, o
     // A new try: the greyed words of the one that stopped go.
     for (const id of Object.keys(live.getSnapshot().entries)) live.dispatch({ type: 'clear', messageId: id });
     // The same words, quotes and what they were about, as a new request; with files, the same stored files (the server says when one is gone).
-    postChatMessage(teamMemberId, makeChatMessage(agentId, mine.text, mine.context ?? null, {
-      refs: mine.refs, quotes: mine.quotes?.length ? mine.quotes : undefined, quoteOf: mine.quote_of,
+    // The words of a quote that is no message here (made in Telegram or Discord) go in the text: the server takes no other.
+    const quotes = (mine.quotes ?? []).filter((quote): quote is QuoteDraft => quote.message_id !== null);
+    const text = composeQuotedText({ text: mine.text, quotes: (mine.quotes ?? []).filter((quote) => quote.message_id === null) });
+    postChatMessage(teamMemberId, makeChatMessage(agentId, text, mine.context ?? null, {
+      refs: mine.refs, quotes: quotes.length ? quotes : undefined, quoteOf: mine.quote_of,
       ...(mine.attachments.length ? { retryOf: mine.id, previews: mine.attachments } : {}),
     }));
     requestAnimationFrame(() => scrollToBottom(true));

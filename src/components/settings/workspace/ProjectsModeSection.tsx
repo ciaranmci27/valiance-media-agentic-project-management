@@ -1,5 +1,6 @@
 'use client';
 
+import { useInstantSave } from '@/components/ui/useInstantSave';
 import { useState } from 'react';
 import { FolderKanban } from 'lucide-react';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
@@ -35,34 +36,27 @@ export function ProjectsModeSection() {
   const brand = useBrand();
   const { refreshData } = useApp();
   const read = useRead(projectsModeRead(isDemoMode));
-  const [busy, setBusy] = useState(false);
+  const choices = useInstantSave<SelectableProjectsMode>('projects-mode');
   const [confirming, setConfirming] = useState<SelectableProjectsMode | null>(null);
 
   const state = read.data;
   const homeName = state?.home_project?.name || brand.name;
-  const current: SelectableProjectsMode = state?.mode ?? 'projects_and_home';
+  const current: SelectableProjectsMode = choices.value('mode', state?.mode ?? 'projects_and_home');
 
-  const save = async (mode: SelectableProjectsMode) => {
-    setBusy(true);
-    try {
-      const next = await workspaceApi<ProjectsModeView>('/api/workspace/projects-mode', { method: 'PUT', body: { mode } });
-      setReadData(projectsModeRead(isDemoMode), () => next);
-      invalidateTables(['business_settings', 'projects', 'tasks']);
-      // The home project and its tasks appear or disappear everywhere at once.
-      await refreshData(['projects', 'tasks', 'businessSettings']);
-      toast('success', projectsModeToast(current, next.mode, next.home_project?.name || homeName));
-    } catch (error) {
-      toast('error', error instanceof Error ? error.message : 'Could not change it. Try again.');
-    } finally {
-      setBusy(false);
-    }
-  };
+  const save = (mode: SelectableProjectsMode) => void choices.save('mode', mode, async () => {
+    const next = await workspaceApi<ProjectsModeView>('/api/workspace/projects-mode', { method: 'PUT', body: { mode } });
+    setReadData(projectsModeRead(isDemoMode), () => next);
+    invalidateTables(['business_settings', 'projects', 'tasks']);
+    // The home project and its tasks appear or disappear everywhere at once.
+    await refreshData(['projects', 'tasks', 'businessSettings']);
+    toast('success', projectsModeToast(current, next.mode, next.home_project?.name || homeName));
+  });
 
   // Hiding anything asks first, with exactly what happens; showing applies at once.
   const choose = (mode: SelectableProjectsMode) => {
     if (mode === current) return;
     if (projectsModeConsequence(mode, homeName)) setConfirming(mode);
-    else void save(mode);
+    else save(mode);
   };
 
   const DESCRIPTIONS: Record<SelectableProjectsMode, string> = {
@@ -92,7 +86,7 @@ export function ProjectsModeSection() {
             ariaLabel="Projects"
             value={current}
             onChange={choose}
-            disabled={busy || isDemoMode}
+            disabled={isDemoMode}
             options={SELECTABLE_PROJECTS_MODES.map((mode) => ({
               value: mode,
               label: projectsModeLabel(mode),

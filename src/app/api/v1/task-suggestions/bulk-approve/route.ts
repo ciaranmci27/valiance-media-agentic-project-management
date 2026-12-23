@@ -2,23 +2,23 @@ import { withApi } from '@/lib/api/middleware';
 import { success } from '@/lib/api/response';
 import { bulkApproveSchema } from '@/lib/schemas';
 import { requireAgentsEnabled } from '@/lib/api/agents';
-import { approveSuggestionAtomically } from '@/lib/api/suggestion-approve';
+import { approveSuggestionAtomically, otherAssignees } from '@/lib/api/suggestion-approve';
 import { logAudit } from '@/lib/api/audit';
-import { accessAllowsProject } from '@/lib/api/access';
+import { accessAllowsProject, apiKeyAllows } from '@/lib/api/access';
 import { linkApprovedSuggestionEmail } from '@/lib/api/suggestion-email';
 import { gateSuggestionApproval } from '@/lib/api/agent-access';
 
-export const POST = withApi(async ({ supabase, body, apiKeyId, teamMemberId, access }) => {
+export const POST = withApi(async ({ supabase, body, apiKeyId, teamMemberId, access, scopes }) => {
   requireAgentsEnabled(access);
 
   const { ids } = body as { ids: string[] };
   const reviewedBy = teamMemberId || apiKeyId;
 
-  const results: { id: string; success: boolean; task_id?: string; error?: string; reason?: string; approval_id?: string }[] = [];
+  const results: { id: string; success: boolean; task_id?: string; error?: string; reason?: string; approval_id?: string; assignees_left_off?: string[] }[] = [];
 
   for (const id of ids) {
     try {
-      const { data: suggestion } = await supabase.from('task_suggestions').select('id, status, project_id, title, assigned_to').eq('id', id).maybeSingle();
+      const { data: suggestion } = await supabase.from('task_suggestions').select('*').eq('id', id).maybeSingle();
       if (!suggestion) { results.push({ id, success: false, error: 'Suggestion not found' }); continue; }
       // A suggestion in a project in Trash is out of reach with it.
       const { data: liveProject } = await supabase.from('projects').select('id').eq('id', suggestion.project_id).is('deleted_at', null).maybeSingle();
@@ -32,8 +32,9 @@ export const POST = withApi(async ({ supabase, body, apiKeyId, teamMemberId, acc
         continue;
       }
       // One transaction per suggestion: never approved with no task (lib/api/suggestion-approve.ts).
-      const result = await approveSuggestionAtomically(supabase, id, {}, reviewedBy);
-      results.push({ id, success: true, task_id: result.task.id });
+      const others = await otherAssignees(supabase, access, teamMemberId, suggestion, {}, apiKeyAllows(access, scopes, 'tasks.manage_all'));
+      const result = await approveSuggestionAtomically(supabase, id, {}, reviewedBy, { suggestion, others });
+      results.push({ id, success: true, task_id: result.task.id, ...(result.assignees_left_off ? { assignees_left_off: result.assignees_left_off } : {}) });
       // Made from an email: the email is linked to the new task, when the approver reads its inbox.
       if (teamMemberId) await linkApprovedSuggestionEmail(supabase, { suggestionId: id, memberId: teamMemberId, access, channel: 'api' })
         .catch((error) => console.error('[suggestions] bulk approve: linking the email failed:', error));

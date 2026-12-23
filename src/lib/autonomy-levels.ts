@@ -1,4 +1,4 @@
-import { heldReceipt, legacyWriteReview, needsWriteReview, readablePreview, RECEIPT_EFFECT, reviewText, type WriteReview } from './agent-write-preview';
+import { heldReceipt, isSensitiveWrite, legacyWriteReview, needsWriteReview, previewIsWhole, readablePreview, RECEIPT_EFFECT, reviewText, type WriteReview } from './agent-write-preview';
 import { isProjectViewWrite } from './agent-write-targets';
 
 /**
@@ -22,7 +22,7 @@ export const AUTONOMY_WORDS: Record<AutonomyLevel, { label: string; description:
   ask_all: { label: 'Ask me first', description: 'Asks before any change.', now: 'asks before any change' },
   ask_risky: {
     label: 'Ask for risky things',
-    description: 'Asks before emailing clients, posting outside, money, deleting or access.',
+    description: 'Asks before emailing or posting outside, money, deleting or access.',
     now: 'asks for risky things',
   },
   autonomous: {
@@ -175,8 +175,8 @@ export function agentWriteRow(question: HeldWriteQuestion, agentName?: string | 
   const blocked = sensitive && question.write_review?.blocked === true;
   const warning = review?.hidden.length ? `Not shown: ${review.hidden.join(', ')}.` : null;
   const unavailable = sensitive && !question.write_review;
-  const requiresReview = sensitive || !!warning || raw !== preview || !!raw?.startsWith('Not shown:');
-  const risk = sensitive && isProjectViewWrite(details.method, details.path) ? 'Shared project settings' : riskLabel(receipt ? 2 : details.risk_class);
+  const requiresReview = (sensitive && !previewIsWhole(question.action)) || !!warning || raw !== preview || !!raw?.startsWith('Not shown:');
+  const risk = isSensitiveWrite(question.action) && isProjectViewWrite(details.method, details.path) ? 'Shared project settings' : riskLabel(receipt ? 2 : details.risk_class);
   return { headline, preview, fullPreview: raw, risk,
     target: question.write_review?.action ? null : targetWords(details.target),
     requiresReview, unavailable, blocked, warning };

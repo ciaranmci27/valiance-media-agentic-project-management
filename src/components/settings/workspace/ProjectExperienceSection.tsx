@@ -47,7 +47,10 @@ function WorkspaceEditor() {
   const version = selected?.version ?? '';
   const restore = version === '0' ? compatibility : history.find(item => String(item.revision) === version)?.defaults;
   const stale = !!draft && draft.revision !== workspace?.revision;
-  const blocked = stale || saving || failed || !data?.ready;
+  const unavailable = failed || !data?.ready;
+  // Choices stay open while one saves: the next goes out right behind it.
+  const locked = unavailable || (stale && !saving);
+  const blocked = locked || saving;
   const discard = () => {
     setDraft(null);
     setSelection(null);
@@ -55,16 +58,20 @@ function WorkspaceEditor() {
   const { dialog } = useDiscardGuard(!!draft || saving, discard, undefined, { links: true, autoSave: true });
 
   const change = (patch: Partial<WorkspaceDefaults>) => {
-    if (!workspace || blocked) return;
+    if (!workspace || locked) return;
     setActionError('');
     setSelection({ revision, apply });
-    setDraft(workspaceEdit(workspace, { ...defaults, ...patch }, apply));
+    const next = { ...defaults, ...patch };
+    // Going back to the saved choice is still a change while another one is on its way.
+    setDraft(workspaceEdit(workspace, next, apply) ?? (saving ? { scope: 'workspace', revision, defaults: next, apply } : null));
   };
 
   const saveEdit = async () => {
     if (!draft || blocked) return false;
-    if (!await save(draft)) return false;
-    setDraft(null);
+    const next = await save(draft);
+    if (!next) return false;
+    // A choice made meanwhile builds on the version just saved.
+    setDraft(current => current && current !== draft ? workspaceEdit(next.workspace, current.defaults, current.apply) : null);
     return true;
   };
 
@@ -118,9 +125,9 @@ function WorkspaceEditor() {
             )}
           </div>
           <div className="space-y-5 border-t border-white/[0.06] pt-5">
-            <ProjectLayoutChoices value={defaults} disabled={blocked}
+            <ProjectLayoutChoices value={defaults} disabled={locked}
               onChange={choice => change(changeLayout(defaults, layoutChoices[choice].defaults))} />
-            <ProjectDefaultOptions defaults={defaults} blocked={blocked} change={change} />
+            <ProjectDefaultOptions defaults={defaults} blocked={locked} change={change} />
           </div>
           {revision > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-white/[0.06] pt-4">

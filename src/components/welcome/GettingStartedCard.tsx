@@ -58,7 +58,7 @@ export function GettingStartedCard() {
   const input = {
     brandSet: brand.name !== DEFAULT_BRAND.name || !!brand.logos.light,
     teamInvited: team.some((member) => member.role !== 'owner' && member.role !== 'agent'),
-    hasProject: projects.some((project) => !project.archived_at),
+    hasProject: projects.some((project) => project.status !== 'archived'),
     billingOn,
     billingDetailsSet: !!businessSettings?.business_name?.trim(),
   };

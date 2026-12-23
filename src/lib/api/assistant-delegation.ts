@@ -80,11 +80,12 @@ export function allowedAdditions(rows: Delegation[], modes: Map<string, FeatureM
   return rules;
 }
 
-export async function delegatedFor(db: SupabaseClient, agent: AccessContext, person: AccessContext) {
-  const rows = await delegationRows(db, agent.member_id);
-  if (!rows.some(r => r.state === 'enabled' && r.person_id === person.member_id && r.source !== 'manual')) return () => [];
-  const [modes, denied] = await Promise.all([delegationDefaults(db), restrictions(db, agent.member_id, person.member_id)]);
-  return (keyId: string) => allowedAdditions(rows, modes, denied, agent, keyId);
+/** Reads what was delegated. The answer is decided per key, against the agent's own access. */
+export async function delegatedFor(db: SupabaseClient, agentId: string, personId: string): Promise<(keyId: string, agent: AccessContext) => Addition[]> {
+  const rows = await delegationRows(db, agentId);
+  if (!rows.some(r => r.state === 'enabled' && r.person_id === personId && r.source !== 'manual')) return () => [];
+  const [modes, denied] = await Promise.all([delegationDefaults(db), restrictions(db, agentId, personId)]);
+  return (keyId, agent) => allowedAdditions(rows, modes, denied, agent, keyId);
 }
 
 /** Use grants only for the named active actions, never on the caller's

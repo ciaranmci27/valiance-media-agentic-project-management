@@ -1,5 +1,6 @@
 'use client';
 
+import { useInstantSave } from '@/components/ui/useInstantSave';
 import { configuredRelay, forwardingAddress, RELAY_REQUIRED } from '@/lib/communications/email/relay';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -76,7 +77,7 @@ export function ProjectEmailAddresses({ isOpen, projectId }: ProjectEmailAddress
   const [errors, setErrors] = useState<FormErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const switches = useInstantSave<boolean>(`project-addresses:${projectId}`, 'Could not change the address');
   const [removeTarget, setRemoveTarget] = useState<ProjectEmailAddress | null>(null);
 
   /** A quiet load (the waiting poll) shows no spinner and keeps the list on failure. */
@@ -127,7 +128,7 @@ export function ProjectEmailAddresses({ isOpen, projectId }: ProjectEmailAddress
     setFormError(null);
   }, [isOpen]);
 
-  const addresses = data?.addresses ?? [];
+  const addresses = (data?.addresses ?? []).map((row) => ({ ...row, enabled: switches.value(row.id, row.enabled) }));
   const inboxes = useMemo(() => data?.inboxes ?? [], [data]);
   const inboxName = (id: string) => inboxes.find((inbox) => inbox.id === id);
   /** Whose an address is, as Settings > Email > Your addresses shows it. */
@@ -209,19 +210,9 @@ export function ProjectEmailAddresses({ isOpen, projectId }: ProjectEmailAddress
     }
   };
 
-  const toggle = async (row: ProjectEmailAddress) => {
-    if (togglingId) return;
-    setTogglingId(row.id);
-    try {
-      const updated = await client.updateAddress(projectId, row.id, { enabled: !row.enabled });
-      replaceRow(updated);
-      toast('success', updated.enabled ? `Turned on ${shownAddress(updated)}` : `Turned off ${shownAddress(updated)}`);
-    } catch (error) {
-      toast('error', error instanceof Error ? error.message : 'Could not change the address');
-    } finally {
-      setTogglingId(null);
-    }
-  };
+  const toggle = (row: ProjectEmailAddress, enabled: boolean) => void switches.save(row.id, enabled, async () => {
+    replaceRow(await client.updateAddress(projectId, row.id, { enabled }));
+  });
 
   const executeRemove = async () => {
     const target = removeTarget;
@@ -279,8 +270,7 @@ export function ProjectEmailAddresses({ isOpen, projectId }: ProjectEmailAddress
                         <Toggle
                           size="sm"
                           checked={row.enabled}
-                          onChange={() => void toggle(row)}
-                          disabled={togglingId === row.id}
+                          onChange={(enabled) => toggle(row, enabled)}
                           aria-label={`Receive mail at ${shown}`}
                         />
                       </Tooltip>

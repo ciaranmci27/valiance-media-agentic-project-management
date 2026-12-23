@@ -152,6 +152,11 @@ export async function GET(
   if (!project) {
     return NextResponse.json({ error: 'Project not found' }, { status: 404 });
   }
+  // Archiving a finished project does not reopen it for the client.
+  if (project.status === 'archived') {
+    const { data: kept } = await supabase.from('projects').select('status_before_archive').eq('id', project.id).is('deleted_at', null).maybeSingle();
+    if (kept?.status_before_archive === 'completed') project.status = 'completed';
+  }
   const currentHourlyRate = project.hourly_tracking && billingOn
     ? await resolveProjectHourlyRate(supabase, project.id, new Date().toISOString(), project.hourly_rate ?? 0)
     : 0;

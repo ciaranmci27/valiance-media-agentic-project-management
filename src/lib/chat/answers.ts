@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { needsWriteReview } from '@/lib/agent-write-preview';
+import { needsWriteReview, previewIsWhole } from '@/lib/agent-write-preview';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { resolveMemberAccess } from '@/lib/api/access';
 import { ApiError } from '@/lib/api/errors';
@@ -92,7 +92,7 @@ export async function answerButtonsFor(service: SupabaseClient, input: { questio
   let choices: { label: string; choice: string; style?: 'primary' | 'danger' }[];
   let body = '';
   if (question.kind === 'approval') {
-    if (question.action?.type === 'template_run' || needsWriteReview(question.action)) return null;
+    if (question.action?.type === 'template_run' || (needsWriteReview(question.action) && !previewIsWhole(question.action))) return null;
     // Approve only under a message that says, whole, what is approved.
     body = approvalBody(question.action);
     if (body.length > input.room) return null;

@@ -117,6 +117,14 @@ export function demoOpenQuestions(): QuestionView[] {
           preview: 'Hi Dana, the patient portal sign-in fix is live. Patients stay signed in for 30 minutes.',
         },
       },
+      write_review: {
+        action: 'email a project’s client', hidden: [],
+        rows: [
+          { label: 'Project', value: PROJECT_NAMES[BLOOMWELL] }, { label: 'To', value: 'dana@bloomwell.example' },
+          { label: 'Subject', value: 'Project update' },
+          { label: 'Message', value: 'Hi Dana, the patient portal sign-in fix is live. Patients stay signed in for 30 minutes.' },
+        ],
+      },
       proposed_actions: [{
         type: 'agent.write', summary: 'email Bloomwell\'s client', details: { risk_class: 3 }, on_choice: 'approve', asked_may_perform: true, you_may_perform: true,
         sentence: 'Approving lets Scout email Bloomwell\'s client: "Hi Dana, the patient portal sign-in fix is live. Patients stay signed in for 30 minutes."',

@@ -150,7 +150,7 @@ async function exerciseBudgetRecovery(page: Page, path: RegExp) {
   const slowList = async (route: Route) => {
     if (route.request().url().includes('/usage') || ++queries > 1) return respond(route);
     await waitForList;
-    await route.fulfill({ status: 503, json: { success: false } });
+    await route.fulfill({ status: 400, json: { success: false } });
   };
   await page.route(path, slowList);
   const viewport = page.viewportSize()!;

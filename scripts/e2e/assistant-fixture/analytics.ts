@@ -264,7 +264,7 @@ export async function exerciseAnalytics(page: Page, screen: (name: string) => Pr
         } else {
           prior90++;
           if (runs90 < 2) priorRacedCurrent = true;
-          if (prior90 === 2) return route.fulfill({ status: 500, json: { message: 'Previous period unavailable' } });
+          if (prior90 === 2) return route.fulfill({ status: 400, json: { message: 'Previous period unavailable' } });
         }
       }
       return respond({

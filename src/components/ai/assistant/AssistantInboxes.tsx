@@ -13,18 +13,20 @@ import type { AssistantInboxView } from '@/lib/api/assistant-inboxes';
 import type { MyAssistantView } from '@/lib/assistant';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
-import { invalidateTables, peekRead, setReadData, useRead } from '@/lib/query-cache';
+import { instantSave } from '@/lib/instant-save';
+import { useRead, type Read } from '@/lib/query-cache';
+import { myAssistantRead } from '@/lib/reads';
+import { ASSISTANT_LANE, sendCurrent } from '@/components/assistant/assistant-api';
 import { formatAgo } from '@/lib/time-format';
 
 const path = '/api/workspace/assistant/inboxes';
 const changes = ['assistant_preferences', 'communications.inbox_access', 'communications.inbox_handlers'];
+/** Inboxes switched on or off. Empty keeps new inboxes private and changes none. */
+type Sharing = { shown: AssistantInboxView; inboxes: Record<string, boolean> };
 
 type Props = {
   assistant: NonNullable<MyAssistantView['assistant']>;
-  onChanged?: () => void;
   onReadyChange?: (ready: boolean) => void;
-  busy?: boolean;
-  onSaving?: (saving: boolean) => void;
 };
 
 export function AssistantInboxes(props: Props) {
@@ -35,17 +37,15 @@ export function AssistantInboxes(props: Props) {
   return <Choices key={identity} {...props} identity={identity} />;
 }
 
-function Choices({ assistant, identity, busy, onSaving, onChanged, onReadyChange }: Props & { identity: string }) {
-  const read = {
+function Choices({ assistant, identity, onReadyChange }: Props & { identity: string }) {
+  const read: Read<AssistantInboxView> = {
     key: 'assistant-inboxes:' + identity,
     tables: [...changes, 'communications.inboxes', 'business_settings', 'api_keys', 'assistant_key_support'],
     load: () => workspaceApi<AssistantInboxView>(path),
   };
-  const { data, failed, reload, revalidating } = useRead(read);
+  const { data, failed, reload } = useRead(read);
   const [shown, setShown] = useState(SHOW_MORE_STEP);
-  const [saving, setSaving] = useState('');
   const [error, setError] = useState('');
-  const lock = useRef(false);
   const container = useRef<HTMLDivElement>(null);
   const shared = data?.inboxes.filter(row => row.shared) ?? [];
   const ready = !failed && data?.agent_id === assistant.id && shared.length > 0
@@ -55,7 +55,7 @@ function Choices({ assistant, identity, busy, onSaving, onChanged, onReadyChange
   useEffect(() => {
     if (!waiting) return;
     const timer = setInterval(() => {
-      if (document.visibilityState === 'visible' && !lock.current && container.current?.getClientRects().length) reload();
+      if (document.visibilityState === 'visible' && container.current?.getClientRects().length) reload();
     }, 30_000);
     return () => clearInterval(timer);
   }, [waiting, reload]);
@@ -65,29 +65,40 @@ function Choices({ assistant, identity, busy, onSaving, onChanged, onReadyChange
   if (!data.inboxes.length) return <EmptyState compact title="Connect a personal inbox" description="Forward a copy of your mail to PM, then choose what to share."
     action={<Button size="sm" href={EMAIL_PAGES.mine}>Set up forwarding</Button>} />;
 
-  const save = async (id: string, enabled: boolean) => {
-    if (lock.current || busy) return;
-    lock.current = true;
-    setSaving(id);
+  const save = async (inboxes: Record<string, boolean>) => {
     setError('');
-    onSaving?.(true);
     try {
-      const inbox_ids = data.inboxes.filter(row => row.id === id ? enabled : row.shared).map(row => row.id);
-      const result = await workspaceApi<AssistantInboxView>(path, {
-        method: 'PATCH', body: { agent_id: assistant.id, version: data.version, inbox_ids },
-      });
-      if (peekRead(read) === data && result.agent_id === assistant.id) setReadData(read, () => result);
-      onChanged?.();
+      await instantSave<AssistantInboxView, Sharing>({
+        read, tables: changes, lane: ASSISTANT_LANE,
+        apply: (view, choice) => ({
+          ...view, legacy: false,
+          inboxes: view.inboxes.map(row => ({ ...row, shared: choice.inboxes[row.id] ?? row.shared, selected: choice.inboxes[row.id] ?? row.selected })),
+        }),
+        merge: (first, second) => ({ shown: second.shown, inboxes: { ...first.inboxes, ...second.inboxes } }),
+        send: ({ shown, inboxes: chosen }) => sendCurrent(read, shown,
+          latest => latest.agent_id === shown.agent_id && Object.keys(chosen).every(id =>
+            latest.inboxes.find(row => row.id === id)?.address === shown.inboxes.find(row => row.id === id)?.address),
+          latest => workspaceApi<AssistantInboxView>(path, { method: 'PATCH', body: {
+            agent_id: assistant.id, version: latest.version,
+            inbox_ids: latest.inboxes.filter(row => chosen[row.id] ?? row.shared).map(row => row.id),
+          } })),
+        // Sorting can only be turned on once an inbox is chosen, so it hears of the choice now too.
+        also: ({ inboxes: chosen }) => ({
+          applies: key => key === myAssistantRead(false).key,
+          apply: current => {
+            const view = current as MyAssistantView;
+            const sorting = view.assistant?.inbox_sorting;
+            if (!view.assistant || !sorting) return view;
+            return { ...view, assistant: { ...view.assistant, inbox_sorting: { ...sorting, inboxes: sorting.inboxes.map(row =>
+              chosen[row.inbox_id] === undefined ? row
+                : { ...row, selected: chosen[row.inbox_id], ...(chosen[row.inbox_id] ? { state: 'configured' as const } : {}) }) } } };
+          },
+        }),
+      }, { shown: data, inboxes });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not confirm access. Check the inboxes and try again.');
-    } finally {
-      invalidateTables(changes);
-      lock.current = false;
-      setSaving('');
-      onSaving?.(false);
     }
   };
-  const disabled = busy || !!saving || revalidating;
   return (
     <div ref={container} className="space-y-3">
       <p className="wrap-anywhere text-xs leading-relaxed text-zinc-400">
@@ -105,14 +116,14 @@ function Choices({ assistant, identity, busy, onSaving, onChanged, onReadyChange
                 {data.sorting ? 'Shared automatically.' : 'Shared automatically when sorting is on.'} Keeping new inboxes private leaves existing choices unchanged.
               </p>
             </div>
-            <Button size="sm" variant="secondary" disabled={disabled} onClick={() => void save('keep', false)}>Keep private</Button>
+            <Button size="sm" variant="secondary" onClick={() => void save({})}>Keep private</Button>
           </div>
         )}
         {data.inboxes.slice(0, shown).map(row => (
           <Toggle key={row.id} className="py-3 last:pb-0" label={<span className="wrap-anywhere">{row.name && row.name !== row.address ? row.name + ' · ' : ''}{row.address}</span>}
-            checked={row.shared} disabled={disabled || (!row.shared && (!data.can_share || !row.enabled))}
-            onChange={on => void save(row.id, on)}
-            description={saving === row.id ? 'Saving' : row.state === 'off' ? 'Forwarding is off.' : row.state === 'problem' ? 'Check forwarding in inbox settings.'
+            checked={row.shared} disabled={!row.shared && (!data.can_share || !row.enabled)}
+            onChange={on => void save({ [row.id]: on })}
+            description={row.state === 'off' ? 'Forwarding is off.' : row.state === 'problem' ? 'Check forwarding in inbox settings.'
               : row.received_at ? 'Last email received ' + formatAgo(row.received_at, { midSentence: true }) : 'Send yourself a test email to check forwarding.'} />
         ))}
         <ShowMore shown={shown} total={data.inboxes.length} onMore={() => setShown(shown + SHOW_MORE_STEP)} noun="inboxes" />

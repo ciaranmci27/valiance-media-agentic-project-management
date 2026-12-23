@@ -1,4 +1,4 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
 
 export type SessionUser = {
   id: string;
@@ -18,8 +18,11 @@ export type SessionUser = {
  */
 export async function sessionUser(
   client: SupabaseClient,
+  /** Sign-in could not be reached: reads as signed out, or throws for a caller that can say "try again" instead. */
+  { unavailable = 'signed-out' }: { unavailable?: 'signed-out' | 'throw' } = {},
 ): Promise<SessionUser | null> {
   const { data, error } = await client.auth.getClaims();
+  if (error && unavailable === 'throw' && (!error.status || error.status >= 500) && isAuthRetryableFetchError(error)) throw error;
   if (error || !data?.claims?.sub) return null;
   const { sub, email, user_metadata } = data.claims;
   return {

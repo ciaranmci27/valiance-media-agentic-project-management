@@ -57,8 +57,8 @@ function filter(column: string, expression: string, params: unknown[]): string {
   };
   switch (op) {
     case "eq":
-      // Let the column parse object values. JSONB equality ignores whitespace and key order.
-      if (value.startsWith("{") && value.endsWith("}")) return `${col} = ${bind(value)}`;
+      // Let the column parse object and list values. JSONB equality ignores whitespace and key order.
+      if (/^(?:\{[\s\S]*\}|\[[\s\S]*\])$/.test(value)) return `${col} = ${bind(value)}`;
       return `${col}::text = ${bind(value)}`;
     case "neq":
       return `${col}::text <> ${bind(value)}`;

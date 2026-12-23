@@ -119,7 +119,7 @@ export function PortalSectionsCard({ projectId }: { projectId: string }) {
   const status = (key: PortalSectionKey): { text: string; showing: boolean } => {
     switch (key) {
       case 'show_progress':
-        if (project.status === 'completed') return { text: 'Shows the project as complete', showing: true };
+        if (project.status === 'completed' || (project.status === 'archived' && project.status_before_archive === 'completed')) return { text: 'Shows the project as complete', showing: true };
         return portalSchedule(project, true).progress.percent !== null
           ? { text: 'Shows the percentage of the schedule elapsed', showing: true }
           : { text: 'Schedule elapsed shows as unknown', showing: true };

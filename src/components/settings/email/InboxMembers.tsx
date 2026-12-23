@@ -11,9 +11,11 @@ import { Pill } from '@/components/ui/Pill';
 import { Select, type SelectOption } from '@/components/ui/inputs/Select';
 import { UndoLine } from '@/components/ui/UndoLine';
 import { toast } from '@/components/ui/Toast';
+import { useInstantSave } from '@/components/ui/useInstantSave';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
+import { inLane } from '@/lib/instant-save';
 import { useRead } from '@/lib/query-cache';
 import { allGroupsRead } from '@/lib/reads';
 import { announceInboxChange, inboxSettingsClient } from '@/lib/communications/inbox-client';
@@ -74,12 +76,21 @@ export function InboxMembers({ inboxId, sortingAgents, onChange }: {
 
   useEffect(() => { void load(); }, [load]);
 
+  // A role shows at once and saves behind the page. Adding and removing wait for their answer.
+  // All in one line: each answer is the whole list, so an older one must never land last.
+  const lane = `inbox-members:${inboxId}`;
+  const roles = useInstantSave<InboxMemberRole>(lane, 'Could not change the members');
+  const setRole = (member: InboxMember, role: InboxMemberRole) => roles.save(member.id, role, async () => {
+    apply((await client.setMember(inboxId, member.kind === 'group' ? { group_id: member.id, role } : { member_id: member.id, role })).members);
+    announceInboxChange();
+  });
+
   /** One change at a time, so a double click never sends it twice. */
   const run = async (work: () => Promise<{ members: InboxMember[] }>, done?: string) => {
     if (busy) return false;
     setBusy(true);
     try {
-      apply((await work()).members);
+      apply((await inLane(lane, work)).members);
       announceInboxChange();
       if (done) toast('success', done);
       return true;
@@ -158,12 +169,8 @@ export function InboxMembers({ inboxId, sortingAgents, onChange }: {
               </div>
               <div className="ml-auto flex items-center gap-1">
                 <div className="w-32">
-                  <Select size="sm" ariaLabel={`Role of ${member.name}`} value={member.role} options={rolesFor(member)} disabled={busy}
-                    onChange={(value) => {
-                      if (value === member.role) return;
-                      void run(() => client.setMember(inboxId, member.kind === 'group' ? { group_id: member.id, role: value as InboxMemberRole } : { member_id: member.id, role: value as InboxMemberRole }),
-                        `${member.name} is now a ${value === 'handler' ? 'handler' : 'member'}`);
-                    }} />
+                  <Select size="sm" ariaLabel={`Role of ${member.name}`} value={roles.value(member.id, member.role)} options={rolesFor(member)} disabled={busy}
+                    onChange={(value) => { if (value !== roles.value(member.id, member.role)) void setRole(member, value as InboxMemberRole); }} />
                 </div>
                 <IconButton icon={<X />} label={`Remove ${member.name}`} size="sm" tone="danger" disabled={busy} onClick={() => void remove(member)} />
               </div>

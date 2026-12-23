@@ -38,7 +38,7 @@ export function AgentsPauseSection() {
       ) : (
         <Toggle
           checked={paused}
-          disabled={pause.busy || !pause.canSwitch}
+          disabled={!pause.canSwitch}
           onChange={(on) => (on ? pause.pause() : pause.resume())}
           label="Agents paused"
           description={paused ? pausedLine(pause.state) : 'Off: agents work as their rules and limits allow. Agents you paused one by one stay paused.'}

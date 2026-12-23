@@ -34,8 +34,19 @@ export interface Read<T> {
   discardOn?: readonly string[];
   /** How long an answer counts as fresh before a mount refreshes it. */
   ttlMs?: number;
-  /** Opt in to one retry for a mounted read, or withdraw an answer refused by the server. */
+  /** Withdraw an answer the server refused, or retry an error only this read knows is passing. A dropped connection or busy server is retried for every read. */
   onFailure?: (error: unknown) => 'retry' | 'discard' | undefined;
+}
+
+/** Waits before each new try, for a read someone is looking at. */
+const RETRY_DELAYS_MS = [300, 1200];
+
+/** Worth asking again: the request never arrived, or the server could not answer just then. A refusal is an answer. */
+export function passingFailure(error: unknown): boolean {
+  const { code, status, message = '' } = (error ?? {}) as { code?: string; status?: number; message?: string };
+  if (status !== undefined && status > 0) return status === 408 || status >= 500;
+  if (/^PGRST00[0-3]$/.test(code ?? '')) return true;
+  return !code && /failed to fetch|fetch failed|networkerror|load failed|network connection was lost/i.test(message);
 }
 
 interface Dependencies {
@@ -65,12 +76,13 @@ const MAX_ENTRIES = 150;
 const entries = new Map<string, Entry>();
 const inflight = new Map<string, Dependencies & { request: Promise<unknown> }>();
 /**
- * Keys whose latest load failed. With nothing cached the screen shows the
- * failure; with an answer cached it stays shown. Either way nothing retries
- * on its own until the next change, warm or reload, so a failing read can
- * never loop.
+ * Keys whose latest load failed, after its retries. With nothing cached the
+ * screen shows the failure; with an answer cached it stays shown. It is read
+ * again on the next change to its tables, warm or reload, and when the
+ * connection or the person comes back (retryFailedReads), so a failing read
+ * recovers without ever looping.
  */
-const failures = new Set<string>();
+const failures = new Map<string, readonly string[]>();
 type Listener = (recheck?: boolean) => void;
 const listeners = new Map<string, Set<Listener>>();
 const versions = new Map<string, number>();
@@ -156,18 +168,24 @@ export function loadRead<T>(read: Read<T>, options: { force?: boolean } = {}): P
   const id = ++requestCount;
   newestRequest.set(read.key, id);
   const current = () => started === generation && newestRequest.get(read.key) === id;
-  const first = read.load();
   const onFailure = read.onFailure;
   // Retry within the shared promise. A tab change, forced load or access
   // change during the delay must not start a second, obsolete request.
   const wanted = () => current() && listeners.has(read.key) && !inflight.get(read.key)?.stale;
-  const attempt = onFailure ? first.catch(async (error: unknown) => {
-    if (!wanted() || onFailure(error) !== 'retry') throw error;
-    await new Promise(resolve => setTimeout(resolve, 200 + Math.random() * 200));
-    if (!wanted()) throw error;
-    return read.load();
-  }) : first;
-  const request: Promise<T> = attempt
+  const attempt = async (tried = 0): Promise<T> => {
+    try {
+      return await read.load();
+    } catch (error) {
+      const verdict = onFailure?.(error);
+      // What a read asks for itself, like a slow query that timed out, gets one more go: repeating it further only adds load.
+      const tries = verdict === 'retry' ? 1 : RETRY_DELAYS_MS.length;
+      if (!wanted() || tried >= tries || verdict === 'discard' || (verdict !== 'retry' && !passingFailure(error))) throw error;
+      await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS_MS[tried] + Math.random() * 200));
+      if (!wanted()) throw error;
+      return attempt(tried + 1);
+    }
+  };
+  const request: Promise<T> = attempt()
     .then((data) => {
       tagAnswer(data, id);
       // Keep a first answer usable, but never mark it fresh across a change.
@@ -177,7 +195,7 @@ export function loadRead<T>(read: Read<T>, options: { force?: boolean } = {}): P
     }, (error: unknown) => {
       if (current()) {
         if (onFailure?.(error) === 'discard') entries.delete(read.key);
-        failures.add(read.key);
+        failures.set(read.key, read.tables ?? []);
       }
       throw error;
     })
@@ -263,6 +281,12 @@ function invalidate(tables: readonly string[] | null, accessChanged = false) {
       notify(key);
     }
   }
+  // A section that never loaded has no entry above, and is the one that needs it most.
+  for (const [key, dependencies] of failures) {
+    if (discard.has(key) || !changed(dependencies)) continue;
+    failures.delete(key);
+    notify(key, true);
+  }
   for (const key of discard) {
     newestRequest.delete(key);
     inflight.delete(key);
@@ -272,6 +296,20 @@ function invalidate(tables: readonly string[] | null, accessChanged = false) {
   }
 }
 
+/** Reads again what failed and is still on screen: back online, or back to the tab. */
+export function retryFailedReads() {
+  for (const key of [...failures.keys()]) {
+    if (!listeners.has(key)) continue;
+    failures.delete(key);
+    notify(key, true);
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', retryFailedReads);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') retryFailedReads(); });
+}
+
 /** Forget everything: sign-out, or a switch of person. */
 export function clearReads() {
   generation++;
@@ -279,7 +317,7 @@ export function clearReads() {
   changes.clear();
   changeVersion++;
   for (const listener of changeListeners) listener();
-  const keys = [...entries.keys(), ...failures];
+  const keys = [...entries.keys(), ...failures.keys()];
   entries.clear();
   failures.clear();
   inflight.clear();

@@ -31,6 +31,27 @@ export async function projectsArea(h: Harness) {
   const budget = await tool(ownerKey, 'update_project', { project_id: P, budget_type: 'hours', budget_value: 80, member_ids: [members.member, members.admin, members.agent] });
   check('projects mcp: update_project sets the budget and the people', budget.listed && budget.result.ok === true && Number(budget.result.data?.budget_value) === 80
     && !budget.result.meta?.ignored_fields, budget.result);
+  // -- create: nothing dropped in silence -------------------------------------------
+  const collection = await import('../../src/app/api/v1/projects/route');
+  const setup = await import('../../src/app/api/v1/projects/setup/route');
+  const billed = { hourly_rate: 95, budget_type: 'hours', budget_value: 40, time_tracking_enabled: false, client_time_billing: 'included' };
+  const storedProject = async (id: string) => (await q<Record<string, unknown>>('SELECT * FROM pm.projects WHERE id = $1', [id]))[0] ?? {};
+  const creatorScopes = ['projects.read', 'projects.read_all', 'projects.create', 'projects.manage', 'project_members.manage'];
+  const billingCreator = await key(members.owner, [...creatorScopes, 'billing.manage']);
+  const plainCreator = await key(members.owner, creatorScopes);
+  const madeFull = await call(collection.POST, billingCreator, 'POST', '/api/v1/projects', {}, { name: 'Create Full', ...billed });
+  const fullRow = await storedProject(madeFull.json.data?.id);
+  check('projects: a create saves the rate, budget and time switches it was sent', madeFull.status === 201 && Number(fullRow.hourly_rate) === 95 && fullRow.budget_type === 'hours'
+    && Number(fullRow.budget_value) === 40 && fullRow.time_tracking_enabled === false && fullRow.client_time_billing === 'included' && !madeFull.json.meta?.ignored_fields, { body: madeFull.json, fullRow });
+  const madePlain = await call(collection.POST, plainCreator, 'POST', '/api/v1/projects', {}, { name: 'Create Plain', hourly_rate: 95, budget_type: 'hours', budget_value: 40 });
+  const plainRow = await storedProject(madePlain.json.data?.id);
+  check('projects: without billing.manage a create leaves the money out and names it', madePlain.status === 201 && plainRow.budget_value === null && Number(plainRow.hourly_rate ?? 0) !== 95
+    && JSON.stringify((madePlain.json.meta?.ignored_fields ?? []).map((f: { field: string }) => f.field).sort()) === JSON.stringify(['budget_type', 'budget_value', 'hourly_rate']), { body: madePlain.json, plainRow });
+  const madeBare = await call(collection.POST, plainCreator, 'POST', '/api/v1/projects', {}, { name: 'Create Bare' });
+  check('projects: a create that sent no billing names nothing', madeBare.status === 201 && !madeBare.json.meta?.ignored_fields, madeBare.json);
+  const madeSetup = await call(setup.POST, plainCreator, 'POST', '/api/v1/projects/setup', {}, { project: { name: 'Setup Plain', hourly_rate: 95 } });
+  check('projects: setup names it too', madeSetup.status === 201 && madeSetup.json.meta?.ignored_fields?.[0]?.field === 'hourly_rate', madeSetup.json);
+
   const history = await q<{ new_budget_type: string | null; new_budget_value: string | null }>(
     'SELECT * FROM pm.project_budget_history WHERE project_id = $1 ORDER BY created_at DESC LIMIT 1', [P]);
   check('projects: the budget change is kept in budget history', history.length === 1 && Number((history[0] as Record<string, unknown>).new_budget_value ?? (history[0] as Record<string, unknown>).new_value) === 80, history);
@@ -80,10 +101,50 @@ export async function projectsArea(h: Harness) {
   const stranger = await tool(ownerKey, 'add_project_member', { project_id: P, member_id: randomUUID() });
   check('projects mcp: adding someone who is not on the team is 400, not a server error', stranger.result.ok === false && stranger.result.status === 400, stranger.result);
 
+  // -- Archive: the one state the screens and the lists share --------------------------
+  const projectsRoute = await import('../../src/app/api/v1/projects/route');
+  const stored = async () => (await q<{ status: string; archived_at: string | null }>('SELECT status, archived_at FROM pm.projects WHERE id = $1', [P]))[0];
+  const listedIn = async (query: string) => {
+    const page = await call(projectsRoute.GET, ownerKey, 'GET', `/api/v1/projects?limit=100${query}`);
+    return (page.json.data as { id: string }[]).some((row) => row.id === P);
+  };
+  await tool(ownerKey, 'update_project', { project_id: P, status: 'completed' });
   const archived = await tool(ownerKey, 'archive_project', { project_id: P });
-  check('projects mcp: archive_project archives it', archived.result.ok === true && !!(await q<{ archived_at: string | null }>('SELECT archived_at FROM pm.projects WHERE id = $1', [P]))[0].archived_at, archived.result);
+  const whileArchived = await stored();
+  check('projects mcp: archive_project archives it on the screens too', archived.result.ok === true && archived.result.data?.status === 'archived'
+    && whileArchived.status === 'archived' && !!whileArchived.archived_at, { result: archived.result, whileArchived });
+  check('projects: an archived project leaves the default list and is found by status', !(await listedIn('')) && await listedIn('&status=archived') && await listedIn('&include_archived=true'));
   const unarchived = await tool(ownerKey, 'unarchive_project', { project_id: P });
-  check('projects mcp: unarchive_project brings it back', unarchived.result.ok === true && (await q<{ archived_at: string | null }>('SELECT archived_at FROM pm.projects WHERE id = $1', [P]))[0].archived_at === null, unarchived.result);
+  const back = await stored();
+  check('projects mcp: unarchive_project brings it back with the status it had', unarchived.result.ok === true && unarchived.result.data?.status === 'completed'
+    && back.status === 'completed' && back.archived_at === null, { result: unarchived.result, back });
+  await tool(ownerKey, 'update_project', { project_id: P, status: 'archived' });
+  check('projects: archived by status, as the screens do, leaves the default list', !(await listedIn('')) && !!(await stored()).archived_at);
+  await tool(ownerKey, 'update_project', { project_id: P, status: 'active' });
+  check('projects: active again, it is back in the default list', await listedIn('') && (await stored()).archived_at === null);
+
+  // -- Contacts: one primary client, by the link's id or the contact's --------------------
+  const person = async (name: string) => (await q<{ id: string }>('INSERT INTO pm.contacts (name) VALUES ($1) RETURNING id', [name]))[0].id;
+  const [ann, ben] = [await person('Ann Client'), await person('Ben Client')];
+  const primary = async () => (await q<{ contact_id: string }>('SELECT contact_id FROM pm.project_contacts WHERE project_id = $1 AND is_primary_client', [P])).map((r) => r.contact_id).join();
+  await tool(ownerKey, 'link_project_contact', { project_id: P, contact_id: ann, role: 'Client', is_primary_client: true });
+  const benLink = await tool(ownerKey, 'link_project_contact', { project_id: P, contact_id: ben, role: 'Developer' });
+  const twice = await tool(ownerKey, 'link_project_contact', { project_id: P, contact_id: ben, role: 'Developer' });
+  check('contacts mcp: linking a contact twice says so and changes nothing', twice.result.status === 409 && (twice.result.error as { id?: string } | undefined)?.id === benLink.result.data?.id && await primary() === ann, twice.result);
+  const promoted = await tool(ownerKey, 'link_project_contact', { project_id: P, contact_id: ben, role: 'Client', is_primary_client: true });
+  check('contacts mcp: linking a linked contact as primary promotes it', promoted.result.ok === true && promoted.result.data?.id === benLink.result.data?.id && await primary() === ben, promoted.result);
+  const byContact = await tool(ownerKey, 'update_project_contact', { project_id: P, contact_id: ann, is_primary_client: true });
+  check('contacts mcp: update_project_contact takes the contact\'s id', byContact.result.ok === true && byContact.result.data?.role === 'Client' && await primary() === ann, byContact.result);
+  const byLink = await tool(ownerKey, 'update_project_contact', { project_id: P, contact_id: benLink.result.data?.id as string, role: 'Vendor' });
+  check('contacts mcp: and still the link\'s id', byLink.result.ok === true && byLink.result.data?.contact_id === ben && byLink.result.data?.role === 'Vendor', byLink.result);
+  const projectContact = await import('../../src/app/api/v1/projects/[id]/contacts/[contactId]/route');
+  const odd = await call(projectContact.DELETE, ownerKey, 'DELETE', `/api/v1/projects/${P}/contacts/x`, { id: P, contactId: 'x,role.eq.Client' });
+  check('contacts: an id that is no id is 404', odd.status === 404, odd.json);
+  const unlinked = await tool(ownerKey, 'unlink_project_contact', { project_id: P, contact_id: ben });
+  check('contacts mcp: unlink_project_contact takes the contact\'s id and only unlinks that one', unlinked.result.ok === true
+    && (await q<{ contact_id: string }>('SELECT contact_id FROM pm.project_contacts WHERE project_id = $1', [P])).map((r) => r.contact_id).join() === ann, unlinked.result);
+  const elsewhere = await tool(ownerKey, 'unlink_project_contact', { project_id: P, contact_id: ben });
+  check('contacts mcp: a contact that is not on the project is 404', elsewhere.result.status === 404, elsewhere.result);
 
   // -- Goals ------------------------------------------------------------------
   const goal = await tool(ownerKey, 'create_project_goal', { project_id: P, title: 'Launch the new site' });
@@ -108,6 +169,14 @@ export async function projectsArea(h: Harness) {
   check('brief mcp: an update with nothing to change is refused before any route', empty.result.ok !== true && empty.result.status === 422, empty.result);
   const removed = await tool(ownerKey, 'archive_context_entry', { entry_id: entryId });
   check('brief mcp: archive_context_entry archives it', removed.result.ok === true && removed.result.data?.archived === true, removed.result);
+
+  // -- Portal: the first save keeps every setting ----------------------------------
+  const P2 = (await q<{ id: string }>("INSERT INTO pm.projects (name) VALUES ('Portal First Save') RETURNING id"))[0].id;
+  const order = ['show_files', 'show_invoices', 'show_progress', 'show_hours', 'show_updates', 'show_credentials'];
+  const firstSave = await tool(ownerKey, 'update_portal_settings', { project_id: P2, enabled: true, show_invoices: true, show_credentials: true, section_order: order });
+  const portalRow = (await q<Record<string, unknown>>('SELECT * FROM pm.portal_settings WHERE project_id = $1', [P2]))[0] ?? {};
+  check('portal mcp: the first save keeps show_invoices, show_credentials and the section order', firstSave.result.ok === true && portalRow.enabled === true
+    && portalRow.show_invoices === true && portalRow.show_credentials === true && JSON.stringify(portalRow.section_order) === JSON.stringify(order) && !!portalRow.token, { result: firstSave.result, portalRow });
 
   // -- Portal: never the token or PIN ----------------------------------------------
   await q("INSERT INTO pm.portal_settings (project_id, token, enabled, pin) VALUES ($1, 'p-secret-token-123', true, '4321')", [P]);

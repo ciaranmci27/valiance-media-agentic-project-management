@@ -42,7 +42,7 @@ import { StatStrip } from '@/components/ui/StatStrip';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { useAskAboutProject } from '@/components/chat/useAskAi';
 import { Button } from '@/components/ui/Button';
-import { computeInvoiceSummary, hoursAtRatesNote } from '@/lib/invoice-summary';
+import { computeInvoiceSummary, hoursAtRatesNote, unbilledHours } from '@/lib/invoice-summary';
 import {
   fetchInvoiceLineShares,
   fetchProjectInvoice,
@@ -89,11 +89,8 @@ import {
   dominantInvoiceType,
   newLineItemId,
   suggestServiceEnd,
-  buildUnpaidHoursLineItem,
   buildPartialUnpaidHoursLineItem,
   buildPartialUnpaidHoursLineItemByAmount,
-  heldRangesFromInvoices,
-  billedHourlyPool,
   formatUnpaidHoursDescription,
   type UnpaidHoursLineItemDraft,
 } from '@/lib/invoice-utils';
@@ -373,49 +370,38 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
       }));
   const defaultType: InvoiceLineItemType = isHourly ? 'hourly' : 'fixed';
 
-  // Roll up unbilled hours into a draft hourly line item. Computed from
-  // finalized entries vs. the FIFO pool of dollars covered by paid hourly line
-  // items, minus the hours other draft, sent or overdue invoices already hold
-  // (heldHours). So a draft reserves its time: the next "Add tracked time"
-  // never offers it again, and the scheduled drafting in SQL
-  // (invoice_unbilled_slices) reaches the same answer. Hoisted out of the
-  // original IIFE so the partial-amount picker can re-walk FIFO at commit
-  // time to find the right end-date cutoff for less-than-full invoices.
-  // Paid hourly dollars plus live hourly lines with no sessions behind them
-  // (typed over by hand): both are billed, so FIFO starts after them.
-  const paidHourlyPool = isHourly
-    ? billedHourlyPool(
-        editingId ? invoices.filter((invoice) => invoice.id !== editingId) : invoices,
-      )
-    : 0;
-  const heldHours = heldRangesFromInvoices(invoices, editingId);
-  const allUnpaidHoursDraft = isHourly
-    ? buildUnpaidHoursLineItem(finalizedHourEntries, paidHourlyPool, hourlyRate, undefined, heldHours)
-    : null;
+  // Unbilled hours as a draft hourly line item (unbilledHours): finalized
+  // entries past the FIFO pool of billed dollars, minus the hours other draft,
+  // sent or overdue invoices already hold. So a draft reserves its time: the
+  // next "Add tracked time" never offers it again, and the scheduled drafting
+  // in SQL (invoice_unbilled_slices) reaches the same answer. The pool and the
+  // held hours are kept for the partial-amount picker, which walks FIFO again
+  // at commit time to find the end-date cutoff for less-than-full invoices.
+  const {
+    paidPool: paidHourlyPool,
+    held: heldHours,
+    draft: allUnpaidHoursDraft,
+  } = unbilledHours(project, invoices, timeEntries, { editingId });
   const customPeriodIsValid =
     unpaidPeriodMode === 'all' ||
     (Boolean(unpaidPeriodStart) &&
       Boolean(unpaidPeriodEnd) &&
       unpaidPeriodStart <= unpaidPeriodEnd);
-  const periodEligibleEntryIds = new Set(
-    finalizedHourEntries
-      .filter((entry) => {
-        if (unpaidPeriodMode === 'all') return true;
-        if (!customPeriodIsValid) return false;
-        const dateKey = toLocalDateKey(entry.start_time, preferredTimezone);
-        return dateKey >= unpaidPeriodStart && dateKey <= unpaidPeriodEnd;
-      })
-      .map((entry) => entry.id),
-  );
-  const unpaidHoursDraft = isHourly
-    ? buildUnpaidHoursLineItem(
-        finalizedHourEntries,
-        paidHourlyPool,
-        hourlyRate,
-        periodEligibleEntryIds,
-        heldHours,
-      )
-    : null;
+  const periodHours =
+    unpaidPeriodMode === 'all'
+      ? null
+      : unbilledHours(project, invoices, timeEntries, {
+          editingId,
+          from: unpaidPeriodStart,
+          to: unpaidPeriodEnd,
+          timezone: preferredTimezone,
+        });
+  const periodEligibleEntryIds = !customPeriodIsValid
+    ? new Set<string>()
+    : periodHours?.eligibleEntryIds ?? new Set(finalizedHourEntries.map((entry) => entry.id));
+  const unpaidHoursDraft = !customPeriodIsValid
+    ? null
+    : periodHours ? periodHours.draft : allUnpaidHoursDraft;
   const parsedPickerAmount = parseFloat(unpaidPickerAmount);
   const parsedPickerHours = parseFloat(unpaidPickerHours);
   const baseSelectedUnpaidDraft =

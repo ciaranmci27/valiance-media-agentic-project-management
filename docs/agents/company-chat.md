@@ -167,6 +167,10 @@ Who it may reach:
 - It is recorded as a started message (no webhook event). A reply to it comes back to the same agent as a request, route `reply`, with `in_reply_to` naming it: in its thread (Slack), quoting it (Telegram, Discord), or in a DM the next messages after it, until a day passes with no word or the person names another agent.
 - Approve and reject buttons are not offered yet: send a `link` to the approval instead.
 
+## Replies that quote
+
+A message that replies to another in Telegram or Discord reaches the agent with the words it replies to (in Telegram, the part the person picked), cut to 1,000 characters. They come before the message as `> Ana wrote:` and quote lines, in every read of its text, and in `quotes` (`message_id` is null when that message was not routed to this agent in that chat). They are never part of the person's own words: an agent named only in a quote is not addressed. Slack replies stay in their thread, so nothing is quoted. Chat retention clears the quoted words with the text.
+
 ## Files
 
 People can send the bot photos, voice notes, audio, video and documents (Telegram, Slack and Discord). The message lists them as `attachments` (`index`, `kind`, `name`, `mime_type`, `size`, `duration_seconds`, `download`); `chat.message` says `has_attachments` and `attachment_count`. A file with no words is still a request. A caption is the message's text.

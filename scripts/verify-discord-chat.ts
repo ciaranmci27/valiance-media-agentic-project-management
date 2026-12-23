@@ -194,6 +194,10 @@ function pureChecks() {
     && mention.mentions.includes(COMPANY_BOT) && mention.text === 'any incidents, @Ana Lopez?', mention);
   const reply = parse(message({ type: 19, content: 'and the second one?', referenced_message: { id: '1', author: { id: COMPANY_BOT, bot: true }, application_id: COMPANY_APP } }));
   check('normalise: a reply to the bot, or to an agent\'s webhook message, counts as its mention', reply.mentions.includes(COMPANY_BOT) && reply.mentions.includes(COMPANY_APP), reply);
+  const replyTo = parse(message({ type: 19, content: 'and this?', referenced_message: { id: '1', content: `<@${COMPANY_BOT}> ask <@${ANA}> about it`, author: { id: STRANGER, username: 'drifter' },
+    mentions: [{ id: COMPANY_BOT, bot: true }, { id: ANA, username: 'ana', global_name: 'Ana Lopez' }] } }));
+  check('normalise: the words it replies to come along, read like a message, apart from the text', replyTo.text === 'and this?' && replyTo.quote?.text === 'ask @Ana Lopez about it'
+    && replyTo.quote.authorId === STRANGER && replyTo.quote.authorName === 'drifter' && replyTo.quote.bot === false && !reply.quote, replyTo);
   const inThread = parse(message({ channel_id: THREAD }, { id: THREAD, type: 11, parent_id: FIN }));
   check('normalise: a thread belongs to its parent channel, the thread as thread id', inThread.conversationId === FIN && inThread.threadId === THREAD, inThread);
   check('normalise: bots (itself too), webhooks and system messages are ignored', parse(message({ author: { id: COMPANY_BOT, username: 'acme-ai', bot: true } })).reason === 'not_a_person'
@@ -520,6 +524,19 @@ async function main() {
     check('send: private opens the DM and sends there, as the bot with the name in bold, never in the channel', dmReply.status === 201 && dmReply.body.data.private === true
       && opened?.body?.recipient_id === ANA && dmPost?.body?.content === '**Finance Bot**\nThe 28th.' && !('message_reference' in dmPost.body)
       && !calls.some((call) => call.path.startsWith('/webhooks/') || call.path === `/channels/${FIN}/messages`), { dmReply: dmReply.body, calls });
+
+    // ── What a message replies to ──────────────────────────────────────
+    const quoting = async (fields: Loose, referenced: Loose) => toCompany({ type: 19, message_reference: { message_id: referenced.id }, referenced_message: { mentions: [], ...referenced }, ...fields });
+    const onContext = await quoting({ channel_id: FIN, content: `<@${COMPANY_BOT}> is this one paid?`, mentions: [{ id: COMPANY_BOT, bot: true }] },
+      { id: context.payload.d.id, content: 'the vendor invoice came in late again', author: { id: ANA, username: 'ana' } });
+    const onContextQuote = onContext.record?.quotes?.[0];
+    check('quote: a reply carries the words it replies to, naming that message for the agent that has it', onContext.record?.text === 'is this one paid?' && onContext.record.agent_id === s.finance
+      && onContextQuote?.message_id === context.answer.body?.id && onContextQuote.excerpt === 'the vendor invoice came in late again' && onContextQuote.from === 'me' && onContextQuote.author === 'Ana Lopez', onContext.record);
+    const crossAgent = await quoting({ channel_id: GEN, content: '@Ops AI what did I ask?' }, { id: named.payload.d.id, content: '@Finance Bot what is our cash position?', author: { id: ANA, username: 'ana' } });
+    check('quote: words of a message only another agent has are quoted without its id', crossAgent.record?.agent_id === s.ops && crossAgent.record.quotes?.length === 1
+      && crossAgent.record.quotes[0].message_id === null && crossAgent.record.quotes[0].author === 'Ana Lopez', crossAgent.record);
+    const namedInQuote = await quoting({ channel_id: OPS, content: 'agreed' }, { id: '990000000000000001', content: '@Finance Bot pay it', author: { id: STRANGER, username: 'drifter' } });
+    check('quote: a name in the quoted words never routes the message', namedInQuote.answer.body?.status === 'ignored' && namedInQuote.record === null, namedInQuote.answer.body);
 
     // ── A new relay secret ─────────────────────────────────────────────
     await s.q('UPDATE pm.chat_connections SET relay_seen_at = now() WHERE id = $1', [companyId]);

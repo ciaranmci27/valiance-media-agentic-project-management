@@ -2,15 +2,15 @@ import { after } from 'next/server';
 import { withApi } from '@/lib/api/middleware';
 import { success } from '@/lib/api/response';
 import { updateTimeEntrySchema } from '@/lib/schemas';
-import { notFound, badRequest } from '@/lib/api/errors';
+import { notFound, badRequest, conflict, forbidden } from '@/lib/api/errors';
 import { logAudit } from '@/lib/api/audit';
 import { trashForApi } from '@/lib/api/trash';
 import { evaluateBudgetAlerts } from '@/lib/email/client-notifications';
 import { budgetAlertsEnabled } from '@/lib/api/budget-alerts';
-import type { TimeSegment } from '@/lib/types';
 import { resolveProjectHourlyRate, TIME_ENTRY_SELECT, mapTimeEntryRow } from '@/lib/supabase/queries';
 import { assertTasksInProject, replaceEntryTaskLinks, withLiveTaskIds } from '@/lib/api/task-guards';
 import { apiKeyAllows, sanitizeTimeEntryForAccess } from '@/lib/api/access';
+import { hasOwnBillingRate, OTHERS_TIME_MESSAGE, retimeEntry, timeReach } from '@/lib/api/time-entries';
 import {
   APPROVED_ENTRY_LOCKED_MESSAGE,
   INVOICED_WORK_TYPE_LOCKED_MESSAGE,
@@ -33,7 +33,7 @@ export const GET = withApi(async ({ supabase, params, access, teamMemberId, scop
 
   if (error) throw error;
   if (!data) throw notFound('Time entry');
-  if (!apiKeyAllows(access, scopes, 'time.read_all') && (data as any).member_id !== teamMemberId) {
+  if (!apiKeyAllows(access, scopes, 'time.read_all') && !timeReach(access, scopes, teamMemberId).own.includes((data as any).member_id)) {
     throw notFound('Time entry');
   }
   const [entry] = await withLiveTaskIds(supabase, [mapTimeEntryRow(data)]);
@@ -53,9 +53,8 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
 
   if (!before) throw notFound('Time entry');
   const canManageAll = apiKeyAllows(access, scopes, 'time.manage_all');
-  if (!canManageAll && before.member_id !== teamMemberId) {
-    throw notFound('Time entry');
-  }
+  const reach = timeReach(access, scopes, teamMemberId);
+  if (!reach.canChange(before)) throw notFound('Time entry');
   if (!canManageAll && before.approval_status === 'approved' && approvedEntryLocked(access)) {
     // Approval locks the time and money, not the notes: the description and
     // linked tasks stay editable by the entry's own member.
@@ -63,21 +62,10 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
     if (locked.length > 0) throw badRequest(`${APPROVED_ENTRY_LOCKED_MESSAGE} (not ${locked.join(', ')})`);
   }
 
-  // Canonicalize segments when the denormalized range of a finalized entry
-  // is being updated. Rule: for a finalized entry (end_time not null before
-  // and after the patch), if the caller updates start_time or end_time
-  // without supplying an explicit `segments` array, collapse to a single
-  // [start, end] segment — same behavior as the UI's main-row editor, which
-  // is the expected outcome since there is no automatic way to preserve
-  // multi-segment pause history while rewriting the outer bounds.
-  //
-  // For unfinalized entries (running or paused), auto-deriving segments is
-  // unsafe: collapsing could silently transition a paused timer to running
-  // or vice versa. Require the caller to send segments explicitly in that
-  // case so the state machine stays their responsibility.
   const patch: Record<string, unknown> = { ...(body as Record<string, unknown>) };
-  if (!canManageAll) delete patch.member_id;
-  if (canManageAll && typeof patch.member_id === 'string') {
+  if (reach.person && patch.member_id !== undefined && patch.member_id !== before.member_id) throw forbidden(`${OTHERS_TIME_MESSAGE} Leave member_id out.`, { reason: 'others_time' });
+  if (!reach.managesOthers) delete patch.member_id;
+  if (reach.managesOthers && typeof patch.member_id === 'string') {
     const { data: targetMember } = await supabase.from('team_members').select('id, status').eq('id', patch.member_id).maybeSingle();
     if (!targetMember || targetMember.status !== 'active') throw badRequest('Active team member not found');
     if (patch.member_id !== teamMemberId) {
@@ -99,25 +87,18 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
   if (taskIds !== undefined && taskIds.length > 0) {
     await assertTasksInProject(supabase, taskIds, id);
   }
-  const hasStartUpdate = 'start_time' in patch;
-  const hasEndUpdate = 'end_time' in patch;
-  const hasSegmentsUpdate = 'segments' in patch;
-
-  if ((hasStartUpdate || hasEndUpdate) && !hasSegmentsUpdate) {
-    const nextStart = (hasStartUpdate ? patch.start_time : before.start_time) as string | null;
-    const nextEnd = (hasEndUpdate ? patch.end_time : before.end_time) as string | null;
-    if (!nextStart) throw badRequest('start_time cannot be cleared');
-    if (before.end_time === null || nextEnd === null) {
-      throw badRequest(
-        'Updating start_time or end_time on an unfinalized entry requires an explicit segments array',
-      );
-    }
-    const nextSegments: TimeSegment[] = [{ start: nextStart, end: nextEnd }];
-    patch.segments = nextSegments;
+  // New times without their segments keep the entry's pauses; a bound that
+  // does not really move is no change. A caller that sends segments owns them.
+  let retimed: ReturnType<typeof retimeEntry> = null;
+  if (('start_time' in patch || 'end_time' in patch) && !('segments' in patch)) {
+    retimed = retimeEntry(before, patch as { start_time?: string; end_time?: string | null });
+    delete patch.start_time;
+    delete patch.end_time;
+    if (retimed) Object.assign(patch, retimed);
   }
-
-  if (hasStartUpdate) {
-    patch.hourly_rate = await resolveProjectHourlyRate(supabase, id, patch.start_time as string);
+  if (typeof patch.start_time === 'string' && Date.parse(patch.start_time) !== Date.parse(before.start_time)
+    && !(await hasOwnBillingRate(supabase, before.member_id))) {
+    patch.hourly_rate = await resolveProjectHourlyRate(supabase, id, patch.start_time);
   }
 
   // A task_ids-only PATCH leaves `patch` empty (links are handled below,
@@ -126,15 +107,22 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
   // got a 500 and blocked. No columns to change means fetch, not update.
   let updated;
   if (Object.keys(patch).length > 0) {
-    const { data, error } = await supabase
+    let query = supabase
       .from('project_time_entries')
       .update(patch as any)
       .eq('id', entryId)
       .eq('project_id', id)
-      .is('deleted_at', null)
-      .select(TIME_ENTRY_SELECT)
-      .single();
+      .is('deleted_at', null);
+    // New times were worked out from the row as read: a stop, pause or new time since then must not be undone.
+    if (retimed) {
+      query = before.segments ? query.eq('segments', JSON.stringify(before.segments)) : query.is('segments', null);
+      if (!before.end_time) query = query.is('end_time', null);
+    }
+    const { data, error } = await query.select(TIME_ENTRY_SELECT).maybeSingle();
+    // The database's own locks on invoiced and approved time, said plainly.
+    if (error && /^(Invoiced|Approved) time entry .* locked$/.test(error.message)) throw conflict(error.message, { reason: 'time_locked' });
     if (error) throw error;
+    if (!data) throw conflict('This entry changed while it was being edited. Read it again, then retry.', { reason: 'entry_changed' });
     updated = data;
   } else {
     const { data, error } = await supabase
@@ -187,9 +175,7 @@ export const DELETE = withApi(async ({ supabase, params, apiKeyId, teamMemberId,
     .maybeSingle();
 
   if (!before) throw notFound('Time entry');
-  if (!apiKeyAllows(access, scopes, 'time.manage_all') && before.member_id !== teamMemberId) {
-    throw notFound('Time entry');
-  }
+  if (!timeReach(access, scopes, teamMemberId).canChange(before)) throw notFound('Time entry');
   if (!apiKeyAllows(access, scopes, 'time.manage_all') && before.approval_status === 'approved') {
     throw badRequest('Approved time cannot be deleted');
   }

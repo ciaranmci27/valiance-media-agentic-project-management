@@ -53,7 +53,7 @@ export async function exerciseAssistantViews(page: Page) {
       case autonomy:
         if (failApproval) {
           failApproval = false;
-          return route.fulfill({ status: 500, json: { success: false, error: 'Unavailable' } });
+          return route.fulfill({ status: 400, json: { success: false, error: 'Unavailable' } });
         }
         return ok(demoAgentAutonomy(agent.id));
       case 'assistant/access': return ok({ agent_id: agent.id, options: [] });

@@ -6,7 +6,7 @@
  *
  * Run: npx tsx --tsconfig tsconfig.mcp-test.json scripts/verify-query-cache.ts
  */
-import { readSession, clearReads, invalidateAccessReads, invalidateAllReads, setReadData, invalidateTables, loadRead, peekRead, readSettled, type Read } from '../src/lib/query-cache';
+import { readSession, clearReads, invalidateAccessReads, invalidateAllReads, setReadData, invalidateTables, loadRead, passingFailure, peekRead, readSettled, type Read } from '../src/lib/query-cache';
 
 import { portalRefreshScope } from '../src/lib/store';
 import { changedAccessTables, createWorkspaceIdentity } from '../src/lib/workspace-identity';
@@ -112,6 +112,12 @@ async function workspaceAccess() {
     setReadData(failing, () => 'earlier');
     await loadRead(failing, { force: true }).catch(() => undefined);
     check('only a transient report failure keeps prior data: ' + error.code, peekRead(failing) === (keep ? 'earlier' : undefined));
+  }
+  for (const error of [new TypeError('Failed to fetch'), { message: 'TypeError: fetch failed', code: '' }, { status: 503 }, { status: 408 }, { code: 'PGRST001' }]) {
+    check('a dropped connection or busy server is asked again', passingFailure(error), error);
+  }
+  for (const error of [{ status: 403, message: 'Failed to fetch' }, { status: 409 }, denied, timeout, new Error('Not allowed'), undefined]) {
+    check('an answer is never asked again', !passingFailure(error), error);
   }
   const ref = { scope_type: 'workspace', scope_id: null } as const;
   const privateReads: Read<unknown>[] = [

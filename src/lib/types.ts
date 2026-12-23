@@ -52,6 +52,8 @@ export interface Project {
   member_ids: string[];
   created_by?: string | null;
   archived_at?: string | null;
+  /** The status unarchiving gives back; null while not archived or unknown. */
+  status_before_archive?: 'active' | 'completed' | null;
   created_at: string;
   updated_at: string;
 }

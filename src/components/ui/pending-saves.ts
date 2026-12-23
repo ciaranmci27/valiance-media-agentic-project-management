@@ -3,17 +3,31 @@ import { useLayoutEffect } from 'react';
 // Several independently saved cards can share one page and leave guard.
 // Keep only a count here. Drafts and requests belong to their own forms.
 let pending = 0;
+let held = 0;
 const waiting = new Set<() => void>();
 
+function warnBeforeUnload(event: BeforeUnloadEvent) { event.preventDefault(); }
+
+/** Counts a save that outlives its screen. Closing the page asks first. */
+export function holdPendingSave() {
+  if (!held++ && typeof window !== 'undefined') window.addEventListener('beforeunload', warnBeforeUnload);
+  const release = hold();
+  return () => {
+    if (!--held && typeof window !== 'undefined') window.removeEventListener('beforeunload', warnBeforeUnload);
+    release();
+  };
+}
+
+function hold() {
+  pending++;
+  return () => {
+    pending--;
+    if (!pending) waiting.forEach(notify => notify());
+  };
+}
+
 export function usePendingSave(active: boolean) {
-  useLayoutEffect(() => {
-    if (!active) return;
-    pending++;
-    return () => {
-      pending--;
-      if (!pending) waiting.forEach(notify => notify());
-    };
-  }, [active]);
+  useLayoutEffect(() => (active ? hold() : undefined), [active]);
 }
 
 /** Let the last response commit, including any edit queued behind it. */

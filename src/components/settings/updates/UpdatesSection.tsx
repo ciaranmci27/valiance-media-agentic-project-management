@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { inLane } from '@/lib/instant-save';
+import { useEffect, useState, useRef } from 'react';
 import { CircleArrowUp, RotateCw } from 'lucide-react';
 import { canUpdate, type UpdatesState } from '@/lib/updates/types';
 import { useDemo } from '@/lib/demo-context';
@@ -61,7 +62,8 @@ export function UpdatesSection() {
   const [stepError, setStepError] = useState<{ action: 'prepare' | 'apply'; message: string } | null>(null);
   const [finishing, setFinishing] = useState(false);
   const [connectionOutcome, setConnectionOutcome] = useState<Outcome | null>(null);
-  const [savingDatabase, setSavingDatabase] = useState(false);
+  const [savingDatabase, setSavingDatabase] = useState<boolean | null>(null);
+  const databaseChoice = useRef(0);
   const [databaseOutcome, setDatabaseOutcome] = useState<Outcome | null>(null);
   const [appliedVersion, setAppliedVersion] = useState<string | null>(() => (typeof window === 'undefined' ? null : readApplied()));
 
@@ -128,17 +130,18 @@ export function UpdatesSection() {
 
   const saveDatabase = async (automatic: boolean) => {
     if (fixtureName) return sample();
-    setSavingDatabase(true);
+    const choice = ++databaseChoice.current;
+    setSavingDatabase(automatic);
     setDatabaseOutcome(null);
     try {
-      const database = await saveDatabaseUpdates(automatic);
-      setDatabaseOutcome(!database ? null : automatic
+      const database = await inLane('database-updates', () => saveDatabaseUpdates(automatic));
+      if (choice === databaseChoice.current) setDatabaseOutcome(!database ? null : automatic
         ? { tone: 'done', text: database.mode === 'automatic' ? 'Turned on. Each update now changes your database while it deploys.' : 'Turned on. It takes effect once your host allows it.' }
         : { tone: 'done', text: 'Turned off. Whoever runs your server now applies each update\'s database changes.' });
     } catch (error) {
       setDatabaseOutcome({ tone: 'error', text: `Couldn't save. ${errorMessage(error)}`, onRetry: () => { void saveDatabase(automatic); } });
     } finally {
-      setSavingDatabase(false);
+      if (choice === databaseChoice.current) setSavingDatabase(null);
     }
   };
 
@@ -239,7 +242,8 @@ export function UpdatesSection() {
       <div id="updates-database" className="scroll-mt-6">
         <DatabaseCard
           database={state.database}
-          saving={savingDatabase}
+          saving={savingDatabase !== null}
+          choosing={savingDatabase}
           outcome={databaseOutcome}
           onSave={(automatic) => void saveDatabase(automatic)}
           checking={checking}

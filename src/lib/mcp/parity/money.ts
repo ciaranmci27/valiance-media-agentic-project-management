@@ -29,6 +29,23 @@ const INVOICE_DETAIL_FIELDS = [
 const RETAINER_FIELDS = ['name', 'billing_timing', 'start_date', 'end_date', 'status', 'lead_days'];
 
 export const MONEY_TOOLS: PmTool[] = [
+  // Hours not billed yet
+  routeTool({
+    name: 'get_unbilled_hours',
+    lead: 'Tracked hours a project has not invoiced yet, with amount.',
+    progressLabel: 'Reading unbilled hours',
+    detail: 'The same hours and amount the invoice form offers under Add tracked time: approved client time, less what is paid and what a draft, sent or overdue invoice already holds. from and to keep the sessions that started on those days, in the answered timezone. bills_by_the_hour false: the project does not bill time, so it is always 0. Totals only, never who worked. Use get_earned_work for all work done, billed or not.',
+    input: z.object({
+      project_id: id('project_id'),
+      from: calendarDate.optional().describe('First day, YYYY-MM-DD. Left out: from the start'),
+      to: calendarDate.optional().describe('Last day, YYYY-MM-DD. Left out: up to now'),
+    }).strict(),
+    permission: 'invoices.read',
+    method: 'GET',
+    path: '/api/v1/projects/{id}/unbilled-hours',
+    request: ({ project_id, ...query }) => ({ params: { id: project_id }, query }),
+  }),
+
   // Retainers
   routeTool({
     name: 'list_retainers',

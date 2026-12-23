@@ -1,5 +1,6 @@
 'use client';
 
+import { useInstantSave } from '@/components/ui/useInstantSave';
 import { useState } from 'react';
 import { KeyRound, MessagesSquare, MoreHorizontal, RefreshCw, Settings2, Trash2 } from 'lucide-react';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
@@ -16,8 +17,8 @@ import { Toggle } from '@/components/ui/inputs/Toggle';
 import { toast } from '@/components/ui/Toast';
 import { workspaceApi } from '@/lib/agent-workspace';
 import { useDemo } from '@/lib/demo-context';
-import { invalidateTables, useRead } from '@/lib/query-cache';
-import { chatConnectionsReadFor } from '@/lib/reads';
+import { invalidateTables, useRead, setReadData } from '@/lib/query-cache';
+import { chatConnectionsReadFor, chatConnectionsRead } from '@/lib/reads';
 import {
   CHAT_APPS, CHAT_CONNECTED_DAYS, CHAT_PROVIDERS, chatAppConnectable, chatConnectionHealth, freeChatKinds, relaySilent, type ChatConnectionHealth, type ChatConnectionView, type ChatProvider,
 } from '@/lib/chat/types';
@@ -110,7 +111,6 @@ export function ChatConnectionsSection() {
   const { isDemoMode } = useDemo();
   const read = useRead(chatConnectionsReadFor(isDemoMode));
   const [adding, setAdding] = useState<{ provider: ChatProvider | null } | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
   const [made, setMade] = useState<ChatConnectionView | null>(null);
   const [removing, setRemoving] = useState<ChatConnectionView | null>(null);
   const [renewing, setRenewing] = useState<ChatConnectionView | null>(null);
@@ -123,39 +123,25 @@ export function ChatConnectionsSection() {
   // A long list shows the first few, then Show more (Rule 4).
   const [shown, setShown] = useState(CONNECTIONS_STEP);
 
+  const switches = useInstantSave<boolean>('chat-connections');
+
   const startAdding = (provider: ChatProvider | null) => { if (demoBlocked(isDemoMode)) return; setAdding({ provider }); setMade(null); };
 
-  const toggle = async (connection: ChatConnectionView, enabled: boolean) => {
+  const change = (connection: ChatConnectionView, patch: { enabled: boolean } | { answer_buttons: boolean }) => {
     if (demoBlocked(isDemoMode)) return;
-    setBusy(connection.id);
-    try {
-      await workspaceApi(`/api/workspace/chat-connections/${connection.id}`, { method: 'PATCH', body: { enabled } });
+    const [[field, on]] = Object.entries(patch);
+    void switches.save(`${connection.id}:${field}`, on, async () => {
+      await workspaceApi(`/api/workspace/chat-connections/${connection.id}`, { method: 'PATCH', body: patch });
+      setReadData(chatConnectionsRead, (rows) => (rows ?? []).map((row) => (row.id === connection.id ? { ...row, ...patch } : row)));
       invalidateTables(['chat_connections']);
-    } catch (failure) {
-      toast('error', failure instanceof Error ? failure.message : 'Could not save. Try again.');
-    } finally {
-      setBusy(null);
-    }
+    });
   };
 
   /** Slack's answer buttons: on once the Interactivity Request URL is pasted in Slack (saves at once). */
-  const setAnswerButtons = async (connection: ChatConnectionView, on: boolean) => {
-    if (demoBlocked(isDemoMode)) return;
-    setBusy(connection.id);
-    try {
-      await workspaceApi(`/api/workspace/chat-connections/${connection.id}`, { method: 'PATCH', body: { answer_buttons: on } });
-      invalidateTables(['chat_connections']);
-      toast('success', on ? 'Answer buttons on' : 'Answer buttons off');
-    } catch (failure) {
-      toast('error', failure instanceof Error ? failure.message : 'Could not save. Try again.');
-    } finally {
-      setBusy(null);
-    }
-  };
+  const setAnswerButtons = (connection: ChatConnectionView, on: boolean) => change(connection, { answer_buttons: on });
 
   const remove = async () => {
     if (!removing) return;
-    setBusy(removing.id);
     try {
       await workspaceApi(`/api/workspace/chat-connections/${removing.id}`, { method: 'DELETE' });
       invalidateTables(['chat_connections']);
@@ -164,21 +150,18 @@ export function ChatConnectionsSection() {
     } catch (failure) {
       toast('error', failure instanceof Error ? failure.message : 'Could not remove. Try again.');
     } finally {
-      setBusy(null);
       setRemoving(null);
     }
   };
 
   const renew = async () => {
     if (!renewing) return;
-    setBusy(renewing.id);
     try {
       const view = await workspaceApi<ChatConnectionView>(`/api/workspace/chat-connections/${renewing.id}`, { method: 'PATCH', body: { new_relay_secret: true } });
       if (view.relay_secret) setRenewed({ connection: view, secret: view.relay_secret });
     } catch (failure) {
       toast('error', failure instanceof Error ? failure.message : 'Could not make a new secret. Try again.');
     } finally {
-      setBusy(null);
       setRenewing(null);
     }
   };
@@ -315,7 +298,7 @@ export function ChatConnectionsSection() {
                     )}
                   </div>
                   <div className="ml-auto flex flex-shrink-0 items-center gap-1">
-                    <Toggle size="sm" checked={connection.enabled} disabled={busy === connection.id} onChange={(value) => void toggle(connection, value)} aria-label={`${name} on`} />
+                    <Toggle size="sm" checked={switches.value(`${connection.id}:enabled`, connection.enabled)} onChange={(enabled) => change(connection, { enabled })} aria-label={`${name} on`} />
                     <RowActionsMenu actions={actions} label={`Actions for ${name}`} icon={<MoreHorizontal size={16} aria-hidden="true" />} />
                   </div>
                 </div>
@@ -334,9 +317,8 @@ export function ChatConnectionsSection() {
                         {connection.actions_url && <CopyField label="Interactivity Request URL (optional)" value={connection.actions_url} />}
                         {connection.actions_url && (
                           <Toggle
-                            checked={connection.answer_buttons === true}
-                            onChange={(on) => void setAnswerButtons(connection, on)}
-                            disabled={busy === connection.id}
+                            checked={switches.value(`${connection.id}:answer_buttons`, connection.answer_buttons === true)}
+                            onChange={(on) => setAnswerButtons(connection, on)}
                             label="Answer buttons in Slack"
                             description="Paste the URL under Interactivity in Slack, then turn this on to answer questions and approvals with buttons."
                             size="sm"

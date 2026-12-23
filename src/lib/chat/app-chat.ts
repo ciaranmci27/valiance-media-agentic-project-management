@@ -88,8 +88,8 @@ export interface AppChatQuote {
   /** The reply tied to this quote, 0..APP_CHAT_TEXT_MAX. */
   note: string;
 }
-/** A quote as shown: who wrote the quoted message (from your side) and their name. */
-export interface AppChatQuoteView extends AppChatQuote { from: 'me' | 'agent'; author: string }
+/** A quote as shown: who wrote the quoted message (from your side) and their name. message_id is null when it was quoted in Telegram or Discord and is not a message here. */
+export interface AppChatQuoteView extends Omit<AppChatQuote, 'message_id'> { message_id: string | null; from: 'me' | 'agent' | 'other'; author: string }
 
 export const appChatQuoteSchema = z.object({
   message_id: z.uuid('message_id is a message id'),

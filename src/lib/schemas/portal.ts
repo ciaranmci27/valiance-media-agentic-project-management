@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { longText, titleText } from './shared';
 
+export const portalSectionOrder = z.array(z.enum([
+  'show_progress', 'show_hours', 'show_updates', 'show_files', 'show_credentials', 'show_invoices',
+]));
+
 export const upsertPortalSettingsSchema = z.object({
   enabled: z.boolean().optional(),
   pin: z.string().nullable().optional(),
@@ -13,9 +17,7 @@ export const upsertPortalSettingsSchema = z.object({
   show_updates: z.boolean().optional(),
   show_credentials: z.boolean().optional(),
   show_invoices: z.boolean().optional(),
-  section_order: z.array(z.enum([
-    'show_progress', 'show_hours', 'show_updates', 'show_files', 'show_credentials', 'show_invoices',
-  ])).optional(),
+  section_order: portalSectionOrder.optional(),
   notification_thresholds: z.array(z.number().int().min(1).max(100)).max(10).optional(),
   alert_mode: z.enum(['percentage', 'dollar_interval', 'none']).optional(),
   dollar_interval: z.number().positive().max(10_000_000).nullable().optional(),

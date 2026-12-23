@@ -1,5 +1,6 @@
 'use client';
 
+import { useInstantSave } from '@/components/ui/useInstantSave';
 import { useEffect, useState } from 'react';
 import { LogIn } from 'lucide-react';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
@@ -45,32 +46,26 @@ export function SignInMethodsSection() {
   const { isDemoMode } = useDemo();
   const read = useRead(signInMethodsRead(isDemoMode));
   const mine = useRead(mySignInRead(isDemoMode));
-  const [busy, setBusy] = useState(false);
+  const choices = useInstantSave<SignInMethods>('sign-in-methods');
   const [confirming, setConfirming] = useState<SignInMethods | null>(null);
   const [origin, setOrigin] = useState('');
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { setOrigin(window.location.origin); }, []);
 
   const state = read.data;
   const warning = (methods: SignInMethods) => (state?.stranded ? strandedLine(state.stranded[methods], methods) : null);
 
-  const save = async (methods: SignInMethods) => {
-    setBusy(true);
-    try {
-      const next = await workspaceApi<SignInMethodsView>('/api/workspace/sign-in-methods', { method: 'PUT', body: { methods } });
-      setReadData(signInMethodsRead(isDemoMode), () => next);
-      invalidateTables(['business_settings']);
-      toast('success', `Sign-in: ${SIGN_IN_METHOD_LABELS[next.methods]}`);
-    } catch (error) {
-      toast('error', error instanceof Error ? error.message : 'Could not change it. Try again.');
-    } finally {
-      setBusy(false);
-    }
-  };
+  const save = (methods: SignInMethods) => void choices.save('methods', methods, async () => {
+    const next = await workspaceApi<SignInMethodsView>('/api/workspace/sign-in-methods', { method: 'PUT', body: { methods } });
+    setReadData(signInMethodsRead(isDemoMode), () => next);
+    invalidateTables(['business_settings']);
+    toast('success', `Sign-in: ${SIGN_IN_METHOD_LABELS[next.methods]}`);
+  });
 
   // A choice that leaves people out asks first; anything else applies at once.
   const choose = (methods: SignInMethods) => {
     if (warning(methods)) setConfirming(methods);
-    else void save(methods);
+    else save(methods);
   };
 
   const facts = {
@@ -81,8 +76,10 @@ export function SignInMethodsSection() {
   } as const;
   const providerOff = state?.google_provider === 'off';
 
+  const chosen = state && choices.value('methods', state.methods);
+
   const option = (methods: SignInMethods) => {
-    const current = state?.methods === methods;
+    const current = chosen === methods;
     // Google off in Supabase blocks even the saved choice; the Owner's own lockout only blocks moving to it.
     const reason = methodUnavailable(methods, facts);
     const blocked = reason && (!current || (providerOff && allowsGoogle(methods))) ? reason : null;
@@ -124,9 +121,9 @@ export function SignInMethodsSection() {
             : <p role="status" className="text-sm text-zinc-400">Checking your sign-in methods</p>)}
           <RadioGroup<SignInMethods>
             ariaLabel="Sign-in methods"
-            value={state.methods}
+            value={chosen ?? state.methods}
             onChange={choose}
-            disabled={busy || isDemoMode}
+            disabled={isDemoMode}
             options={[option('both'), option('password'), option('google')]}
           />
 
@@ -136,7 +133,7 @@ export function SignInMethodsSection() {
             </p>
           )}
 
-          {(allowsGoogle(state.methods) || providerOff) && origin && (
+          {(allowsGoogle(chosen ?? state.methods) || providerOff) && origin && (
             <div className="rounded-lg bg-white/[0.03] px-3.5 py-3 ring-1 ring-inset ring-white/[0.06]">
               <p className="text-xs font-medium text-zinc-300">Redirect address to allow in Supabase</p>
               <p className="mt-1 break-all font-mono text-xs text-zinc-200">{origin}{AUTH_CALLBACK_PATH}</p>

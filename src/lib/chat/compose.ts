@@ -1,4 +1,4 @@
-import { APP_CHAT_QUOTES_MAX, APP_CHAT_REFS_MAX, APP_CHAT_TEXT_MAX, type AppChatQuote, type AppChatQuoteView, type AppChatRef, type AppChatRefKind } from './app-chat';
+import { APP_CHAT_QUOTES_MAX, APP_CHAT_REFS_MAX, APP_CHAT_TEXT_MAX, type AppChatQuote, type AppChatRef, type AppChatRefKind } from './app-chat';
 import { APP_CHAT_QUOTE_MAX, quoteExcerpt, quoteMatchKey, quotePlainText } from './plain-text';
 
 /**
@@ -108,10 +108,10 @@ export function isNewTopicMessage(text: string): boolean {
  * server's `quotes` (message_id, excerpt, note); from and author are only
  * for showing it.
  */
-export type QuoteDraft = AppChatQuoteView;
+export type QuoteDraft = AppChatQuote & { from: 'me' | 'agent'; author: string };
 
 /** A quote to add: the excerpt as selected (or a whole message's text through wholeMessageExcerpt); note starts empty. */
-export type AppChatQuoteDraft = Omit<AppChatQuoteView, 'note'> & { note?: string };
+export type AppChatQuoteDraft = Omit<QuoteDraft, 'note'> & { note?: string };
 
 /** What a quote is told apart by: its message and its words (by match key, so spacing and punctuation don't make a second one). */
 export const quoteDraftKey = (quote: Pick<AppChatQuote, 'message_id' | 'excerpt'>) => `${quote.message_id.toLowerCase()}:${quoteMatchKey(quote.excerpt) || quote.excerpt.trim()}`;

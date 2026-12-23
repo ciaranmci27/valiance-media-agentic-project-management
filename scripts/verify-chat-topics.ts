@@ -239,7 +239,7 @@ async function main() {
     const appRead = await readAs(appConversation);
     const appTexts = (appRead.body?.data?.messages ?? []).map((m: Loose) => m.text as string);
     check('context (app): after the divider only, plus the answer her quote points at; the old request stays out', appRead.status === 200
-      && appTexts.some((t: string) => t.startsWith('New: what about the train?')) && appTexts.includes('Old: the offsite is on the 9th') && !appTexts.includes('Old: plan the offsite')
+      && appTexts.includes('> Nova wrote:\n> the offsite is on the 9th\nthis date\n\nNew: what about the train?') && appTexts.includes('Old: the offsite is on the 9th') && !appTexts.includes('Old: plan the offsite')
       && !appTexts.some((t: string) => t.startsWith('New topic')), appTexts);
     check('context (app): topic_started_at says where it starts; the old summary reads null', appRead.body?.data?.topic_started_at && appRead.body.data.summary === null, appRead.body?.data);
     const tgRead = await readAs(tgConversation);

@@ -1,5 +1,6 @@
 'use client';
 
+import { useInstantSave } from '@/components/ui/useInstantSave';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ChevronDown, Inbox, Plus, UserCheck } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
@@ -71,7 +72,7 @@ export function EmailHandlerSection() {
   /** The inbox whose members are open in the side panel. */
   const [membersOf, setMembersOf] = useState<InboxSettings | null>(null);
   const groups = useRead(isDemoMode ? null : allGroupsRead(isDemoMode)).data ?? [];
-  const liveProjects = useMemo(() => projects.filter((p) => !p.archived_at).map((p) => ({ id: p.id, name: p.name })), [projects]);
+  const liveProjects = useMemo(() => projects.filter((p) => p.status !== 'archived').map((p) => ({ id: p.id, name: p.name })), [projects]);
   const client = useMemo(() => inboxSettingsClient(isDemoMode), [isDemoMode]);
   const setupId = useId();
   const addButtonId = useId();
@@ -86,8 +87,7 @@ export function EmailHandlerSection() {
   const [inboxes, setInboxes] = useState<InboxSettings[]>([]);
   const [mx, setMx] = useState<Record<string, MxCheck>>({});
   /** Inboxes whose switch is saving: one change per inbox at a time, each on its own. */
-  const [togglingIds, setTogglingIds] = useState<ReadonlySet<string>>(new Set());
-  const togglingRef = useRef(new Set<string>());
+  const switches = useInstantSave<boolean>('inbox-switches', 'Could not update the inbox');
   /** The list as last rendered, so a switch saves from the inbox as it is now. */
   const inboxesRef = useRef<InboxSettings[]>([]);
   /** An inbox about to be turned off, waiting for the person to confirm. */
@@ -218,7 +218,7 @@ export function EmailHandlerSection() {
 
   const openForm = (inbox: InboxSettings | null) => {
     // Its switch is saving: the form would start from the old state.
-    if (inbox && togglingRef.current.has(inbox.id)) return;
+    if (inbox && switches.saving(inbox.id)) return;
     setForm(inbox ? {
       ...formFromInbox(inbox, team),
       routing_domain: configuredRelay(inbox.routing_domain),
@@ -280,33 +280,17 @@ export function EmailHandlerSection() {
 
   /** Turning off drops mail, so it asks first; turning on does not. */
   const requestToggle = (inbox: InboxSettings) => {
-    if (togglingRef.current.has(inbox.id)) return;
     if (inbox.enabled) setOffTarget(inbox);
     else void handleToggle(inbox);
   };
 
-  const setToggling = (id: string, on: boolean) => {
-    if (on) togglingRef.current.add(id);
-    else togglingRef.current.delete(id);
-    setTogglingIds(new Set(togglingRef.current));
-  };
-
-  const handleToggle = async (target: InboxSettings) => {
-    if (togglingRef.current.has(target.id)) return;
+  const handleToggle = (target: InboxSettings) => void switches.save(target.id, !target.enabled, async () => {
     // The rest of the inbox as it is now, so a switch never undoes an edit saved since.
     const inbox = inboxesRef.current.find((item) => item.id === target.id) ?? target;
-    setToggling(inbox.id, true);
-    try {
-      const updated = await client.update(inbox.id, { ...inboxInput(inbox), enabled: !inbox.enabled });
-      setInboxes((current) => current.map((item) => (item.id === updated.id ? updated : item)));
-      announceInboxChange();
-      toast('success', updated.enabled ? `${updated.name} turned on` : `${updated.name} turned off`);
-    } catch (error) {
-      toast('error', errorMessage(error, 'Could not update the inbox'));
-    } finally {
-      setToggling(inbox.id, false);
-    }
-  };
+    const updated = await client.update(inbox.id, { ...inboxInput(inbox), enabled: !target.enabled });
+    setInboxes((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+    announceInboxChange();
+  });
 
   // ─── Make it personal ───────────────────────────────────────────────────────
 
@@ -437,15 +421,15 @@ export function EmailHandlerSection() {
               <InboxCard
                 sortingAgents={sortingAgents}
                 key={inbox.id}
-                inbox={inbox}
+                inbox={{ ...inbox, enabled: switches.value(inbox.id, inbox.enabled) }}
                 team={team}
                 groups={groups}
                 projects={liveProjects}
                 highlighted={highlightId === inbox.id}
-                toggling={togglingIds.has(inbox.id)}
+                toggling={switches.saving(inbox.id)}
                 editing={showForm && editing?.id === inbox.id}
                 onEdit={() => openForm(inbox)}
-                onToggle={() => requestToggle(inbox)}
+                onToggle={() => requestToggle({ ...inbox, enabled: switches.value(inbox.id, inbox.enabled) })}
                 onMembers={() => setMembersOf(inbox)}
                 moreActions={personalActions(inbox)}
               />

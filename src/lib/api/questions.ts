@@ -1,7 +1,7 @@
 import { invoiceDraftTarget } from '@/lib/invoice-draft-path';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isModuleEnabled, type AccessContext } from '@/lib/access-control';
-import { needsWriteReview } from '@/lib/agent-write-preview';
+import { needsWriteReview, previewIsWhole } from '@/lib/agent-write-preview';
 import { formatEventTitle } from '@/lib/agent-events';
 import {
   APPROVAL_CHOICES, APPROVALS_DECIDE, DECIDED_VIA, approvalDecision as approvalChoiceDecision, effectiveQuestionStatus, textAnswers,
@@ -1084,7 +1084,7 @@ export async function answerQuestion(ctx: QuestionsContext, id: string, input: A
   const performs = row.performs && isPerformableType(row.performs.type) && choice === row.performs.on_choice ? row.performs : null;
   // Previously delivered buttons remain valid for a week. Recheck the stored
   // action here before claiming a decision, even if the button predates this rule.
-  if (ctx.via === 'chat' && choice === 'approve' && (needsWriteReview(row.action) || needsWriteReview(performs))) {
+  if (ctx.via === 'chat' && choice === 'approve' && [row.action, performs].some(action => needsWriteReview(action) && !previewIsWhole(action))) {
     throw forbidden('Open My Tasks to review this change. Nothing was approved.', { reason: 'review_in_app' });
   }
   if (performs) {

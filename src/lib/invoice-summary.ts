@@ -1,5 +1,8 @@
 import type { Project, ProjectInvoice, TimeEntry } from '@/lib/types';
-import { ensureLineItems, totalBillableAmount } from '@/lib/invoice-utils';
+import {
+  billedHourlyPool, buildUnpaidHoursLineItem, ensureLineItems, heldRangesFromInvoices, totalBillableAmount,
+} from '@/lib/invoice-utils';
+import { toLocalDateKey } from '@/lib/date-utils';
 import { invoiceAmountPaid } from '@/lib/invoice-payments';
 import { getWorkedHours, isClientBillable } from '@/lib/time-entry-utils';
 
@@ -112,4 +115,40 @@ export function computeInvoiceSummary(
     budgetUsed,
     budgetPct,
   };
+}
+
+/**
+ * The tracked hours a new invoice can still bill: finalized client time not
+ * covered by paid hourly dollars and not held by another live invoice. The
+ * invoice form's "Add tracked time" and the API's unbilled hours both read
+ * it, so they never disagree. Pass every invoice of the project, whatever its
+ * currency. A period keeps the sessions that start on its days in timezone.
+ */
+export function unbilledHours(
+  project: Project | undefined,
+  invoices: ProjectInvoice[],
+  timeEntries: TimeEntry[],
+  options: { editingId?: string | null; from?: string | null; to?: string | null; timezone?: string } = {},
+) {
+  const { isHourly, hourlyRate, finalizedHourEntries } = computeInvoiceSummary(project, [], timeEntries);
+  const { editingId, from, to, timezone } = options;
+  // Paid hourly dollars plus live hourly lines with no sessions behind them
+  // (typed over by hand): both are billed, so FIFO starts after them.
+  const paidPool = isHourly
+    ? billedHourlyPool(editingId ? invoices.filter((invoice) => invoice.id !== editingId) : invoices)
+    : 0;
+  const held = heldRangesFromInvoices(invoices, editingId);
+  const eligibleEntryIds = new Set(
+    finalizedHourEntries
+      .filter((entry) => {
+        if (!from && !to) return true;
+        const day = toLocalDateKey(entry.start_time, timezone);
+        return (!from || day >= from) && (!to || day <= to);
+      })
+      .map((entry) => entry.id),
+  );
+  const draft = isHourly
+    ? buildUnpaidHoursLineItem(finalizedHourEntries, paidPool, hourlyRate, eligibleEntryIds, held)
+    : null;
+  return { isHourly, hourlyRate, finalizedHourEntries, paidPool, held, eligibleEntryIds, draft };
 }

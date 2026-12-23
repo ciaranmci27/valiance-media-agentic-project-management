@@ -32,7 +32,7 @@ export function appTimeZone(): string {
   return profileZone ?? browserTimeZone();
 }
 
-function isKnownZone(zone: string): boolean {
+export function isKnownZone(zone: string): boolean {
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: zone });
     return true;

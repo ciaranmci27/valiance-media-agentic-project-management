@@ -42,7 +42,7 @@ async function seed(db: PGlite) {
     CREATE SCHEMA pm; SET search_path TO pm, public;
     GRANT USAGE ON SCHEMA pm TO service_role;
     CREATE TABLE pm.team_members (id uuid PRIMARY KEY, name text NOT NULL, role text NOT NULL, status text NOT NULL DEFAULT 'active');
-    CREATE TABLE pm.projects (id uuid PRIMARY KEY, name text NOT NULL);
+    CREATE TABLE pm.projects (id uuid PRIMARY KEY, name text NOT NULL, deleted_at timestamptz);
     CREATE TABLE pm.api_keys (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL DEFAULT 'key', key_hash text NOT NULL,
       permissions text NOT NULL DEFAULT 'scoped', team_member_id uuid, scopes text[] NOT NULL DEFAULT '{}',
@@ -50,7 +50,7 @@ async function seed(db: PGlite) {
     CREATE TABLE pm.business_settings (id serial PRIMARY KEY, api_enabled boolean NOT NULL DEFAULT true);
     CREATE TABLE pm.role_permissions (role text, permission_key text, access_channel text, PRIMARY KEY (role, permission_key, access_channel));
     CREATE TABLE pm.team_member_permissions (member_id uuid, permission_key text, access_channel text, effect text);
-    CREATE TABLE pm.project_members (member_id uuid, project_id uuid);
+    CREATE TABLE pm.project_members (member_id uuid, project_id uuid REFERENCES pm.projects(id));
     CREATE TABLE pm.api_audit_log (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), method text, endpoint text, entity_type text,
       entity_id uuid, api_key_id uuid, team_member_id uuid, request_body jsonb, before_snapshot jsonb, after_snapshot jsonb,
       status_code integer, error text, via text NOT NULL DEFAULT 'rest');

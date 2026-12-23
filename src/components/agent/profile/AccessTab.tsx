@@ -1,5 +1,6 @@
 'use client';
 
+import { instantSave } from '@/lib/instant-save';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AccessFieldsSkeleton, AccessColumns } from './ProfileLoading';
 import { draftAfterSave } from './profile-state';
@@ -279,7 +280,6 @@ function PowersSummary({ scopes, keys, outOfStep, name, editEach }: { editEach: 
 function WorksForCard({ access }: { access: AgentAccessView }) {
   const { isDemoMode } = useDemo();
   const tree = useRead(access.can_manage ? agentTreeRead(isDemoMode) : null);
-  const [busy, setBusy] = useState(false);
   const [moved, setMoved] = useState<{ from: string | null; to: string | null } | null>(null);
   const read = agentAccessRead(access.agent_id, isDemoMode);
   const choices = useMemo(() => orchestratorChoices((tree.data?.agents ?? []).map((a) => ({ ...a, personal: false })), access.agent_id), [tree.data, access.agent_id]);
@@ -296,16 +296,21 @@ function WorksForCard({ access }: { access: AgentAccessView }) {
       if (undo) setMoved(undo);
       return;
     }
-    setBusy(true);
+    setMoved(undo ?? null);
+    const named = (id: string | null) => (id ? { id, name: options.find((o) => o.value === id)?.label ?? '' } : null);
     try {
-      const next = await workspaceApi<AgentAccessView>(`/api/workspace/agents/${encodeURIComponent(access.agent_id)}/access`, { method: 'PUT', body: patch });
-      setReadData(read, () => next);
-      invalidateTables(['team_members']);
-      setMoved(undo ?? null);
+      await instantSave({
+        read,
+        apply: (view: AgentAccessView, change: typeof patch) => (view && {
+          ...view, ...change, ...(change.orchestrator_id === undefined ? {} : { orchestrator: named(change.orchestrator_id) }),
+        }),
+        send: (change) => workspaceApi<AgentAccessView>(`/api/workspace/agents/${encodeURIComponent(access.agent_id)}/access`, { method: 'PUT', body: change }),
+        merge: (first, second) => ({ ...first, ...second }),
+        tables: ['team_members'],
+      }, patch);
     } catch (error) {
+      if (undo) setMoved(null);
       toast('error', error instanceof Error ? error.message : 'Could not save');
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -320,7 +325,6 @@ function WorksForCard({ access }: { access: AgentAccessView }) {
             onChange={(value) => void save({ orchestrator_id: value || null }, { from: access.orchestrator_id, to: value || null })}
             options={options}
             searchable={options.length > 8}
-            ariaDisabled={busy}
             placeholder="No one: it is at the top"
           />
         ) : (
@@ -328,7 +332,7 @@ function WorksForCard({ access }: { access: AgentAccessView }) {
         )}
         <p className="text-xs text-zinc-400">{worksForWords(access.name, orchestratorName, access.reports.length)}</p>
         {moved && (
-          <UndoLine busy={busy} onUndo={() => void save({ orchestrator_id: moved.from }).then(() => setMoved(null))}>
+          <UndoLine onUndo={() => void save({ orchestrator_id: moved.from })}>
             {moved.to ? `Now works for ${options.find((o) => o.value === moved.to)?.label ?? 'its new orchestrator'}.` : 'Now at the top.'}
           </UndoLine>
         )}
@@ -348,7 +352,7 @@ function WorksForCard({ access }: { access: AgentAccessView }) {
           <Toggle
             checked={!access.reachable_directly}
             onChange={(only) => void save({ reachable_directly: !only })}
-            disabled={!access.can_manage || busy}
+            disabled={!access.can_manage}
             label={`Only through ${access.orchestrator.name}`}
             description={`People hand ${access.name} work by asking ${access.orchestrator.name}, never directly.`}
             size="sm"
@@ -358,7 +362,7 @@ function WorksForCard({ access }: { access: AgentAccessView }) {
           <Toggle
             checked={access.ask_people_directly}
             onChange={(direct) => void save({ ask_people_directly: direct })}
-            disabled={!access.can_manage || busy}
+            disabled={!access.can_manage}
             label="Asks people directly"
             description={`Off: ${access.name} brings its questions to ${access.orchestrator.name} first, who asks a person only when it has to.`}
             size="sm"
@@ -367,7 +371,7 @@ function WorksForCard({ access }: { access: AgentAccessView }) {
         <Toggle
           checked={access.ask_first}
           onChange={(ask) => void save({ ask_first: ask })}
-          disabled={!access.can_manage || busy}
+          disabled={!access.can_manage}
           label="Managers approve work from others"
           description={`Before ${access.name} takes work from someone who does not manage it, its managers approve once.`}
           size="sm"

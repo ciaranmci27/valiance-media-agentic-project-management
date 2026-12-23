@@ -9,7 +9,8 @@ import type { AppChatQuoteView } from '@/lib/chat/app-chat';
  * lines with More) and then the reply tied to it as ordinary message text.
  * The general text follows, drawn by the bubble. Clicking a block jumps to
  * the words it came from and lights them up; when that message is gone
- * (retention) the block says so and stops being a button.
+ * (retention) the block says so and stops being a button. One quoted in
+ * Telegram or Discord that is not a message here only shows its words.
  *
  * Blocks carry data-quote-block: a selection inside one offers no Quote
  * (quote the source instead). Replies carry data-search-text, so search
@@ -58,6 +59,8 @@ function QuoteBlock({ quote, onJump }: { quote: AppChatQuoteView; onJump: (quote
     }
   };
 
+  const excerpt = <span ref={words} className={`block whitespace-pre-wrap break-words text-xs text-zinc-300 ${open ? '' : 'line-clamp-3'}`}>{quote.excerpt}</span>;
+
   return (
     <div data-quote-block="" className="relative rounded-lg bg-white/[0.08] py-1.5 pr-2 pl-3.5 text-left">
       <span aria-hidden="true" className="absolute inset-y-2 left-1.5 w-[3px] rounded-full bg-brand-500" />
@@ -65,6 +68,11 @@ function QuoteBlock({ quote, onJump }: { quote: AppChatQuoteView; onJump: (quote
         <>
           <span className="block text-[11px] text-zinc-400">{author}</span>
           <span className="block text-xs text-zinc-500">Message no longer available</span>
+        </>
+      ) : quote.message_id === null ? (
+        <>
+          <span className="block text-[11px] text-zinc-400">{author}</span>
+          {excerpt}
         </>
       ) : (
         <button
@@ -74,7 +82,7 @@ function QuoteBlock({ quote, onJump }: { quote: AppChatQuoteView; onJump: (quote
           className="block w-full rounded text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
         >
           <span className="block text-[11px] text-zinc-400">{author}</span>
-          <span ref={words} className={`block whitespace-pre-wrap break-words text-xs text-zinc-300 ${open ? '' : 'line-clamp-3'}`}>{quote.excerpt}</span>
+          {excerpt}
         </button>
       )}
       {!gone && (cut || open) && (

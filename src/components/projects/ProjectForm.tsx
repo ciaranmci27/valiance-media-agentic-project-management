@@ -88,7 +88,6 @@ interface ProjectFormState {
   sections: FormSection[];
   dirty: boolean;
   saving: boolean;
-  blocked?: boolean;
   message?: string;
   submit: (e: FormEvent) => void;
   discard: () => void;
@@ -178,7 +177,7 @@ function FormPanel({ form, formRef, project, title, saveLabel, onClose }: {
       onClose={dismiss}
       after={<>{dialog}{form.after}</>}
       header={<PanelHeader id="edit-project-title" title={title} detail={project.name} onClose={dismiss} />}
-      footer={<SaveBar placement="panel" form={PANEL_FORM_ID} dirty={form.dirty} saving={form.saving} disabled={form.blocked} saveLabel={saveLabel} message={form.message ?? 'Project changes can notify the team.'} onDiscard={form.discard} />}
+      footer={<SaveBar placement="panel" form={PANEL_FORM_ID} dirty={form.dirty} saving={form.saving} saveLabel={saveLabel} message={form.message ?? 'Project changes can notify the team.'} onDiscard={form.discard} />}
     >
       <form id={PANEL_FORM_ID} ref={formRef} onSubmit={form.submit} noValidate>
         {form.sections.map(({ key, body, ...section }) => <PanelSection key={key} {...section}>{body}</PanelSection>)}
@@ -232,7 +231,6 @@ function FormCards({ form, formRef, saveLabel }: { form: ProjectFormState; formR
         <SaveBar
           dirty={form.dirty}
           saving={form.saving}
-          disabled={form.blocked}
           onDiscard={form.discard}
           form={SETTINGS_FORM_ID}
           saveLabel={saveLabel}
@@ -362,9 +360,8 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
   // A field set back to the project's value leaves the draft and follows the project again.
   // Track each later edit even when it matches the optimistic store value.
   const duringSave = useRef<Partial<ProjectBasics> | null>(null);
-  const [unconfirmed, setUnconfirmed] = useState('');
-  const blocked = !!unconfirmed && fields.clientId === unconfirmed
-    && JSON.stringify({ ...fields, clientId: base.clientId }) === JSON.stringify(base);
+  // The client choice the last save could not make. Saving again is safe.
+  const [unsavedClient, setUnsavedClient] = useState('');
   const set = (patch: Partial<ProjectBasics>) => {
     if (duringSave.current) {
       Object.assign(duringSave.current, patch);
@@ -394,7 +391,7 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (duringSave.current || !dirty || blocked) return;
+    if (duringSave.current || !dirty) return;
     setShowErrors(true);
     if (Object.keys(validateProjectBasics(fields, { creating: false, rights })).length > 0) {
       setErrorTick(t => t + 1);
@@ -415,14 +412,11 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
           action: { label: 'Undo', onClick: () => { void updateProject(project.id, { status: project.status }); } },
         });
       }
-      // A previous attempt may already have changed the primary. Never
-      // replay that write while saving unrelated project fields.
       const link = rights.manageContacts && fields.clientId && fields.clientId !== base.clientId;
-      const linked = !link || (fields.clientId !== unconfirmed
-        && await addProjectContact(project.id, fields.clientId, 'Client', null, true));
+      const linked = !link || await addProjectContact(project.id, fields.clientId, 'Client', null, true);
       const remaining = remainingProjectDraft(fields, edits, linked);
       setDraft(remaining);
-      setUnconfirmed(linked ? '' : fields.clientId);
+      setUnsavedClient(linked ? '' : fields.clientId);
       if (!linked) setErrorTick(t => t + 1);
       if (!remaining) {
         setShowErrors(false);
@@ -506,9 +500,9 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
               options={clientOptions}
               emptyText="No contacts match."
             />
-            {unconfirmed && fields.clientId === unconfirmed && (
+            {unsavedClient && fields.clientId === unsavedClient && (
               <p role="alert" className="mt-1.5 text-xs text-input-error">
-                Project saved. The primary client couldn’t be confirmed. Check project contacts before linking again.
+                The primary client couldn’t be saved. Save again to retry.
               </p>
             )}
             <Button
@@ -709,11 +703,9 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
 
   return {
     sections,
-    message: blocked ? 'Check project contacts before linking again.'
-      : rights.manageBilling && (fields.budgetType !== base.budgetType || fields.budgetValue !== base.budgetValue)
-        ? 'Budget changes can notify the team and client.'
-        : undefined,
-    blocked,
+    message: rights.manageBilling && (fields.budgetType !== base.budgetType || fields.budgetValue !== base.budgetValue)
+      ? 'Budget changes can notify the team and client.'
+      : undefined,
     dirty,
     saving,
     submit: (e) => void handleSubmit(e),

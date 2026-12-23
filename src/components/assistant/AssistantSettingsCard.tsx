@@ -15,10 +15,11 @@ import { saveMyAssistant } from './assistant-api';
 import { Select } from '@/components/ui/inputs/Select';
 import { UndoLine } from '@/components/ui/UndoLine';
 import { useAuth } from '@/lib/auth-context';
+import { instantSave } from '@/lib/instant-save';
 import { useRead } from '@/lib/query-cache';
 import { agentAutonomyRead } from '@/lib/reads';
 import {
-  AUTONOMY_FIELD_LABEL, AUTONOMY_WORDS, autonomyChangedLine, autonomyChoices, mayChangeAutonomy, type AutonomyLevel,
+  AUTONOMY_FIELD_LABEL, AUTONOMY_WORDS, autonomyChangedLine, autonomyChoices, mayChangeAutonomy, type AutonomyLevel, type AutonomyView,
 } from '@/lib/autonomy-levels';
 import { useAutonomyChange } from '@/components/agent/useAutonomyChange';
 import { saveAgentAutonomy } from '@/components/agent/autonomy-api';
@@ -27,30 +28,23 @@ import { AutonomyRequest } from '@/components/agent/AutonomyRequest';
 type Assistant = NonNullable<MyAssistantView['assistant']>;
 
 /** Work switches, approvals and availability. Each change saves in place. */
-export function AssistantSettingsCard({ assistant, capabilities, isDemo, action, savingSort, onSavingSort }: {
+export function AssistantSettingsCard({ assistant, capabilities, isDemo, action }: {
   assistant: Assistant;
   capabilities: MyAssistantView['capabilities'];
   isDemo: boolean;
   action?: ReactNode;
-  savingSort: boolean;
-  onSavingSort: (saving: boolean) => void;
 }) {
-  const [busy, setBusy] = useState<string | null>(null);
 
   const { access } = useAuth();
   const guest = access?.role === 'guest';
   const pausedByYou = assistant.state === 'paused';
   const pausedByAdmin = assistant.state === 'on_hold' && assistant.reason === 'paused_by_admin';
 
-  const save = async (key: string, patch: Parameters<typeof saveMyAssistant>[1], done?: string) => {
-    setBusy(key);
+  const pause = async (paused: boolean) => {
     try {
-      await saveMyAssistant(isDemo, patch);
-      if (done) toast('success', done);
+      await saveMyAssistant(isDemo, { paused });
     } catch (error) {
       toast('error', error instanceof Error ? error.message : 'Could not save. Try again.');
-    } finally {
-      setBusy(null);
     }
   };
 
@@ -58,28 +52,24 @@ export function AssistantSettingsCard({ assistant, capabilities, isDemo, action,
   const autonomyRead = useRead(guest ? null : agentAutonomyRead(assistant.id, isDemo));
   const autonomy = autonomyRead.data;
   const [levelUndo, setLevelUndo] = useState<{ from: AutonomyLevel; to: AutonomyLevel } | null>(null);
-  // Shown at once while it saves and until the read catches up; dropped if the save fails.
-  const [optimistic, setOptimistic] = useState<AutonomyLevel | null>(null);
-  if (optimistic && autonomy?.level === optimistic && busy !== 'level') setOptimistic(null);
-  const level = optimistic ?? autonomy?.level ?? null;
+  const level = autonomy?.level ?? null;
   const setLevel = async (to: AutonomyLevel, undoing = false) => {
     if (!autonomy || !level || to === level) return;
-    const from = level;
-    setBusy('level');
-    setOptimistic(to);
-    setLevelUndo(undoing ? null : { from, to });
+    setLevelUndo(undoing ? null : { from: level, to });
     try {
-      await saveAgentAutonomy(assistant.id, to);
+      await instantSave({
+        read: agentAutonomyRead(assistant.id, isDemo),
+        apply: (view: AutonomyView | null, next: AutonomyLevel) => view && { ...view, level: next },
+        send: next => saveAgentAutonomy(assistant.id, next),
+        merge: (_, next) => next,
+      }, to);
     } catch (error) {
-      setOptimistic(null);
       setLevelUndo(null);
       toast('error', error instanceof Error ? error.message : 'Could not save. Try again.');
-    } finally {
-      setBusy(null);
     }
   };
 
-  const approval = useAutonomyChange(assistant.id, level, autonomy, isDemo || busy === 'level', setLevel);
+  const approval = useAutonomyChange(assistant.id, level, autonomy, isDemo, setLevel);
 
   return (
     <div className="@container space-y-6">
@@ -92,13 +82,13 @@ export function AssistantSettingsCard({ assistant, capabilities, isDemo, action,
                 {pausedByAdmin ? 'Paused by admin' : PERSON_STATE_WORDS[assistant.state]}
               </Pill>
               {pausedByYou ? (
-                <Button size="sm" icon={<Play size={13} aria-hidden="true" />} disabled={isDemo || savingSort || !!busy}
-                  onClick={() => void save('pause', { paused: false }, `${assistant.name} resumed`)}>
+                <Button size="sm" icon={<Play size={13} aria-hidden="true" />} disabled={isDemo}
+                  onClick={() => void pause(false)}>
                   Resume
                 </Button>
               ) : (
-                <Button size="sm" variant="secondary" icon={<Pause size={13} aria-hidden="true" />} disabled={isDemo || pausedByAdmin || savingSort || !!busy}
-                  onClick={() => void save('pause', { paused: true }, `${assistant.name} paused`)}>
+                <Button size="sm" variant="secondary" icon={<Pause size={13} aria-hidden="true" />} disabled={isDemo || pausedByAdmin}
+                  onClick={() => void pause(true)}>
                   Pause
                 </Button>
               )}
@@ -124,14 +114,14 @@ export function AssistantSettingsCard({ assistant, capabilities, isDemo, action,
                     value={level}
                     onChange={(level) => approval.choose(level as AutonomyLevel)}
                     options={autonomyChoices({ level: autonomy.level, may_set: [...autonomy.may_set, level] })}
-                    disabled={isDemo || busy === 'level' || !mayChangeAutonomy(autonomy)}
+                    disabled={isDemo || !mayChangeAutonomy(autonomy)}
                     description={AUTONOMY_WORDS[level].description}
                   />
                 </div>
                 <div className="sm:pt-6"><AutonomyRequest agentId={assistant.id} view={autonomy} isDemo={isDemo} /></div>
               </div>
               {levelUndo && levelUndo.to === level && autonomy.may_set.includes(levelUndo.from) && (
-                <UndoLine onUndo={() => approval.choose(levelUndo.from, true)} busy={busy === 'level'}>
+                <UndoLine onUndo={() => approval.choose(levelUndo.from, true)}>
                   {`${autonomyChangedLine(assistant.name, levelUndo.to)}.`}
                 </UndoLine>
               )}
@@ -139,8 +129,7 @@ export function AssistantSettingsCard({ assistant, capabilities, isDemo, action,
           )}
         </div>
       </Card>
-      <AssistantAccessCard assistant={assistant} capabilities={capabilities} isDemo={isDemo}
-        busy={savingSort || !!busy} onSaving={onSavingSort} />
+      <AssistantAccessCard assistant={assistant} capabilities={capabilities} isDemo={isDemo} />
       {!isDemo && !guest && (
         <Card id="assistant-routines" title="Routines" icon={<Clock />}>
           <AssistantRoutines assistant={assistant} />

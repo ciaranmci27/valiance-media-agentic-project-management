@@ -49,7 +49,7 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
     ],
     routes: [
       'api/v1/invoices', 'api/v1/billing', 'api/v1/projects/[id]/invoices', 'api/v1/projects/[id]/hourly-rates',
-      'api/v1/projects/[id]/retainers', 'api/v1/projects/[id]/billing-plan', 'api/v1/projects/[id]/invoice-drafts',
+      'api/v1/projects/[id]/retainers', 'api/v1/projects/[id]/billing-plan', 'api/v1/projects/[id]/invoice-drafts', 'api/v1/projects/[id]/unbilled-hours',
       'api/projects/[id]/invoices', 'api/projects/[id]/budget-change', 'api/projects/[id]/budget-history',
       // Budget emails also need the Client portal and Contacts; the route checks all three.
       'api/projects/[id]/budget-alerts',

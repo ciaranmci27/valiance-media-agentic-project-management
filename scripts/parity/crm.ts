@@ -105,6 +105,44 @@ export async function crmArea(h: Harness) {
   check('crm leads mcp: list_lead_interactions finds it and update_lead_interaction completes it', interactions.result.ok === true && !!I
     && interactionEdit.result.ok === true && (await q<{ completed: boolean }>('SELECT completed FROM pm.lead_interactions WHERE id = $1', [I]))[0]?.completed === true,
   { interactions: interactions.result, edit: interactionEdit.result });
+  // -- A lead's own details reach its linked contact, only where they still matched --
+  const leadRoute = await import('../../src/app/api/v1/leads/[id]/route');
+  const pair = async (email: string | null, contactEmail: string | null) => {
+    const contact = (await q<{ id: string }>("INSERT INTO pm.contacts (name, email) VALUES ('Lena Linked', $1) RETURNING id", [contactEmail]))[0].id;
+    const id = (await q<{ id: string }>("INSERT INTO pm.leads (name, email, contact_id) VALUES ('Lena Linked', $1, $2) RETURNING id", [email, contact]))[0].id;
+    return { id, contact, now: async () => (await q<{ email: string | null }>('SELECT email FROM pm.contacts WHERE id = $1', [contact]))[0].email };
+  };
+  const followed = await pair('lena@old.example', 'Lena@old.example');
+  const synced = await tool(ownerKey, 'update_lead', { lead_id: followed.id, email: 'lena@new.example' });
+  check('crm leads mcp: a new lead email reaches the contact that had the old one', synced.result.ok === true && await followed.now() === 'lena@new.example'
+    && JSON.stringify(synced.result.meta?.linked_contact?.updated) === '["email"]', synced.result);
+  const own = await pair('lena@old.example', 'lena@home.example');
+  const keptOwn = await tool(ownerKey, 'update_lead', { lead_id: own.id, email: 'lena@new.example' });
+  check('crm leads mcp: a contact with its own email keeps it, and the answer says so', await own.now() === 'lena@home.example'
+    && keptOwn.result.meta?.linked_contact?.not_changed?.[0]?.reason === 'contact_differs' && /not changed|kept|differ|own value/i.test(keptOwn.result.meta?.linked_contact?.message ?? ''), keptOwn.result);
+  const blanked = await pair('lena@old.example', 'lena@old.example');
+  const blank = await call(h_(leadRoute.PATCH), ownerKey, 'PATCH', `/api/v1/leads/${blanked.id}`, { id: blanked.id }, { email: '' });
+  check('crm leads: a blank never reaches the contact', blank.status === 200 && await blanked.now() === 'lena@old.example'
+    && blank.json.meta?.linked_contact?.not_changed?.[0]?.reason === 'new_value_blank', blank.json);
+  const leadOnlyKey = await key(members.owner, ['contacts.read', 'contacts.read_all', 'leads.read', 'leads.read_all', 'leads.manage']);
+  const guarded = await pair('lena@old.example', 'lena@old.example');
+  const noContacts = await tool(leadOnlyKey, 'update_lead', { lead_id: guarded.id, email: 'lena@new.example' });
+  check('crm leads mcp: without contacts.manage the lead changes and the contact does not, and it says so', noContacts.result.ok === true && await guarded.now() === 'lena@old.example'
+    && noContacts.result.meta?.linked_contact?.not_changed?.[0]?.reason === 'needs_contacts_manage', noContacts.result);
+  const untouched = await tool(ownerKey, 'update_lead', { lead_id: guarded.id, notes: 'Called' });
+  check('crm leads mcp: another change says nothing about the contact', untouched.result.ok === true && !untouched.result.meta?.linked_contact, untouched.result);
+
+  // -- Sorting: only what the list can really sort by --
+  const leadsRoute = await import('../../src/app/api/v1/leads/route');
+  const toolSort = await tool(readerKey, 'list_leads', { sort: 'value' });
+  check('crm leads mcp: list_leads does not offer sort=value', toolSort.result.status === 422, toolSort.result);
+  const restSort = await call(h_(leadsRoute.GET), readerKey, 'GET', '/api/v1/leads?sort=value');
+  check('crm leads: REST sort=value answers the list instead of failing', restSort.status === 200 && Array.isArray(restSort.json.data), restSort.json);
+  for (const sort of ['created_at', 'updated_at', 'name', 'email', 'company', 'status', 'source']) {
+    const sorted = await call(h_(leadsRoute.GET), readerKey, 'GET', `/api/v1/leads?sort=${sort}`);
+    check(`crm leads: sort=${sort} works`, sorted.status === 200, sorted.json);
+  }
+
   const readerLeadWrite = await tool(readerKey, 'update_lead', { lead_id: L, notes: 'x' });
   check('crm leads mcp: update_lead is not listed for a read-only key and refuses', !readerLeadWrite.listed && readerLeadWrite.result.ok !== true, readerLeadWrite.result);
   const converted = await tool(ownerKey, 'convert_lead', { lead_id: L, project_name: 'Crm Orchard Build' });

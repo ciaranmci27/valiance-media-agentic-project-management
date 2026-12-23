@@ -243,11 +243,13 @@ export async function suggestInstead(ctx: CreateTaskContext, member: MemberRules
   if (!canAssignOthers && requested.some((id) => id !== teamMemberId)) {
     throw forbidden('This API key can only assign newly created tasks to its own member');
   }
-  const assignee = canAssignOthers ? requested[0] ?? null : teamMemberId;
-  if (assignee) await assertAssigneesCanOpenProject(supabase, [assignee], projectId);
+  const assignees = canAssignOthers ? requested : [teamMemberId];
+  // The suggestion holds one assignee; the others wait in metadata.requested and join on approval.
+  const assignee = assignees[0] ?? null;
+  await assertAssigneesCanOpenProject(supabase, assignees, projectId);
   // An agent it names must be one the proposer may give work to (approving it is checked again, for the approver).
-  if (assignee && assignee !== teamMemberId) {
-    await gateAgentWork(supabase, { ...workGiverOf(access, teamMemberId), agentId: assignee, entry: 'assign', target: `suggestion:${projectId}`, ask: false });
+  for (const agentId of new Set(assignees.filter((id) => id !== teamMemberId))) {
+    await gateAgentWork(supabase, { ...workGiverOf(access, teamMemberId), agentId, entry: 'assign', target: `suggestion:${projectId}`, ask: false });
   }
 
   const note = approvalNote(member);
@@ -296,7 +298,11 @@ export async function suggestInstead(ctx: CreateTaskContext, member: MemberRules
       ...extraMetadata,
       requested: withoutEmpty({
         status: body.status,
+        start_date: body.start_date,
         due_date: body.due_date,
+        milestone: body.milestone,
+        fixed_date: body.fixed_date,
+        buffer_days: body.buffer_days,
         tags: body.tags,
         assignee_ids: requested,
         blocked_by_ids: body.blocked_by_ids,

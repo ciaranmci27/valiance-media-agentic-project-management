@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useInstantSave } from '@/components/ui/useInstantSave';
+import { useRef } from 'react';
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -14,22 +15,20 @@ export function AppearanceSection() {
   const { teamMemberId } = useAuth();
   const currentMember = team.find((m) => m.id === teamMemberId);
 
-  const themeChoice = currentMember?.theme_preference ?? 'system';
-  const [saving, setSaving] = useState(false);
+  const savedTheme = currentMember?.theme_preference ?? 'system';
+  const choices = useInstantSave<'system' | 'light' | 'dark'>('my-profile');
+  const themeChoice = choices.value('theme', savedTheme);
+  const latest = useRef(savedTheme);
 
   const handleThemeChange = async (choice: 'system' | 'light' | 'dark') => {
-    if (!teamMemberId || saving || choice === themeChoice) return;
-    setSaving(true);
+    if (!teamMemberId || choice === themeChoice) return;
+    latest.current = choice;
     if (choice === 'system') applySystemTheme();
     else applyTheme(choice);
-    try {
-      if (!await updateTeamMember(teamMemberId, { theme_preference: choice === 'system' ? null : choice })) {
-        if (themeChoice === 'system') applySystemTheme();
-        else applyTheme(themeChoice);
-      }
-    } finally {
-      setSaving(false);
-    }
+    const saved = await choices.save('theme', choice, () => updateTeamMember(teamMemberId, { theme_preference: choice === 'system' ? null : choice }));
+    if (saved || latest.current !== choice) return;
+    if (themeChoice === 'system') applySystemTheme();
+    else applyTheme(themeChoice);
   };
 
   return (
@@ -40,7 +39,7 @@ export function AppearanceSection() {
           <p className="text-sm font-medium text-zinc-200">Theme</p>
           <p className="mt-0.5 text-xs text-zinc-400">System follows your device&apos;s light or dark setting.</p>
         </div>
-        <fieldset disabled={saving || !currentMember} className="min-w-0">
+        <fieldset disabled={!currentMember} className="min-w-0">
           <SubNav
             label="Theme"
             active={themeChoice}

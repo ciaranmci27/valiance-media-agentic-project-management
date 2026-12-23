@@ -9,6 +9,34 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.147 (2026-12-23)
+
+### Added
+
+- A personal assistant can put reimbursement lines on an invoice draft, and correct or withdraw its own invoice requests. Photos sent together in Telegram reach it as one message.
+- Agents can read the hours a project has not billed yet, with the same figure the invoice form offers.
+- Agents see the text you quote in Telegram or Discord, and can read a long email to the end.
+
+### Changed
+
+- Settings that save themselves respond at once, and one switch no longer locks the others. Each assistant feature is a single switch, with no separate Enable button.
+- Assistant pages load with about half as many database trips. A section that fails to load retries on its own.
+- Client email features are hidden in workspaces without Contacts.
+- A reminder your assistant adds belongs to you, so you get the alert. The assistant can also keep your private reminders.
+- Approving an agent’s change shows every record and value it would change. A change with something it cannot show can only be declined. A new portal PIN is mentioned but never shown.
+- After an approval, the agent is told whether the change was made. An expired question wakes the agent that asked. Update the AI server for this and for clearer messages about files it cannot read.
+- Archiving a project means the same on every screen and over the API. Unarchiving gives back its earlier status.
+- Changing a project’s primary client either works completely or changes nothing.
+- Time edited over the API keeps its breaks. A personal assistant’s time is its person’s. Sending `start_time` without `end_time` is refused instead of starting a timer: leave out both to start one.
+- Approving rejected time over the API works, and the answer lists what was skipped.
+- Inbox suggestions name the reminder or lead they would change. A task suggested by an agent keeps its dates, section, status and assignees when you approve it on its own.
+- New projects and portal settings saved over the API keep every setting sent. A lead’s new name, email, phone or company also reaches its linked contact while that contact still had the old value.
+
+### Database
+
+- `20261222230000_assistant_invoice_lines.sql`
+- `20261222234500_primary_client_and_archive.sql`
+
 ## 2.0.146 (2026-12-22)
 
 ### Changed

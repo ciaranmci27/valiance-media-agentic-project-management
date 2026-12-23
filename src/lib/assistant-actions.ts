@@ -5,7 +5,11 @@ import { MODULES, moduleOfPermission, type ModuleId } from './modules/registry';
 import { ASSISTANT_SWITCHES, DEFAULT_SWITCHES, INBOX_PLAN_OPTIONS, type AssistantCapabilities, type AssistantSwitch, type AssistantSwitches } from './assistant';
 
 export type AssistantApproval = 'none' | 'policy' | 'always';
-type Rule = { setting: AssistantSwitch; approval: AssistantApproval; any: PermissionKey[]; requires: string[] };
+type Rule = {
+  setting: AssistantSwitch; approval: AssistantApproval; any: PermissionKey[]; requires: string[];
+  /** A feature the action needs besides its permissions' own. */
+  module?: ModuleId;
+};
 
 const read = (setting: AssistantSwitch, any: PermissionKey[], ...requires: string[]): Rule =>
   ({ setting, approval: 'none', any, requires });
@@ -55,8 +59,9 @@ export const actionRules: Record<string, Rule> = {
   'inbox.read': read('sort_inbox', ['inbound_email.read']),
   'inbox.triage': write('sort_inbox', ['inbound_email.triage'], 'inbox.read'),
   'inbox.drafts': write('draft_replies', ['inbound_email.triage'], 'inbox.read'),
-  'communications.read': read('read_history', ['communications.read']),
-  'communications.send': approval('send_updates', ['communications.manage'], 'projects.read', 'contacts.read'),
+  // Client email always goes to a client contact, so without Contacts there is none to read or send.
+  'communications.read': { ...read('read_history', ['communications.read']), module: 'contacts' },
+  'communications.send': { ...approval('send_updates', ['communications.manage'], 'projects.read', 'contacts.read'), module: 'contacts' },
   'portal.read': read('read_portal', ['portal.read'], 'files.read'),
   'portal.publish': approval('publish_portal', ['portal.manage'], 'projects.read'),
   'contacts.read': read('read_clients', ['contacts.read']),
@@ -119,6 +124,15 @@ function available(access: AccessContext, moduleId: ModuleId): boolean {
   return isModuleEnabled(access, moduleId) && MODULES[moduleId].dependsOn.every(dep => available(access, dep));
 }
 
+/** Whether the workspace uses what an action is about. Says nothing about permission. */
+export function actionInWorkspace(access: AccessContext, id: string): boolean {
+  const { any, module } = actionRules[id];
+  return (!module || available(access, module)) && any.some(permission => {
+    const own = moduleOfPermission(permission);
+    return own === 'core' || available(access, own);
+  });
+}
+
 export function assistantPolicy(input: AssistantPolicyInput): AssistantCapabilities & { inboxPlanActions: string[]; eligible: string[] } {
   const { agent, person, switches, scopes, supported } = input;
   const eligible = new Set<string>();
@@ -147,6 +161,7 @@ export function assistantPolicy(input: AssistantPolicyInput): AssistantCapabilit
       const planItem = INBOX_PLAN_OPTIONS.some(([action]) => action === id);
       if (!supportedIds.has(id) && !(planItem && supported === null)) continue;
       if (input.readOnly && rule.approval !== 'none') continue;
+      if (rule.module && !(available(agent, rule.module) && available(person, rule.module))) continue;
       // Personal assistants cannot substitute their own lead assignments for
       // the person's reach. This mirrors listLeads and the lead route guard.
       if ((id.startsWith('leads.') || id.startsWith('proposals.')) &&

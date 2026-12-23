@@ -220,7 +220,8 @@ const mapRows = (fn: (row: Record<string, unknown>) => unknown) => (data: unknow
  * make it unreadable. html_text is left out wherever text has the words, the
  * email's own text is cut at `current`, and the thread shows its newest
  * messages by their own words (new_text; text only when there is none), each
- * cut at `thread`. Every cut is flagged; REST keeps the full answer.
+ * cut at `thread`. Every cut is flagged, and next_text_offset says where the
+ * email's own text goes on (text_offset); REST keeps the full answer.
  */
 const EMAIL_LIMITS = { current: 8000, thread: 800, threadShown: 8, draft: 3000 };
 /** Tighter in the triage context, which also carries every project in scope. */
@@ -241,10 +242,28 @@ function boundedMessage(row: Record<string, unknown>, max: number, inThread: boo
   return out;
 }
 
+/** The email's text cut here, below the server's own cut: where it goes on, and a note that is true for this tool. */
+function textCutHere(row: Record<string, unknown>, max: number): Record<string, unknown> {
+  // With draft access alone, new_text is all there is.
+  const hasText = typeof row.text === 'string' && row.text.trim().length > 0;
+  const text = row[!('text' in row) ? 'new_text' : hasText ? 'text' : 'html_text'];
+  if (typeof text !== 'string' || text.length <= max) return {};
+  // Never between the two halves of an emoji.
+  const next = /[\uD800-\uDBFF]/.test(text.charAt(max - 1)) ? max - 1 : max;
+  const left = (row.thread as { trimmed_messages?: number } | null | undefined)?.trimmed_messages ?? 0;
+  return {
+    next_text_offset: next,
+    payload_truncated: true,
+    truncation_note: `Long text is cut at ${max} characters here, whatever max_chars is. Read on in this email's text with get_email and text_offset=${next}, then each next_text_offset until it is null. ${left ? `The oldest ${left} message(s) of the conversation were left out (thread.trimmed_message_ids). ` : ''}Read an earlier message in full by its id. Never ask a person about a trimmed read.`,
+  };
+}
+
 function emailInFull(limits: typeof EMAIL_LIMITS) {
   return (data: unknown) => {
     if (!data || typeof data !== 'object') return data;
-    const email = boundedMessage(data as Record<string, unknown>, limits.current, false);
+    // One part of the text (text_offset) is already as long as an answer may be.
+    if ('text_offset' in data) return data;
+    const email = { ...boundedMessage(data as Record<string, unknown>, limits.current, false), ...textCutHere(data as Record<string, unknown>, limits.current) };
     const thread = email.thread as Record<string, unknown> | null | undefined;
     if (!thread || typeof thread !== 'object') return email;
     const messages = Array.isArray(thread.messages) ? (thread.messages as Record<string, unknown>[]) : [];
@@ -1383,7 +1402,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'list_time_entries',
     lead: "List time entries on a project, newest first.",
     progressLabel: 'Listing time entries',
-    detail: 'Your own entries unless your key holds time.read_all. running=true lists open timers.',
+    detail: 'Your own entries unless your key holds time.read_all; a personal assistant also sees its person\'s. running=true lists open timers.',
     input: z.object({
       project_id: id('project_id'),
       running: z.boolean().optional(),
@@ -1402,7 +1421,7 @@ export const PM_TOOLS: PmTool[] = [
     lead: 'Start, pause, resume or stop your timer on a project.',
     progressLabel: 'Running the timer',
     detail:
-      'start opens a live timer (one per project at a time, per copy of you when you send instance_id, so copies working in parallel each keep their own; instance_id is for agents only, 422 for a person; a new copy past your copies at once, on start or resume, is 409 copies_limit_reached); pause, resume, stop and update need its entry_id; log records a finished block with start_time and end_time. pause takes worked_until when you really stopped earlier than now (after a cut-off): it must fall inside the running segment and not in the future, so it only ever shortens billed time. update changes only description and task_ids (task_ids replaces the list), never times or work type. A resume after a pause that crossed into another day closes the entry instead: check finalized in the answer.',
+      'start opens a live timer (one per project at a time, per copy of you when you send instance_id, so copies working in parallel each keep their own; instance_id is for agents only, 422 for a person; a new copy past your copies at once, on start or resume, is 409 copies_limit_reached); pause, resume, stop and update need its entry_id; log records a finished block with start_time and end_time. A personal assistant\'s timers and logged time are its person\'s. pause takes worked_until when you really stopped earlier than now (after a cut-off): it must fall inside the running segment and not in the future, so it only ever shortens billed time. update changes only description and task_ids (task_ids replaces the list), never times or work type (update_time_entry corrects times, a running timer\'s start included). A resume after a pause that crossed into another day closes the entry instead: check finalized in the answer.',
     input: z.object({
       action: z.enum(['start', 'pause', 'resume', 'stop', 'update', 'log']),
       project_id: id('project_id'),
@@ -1452,7 +1471,8 @@ export const PM_TOOLS: PmTool[] = [
       } & Record<string, unknown>;
       if (action === 'start' || action === 'log') {
         // The route requires member_id and uses the key's own member unless
-        // the key may manage everyone's time; timers here are always yours.
+        // the key may manage everyone's time; timers here are always yours
+        // (a personal assistant's: its person's).
         return {
           kind: 'route',
           result: await call({
@@ -1729,7 +1749,7 @@ export const PM_TOOLS: PmTool[] = [
     lead: 'List reminders: open ones first, by when they are due.',
     progressLabel: 'Listing reminders',
     detail:
-      'Yours, ones you wrote, and shared ones on projects you can open. status open (default), done or all; owner me to skip ones for others; due_by YYYY-MM-DD for what is due by then. A task\'s open reminders are its next steps.',
+      'Yours, ones you wrote, and shared ones on projects you can open. status open (default), done or all; owner me to skip ones for others (a personal assistant also gets the ones for its person); due_by YYYY-MM-DD for what is due by then. A task\'s open reminders are its next steps.',
     input: z.object({
       status: z.enum(['open', 'done', 'all']).optional(),
       owner: z.enum(['me', 'anyone']).optional(),
@@ -1748,7 +1768,7 @@ export const PM_TOOLS: PmTool[] = [
     lead: 'Add a reminder: a next step, follow-up or date to keep.',
     progressLabel: 'Adding a reminder',
     detail:
-      'Hang it on a task (its next step: what the task is waiting on), a project, or nothing. remind_on (YYYY-MM-DD) and remind_at (HH:MM, needs a date) are optional; a dated one rings its owner at the time, or 8 am. owner_id gives it to a person (yours otherwise); on a task or project, someone who can open its project (owner_cannot_open otherwise). Check list_reminders first: never add one twice.',
+      'Hang it on a task (its next step: what the task is waiting on), a project, or nothing. remind_on (YYYY-MM-DD) and remind_at (HH:MM, needs a date) are optional; a dated one rings its owner at the time, or 8 am. owner_id gives it to a person (yours otherwise; from a personal assistant, its person); on a task or project, someone who can open its project (owner_cannot_open otherwise). Check list_reminders first: never add one twice.',
     input: z.object({
       title: z.string().min(1).max(500),
       notes: z.string().max(5000).optional(),
@@ -2606,7 +2626,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'setup_project',
     lead: 'Set up a whole project in one call.',
     progressLabel: 'Setting up a project',
-    detail: "The project (in project: the fields POST /api/v1/projects takes), members (member ids), brief entries ({ section, content, pinned }), goals ({ title, description, target_date }) and agents ({ agent_id, template_key, settings, instructions }). Each part needs its own permission, all checked before anything is written; a failure partway moves the project to Trash (reason setup_incomplete). Read the plan back to the person first. Answers { project, assignments, brief, goals }.",
+    detail: "The project (in project: the fields POST /api/v1/projects takes), members (member ids), brief entries ({ section, content, pinned }), goals ({ title, description, target_date }) and agents ({ agent_id, template_key, settings, instructions }). Each part needs its own permission, all checked before anything is written; a failure partway moves the project to Trash (reason setup_incomplete). Read the plan back to the person first. Answers { project, assignments, brief, goals }; project fields your key may not set (billing needs billing.manage, the agent setup agents.manage) are left alone and named in meta.ignored_fields.",
     input: z.object({
       project: z.record(z.string(), z.unknown()).describe('The project fields: name (required), description, color, status, start_date, due_date and the rest POST /api/v1/projects takes'),
       members: z.array(id('members')).max(500).optional(),
@@ -3529,7 +3549,7 @@ export const PM_TOOLS: PmTool[] = [
       source: z.enum(['referral', 'website', 'social', 'cold_outreach', 'event', 'network', 'other']).optional(),
       assigned_to: id('assigned_to').optional(),
       include_archived: z.boolean().optional(),
-      sort: z.enum(['created_at', 'updated_at', 'name', 'email', 'company', 'status', 'source', 'value']).optional(),
+      sort: z.enum(['created_at', 'updated_at', 'name', 'email', 'company', 'status', 'source']).optional(),
       order, page, limit: limit(25),
     }).strict(),
     permission: 'leads.read',
@@ -3607,15 +3627,17 @@ export const PM_TOOLS: PmTool[] = [
     lead: 'Read one email within your current Inbox access.',
     progressLabel: 'Reading an email',
     detail:
-      "With draft access alone, only the requested email and its own words are available while the request is waiting. With inbox access, the email (text; new_text, its own words without quotes; sender trust, and standing with signals: suspicious means a positive sign of a fake, unverified only that nothing was proved; forward and routing facts; latest triage; linked tasks; attachments, agent_readable for the ones you may open; a person's answers), its inbox, the conversation's projects, project_scope (the projects it may touch) and candidates, and the thread. Bounded: html_text is left out wherever text has the words, long text is cut and flagged (*_truncated), and the thread shows its newest 8 messages by their own words. The server bounds the read too (max_chars, default 60000): the oldest messages are left out first, and payload_truncated, truncation_note and thread.trimmed_messages say what was cut; read one earlier message in full by calling get_email with its id. A trimmed read is not a question for a person: never ask anyone about it. addressing: where the inbox's own person stands on this email (owner_position to, cc or absent; was_in_to_earlier; to_names), null when the inbox has no person. message_id may be a conversation id (an Inbox link's thread=): it reads that conversation's newest email. An email or conversation in an inbox you cannot read answers 404.",
+      "With draft access alone, only the requested email and its own words are available while the request is waiting. With inbox access, the email (text; new_text, its own words without quotes; sender trust, and standing with signals: suspicious means a positive sign of a fake, unverified only that nothing was proved; forward and routing facts; latest triage; linked tasks; attachments, agent_readable for the ones you may open; a person's answers), its inbox, the conversation's projects, project_scope (the projects it may touch) and candidates, and the thread. Bounded: html_text is left out wherever text has the words, long text is cut and flagged (*_truncated), and the thread shows its newest 8 messages by their own words. The server bounds the read too (max_chars, default 60000): the oldest messages are left out first, and payload_truncated, truncation_note and thread.trimmed_messages say what was cut. A long email reads in parts of up to 8,000 characters: call again with text_offset = next_text_offset until it is null (each answers only text, text_length and next_text_offset). Read an earlier message by calling get_email with its id. A trimmed read is not a question for a person: never ask anyone about it. addressing: where the inbox's own person stands on this email (owner_position to, cc or absent; was_in_to_earlier; to_names), null when the inbox has no person. message_id may be a conversation id (an Inbox link's thread=): it reads that conversation's newest email. An email or conversation in an inbox you cannot read answers 404.",
     input: z.object({
       message_id: id('message_id').describe('The email\'s id, or its conversation\'s id (an Inbox link\'s thread=), which reads the conversation\'s newest email'),
-      max_chars: z.number().int().min(8000).max(200000).optional().describe('Bound on the server\'s answer, in characters (8000-200000, default 60000)'),
+      max_chars: z.number().int().min(8000).max(200000).optional().describe('Bound on the server\'s answer, in characters (8000-200000, default 60000): more keeps more of the conversation, never more than 8,000 characters of one text. Not used with text_offset'),
+      text_offset: z.number().int().min(0).optional().describe('Read on in a long email: next_text_offset of the last answer. Answers only the next part of its text'),
     }).strict(),
     permission: 'inbound_email.read',
     method: 'GET',
     path: '/api/v1/inbox/messages/{id}',
-    request: ({ message_id, max_chars }) => ({ params: { id: message_id }, query: { max_chars } }),
+    // A part is bounded like the text of the first read, whatever max_chars says.
+    request: ({ message_id, max_chars, text_offset }) => ({ params: { id: message_id }, query: text_offset === undefined ? { max_chars } : { text_offset, max_chars: EMAIL_LIMITS.current } }),
     present: emailInFull(EMAIL_LIMITS),
   }),
   routeTool({

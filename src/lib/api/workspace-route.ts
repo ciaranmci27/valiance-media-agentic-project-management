@@ -76,14 +76,17 @@ export async function workspaceRoute(
       return response;
     }
   };
-  if (!options.idempotent) return respond();
+  // The session already answered who this is. A page's read never asks again;
+  // a write reads access fresh each time, since it may have just changed it.
+  const known = access.role === 'agent' ? {} : { [accessMemoKey(memberId)]: access };
+  if (!options.idempotent) return request.method === 'GET' ? withRequestMemo(respond, known) : respond();
   return withRequestMemo(async () => {
     try {
       return await withMemberIdempotency(service, memberId, request, respond) as NextResponse;
     } catch (error) {
       return workspaceError(error);
     }
-  }, access.role === 'agent' ? {} : { [accessMemoKey(memberId)]: access });
+  }, known);
 }
 
 /** The JSON body parsed with `schema` (an empty body reads as {}), or a 422 naming each problem. */

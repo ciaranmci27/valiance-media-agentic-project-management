@@ -249,6 +249,15 @@ export function isModuleEnabled(access: AccessContext | null | undefined, id: Mo
   return !access?.modules || access.modules.includes(id);
 }
 
+/**
+ * Whether this person may see the emails sent to clients. Every one goes to a
+ * project's client contact, so a workspace without Contacts has none.
+ */
+export function canReadClientEmail(access: AccessContext | null | undefined): boolean {
+  return isModuleEnabled(access, 'contacts')
+    && (hasPermission(access, 'communications.read') || hasPermission(access, 'communications.manage'));
+}
+
 function permissionModuleEnabled(access: AccessContext, permission: PermissionKey): boolean {
   const mod = moduleOfPermission(permission);
   return mod === 'core' || isModuleEnabled(access, mod);

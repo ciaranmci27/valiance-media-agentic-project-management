@@ -149,6 +149,12 @@ async function main() {
     const unarchived = await call(archive.DELETE, 'DELETE', `/api/v1/projects/${P}/archive`, { id: P });
     const archivedAt = (await q<{ archived_at: string | null }>('SELECT archived_at FROM pm.projects WHERE id = $1', [P]))[0].archived_at;
     check('unarchiving clears it', unarchived.json.data?.archived === false && archivedAt === null, unarchived.json);
+    // A finished project stays finished for its client once it is archived.
+    await q("UPDATE pm.projects SET status = 'completed' WHERE id = $1", [P]);
+    await call(archive.POST, 'POST', `/api/v1/projects/${P}/archive`, { id: P });
+    const seen = await (await portal.GET(new NextRequest(`http://localhost/api/portal/${token}`), { params: Promise.resolve({ token }) })).json();
+    check('the portal of an archived, completed project still shows it completed', seen.project?.status === 'completed', seen.project);
+    await q("UPDATE pm.projects SET status = 'active' WHERE id = $1", [P]);
 
     // -- A lead ------------------------------------------------------------------------
     const L = (await q<{ id: string }>("INSERT INTO pm.leads (name) VALUES ('Riley''s Bikes') RETURNING id"))[0].id;

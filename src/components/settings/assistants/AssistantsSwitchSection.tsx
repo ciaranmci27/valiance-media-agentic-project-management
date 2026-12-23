@@ -1,5 +1,6 @@
 'use client';
 
+import { useInstantSave } from '@/components/ui/useInstantSave';
 import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ICONS } from '@/lib/icons';
@@ -30,8 +31,10 @@ export function AssistantsSwitchSection({ agentsOn, action }: { agentsOn: boolea
   const settings = read.data;
   const [label, setLabel] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const switches = useInstantSave<boolean>('assistants-settings');
+  const allowed = switches.value('enabled', settings?.enabled ?? false);
 
-  const save = async (patch: { enabled?: boolean; label?: string | null }, done: string) => {
+  const save = async (patch: { label: string | null }, done: string) => {
     if (busy || demoBlocked(isDemoMode)) return;
     setBusy(true);
     try {
@@ -46,6 +49,12 @@ export function AssistantsSwitchSection({ agentsOn, action }: { agentsOn: boolea
       setBusy(false);
     }
   };
+
+  const allow = (enabled: boolean) => void switches.save('enabled', enabled, async () => {
+    const next = await workspaceApi<{ enabled: boolean; label: string; custom_label: string | null }>('/api/workspace/assistants/settings', { method: 'PATCH', body: { enabled } });
+    setReadData(assistantSettingsRead, () => next);
+    invalidateTables(['business_settings']);
+  });
 
   const labelChanged = (label?.trim() || null) !== (settings?.custom_label ?? null);
 
@@ -81,15 +90,15 @@ export function AssistantsSwitchSection({ agentsOn, action }: { agentsOn: boolea
       ) : (
         <div className="space-y-3">
           <Toggle
-            checked={settings.enabled}
-            disabled={busy || isDemoMode}
-            onChange={(enabled) => void save({ enabled }, enabled ? 'Assistants are on' : 'Assistants are off')}
+            checked={allowed}
+            disabled={isDemoMode}
+            onChange={allow}
             label="Allow personal assistants"
-            description={settings.enabled
+            description={allowed
               ? 'Turning this off pauses every personal assistant and stops new assignments.'
               : 'Turning this on also resumes existing assignments and rules.'}
           />
-          {settings.enabled && (
+          {allowed && (
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-3">
               <p className="min-w-0 flex-1 wrap-anywhere text-xs text-zinc-400">
                 Display name <span className="ml-1 font-medium text-zinc-200">{settings.label}</span>

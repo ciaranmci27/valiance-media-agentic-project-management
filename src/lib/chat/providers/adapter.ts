@@ -38,6 +38,15 @@ export interface FetchedAttachment {
   mimeType: string | null;
 }
 
+/** The words a message replies to or quotes, as the provider sent them with it. */
+export interface InboundQuote {
+  text: string;
+  /** The provider user who wrote them; null when the provider does not say. */
+  authorId: string | null;
+  authorName: string | null;
+  bot: boolean;
+}
+
 export type ParsedInbound =
   | { kind: 'challenge'; challenge: string }
   /**
@@ -89,6 +98,8 @@ export type ParsedInbound =
     albumId?: string | null;
     /** The provider message this one quotes or replies to (Telegram reply_to_message, Discord message_reference), when any. */
     replyToMessageId?: string | null;
+    /** What it quotes, when the provider sends the words (Telegram, Discord). Never part of text: those words are not the sender's. */
+    quote?: InboundQuote | null;
   };
 
 export interface OutboundMessage {

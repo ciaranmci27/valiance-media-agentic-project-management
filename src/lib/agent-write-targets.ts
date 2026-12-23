@@ -14,7 +14,10 @@ export const targetLabels = {
   task: 'Task', criterion: 'Acceptance criterion', comment: 'Comment', file: 'Task file', subtask: 'Subtask',
   taskTemplate: 'Task template', contact: 'Contact', entityFile: 'File', lead: 'Lead', leadContact: 'Contact',
   leadField: 'Field', interaction: 'Interaction', proposal: 'Proposal', reminder: 'Reminder', schedule: 'Schedule',
-  asanaPerson: 'Asana match',
+  asanaPerson: 'Asana match', message: 'Email', conversation: 'Email conversation', emailFile: 'Email attachment', sorted: 'Sorted email', planItem: 'Earlier step',
+  replyPoint: 'Reply owed', replyDraft: 'Reply to', senderRule: 'Sender rule', chatMessage: 'Chat message', activity: 'Agent event',
+  communication: 'Client email', suggestion: 'Task suggestion', templateDraft: 'Template draft', templateRun: 'Template run',
+  importJob: 'Import', trash: 'In Trash', dateChange: 'Date change',
 } as const;
 export type ReviewReference = keyof typeof targetLabels;
 
@@ -143,8 +146,6 @@ const actions = {
   'POST /inbox/inboxes': 'create an inbox',
   'POST /inbox/inboxes/:inbox/make-personal': 'make a shared inbox personal',
   'POST /inbox/inboxes/:inbox/members': 'grant access to an inbox',
-  'POST /projects/:project/client-notifications': 'email the primary client a project update',
-  'POST /projects/:project/portal/updates': 'publish an update for everyone with access to the client portal',
   'POST /projects/:project/credentials': 'add a shared credential',
   'POST /projects/:project/hourly-rates': 'set a project’s hourly rate',
   'POST /projects/:project/invoice-drafts': 'save an unsent invoice draft',
@@ -153,7 +154,7 @@ const actions = {
   'POST /projects/:project/invoices/:invoice/payments': 'record a payment on an invoice',
   'POST /projects/:project/retainers': 'create a retainer',
   'POST /projects/:project/retainers/:retainer/amounts': 'set a retainer amount',
-  'POST /projects/:project/retainers/:retainer/periods': 'add a retainer period',
+  'POST /projects/:project/retainers/:retainer/periods': 'draft a retainer invoice',
   'POST /team-members': 'add a team member',
   'POST /team-members/:member/email': 'change a team member’s email address',
   'POST /team-members/:member/invite': 'send a team invitation',
@@ -178,7 +179,127 @@ const actions = {
   'PUT /workspace/webhook-retries': 'change webhook retry settings',
 };
 
-const routes = Object.entries(actions).map(([route, action]) => {
+// Internal and outward changes, reviewed by the everyday field rules
+// (agent-write-fields.ts). The older mail paths serve the same handlers.
+const everyday = {
+  'DELETE /leads/:lead/archive': 'unarchive a lead',
+  'DELETE /projects/:project/archive': 'unarchive a project',
+  'PATCH /contacts/:contact': 'edit a contact',
+  'PATCH /entity-files/:entityFile': 'edit a file',
+  'PATCH /inbound-emails/:message/attachments/:emailFile': 'label an email attachment',
+  'PATCH /inbox/messages/:message/attachments/:emailFile': 'label an email attachment',
+  'PATCH /inbox/sender-rules/:senderRule': 'edit a sender rule',
+  'PATCH /leads/:lead': 'edit a lead',
+  'PATCH /leads/:lead/contacts/:leadContact': 'change a contact on a lead',
+  'PATCH /leads/:lead/interactions/:interaction': 'edit a lead interaction',
+  'PATCH /leads/:lead/proposals/:proposal': 'edit a proposal on a lead',
+  'PATCH /me/notification-preferences': 'change its own notification settings',
+  'PATCH /projects/:project': 'edit a project',
+  'PATCH /projects/:project/communications/:communication': 'decide a waiting client email',
+  'PATCH /projects/:project/contacts/:projectContact': 'change a contact on a project',
+  'PATCH /projects/:project/context/:projectNote': 'edit a project note',
+  'PATCH /projects/:project/goals/:goal': 'edit a project goal',
+  'PATCH /projects/:project/initiatives/:initiative': 'edit a project section',
+  'PATCH /projects/:project/initiatives/:initiative/entries/:entry': 'edit an entry in a project section',
+  'PATCH /projects/:project/portal/updates/:update': 'edit a client portal update',
+  'PATCH /projects/:project/time-entries/:time': 'edit a time entry',
+  'PATCH /reminders/:reminder': 'edit a reminder',
+  'PATCH /schedules/:schedule': 'edit a schedule',
+  'PATCH /task-suggestions/:suggestion': 'edit a task suggestion',
+  'PATCH /task-templates/:taskTemplate': 'edit a task template',
+  'PATCH /tasks/:task': 'edit a task',
+  'PATCH /tasks/:task/acceptance-criteria/:criterion': 'edit a task’s acceptance criterion',
+  'PATCH /tasks/:task/comments/:comment': 'edit a task comment',
+  'PATCH /tasks/:task/files/:file': 'edit a task file',
+  'PATCH /tasks/:task/subtasks/:subtask': 'edit a subtask',
+  'POST /agent-activities/:activity/labels': 'change the labels on an agent event',
+  'POST /agents/:agent/picture': 'change an agent’s picture',
+  'POST /assistant/messages/:chatMessage/reply': 'reply in chat',
+  'POST /billing/draft-notices/relayed': 'mark draft invoice reminders as passed on',
+  'POST /chat/messages': 'send a chat message',
+  'POST /chat/messages/:chatMessage/finish': 'reply in chat',
+  'POST /chat/messages/:chatMessage/reply': 'reply in chat',
+  'POST /contacts': 'add a contact',
+  'POST /contacts/:contact/photo': 'change a contact’s photo',
+  'POST /entity-files': 'add a file',
+  'POST /imports/asana/jobs': 'import projects from Asana',
+  'POST /imports/asana/jobs/:importJob/cancel': 'cancel an Asana import',
+  'POST /imports/asana/jobs/:importJob/pause': 'pause an Asana import',
+  'POST /imports/asana/jobs/:importJob/resume': 'resume an Asana import',
+  'POST /inbound-emails/sender-rules': 'add a sender rule',
+  'POST /inbound-emails/triage/mark-summarized': 'mark sorted emails as summarized',
+  'POST /inbound-emails/:message/tasks': 'create a task from an email',
+  'POST /inbound-emails/:message/triage': 'sort an email',
+  'POST /inbox/meetings': 'add meeting notes to an inbox',
+  'POST /inbox/messages/:message/plan': 'act on an email',
+  'POST /inbox/messages/:message/tasks': 'create a task from an email',
+  'POST /inbox/messages/:message/triage': 'sort an email',
+  'POST /inbox/sender-rules': 'add a sender rule',
+  'POST /inbox/triage/mark-summarized': 'mark sorted emails as summarized',
+  'POST /leads': 'add a lead',
+  'POST /leads/:lead/archive': 'archive a lead',
+  'POST /leads/:lead/contacts': 'link a contact to a lead',
+  'POST /leads/:lead/convert': 'turn a lead into a project',
+  'POST /leads/:lead/home-items': 'move a lead’s work into a project',
+  'POST /leads/:lead/interactions': 'log a lead interaction',
+  'POST /leads/:lead/proposals': 'add a proposal to a lead',
+  'POST /notifications': 'notify the team',
+  'POST /projects': 'create a project',
+  'POST /projects/setup': 'set up a project',
+  'POST /projects/:project/archive': 'archive a project',
+  'POST /projects/:project/client-notifications': 'email the primary client a project update',
+  'POST /projects/:project/communications': 'email a project’s client',
+  'POST /projects/:project/contacts': 'link a contact to a project',
+  'POST /projects/:project/context': 'add a project note',
+  'POST /projects/:project/goals': 'add a project goal',
+  'POST /projects/:project/initiatives': 'add a project section',
+  'POST /projects/:project/initiatives/:initiative/entries': 'add an entry to a project section',
+  'POST /projects/:project/portal/updates': 'publish an update for everyone with access to the client portal',
+  'POST /projects/:project/portal/updates/:update/attachments': 'attach a file to a client portal update',
+  'POST /projects/:project/schedule': 'change task dates',
+  'POST /projects/:project/time-entries': 'log time',
+  'POST /projects/:project/time-entries/review': 'approve or reject time',
+  'POST /projects/:project/time-entries/:time/pause': 'pause a timer',
+  'POST /projects/:project/time-entries/:time/resume': 'resume a timer',
+  'POST /projects/:project/time-entries/:time/stop': 'stop a timer',
+  'POST /reminders': 'add a reminder',
+  'POST /task-suggestions': 'suggest a task',
+  'POST /task-suggestions/bulk-approve': 'approve task suggestions',
+  'POST /task-suggestions/bulk-decline': 'decline task suggestions',
+  'POST /task-suggestions/bulk-reject': 'reject task suggestions',
+  'POST /task-suggestions/:suggestion/approve': 'approve a task suggestion',
+  'POST /task-suggestions/:suggestion/decline': 'decline a task suggestion',
+  'POST /task-suggestions/:suggestion/reject': 'reject a task suggestion',
+  'POST /task-suggestions/:suggestion/request-info': 'ask for more about a task suggestion',
+  'POST /task-templates': 'create a task template',
+  'POST /task-templates/drafts/:templateDraft/approve': 'approve a template draft',
+  'POST /task-templates/drafts/:templateDraft/reject': 'reject a template draft',
+  'POST /task-templates/runs/:templateRun/reflow': 'move the dates of a template run',
+  'POST /task-templates/:taskTemplate/drafts': 'draft a template run',
+  'POST /task-templates/:taskTemplate/run': 'run a task template',
+  'POST /task-templates/:taskTemplate/schedules': 'schedule a task template',
+  'POST /tasks': 'create a task',
+  'POST /tasks/reorder': 'reorder tasks',
+  'POST /tasks/:task/acceptance-criteria': 'add an acceptance criterion to a task',
+  'POST /tasks/:task/comments': 'comment on a task',
+  'POST /tasks/:task/delegate': 'delegate a task',
+  'POST /tasks/:task/files': 'add a file to a task',
+  'POST /tasks/:task/files/uploads': 'start a file upload for a task',
+  'POST /tasks/:task/reviews': 'review a task',
+  'POST /tasks/:task/subtasks': 'add a subtask',
+  'POST /team-members/:member/avatar': 'change a team member’s photo',
+  'POST /trash/:trash/restore': 'restore something from Trash',
+  'PUT /contacts/:contact/emails': 'change a contact’s email addresses',
+  'PUT /imports/asana/people/:asanaPerson': 'match an Asana person to a team member',
+  'PUT /inbound-emails/reply-drafts/:replyDraft': 'write a reply draft',
+  'PUT /inbox/reply-drafts/:replyDraft': 'write a reply draft',
+  'PUT /leads/:lead/fields': 'change a lead’s fields',
+  'PUT /projects/:project/portal': 'change a project’s client portal',
+  'PUT /tasks/:task/repeat': 'make a task repeat',
+  'PUT /tasks/:task/subtasks/reorder': 'reorder subtasks',
+};
+
+const routes = [...Object.entries(actions), ...Object.entries(everyday)].map(([route, action]) => {
   const kinds: ReviewReference[] = [];
   const pattern = route.replace(/:(\w+)/g, (_, name: string) => {
     if (!Object.hasOwn(targetLabels, name)) throw new Error('Unknown approval target ' + name);
@@ -186,9 +307,12 @@ const routes = Object.entries(actions).map(([route, action]) => {
     if (name === 'profile') return '([a-z][a-z0-9-]{0,39})';
     if (name === 'agentTemplate') return '([a-z0-9][a-z0-9-]{0,99})';
     if (name === 'asanaPerson') return '([0-9]{1,40})';
-    return '([a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12})';
+    const uuid = '[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}';
+    // A record in Trash is its type and id together.
+    return name === 'trash' ? `([a-z_]{1,40}/${uuid})` : `(${uuid})`;
   });
-  return { match: new RegExp('^' + pattern + '/?$'), kinds, action, logo: route.endsWith('/workspace/brand/logo') };
+  return { match: new RegExp('^' + pattern + '/?$'), kinds, action, logo: route.endsWith('/workspace/brand/logo'),
+    everyday: Object.hasOwn(everyday, route) };
 });
 
 export function reviewRoute(method: string, path: string) {
@@ -197,7 +321,7 @@ export function reviewRoute(method: string, path: string) {
   for (const route of routes) {
     const match = route.match.exec(key);
     if (match) return {
-      action: route.action, logo: route.logo,
+      action: route.action, logo: route.logo, everyday: route.everyday,
       targets: route.kinds.map((kind, i) => ({ kind, id: match[i + 1].toLowerCase() })),
     };
   }

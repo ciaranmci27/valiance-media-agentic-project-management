@@ -48,7 +48,7 @@ const MEMBER_FUNCTIONS = [
   // evaluated as the member who marks their own notification read.
   'notification_is_receipt',
   // Browser and session RPCs.
-  'save_task', 'convert_lead', 'requeue_webhook_delivery', 'mark_task_seen',
+  'save_task', 'convert_lead', 'save_project_contact', 'requeue_webhook_delivery', 'mark_task_seen',
   'mark_tasks_seen', 'my_task_updates', 'agent_analytics_window',
   'save_project_invoice_with_allocations', 'project_invoice_payments',
   'record_invoice_payment', 'remove_invoice_payment', 'save_project_retainer',

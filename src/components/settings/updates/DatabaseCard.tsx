@@ -148,6 +148,7 @@ function PendingStatus({ database }: { database: DatabaseUpdates }) {
 export function DatabaseCard({
   database,
   saving,
+  choosing,
   outcome,
   onSave,
   checking,
@@ -156,6 +157,8 @@ export function DatabaseCard({
   /** Null when the status could not be read. */
   database: DatabaseUpdates | null;
   saving: boolean;
+  /** Chosen and being saved: already shown. */
+  choosing: boolean | null;
   outcome: Outcome | null;
   onSave: (automatic: boolean) => void;
   checking: boolean;
@@ -185,10 +188,10 @@ export function DatabaseCard({
 
   const { mode, hostOff } = database;
   // A switch the database does not have yet counts as on, its default.
-  const switchOn = database.switchOn ?? true;
+  const switchOn = choosing ?? database.switchOn ?? true;
 
   const change = (next: boolean) => {
-    if (saving || hostOff) return;
+    if (hostOff) return;
     if (next) onSave(true);
     else setConfirmingOff(true);
   };
@@ -222,7 +225,6 @@ export function DatabaseCard({
             checked={hostOff ? false : switchOn}
             onChange={change}
             disabled={hostOff}
-            aria-disabled={saving || undefined}
             aria-describedby={explanationId}
             label="Update the database with each release"
           />

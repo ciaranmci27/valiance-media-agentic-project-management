@@ -1,12 +1,12 @@
 'use client';
 
+import { useInstantSave } from '@/components/ui/useInstantSave';
 import { useState } from 'react';
 import { Globe } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { TimeZoneSelect } from '@/components/ui/TimeZoneSelect';
 import { Button } from '@/components/ui/Button';
-import { toast } from '@/components/ui/Toast';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { browserTimeZone, profileTimeZone } from '@/lib/time-zone';
 import { timeZoneChoice } from '@/lib/time-zone-labels';
@@ -23,27 +23,21 @@ export function TimezoneSection() {
   const { teamMemberId } = useAuth();
   const currentMember = team.find((m) => m.id === teamMemberId);
 
-  const timezone = currentMember?.timezone || 'UTC';
-  const [saving, setSaving] = useState(false);
+  const choices = useInstantSave<string>('my-profile');
+  const timezone = choices.value('timezone', currentMember?.timezone || 'UTC');
+  const [now] = useState(() => Date.now());
   const [retry, setRetry] = useState<string | null>(null);
 
   // Not chosen yet: the app uses the browser's zone meanwhile (profileTimeZone).
-  const unset = !!currentMember && profileTimeZone(currentMember) !== currentMember.timezone;
+  const unset = !!currentMember && !choices.saving('timezone') && profileTimeZone(currentMember) !== currentMember.timezone;
 
   const choose = async (zone: string) => {
-    if (!teamMemberId || saving || (zone === timezone && !unset)) return;
-    setSaving(true);
+    if (!teamMemberId || (zone === timezone && !unset)) return;
     setRetry(null);
-    try {
-      const saved = await updateTeamMember(teamMemberId, { timezone: zone, timezone_set: true });
-      if (saved) toast('success', `Time zone set to ${timeZoneChoice(zone, Date.now()).label}`);
-      else setRetry(zone);
-    } finally {
-      setSaving(false);
-    }
+    if (!await choices.save('timezone', zone, () => updateTeamMember(teamMemberId, { timezone: zone, timezone_set: true }))) setRetry(zone);
   };
 
-  const browser = timeZoneChoice(browserTimeZone(), Date.now());
+  const browser = timeZoneChoice(browserTimeZone(), now);
 
   return (
     <section id="timezone" className="glass-card h-full rounded-xl p-4 lg:p-5 scroll-mt-6">
@@ -55,7 +49,7 @@ export function TimezoneSection() {
       <div>
         <TimeZoneSelect
           ariaLabel="Time zone"
-          disabled={!currentMember || saving}
+          disabled={!currentMember}
           value={unset ? undefined : timezone}
           onChange={choose}
           placeholder="Search a city or offset, like UTC-7"
@@ -63,7 +57,7 @@ export function TimezoneSection() {
         />
         {retry && retry !== timezone && (
           <Button className="mt-2" size="sm" variant="secondary" onClick={() => void choose(retry)}>
-            Retry {timeZoneChoice(retry, Date.now()).label}
+            Retry {timeZoneChoice(retry, now).label}
           </Button>
         )}
         {unset && (
