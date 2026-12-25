@@ -75,7 +75,7 @@ export const POST = withApi<CreateMemberApiKey>(async ({ supabase, body, access,
   let beyondRole: string[] = [];
   if (body.give_beyond_role) {
     if (currentAiSetup()) {
-      throw forbidden("An AI setup session never gives an agent a power beyond its role: the Owner gives it on the agent's Access tab", { reason: 'ai_setup_beyond_role' });
+      throw forbidden("An AI setup session never gives an agent a power beyond its role: the Owner gives it on the agent's Abilities tab", { reason: 'ai_setup_beyond_role' });
     }
     beyondRole = await apiScopesBeyondRole(supabase, granter, await loadSetupTarget(supabase, granter, body.member_id), cap.granted);
   }

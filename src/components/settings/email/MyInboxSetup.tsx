@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ASSISTANT_SETUP_RETURN, EMAIL_GUIDES } from '@/components/settings/email/email-links';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { EMAIL_GUIDES } from '@/components/settings/email/email-links';
 import { WorkspaceRelayRepair } from './WorkspaceRelayRepair';
 import { Inbox, MailOpen, ShieldCheck } from 'lucide-react';
 import { EmailJourney } from '@/components/guides/EmailJourney';
@@ -10,6 +10,8 @@ import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { StepFooter, StepPanel, Stepper } from '@/components/ui/Stepper';
+import { StepFrame } from '@/components/welcome/StepFrame';
+import { ASSISTANT_SETUP_PATH } from '@/lib/setup/gate';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { InboxSorting } from '@/components/ai/assistant/InboxSorting';
 import { toast } from '@/components/ui/Toast';
@@ -19,8 +21,9 @@ import { EMAIL_PAGES, useSettingsAccess } from '@/components/settings/settings-g
 import { isModuleEnabled } from '@/lib/access-control';
 import { workspaceApi } from '@/lib/agent-workspace';
 import type { EmailSetupState } from '@/lib/communications/email-setup-request';
-import { setReadData, useRead } from '@/lib/query-cache';
+import { loadRead, peekRead, readSettled, setReadData, useRead } from '@/lib/query-cache';
 import { useAiHub } from '@/lib/use-ai-hub';
+import { myInboxesRead } from '@/lib/reads';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -31,8 +34,9 @@ import { OWNERS_READ_PERSONAL_LINE, type InboxSettings, type MyInboxList } from 
  * Connect your own mailbox, guided: your address, forwarding it here (Gmail,
  * Outlook or anything else) with a live "Receiving" check, then whether your
  * assistant may sort it. Settings > Email > My inbox shows it while you have
- * no inbox yet, and the assistant wizard embeds it as its inbox step: pass
- * onDone to get control back when the person finishes.
+ * no inbox yet. The assistant wizard (/setup/assistant) shows the same steps
+ * as its own (`guided`): each one is a full step of that wizard, with its
+ * Back and a way on without email, and control returns after forwarding.
  */
 
 const STEPS = [
@@ -59,24 +63,66 @@ const PROMISES = [
   'Stop forwarding any time, and nothing new arrives.',
 ];
 
+/** Inside the assistant wizard: Back from the first step, and going on without email. */
+export interface GuidedInbox {
+  onBack: () => void;
+  onSkip: () => void;
+}
+
+/** One step, drawn as the flow it sits in: a panel here, a whole wizard step when guided. */
+function InboxStep({ guided, stepKey, title, description, children, onBack, onNext, nextLabel, busy, busyLabel, error, extra }: {
+  guided?: GuidedInbox;
+  stepKey: string;
+  title: string;
+  description: string;
+  children: ReactNode;
+  onBack?: () => void;
+  onNext?: () => void;
+  nextLabel?: string;
+  busy?: boolean;
+  busyLabel?: string;
+  error?: string | null;
+  extra?: ReactNode;
+}) {
+  if (guided) return (
+    <StepFrame key={stepKey} title={title} description={description} onSubmit={onNext ?? guided.onSkip} primaryLabel={onNext ? nextLabel ?? 'Continue' : 'Continue without email'}
+      onBack={onBack ?? guided.onBack} onSkip={onNext ? guided.onSkip : undefined} skipLabel="Do this later" busy={busy} busyLabel={busyLabel} error={error}>
+      {children}
+      {extra && <div className="mt-6">{extra}</div>}
+    </StepFrame>
+  );
+  return (
+    <StepPanel stepKey={stepKey} title={title} description={description}>
+      {children}
+      {(onNext || onBack || extra) && <StepFooter onBack={onBack} onNext={onNext} nextLabel={nextLabel} busy={busy} busyLabel={busyLabel} error={error} extra={extra} />}
+    </StepPanel>
+  );
+}
+
 function resumeStep(inbox: InboxSettings) {
   return receivingState(inbox) === 'receiving' ? 'assistant' : 'forward';
 }
 
-export function MyInboxSetup({ initial, onDone, doneLabel = 'Done', intro = true, guideLink = EMAIL_GUIDES.myInboxFromSetup, returnTo = EMAIL_PAGES.mine }: {
+/** The list read ahead by the assistant wizard, if nothing changed since. While mail is awaited it is checked again anyway. */
+function listReadAhead(isDemo: boolean): MyInboxList | undefined {
+  const read = { ...myInboxesRead(isDemo), ttlMs: 5 * 60_000 };
+  return readSettled(read) ? peekRead(read) : undefined;
+}
+
+export function MyInboxSetup({ initial: given, onDone, doneLabel = 'Done', guided }: {
   /** Settings already read this list. Embedded setup loads its own. */
   initial?: MyInboxList;
   /** Called from the last step; left out, the last step offers the Inbox instead. */
   onDone?: (inbox: InboxSettings) => void;
   doneLabel?: string;
-  /** Start with How this works (left out inside another wizard that already explains it). */
-  intro?: boolean;
-  /** The full guide's link; its Back returns to the wizard this one sits in. */
-  guideLink?: string;
-  /** Where turning email on (receiving setup) comes back to: this wizard's page (an allowed receivingNext path). */
-  returnTo?: string;
+  /** Shown as steps of the assistant wizard, which explains itself: no How this works, no sorting question, no Done. */
+  guided?: GuidedInbox;
 }) {
   const { isDemoMode } = useDemo();
+  const [initial] = useState(() => given ?? listReadAhead(isDemoMode));
+  const intro = !guided;
+  // Where turning email on (receiving setup) comes back to: this wizard's page.
+  const returnTo = guided ? ASSISTANT_SETUP_PATH : EMAIL_PAGES.mine;
   const { team } = useApp();
   const { access } = useAuth();
   const { show } = useSettingsAccess();
@@ -94,12 +140,14 @@ export function MyInboxSetup({ initial, onDone, doneLabel = 'Done', intro = true
   const [ownersRead, setOwnersRead] = useState(initial?.owners_read_personal ?? false);
   /** The company's mail address: '' until an Owner sets it up. */
   const [relay, setRelay] = useState<string | null>(initial?.relay_domain ?? null);
-  const [selected, setStep] = useState<StepKey>(() => first ? resumeStep(first) : intro ? 'how' : 'address');
-  // When embedded, the next outer step already offers sorting.
-  const offerSorting = returnTo !== ASSISTANT_SETUP_RETURN && !!assistant && !!assistantView?.capabilities?.configurable.includes('sort_inbox');
+  const [selected, setStep] = useState<StepKey>(() => first ? intro ? resumeStep(first) : 'forward' : intro ? 'how' : 'address');
+  // The assistant wizard offers sorting itself, once an inbox is shared.
+  const offerSorting = !guided && !!assistant && !!assistantView?.capabilities?.configurable.includes('sort_inbox');
   const steps = STEPS.filter(s => (intro || s.key !== 'how') && (offerSorting || s.key !== 'assistant'));
   const step = selected === 'assistant' && !offerSorting ? 'done' : selected;
-  const [address, setAddress] = useState(first?.address ?? '');
+  /** What they typed; null while it is still the address they sign in with. */
+  const [typed, setAddress] = useState<string | null>(first?.address ?? null);
+  const address = typed ?? me?.email ?? '';
   const [addressError, setAddressError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -107,17 +155,18 @@ export function MyInboxSetup({ initial, onDone, doneLabel = 'Done', intro = true
 
   const [choices, setChoices] = useState<InboxSettings[]>(first ? [] : initial?.inboxes ?? []);
   const generation = useRef<symbol | null>(null);
-  const resume = (item: InboxSettings) => {
+  const resume = useCallback((item: InboxSettings) => {
     setChoices([]);
     setInbox(item);
     setAddress(item.address);
-    setStep(resumeStep(item));
-  };
+    // The assistant wizard asks about sharing next, so it only needs the forwarding.
+    setStep(intro ? resumeStep(item) : 'forward');
+  }, [intro]);
 
   const load = useCallback(async () => {
     const request = generation.current = Symbol();
     try {
-      const list = await client.myInboxes();
+      const list = await loadRead(myInboxesRead(isDemoMode), { force: true });
       if (request !== generation.current) return;
       setOwnersRead(list.owners_read_personal);
       setRelay(list.relay_domain);
@@ -133,13 +182,12 @@ export function MyInboxSetup({ initial, onDone, doneLabel = 'Done', intro = true
     } finally {
       if (request === generation.current) setLoaded(true);
     }
-  }, [client, intro]);
+  }, [isDemoMode, intro, resume]);
 
   useEffect(() => {
     if (!initial) void load();
     return () => { generation.current = null; };
   }, [initial, load]);
-  useEffect(() => { if (!address && me?.email) setAddress(me.email); }, [me?.email, address]);
 
   const destination = forwardingAddress(inbox?.routing_address);
   const needsRelay = !!inbox && !destination && !isDemoMode;
@@ -205,7 +253,7 @@ export function MyInboxSetup({ initial, onDone, doneLabel = 'Done', intro = true
       announceInboxChange();
       toast('success', `${inbox.address} removed`);
       setInbox(null);
-      setAddress(me?.email ?? '');
+      setAddress(null);
       setStep(intro ? 'how' : 'address');
     } catch (error) {
       setServerError(errorMessage(error, 'Could not remove it'));
@@ -214,37 +262,40 @@ export function MyInboxSetup({ initial, onDone, doneLabel = 'Done', intro = true
     }
   };
 
-  if (loadFailed) return <EmptyState variant="error" title="Couldn't load your inbox" description="Check your connection and try again." onRetry={() => void load()} />;
+  // Guided, what stands in the way is a step too, so there is always a way back and on.
+  const blocked = (content: ReactNode, title = 'Connect your email', description = 'Your workspace has to receive mail before you can forward yours here.') => guided
+    ? <InboxStep guided={guided} stepKey="my-blocked" title={title} description={description}>{content}</InboxStep> : <>{content}</>;
+
+  if (loadFailed) return blocked(<EmptyState variant="error" title="Couldn't load your inbox" description="Check your connection and try again." onRetry={() => void load()} />,
+    undefined, 'Forward a copy of your mail here so it can be sorted with your work.');
   if (!loaded) return <div aria-busy="true" aria-label="Loading your inbox" className="h-64 rounded-lg bg-white/[0.03] motion-safe:animate-pulse" />;
 
-  if (choices.length > 1) return (
+  if (choices.length > 1) return blocked(
     <div className="space-y-3">
-      <h3 className="text-sm font-semibold">Which inbox do you want to connect?</h3>
-      {choices.map((item) => <Button key={item.id} variant="secondary" onClick={() => resume(item)}>{item.address}</Button>)}
-    </div>
-  );
+      {!guided && <h3 className="text-sm font-semibold">Which inbox do you want to connect?</h3>}
+      {choices.map((item) => <Button key={item.id} type="button" variant="secondary" onClick={() => resume(item)}>{item.address}</Button>)}
+    </div>, 'Which inbox do you want to connect?', 'You can connect the others later in Settings > Email.');
 
   if (!isDemoMode && !destination && !configuredRelay(relay ?? '')) {
-    if (show.receiving) return <ReceivingNotReady canSetUp next={returnTo} />;
-    const source = returnTo === ASSISTANT_SETUP_RETURN ? 'assistant' : 'inbox';
+    if (show.receiving) return blocked(<ReceivingNotReady canSetUp next={returnTo} />);
+    const source = guided ? 'assistant' : 'inbox';
     if (myId && show.myInbox && access && access.role !== 'guest' && !access.principal_id
       && (source !== 'assistant' || isModuleEnabled(access, 'agents'))) {
-      return <RequestReceiving key={myId} memberId={myId} source={source} onContinue={load} />;
+      return blocked(<RequestReceiving key={myId} memberId={myId} source={source} onContinue={load} />);
     }
-    return <ReceivingNotReady canSetUp={false} next={returnTo} />;
+    return blocked(<ReceivingNotReady canSetUp={false} next={returnTo} />);
   }
 
-  if (needsRelay && inbox) return (
-    <WorkspaceRelayRepair inbox={inbox} relay={relay ?? ''} onSaved={resume} />
-  );
+  if (needsRelay && inbox) return blocked(<WorkspaceRelayRepair inbox={inbox} relay={relay ?? ''} onSaved={resume} />,
+    undefined, 'Your inbox needs a new forwarding address before mail can arrive.');
 
   const index = steps.findIndex((s) => s.key === step);
   const domain = (inbox?.address ?? address).split('@')[1]?.trim() || undefined;
   return (
     <div>
       {isDemoMode && <RelayPreviewNotice />}
-      <Stepper steps={steps} current={index} reached={inbox ? steps.length - 1 : Math.max(0, index)} onJump={(i) => { if (inbox || i <= index) setStep(steps[i].key); }} label="Connect your inbox" />
-      <div className="mt-8">
+      {!guided && <Stepper steps={steps} current={index} reached={inbox ? steps.length - 1 : Math.max(0, index)} onJump={(i) => { if (inbox || i <= index) setStep(steps[i].key); }} label="Connect your inbox" />}
+      <div className={guided ? '' : 'mt-8'}>
         {step === 'how' && (
           <StepPanel stepKey="my-how" title="How this works" description="You keep using your own email. The app gets a copy of new mail, so you can sort it next to your work.">
             <div className="max-w-3xl space-y-6">
@@ -259,7 +310,7 @@ export function MyInboxSetup({ initial, onDone, doneLabel = 'Done', intro = true
               </ul>
               <p className="text-sm text-zinc-400">
                 About two minutes.{' '}
-                <Link href={guideLink} className="rounded text-brand-300 hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Read the full guide</Link>
+                <Link href={EMAIL_GUIDES.myInboxFromSetup} className="rounded text-brand-300 hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Read the full guide</Link>
               </p>
             </div>
             <StepFooter onNext={() => setStep('address')} nextLabel="Get started" />
@@ -267,28 +318,35 @@ export function MyInboxSetup({ initial, onDone, doneLabel = 'Done', intro = true
         )}
 
         {step === 'address' && (
-          <StepPanel stepKey="my-address" title={isDemoMode ? 'Try a sample mailbox' : 'Which address is yours?'} description={isDemoMode ? 'Keep the sample address to preview the steps. You don’t need your real email.' : 'Use the mailbox you read every day. Its mail is forwarded here so you can sort it with your work.'}>
+          <InboxStep key="address" guided={guided} stepKey="my-address" title={isDemoMode ? 'Try a sample mailbox' : 'Which address is yours?'}
+            description={isDemoMode ? 'Keep the sample address to preview the steps. You don’t need your real email.'
+              : guided ? 'Forward a copy of your mail here. It stays in Gmail or Outlook too, and we never get your password.'
+              : 'Use the mailbox you read every day. Its mail is forwarded here so you can sort it with your work.'}
+            onBack={intro ? () => setStep('how') : undefined} onNext={() => void saveAddress()}
+            nextLabel={isDemoMode ? 'Preview steps' : inbox ? 'Save and continue' : 'Connect'} busy={busy} busyLabel="Connecting" error={serverError}>
             <div className="max-w-md">
+              {/* A guided step is a form, so Enter already continues. */}
               <TextInput label={isDemoMode ? 'Sample mailbox' : 'Your address'} type="email" value={address} onChange={(value) => { setAddress(value); setAddressError(undefined); }}
-                onKeyDown={(e) => { if (e.key === 'Enter') void saveAddress(); }} placeholder="you@yourcompany.com" error={addressError} autoComplete="email" spellCheck={false} />
+                onKeyDown={guided ? undefined : (e) => { if (e.key === 'Enter') void saveAddress(); }} placeholder="you@yourcompany.com" error={addressError} autoComplete="email" spellCheck={false} />
             </div>
             <p className="mt-4 max-w-2xl text-xs text-zinc-400">
               {ownersRead ? `${OWNERS_READ_PERSONAL_LINE}.` : 'Only you read it, unless you share it with someone.'}
             </p>
-            <StepFooter onBack={intro ? () => setStep('how') : undefined} onNext={() => void saveAddress()} nextLabel={isDemoMode ? 'Preview steps' : inbox ? 'Save and continue' : 'Connect'} busy={busy} busyLabel="Connecting" error={serverError} />
-          </StepPanel>
+          </InboxStep>
         )}
 
         {step === 'forward' && inbox && (
-          <StepPanel stepKey="my-forward" title={isDemoMode ? 'Preview forwarding instructions' : 'Forward your mail here'} description={isDemoMode ? 'Choose your mail provider to see the steps. Leave your real mailbox unchanged.' : 'Already forwarding to this address? Keep your rule and send a new test email. Otherwise, follow the steps below.'}>
+          <InboxStep key="forward" guided={guided} stepKey="my-forward" title={isDemoMode ? 'Preview forwarding instructions' : 'Forward your mail here'}
+            description={isDemoMode ? 'Choose your mail provider to see the steps. Leave your real mailbox unchanged.' : 'Already forwarding to this address? Keep your rule and send a new test email. Otherwise, follow the steps below.'}
+            onBack={() => setStep('address')} onNext={() => { if (guided) onDone?.(inbox); else setStep('assistant'); }}
+            nextLabel={guided ? 'Continue' : waiting && !isDemoMode ? 'Do this later' : 'Next'} error={serverError}
+            extra={!inbox.last_received_at ? <Button type="button" variant="ghost" onClick={() => setConfirmRemove(true)} disabled={busy}>Remove this address</Button> : undefined}>
             <div className="max-w-3xl space-y-6">
               {destination && <CopyAddress label="Forward to" value={destination} />}
               <ForwardingGuide personal publicAddress={inbox.address} relayAddress={inbox.routing_address} inboxId={inbox.id} receiving={receivingState(inbox) === 'receiving'} />
               {destination && <ReceivingStatus inbox={inbox} testAddress={inbox.address} />}
             </div>
-            <StepFooter onBack={() => setStep('address')} onNext={() => setStep('assistant')} nextLabel={waiting && !isDemoMode ? 'Do this later' : 'Next'} error={serverError}
-              extra={!inbox.last_received_at ? <Button variant="ghost" onClick={() => setConfirmRemove(true)} disabled={busy}>Remove this address</Button> : undefined} />
-          </StepPanel>
+          </InboxStep>
         )}
 
         {step === 'assistant' && assistant && inbox && (
@@ -341,7 +399,7 @@ function RequestReceiving({ memberId, source, onContinue }: {
   const [error, setError] = useState('');
   const lock = useRef(false);
   if (failed) return <EmptyState variant="error" title="Could not check email setup" onRetry={reload} />;
-  if (!data) return <p role="status" className="text-sm text-zinc-400">Checking email setup…</p>;
+  if (!data) return <p role="status" className="text-sm text-zinc-400">Checking email setup</p>;
 
   const request = async () => {
     if (lock.current) return;
@@ -371,7 +429,7 @@ function RequestReceiving({ memberId, source, onContinue }: {
           : configured ? 'The receiving domain is saved. You still need to set up and test forwarding.'
           : canAsk ? 'Ask an owner to set up receiving. Your request includes no email address or mail.'
           : 'No owner is available. Check again later.'}
-        action={<Button size="sm" variant={canAsk || configured ? 'primary' : 'secondary'} disabled={busy || revalidating}
+        action={<Button type="button" size="sm" variant={canAsk || configured ? 'primary' : 'secondary'} disabled={busy || revalidating}
           onClick={canAsk ? () => void request() : configured ? () => void onContinue() : reload}>
           {busy ? 'Requesting' : canAsk ? 'Request email setup' : configured ? 'Continue' : 'Check again'}
         </Button>} />

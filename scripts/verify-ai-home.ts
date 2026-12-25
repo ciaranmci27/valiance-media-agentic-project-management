@@ -8,6 +8,7 @@
  *
  *   npm run -s test:ai-home
  */
+import { AGENT_TAB_LABELS, agentTabOf, assistantPanel } from '../src/lib/agent-sections';
 import { canWatchAiServer, agentSetupNotice } from '@/lib/agent-setup-notice';
 import type { AccessContext } from '@/lib/access-control';
 import { agentReadScopes, reduceAgentRows } from '@/lib/agent-read-scope';
@@ -28,7 +29,7 @@ import { buildAgentNeedsYou } from '@/lib/agents-tab';
 import { agentBounds, canPlaceAgent, fitAgents, isArrangement, positionAgents, zoomAgents } from '@/lib/agent-canvas-view';
 import { AGENT_HEIGHT, AGENT_WIDTH, layoutAgents } from '@/lib/agent-canvas';
 import {
-  ASSISTANT_VIEWS, ASSISTANT_VIEW_LABELS, AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, PROVIDER_PLANS_HREF, agentPageHref, agentPageOpens, aiHomeAccess, memberPageHref, aiTabFrom, assistantViewFrom, assistantTabLabel, blockedCommentSignals, activityViewFrom, activityViewsFor, aiTabsFor, legacyNeedsHref,
+  ASSISTANT_VIEWS, AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, PROVIDER_PLANS_HREF, agentPageHref, agentPageOpens, aiHomeAccess, memberPageHref, aiTabFrom, assistantViewFrom, assistantTabLabel, blockedCommentSignals, activityViewFrom, activityViewsFor, aiTabsFor, legacyNeedsHref,
   legacyAgentProfileRedirect, legacyAgentsRedirect, legacyAssistantRedirect, legacyAssistantSettingsRedirect, legacyHireRedirect,
   orgChartRows, orgChartSplit, orgChartView, orgPresence, aiHomeState, namesInWords, companyRunByLine, companyAgentHowTo, personalHireRedirect, NO_AI_SERVER_LABEL, AGENT_NO_MANAGE_TITLE, runsOnItsOwn, knownHostKeys, companyServerConnected, type AiHomeStateInput, type AiHomeViewer,
 } from '@/lib/ai-home';
@@ -281,26 +282,24 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
     && availableAssistantView('connections', pending, false) === 'connections');
   const assigned = { access: member, assistant: { assistant: { id: 'personal' } } };
   check('a settled assistant without memory never opens a memory bookmark',
-    availableAssistantView('memory', assigned, false) === 'overview');
-  check('personal tabs put profile beside home and separate memory from settings',
-    ASSISTANT_VIEWS.map((key) => ASSISTANT_VIEW_LABELS[key]).join() === 'Overview,Profile,Activity,Memory,Projects,Connections,Settings,Billing,Advanced');
+    availableAssistantView('memory', assigned, false) === 'profile' && availableAssistantView('profile', assigned, true) === 'overview');
+  check('an assistant has the same five tabs as every agent',
+    ASSISTANT_VIEWS.map(key => AGENT_TAB_LABELS[agentTabOf(key)]).join() === 'Overview,Abilities,Profile,Connections,Settings');
+  check('old Advanced links open Settings', assistantViewFrom('advanced') === 'access' && assistantPanel('access') === 'limits');
   const managed = { ...assigned, access: manager };
   check('management bookmarks never grant management to members, guests or disabled assistants',
-    (['projects', 'access', 'history', 'agent-runs', 'rules'] as const).every(key =>
+    (['projects', 'limits', 'access', 'history', 'agent-runs', 'rules'] as const).every(key =>
       assistantViewFrom(key) === key && availableAssistantView(key, managed, false) === key
-      && availableAssistantView(key, assigned, false) === 'overview'
-      && availableAssistantView(key, managed, true) === 'overview'
+      && [availableAssistantView(key, assigned, false), availableAssistantView(key, managed, true)]
+        .every(view => view === (key === 'projects' ? 'connections' : 'overview'))
       && availableAssistantView(key, { ...managed, access: { ...manager, assistantContent: false } }, false) === 'overview'));
-  check('billing also needs its own permission',
-    availableAssistantView('billing', managed, false) === 'overview'
-    && availableAssistantView('billing', managed, false, { billing: true }) === 'billing'
-    && availableAssistantView('billing', assigned, false, { billing: true }) === 'overview');
+  check('an old billing link opens Limits', assistantViewFrom('billing') === 'limits');
   check('profile and memory open from links', assistantViewFrom('profile') === 'profile' && assistantViewFrom('memory') === 'memory'
     && assistantViewFrom('settings', 'assistant-memory') === 'memory' && assistantViewFrom('activity', 'assistant-profile') === 'profile');
   check('old assistant links open the control they point to', ['sort-inbox', 'draft-replies'].every((id) => assistantViewFrom(null, id) === 'settings')
     && ['chat-accounts', 'linked-accounts', 'my-keys', 'connect-ai'].every((id) => assistantViewFrom(null, id) === 'connections'));
   check('personal views do not inherit company filters', assistantViewFrom('runs') === 'overview'
-    && assistantViewFrom('activity') === 'activity' && assistantViewFrom('settings', 'my-keys') === 'connections');
+    && assistantViewFrom('activity') === 'overview' && assistantViewFrom('settings', 'my-keys') === 'connections');
   check('an agent sees nothing', !aiHomeAccess({ ...base, role: 'agent', manageAgents: true }).entry);
   check('with AI agents off nobody sees the AI home', !aiHomeAccess({ ...base, role: 'owner', manageAgents: true, agentsOn: false }).entry);
   check('a part someone cannot see falls back to their first', aiTabFrom('setup', member) === 'agents' && aiTabFrom(null, member) === 'agents' && aiTabFrom('company', manager) === 'agents' && aiTabFrom(null, owner) === 'agents');
@@ -409,9 +408,10 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
 }
 
 {
-  check('several runs read as "3 working now"', orgPresence('idle', 3).label === '3 working now');
+  check('several runs read Working, the count beside it', orgPresence('idle', 3).label === 'Working' && orgPresence('idle', 3).detail === '3 running');
+  check('one waiting on a person needs you even while its other runs go on', orgPresence('blocked', 3).label === 'Needs you' && orgPresence('blocked', 3).tone === 'waiting');
   check('one run reads Working', orgPresence('idle', 1).label === 'Working' && orgPresence('working', 0).label === 'Working');
-  check('a quiet agent reads Idle', orgPresence('idle', 0).label === 'Idle');
+  check('a quiet agent reads Online', orgPresence('idle', 0).label === 'Online');
   check('a paused agent reads Paused, whatever its runs', orgPresence('paused', 2).label === 'Paused');
   const nodes = [
     { id: 'a', name: 'Alexa', orchestrator_id: null, depth: 0, report_ids: ['b', 'c'] },
@@ -554,13 +554,13 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
 
   // The org chart's words in each state.
   check('org: every agent paused reads Paused, whatever it was doing', orgPresence('idle', 0, { agentsPaused: true }).label === 'Paused' && orgPresence('working', 2, { agentsPaused: true }).label === 'Paused');
-  check('org: suspended stays Suspended while paused', orgPresence('suspended', 0, { agentsPaused: true }).label === 'Suspended');
+  check('org: a suspended one reads Paused and says why', orgPresence('suspended', 0, { agentsPaused: true }).label === 'Paused' && orgPresence('suspended', 0).detail === 'Suspended');
   const quiet = { agentServerConnected: false, runsOnItsOwn: false } as const;
-  check('org: no AI server and no sign of its own runtime, an idle agent is not running', orgPresence('idle', 0, quiet).label === NO_AI_SERVER_LABEL);
+  check('org: no AI server and no sign of its own runtime, an idle agent is offline and says why', orgPresence('idle', 0, quiet).label === 'Offline' && orgPresence('idle', 0, quiet).detail === NO_AI_SERVER_LABEL && orgPresence('idle', 0, quiet).noServer);
   check('org: offline stays Offline, a problem, never replaced', orgPresence('offline', 0, quiet).label === 'Offline' && orgPresence('offline', 0, quiet).tone === 'problem');
-  check('org: unknown server state keeps Idle', orgPresence('idle', 0, { agentServerConnected: null, runsOnItsOwn: false }).label === 'Idle');
-  check('org: unknown own runtime (roster not loaded) keeps Idle', orgPresence('idle', 0, { agentServerConnected: false }).label === 'Idle');
-  check('org: an agent that runs on its own is left Idle', orgPresence('idle', 0, { agentServerConnected: false, runsOnItsOwn: true }).label === 'Idle');
+  check('org: unknown server state keeps Online', orgPresence('idle', 0, { agentServerConnected: null, runsOnItsOwn: false }).label === 'Online');
+  check('org: unknown own runtime (roster not loaded) keeps Online', orgPresence('idle', 0, { agentServerConnected: false }).label === 'Online');
+  check('org: an agent that runs on its own is left Online', orgPresence('idle', 0, { agentServerConnected: false, runsOnItsOwn: true }).label === 'Online');
   check('own runtime: a heartbeat or telemetry ever seen counts', runsOnItsOwn({ lastSeenAt: 1_700_000_000_000 }) && runsOnItsOwn({ hasHealth: true }));
   check('own runtime: its own key used counts, and an external agent', runsOnItsOwn({ ownKeyUsed: true }) && runsOnItsOwn({ external: true }));
   check('own runtime: nothing seen and no key used is none', !runsOnItsOwn({ lastSeenAt: 0, hasHealth: false, ownKeyUsed: false, external: false }));
@@ -645,14 +645,22 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   for (const role of ['admin', 'member', 'guest', 'agent'] as const) {
     check(`no setup warning for ${role}`, !canWatchAiServer({ ...owner, role }, ME, false));
   }
-  const incident = agentSetupNotice(since, '/ai', 'agents', null);
-  check('a real outage links to the exact repair card', incident?.href === '/ai?tab=setup#ai-server');
+  const incident = agentSetupNotice({ down_since: since }, '/ai', 'agents', null);
+  check('a real outage links to the exact repair card', incident?.href === '/setup/ai');
   check('no announcement before the first confirmed outage or after recovery',
     !agentSetupNotice(undefined, '/', null, null) && !agentSetupNotice(null, '/', null, null));
   check('no repeat on Setup, unrelated tabs with the same name still see it',
-    !agentSetupNotice(since, '/ai', 'setup', null) && !!agentSetupNotice(since, '/projects', 'setup', null));
+    !agentSetupNotice({ down_since: since }, '/ai', 'setup', null) && !!agentSetupNotice({ down_since: since }, '/projects', 'setup', null));
   check('dismissing only this outage makes room for updates, another outage returns',
-    !agentSetupNotice(since, '/projects', null, since) && !!agentSetupNotice('2026-12-19T16:00:00Z', '/', null, since));
+    !agentSetupNotice({ down_since: since }, '/projects', null, since) && !!agentSetupNotice({ down_since: '2026-12-19T16:00:00Z' }, '/', null, since));
+  const account = { kind: 'usage_limit' as const, since, resets_at: null, detail: null };
+  check('a connected server whose AI account is used up says so, and a server that is down says that first',
+    agentSetupNotice({ down_since: null, account }, '/', null, null)?.message === 'AI agents can’t answer. The AI account is out of usage.'
+    && agentSetupNotice({ down_since: since, account }, '/', null, null)?.message === 'AI agents aren’t responding.');
+  const fix = agentSetupNotice({ account: { ...account, provider: 'codex' } }, '/', null, null);
+  check('the banner goes straight to where it is fixed, or to Setup when nobody knows where', !!fix?.external && fix.action === 'Add usage' && fix.href.startsWith('https://chatgpt.com/')
+    && agentSetupNotice({ account }, '/', null, null)?.href === '/ai?tab=setup' && agentSetupNotice({ account: { ...account, kind: 'signed_out' } }, '/', null, null)?.href === '/setup/ai');
+  check('a usage limit whose reset time passed is over', !agentSetupNotice({ account: { ...account, resets_at: '2020-01-01T00:00:00Z' } }, '/', null, null));
 }
 
 // ── Who runs company AI and where to get help ────────────────────────────

@@ -191,20 +191,15 @@ export function needsGuideWorkspace(access: AccessContext | null | undefined, sl
 export const FROM_SETUP_PARAM = 'from';
 export const FROM_SETUP_VALUE = 'setup';
 
-/** Opened from the assistant setup wizard (its inbox step): Back returns there. */
-export const FROM_ASSISTANT_VALUE = 'assistant';
-const ASSISTANT_SETUP_BACK = { href: '/ai?tab=assistant', label: 'AI Agents, Your assistant' };
-
 const FROM_AGENTS_VALUE = 'agents';
 
-export const guideHref = (slug: string, options: { fromSetup?: boolean; fromAssistant?: boolean; fromAgents?: boolean } = {}) => {
-  const from = options.fromAgents ? FROM_AGENTS_VALUE : options.fromAssistant ? FROM_ASSISTANT_VALUE : options.fromSetup ? FROM_SETUP_VALUE : null;
+export const guideHref = (slug: string, options: { fromSetup?: boolean; fromAgents?: boolean } = {}) => {
+  const from = options.fromAgents ? FROM_AGENTS_VALUE : options.fromSetup ? FROM_SETUP_VALUE : null;
   return `/guides/${slug}${from ? `?${FROM_SETUP_PARAM}=${from}` : ''}`;
 };
 
 /** Where a guide's Back goes: the wizard it was opened from, else the page that links it. */
 export function guideBack(guide: GuideDefinition, from: string | null | undefined): { href: string; label: string } {
   if (from === FROM_AGENTS_VALUE && guide.slug === 'your-assistant') return GUIDE_HOMES.companyAi;
-  if (from === FROM_ASSISTANT_VALUE) return ASSISTANT_SETUP_BACK;
   return from === FROM_SETUP_VALUE && guide.setupHome ? guide.setupHome : guide.home;
 }

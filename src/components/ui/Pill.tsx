@@ -35,6 +35,8 @@ export interface PillProps {
   tone?: PillTone;
   /** A 6px dot in the tone before the label. */
   dot?: boolean;
+  /** The dot breathes while something happens right now; still with reduced motion. */
+  live?: boolean;
   /** A small lucide icon element (11px), shown before the label instead of a dot. */
   icon?: ReactNode;
   /** Extra classes for layout only (margins, truncation); never colors or sizes. */
@@ -43,7 +45,7 @@ export interface PillProps {
   color?: string;
 }
 
-export function Pill({ children, tone = 'neutral', dot = false, icon, className = '', color }: PillProps) {
+export function Pill({ children, tone = 'neutral', dot = false, live = false, icon, className = '', color }: PillProps) {
   return (
     <span
       className={`inline-flex max-w-full flex-shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium leading-4 ${color ? '' : TONE[tone]} ${className}`}
@@ -52,7 +54,10 @@ export function Pill({ children, tone = 'neutral', dot = false, icon, className 
       {icon ? (
         <span className="inline-flex flex-shrink-0 [&>svg]:h-[11px] [&>svg]:w-[11px]" aria-hidden="true">{icon}</span>
       ) : dot ? (
-        <span className={`h-1.5 w-1.5 flex-shrink-0 rounded-full ${color ? 'bg-current' : DOT[tone]}`} aria-hidden="true" />
+        <span className="relative flex h-1.5 w-1.5 flex-shrink-0" aria-hidden="true">
+          {live && <span className={`absolute inline-flex h-full w-full rounded-full opacity-60 motion-safe:animate-ping ${color ? 'bg-current' : DOT[tone]}`} />}
+          <span className={`relative inline-flex h-1.5 w-1.5 rounded-full ${color ? 'bg-current' : DOT[tone]}`} />
+        </span>
       ) : null}
       <span className="inline-flex min-w-0 items-center gap-1 truncate [&>svg]:flex-shrink-0">{children}</span>
     </span>

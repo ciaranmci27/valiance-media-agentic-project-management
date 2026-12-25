@@ -226,32 +226,23 @@ const SOURCE_RANK: Record<ProjectSource, number> = { person: 1, address: 2, mapp
 
 /**
  * Every project each thread is filed on, strongest first, named as the member
- * may see them (with the project address that filed one, when they can reach it).
+ * may see them.
  */
 async function threadProjects(ctx: InboxContext, threadIds: string[]): Promise<Map<string, ThreadProject[]>> {
   const byThread = new Map<string, ThreadProject[]>();
   if (threadIds.length === 0) return byThread;
-  const filed = await readIn<{ conversation_id: string; project_id: string; source: ProjectSource; endpoint_id: string | null; created_at: string }>(
+  const filed = await readIn<{ conversation_id: string; project_id: string; source: ProjectSource; created_at: string }>(
     [...new Set(threadIds)], (chunk, from, to, count) =>
-      ctxSelect(comms(ctx.service), 'conversation_projects', 'conversation_id, project_id, source, endpoint_id, created_at', count)
+      ctxSelect(comms(ctx.service), 'conversation_projects', 'conversation_id, project_id, source, created_at', count)
         .in('conversation_id', chunk).order('conversation_id').order('project_id').range(from, to));
-  const endpointIds = [...new Set(filed.map((row) => row.endpoint_id).filter((id): id is string => !!id))];
-  const [names, endpoints] = await Promise.all([
-    projectNames(ctx, filed.map((row) => row.project_id)),
-    endpointIds.length
-      ? many<{ id: string; routing_address: string; public_address: string | null }>(comms(ctx.service).from('endpoints')
-          .select('id, routing_address, public_address').in('id', endpointIds))
-      : Promise.resolve([]),
-  ]);
+  const names = await projectNames(ctx, filed.map((row) => row.project_id));
   filed.sort((a, b) => (SOURCE_RANK[a.source] - SOURCE_RANK[b.source]) || a.created_at.localeCompare(b.created_at) || a.project_id.localeCompare(b.project_id));
   for (const row of filed) {
-    const endpoint = row.endpoint_id ? endpoints.find((e) => e.id === row.endpoint_id) : undefined;
     const list = byThread.get(row.conversation_id) ?? [];
     list.push({
       id: row.project_id,
       name: projectLabel(ctx, names, row.project_id),
       source: row.source,
-      address: endpoint && inboxReaches(ctx, row.project_id) ? endpoint.public_address ?? endpoint.routing_address : null,
     });
     byThread.set(row.conversation_id, list);
   }
@@ -307,7 +298,6 @@ export interface ThreadRow {
   project_id: string | null;
   project_source: ProjectSource | null;
   /** Read for thread detail only. */
-  project_address_id?: string | null;
   summary?: string | null;
   last_message_at: string;
 }
@@ -740,7 +730,7 @@ export async function listThreads(ctx: InboxContext, filters: ThreadListFilters)
       project: entry.thread.project_id && entry.thread.project_source
         ? { id: entry.thread.project_id, name: projectLabel(ctx, names, entry.thread.project_id), source: entry.thread.project_source }
         : null,
-      projects: (filed.get(entry.thread.id) ?? []).map(({ address: _address, ...project }) => project),
+      projects: filed.get(entry.thread.id) ?? [],
       last_message_at: entry.thread.last_message_at,
       message_count: entry.messages.length,
       sender: entry.sender,
@@ -831,7 +821,7 @@ export async function loadReadableThread(ctx: InboxContext, threadId: string): P
   if (!canReadInbox(ctx)) throw new InboxError(403, 'Forbidden');
   const id = assertId(threadId, 'thread id');
   const thread = await one<ThreadRow & Row>(comms(ctx.service).from('conversations')
-    .select('id, inbox_id, channel, subject_normalized, project_id, project_source, project_address_id, summary, last_message_at').eq('id', id).maybeSingle());
+    .select('id, inbox_id, channel, subject_normalized, project_id, project_source, summary, last_message_at').eq('id', id).maybeSingle());
   // An inbox the member cannot read looks like no thread at all.
   if (!thread || !(await inboxStanding(ctx, thread.inbox_id)).reads) throw new InboxError(404, 'Thread not found');
   if (!(await filterAssistantMail(ctx.service, ctx.access, [thread], t => t.id)).length) throw new InboxError(404, 'Thread not found');
@@ -922,10 +912,9 @@ async function inboxStanding(ctx: InboxContext, inboxId: string): Promise<{ read
   });
 }
 
-/** Addresses that belong to us: teammates, inboxes and project addresses. They are never remembered as client senders. */
-/** Ours: the team's, the inboxes', your addresses, and any address on one of your domains. */
+/** Ours, never remembered as a client's: the team's, the inboxes', your addresses, and any address on one of your domains. */
 export async function ownAddresses(service: SupabaseClient): Promise<Pick<Set<string>, 'has'>> {
-  const [members, inboxes, projectAddresses, domains] = await Promise.all([
+  const [members, inboxes, yours, domains] = await Promise.all([
     many<{ email: string | null }>(service.from('team_members').select('email')),
     many<{ address: string; routing_address: string }>(comms(service).from('inboxes').select('address, routing_address')),
     many<{ routing_address: string | null; public_address: string | null }>(comms(service).from('endpoints').select('routing_address, public_address')),
@@ -935,8 +924,8 @@ export async function ownAddresses(service: SupabaseClient): Promise<Pick<Set<st
   const own = new Set<string>();
   for (const member of members) if (member.email) own.add(member.email.trim().toLowerCase());
   for (const inbox of inboxes) { own.add(inbox.address); own.add(inbox.routing_address); }
-  // Your addresses: one with no project has no relay address of its own.
-  for (const row of projectAddresses) { if (row.routing_address) own.add(row.routing_address); if (row.public_address) own.add(row.public_address); }
+  // Your addresses: most have no relay address of their own.
+  for (const row of yours) { if (row.routing_address) own.add(row.routing_address); if (row.public_address) own.add(row.public_address); }
   return { has: (address: string) => own.has(address) || ownDomains.has(address.slice(address.lastIndexOf('@') + 1)) };
 }
 
@@ -1025,7 +1014,7 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
         ctxSelect(service, 'tasks', 'id, title, status, project_id, created_by, due_date, priority', count).in('id', chunk).is('deleted_at', null).order('id').range(from, to))
     : [];
   const linkedBy = await linkMaker(service, links, new Map(tasks.map((task) => [task.id, task.created_by])));
-  const [names, people, viaAddress, filed] = await Promise.all([
+  const [names, people, filed] = await Promise.all([
     projectNames(ctx, [thread.project_id, ...candidates.map((row) => row.project_id), ...tasks.map((task) => task.project_id), ...plans.projectIds]),
     memberNames(service, [
       ...[...latest.values()].map((row) => row.member_id as string | null),
@@ -1036,10 +1025,6 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
       meetingRow?.dismissed_by,
       ...plans.memberIds,
     ]),
-    thread.project_address_id
-      ? one<{ routing_address: string; public_address: string | null }>(comms(service).from('endpoints')
-          .select('routing_address, public_address').eq('id', thread.project_address_id).maybeSingle())
-      : Promise.resolve(null),
     threadProjects(ctx, [thread.id]),
   ]);
 
@@ -1227,7 +1212,6 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
           id: thread.project_id,
           name: projectLabel(ctx, names, thread.project_id),
           source: thread.project_source,
-          address: viaAddress && inboxReaches(ctx, thread.project_id) ? viaAddress.public_address ?? viaAddress.routing_address : null,
         }
       : null,
     projects: filed.get(thread.id) ?? [],

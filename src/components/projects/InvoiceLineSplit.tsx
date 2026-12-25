@@ -55,7 +55,6 @@ export function InvoiceLineSplit({ lineAmount, currency, splits, inheritsOnSave,
   return (
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
       <Select
-        size="sm"
         label="Split with"
         value={current?.member_id ?? NONE}
         onChange={(value) => onChange(value === NONE ? [] : [{ member_id: value, percent: current?.percent ?? 50 }])}
@@ -67,7 +66,6 @@ export function InvoiceLineSplit({ lineAmount, currency, splits, inheritsOnSave,
       {current ? (
         <>
           <NumberInput
-            size="sm"
             label="Percent"
             value={current.percent}
             onChange={(value) => onChange([{ member_id: current.member_id, percent: value === '' ? 0 : value }])}

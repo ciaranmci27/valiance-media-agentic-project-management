@@ -2,9 +2,10 @@ import { type AccessContext, canOpenInbox, hasPermission, isModuleEnabled } from
 import { canWatchAiServer } from './agent-setup-notice';
 import { NO_UPDATE_FILTERS, type NotificationScope } from './notifications';
 import type { Read } from './query-cache';
+import { ASSISTANT_SETUP_PATH, COMPANY_AI_SETUP_PATH } from './setup/gate';
 import {
-  aiBudgetUsedUpRead, aiServerRead, blockedCommentsRead, blockedRunsRead, inboxLandingRead,
-  mySnoozesRead, notificationGroupsRead, notificationsRead, openQuestionsRead,
+  aiBudgetUsedUpRead, aiServerRead, assistantSettingsRead, blockedCommentsRead, blockedRunsRead, inboxLandingRead,
+  myAssistantRead, mySnoozesRead, notificationGroupsRead, notificationsRead, openQuestionsRead,
 } from './reads';
 
 // The same permission checks and keys serve the sidebar count, the first
@@ -30,6 +31,11 @@ export function dailyReads(path: string, search: string, access: AccessContext |
   if (path === '/notifications') {
     if (!search || search === '?view=updates') return [notificationGroupsRead(NO_UPDATE_FILTERS, demo, scope)];
     if (search === '?view=done') return [notificationsRead('done', demo, scope)];
+  }
+  // The setup wizards open on their step, not on a second wait after the workspace's own.
+  if (isModuleEnabled(access, 'agents')) {
+    if (path === ASSISTANT_SETUP_PATH && access.role !== 'guest' && access.role !== 'agent') return [myAssistantRead(demo)];
+    if (path === COMPANY_AI_SETUP_PATH && access.role === 'owner' && !demo) return [aiServerRead, assistantSettingsRead];
   }
   return [];
 }

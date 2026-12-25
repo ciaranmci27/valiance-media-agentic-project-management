@@ -1,4 +1,4 @@
-/** Exercise the actual wizard, owner setup, and personal controls in isolation.
+/** Exercise the actual assistant setup, owner setup, and personal controls in isolation.
  * The outer shell, navigation and synthetic API responses belong to the test. */
 import { ProjectTasksFixture } from './project-tasks';
 import { QuestionCard } from '@/components/questions/QuestionCard';
@@ -13,15 +13,14 @@ import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import YourInboxPage from '@/app/(protected)/settings/(sections)/email/inbox/page';
 import { MyInboxSetup } from '@/components/settings/email/MyInboxSetup';
-import { ASSISTANT_SETUP_RETURN } from '@/components/settings/email/email-links';
 import { WelcomeWizard } from '@/components/welcome/WelcomeWizard';
 import { SetupTab } from '@/components/ai/SetupTab';
-import { AssistantSetupWizard } from '@/components/ai/assistant/AssistantSetupWizard';
+import { AssistantSetup } from '@/components/setup/assistant/AssistantSetup';
 import { AssistantAccessCard } from '@/components/ai/assistant/AssistantAccessCard';
 import { AssistantInboxes } from '@/components/ai/assistant/AssistantInboxes';
 import { AssistantRoutines } from '@/components/ai/assistant/AssistantRoutines';
 import { DEMO_MY_ASSISTANT } from '@/lib/assistant-demo';
-import { setupProgress, EMPTY_SETUP } from '@/lib/assistant-setup';
+import { EMPTY_SETUP } from '@/lib/assistant-setup';
 import { AgentProfilePanel } from '@/components/ai/AgentProfilePanel';
 import { ProjectExperienceSection } from '@/components/settings/workspace/ProjectExperienceSection';
 import { BrandSection } from '@/components/settings/workspace/BrandSection';
@@ -49,9 +48,6 @@ import { agentActivityRead, agentRunFeedRead, aiBudgetUsageRead, aiBudgetsRead, 
 const url = new URL(location.href);
 const mail = url.searchParams.has('mail');
 const assistant = { ...DEMO_MY_ASSISTANT.assistant!, setup: EMPTY_SETUP, has_personal_inbox: mail };
-const view = { ...DEMO_MY_ASSISTANT, assistant, connections: [],
-  capabilities: { configurable: [], enabled: [], revocable: [], actions: [], inboxSetup: mail } };
-const progress = setupProgress(EMPTY_SETUP, { hasInbox: mail, inboxAvailable: mail, chatLinked: false, chatAvailable: false });
 function Boot() {
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -90,12 +86,21 @@ function ActivityRetry() {
 }
 
 const page = () => {
+  if (url.pathname === '/setup/assistant') {
+    // The guided page has no padding around it, unlike the tabs.
+    document.querySelector('main')!.className = 'app-main min-h-dvh';
+    startOutbox('owner');
+    return <AssistantSetup />;
+  }
   if (url.pathname === '/project-tasks') return <ProjectTasksFixture />;
   if (url.searchParams.has('activity-retry')) return <ActivityRetry />;
   if (url.pathname === '/ai/agents/new') return <HireAgentPage />;
   if (url.pathname === '/ai/chat') return <ChatsPage />;
   if (url.pathname === '/ai/server-preparation') return <ServerPreparation id={url.searchParams.get('id') ?? ''} />;
   if (url.searchParams.has('manager') && url.pathname.startsWith('/ai/agents/')) {
+    const agentId = url.pathname.split('/').pop()!;
+    setReadData(agentActivityRead(agentId), () => demoAgentActivityFor(agentId));
+    setReadData(agentRunFeedRead({ ...NO_RUN_FILTERS, agentId }, null, false), () => demoRunFeedPage({ ...NO_RUN_FILTERS, agentId }, null, 8));
     return <AgentLayout><AgentProfilePage /></AgentLayout>;
   }
   if (url.pathname === '/ai/agents/dev') return <AgentLayout><AgentProfile agentId="dev" /></AgentLayout>;
@@ -182,13 +187,13 @@ const page = () => {
     return <QuestionCard question={question} />;
   }
   if (url.searchParams.get('view') === 'drafts') return <AssistantRoutines assistant={assistant} triageOnly />;
-  if (url.searchParams.get('view') === 'receive') return <MyInboxSetup returnTo={ASSISTANT_SETUP_RETURN} />;
+  if (url.searchParams.get('view') === 'receive') return <MyInboxSetup guided={{ onBack: () => {}, onSkip: () => {} }} />;
   if (url.searchParams.get('tab') === 'setup') return <SetupTab />;
   if (url.searchParams.get('view') === 'settings') return <>
     <AssistantAccessCard assistant={assistant} />
     <AssistantInboxes assistant={assistant} />
     <AssistantRoutines assistant={assistant} />
   </>;
-  return <AssistantSetupWizard view={view} assistant={assistant} progress={progress} label="Assistant" isDemo={false} />;
+  return <AssistantSetup />;
 };
 createRoot(document.querySelector('main')!).render(page());

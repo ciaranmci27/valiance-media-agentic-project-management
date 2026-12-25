@@ -481,7 +481,9 @@ export const CHAT_WORDS = {
  * {page} is what the workspace calls assistants (the page's name).
  */
 export const QUIET_WORDS = {
-  onHold: (name: string) => `${name} is on hold for now. It will reply when it's back.`,
+  /** Its key is not collected yet. Held for it: it answers what they sent once it has started. */
+  starting: (name: string) => `${name} is still starting. It will answer here as soon as it is ready, no need to send this again.`,
+  onHold: (name: string) => `${name} is paused for now. It will reply when it's back.`,
   /** Held for it: what they send meanwhile reaches it when they resume (the newest 20). */
   paused: (name: string, page: string, url: string) => `${name} is paused. Resume it on your ${page} page and it will pick up what you sent.\n${url}`,
   pausedByAdmin: (name: string) => `${name} was paused by an admin. It will pick up what you sent when they resume it.`,

@@ -844,9 +844,8 @@ export function TimeTrackingPanel({ projectId, projectColor: rawColor }: TimeTra
                   className="w-1.5 h-1.5 rounded-full flex-shrink-0"
                   style={{ backgroundColor: projectColor }}
                 />
-                <div className="w-[88px]">
+                <div className="w-[116px]">
                   <TimeInput
-                    size="sm"
                     value={editingSegment.startTime}
                     onChange={(v) => setEditingSegment({ ...editingSegment, startTime: v })}
                   />
@@ -854,9 +853,8 @@ export function TimeTrackingPanel({ projectId, projectColor: rawColor }: TimeTra
                 {seg.end !== null ? (
                   <>
                     <span className="text-[11px] text-zinc-600 select-none">–</span>
-                    <div className="w-[88px]">
+                    <div className="w-[116px]">
                       <TimeInput
-                        size="sm"
                         value={editingSegment.endTime}
                         onChange={(v) => setEditingSegment({ ...editingSegment, endTime: v })}
                       />
@@ -1010,7 +1008,7 @@ export function TimeTrackingPanel({ projectId, projectColor: rawColor }: TimeTra
               {runningTimer.segments.length > 1 ? null : adjustingStart ? (
                 <div className="flex items-center gap-1.5 mt-1">
                   <div className="w-[120px]">
-                    <TimeInput size="sm" value={adjustStartTime} onChange={setAdjustStartTime} />
+                    <TimeInput value={adjustStartTime} onChange={setAdjustStartTime} />
                   </div>
                   <button
                     type="button"

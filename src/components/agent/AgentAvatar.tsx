@@ -2,14 +2,16 @@
 
 import { PRESENCE_LABELS, type Presence } from '@/lib/agents-ui';
 import { avatarFace, avatarPicture } from '@/components/ui/Avatar';
+import { Pill } from '@/components/ui/Pill';
+import { AGENT_STATE, PRESENCE_STATE, type AgentState } from '@/lib/agent-state';
 
 /**
  * An agent's face, with presence: initials on its own tone (avatarFace, the
  * one tone and initials function Avatar uses too, picked from the name so the
  * hire flow's preview wears the tone the agent keeps) or its picture, and a status dot. A working
  * agent's ring breathes softly; reduced motion keeps the ring still. The
- * dot's colours are the one agent vocabulary (lib/agent-status MOOD_STYLE):
- * emerald producing, amber ready and waiting, red needs a person.
+ * dot's colours are the one agent vocabulary (lib/agent-state): green working
+ * or online, amber needs you, red offline, grey paused.
  */
 
 const SIZES = {
@@ -24,10 +26,10 @@ const SIZES = {
 export const PRESENCE_TEXT: Record<Presence, string> = {
   working: 'text-emerald-400',
   reviewing: 'text-emerald-400',
-  shipped: 'text-emerald-300',
-  idle: 'text-amber-300',
-  blocked: 'text-red-500',
-  offline: 'text-red-600',
+  shipped: 'text-emerald-400',
+  idle: 'text-emerald-400',
+  blocked: 'text-amber-400',
+  offline: 'text-red-500',
   suspended: 'text-zinc-500',
   paused: 'text-zinc-500',
 };
@@ -79,18 +81,14 @@ export function AgentAvatar({ id, name, src, presence, presenceColor, size = 'md
   );
 }
 
-/** The status word beside a dot, for rows and headers. */
+/** The status word beside a dot, for rows and headers: the same words and colours everywhere. */
+export function AgentStatePill({ state, children }: { state: AgentState; children?: React.ReactNode }) {
+  const { label, tone, live } = AGENT_STATE[state];
+  return <Pill tone={tone} dot live={live}>{children ?? label}</Pill>;
+}
+
 export function PresencePill({ presence, children }: { presence: Presence; children?: React.ReactNode }) {
-  const live = LIVE.has(presence);
-  return (
-    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-zinc-200">
-      <span className={`relative flex h-1.5 w-1.5 ${PRESENCE_TEXT[presence]}`} aria-hidden="true">
-        {live && <span className="absolute inline-flex h-full w-full rounded-full bg-current opacity-60 motion-safe:animate-ping" />}
-        <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-current" />
-      </span>
-      {children ?? PRESENCE_LABELS[presence]}
-    </span>
-  );
+  return <AgentStatePill state={PRESENCE_STATE[presence]}>{children}</AgentStatePill>;
 }
 
 /** Up to three small faces of the people who own an agent, then a count. */

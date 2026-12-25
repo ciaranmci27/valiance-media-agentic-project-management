@@ -103,10 +103,10 @@ function Schedule({ task, canEdit, onOpen, onPlan }: ScheduleProps) {
           {canEdit ? (
             <>
               <div className="grid grid-cols-2 items-start gap-3">
-                <DateInput label="Starts" size="sm" value={task.start_date ?? ''} disabled={saving} clearable
+                <DateInput label="Starts" value={task.start_date ?? ''} disabled={saving} clearable
                   maxDate={task.due_date || undefined} placeholder="No start"
                   onChange={value => void save({ start_date: value || null })} />
-                <NumberInput label="Wait days" size="sm" precision={0} min={0} max={365} showButtons={false}
+                <NumberInput label="Wait days" precision={0} min={0} max={365} showButtons={false}
                   value={task.buffer_days ?? 0} disabled={saving}
                   onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } }}
                   onBlur={event => {

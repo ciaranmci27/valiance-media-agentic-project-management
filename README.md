@@ -142,7 +142,7 @@ Invited people can join with Google from their invite link when their Google acc
 
 ### Receiving client email (optional)
 
-The Inbox reads mail sent to your project addresses through [Resend](https://resend.com) receiving:
+The Inbox reads mail sent to your addresses through [Resend](https://resend.com) receiving:
 
 1. In Resend, add a receiving domain (a subdomain such as `inbox.yourcompany.com` works well) and set its MX records.
 2. In Resend, Webhooks, add an `email.received` webhook pointing at `https://<your app>/api/inbound-email/resend`.

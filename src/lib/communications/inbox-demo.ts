@@ -11,8 +11,8 @@ import { demoTeam } from '@/lib/demo-data';
 import type {
   ClientEmailDomain, ClientSenderAddress, ClientSenderAddressList, InboxMessage, InboxReplyDraft, InboxSettings, InboxSettingsInput, InboxSettingsList, InboxSummary, InboxTab,
   MyInboxInput, MyInboxList, PersonalInboxHealth, InboxMember, InboxMemberList, InboxMembershipList,
-  InboxLinkedTask, InboxPlanItem, InboxThreadDetail, InboxThreadList, InboxThreadSummary, MxStatus, ProjectEmailAddress, ProjectEmailAddressInput,
-  ProjectEmailAddressList, SetThreadProjectRequest, SetThreadProjectResult, TaskSourceEmails, ThreadProject,
+  InboxLinkedTask, InboxPlanItem, InboxThreadDetail, InboxThreadList, InboxThreadSummary, MxStatus,
+  SetThreadProjectRequest, SetThreadProjectResult, TaskSourceEmails, ThreadProject,
   OwnDomain, UnlistedAddress, UnlistedDomain, YourAddress, YourAddressInput, YourAddressList, YourAddressPatchInput,
   InboxFilter, ThreadHandledResult, ThreadHandledUndo,
 } from './inbox-types';
@@ -610,41 +610,8 @@ const DEMO_CONTACT_ADDRESSES: (ProjectContactAddress & { project_id: string })[]
 let demoSenders: { id: string; address: string; project_id: string; created_at: string }[] = [
   { id: '9a9a9a9a-0101-4000-8000-000000000001', address: 'andre.williams@gmail.com', project_id: NEOFORGE, created_at: hoursAgo(150) },
 ];
-let demoAddresses: ProjectEmailAddress[] = [
-  {
-    id: '9b9b9b9b-0001-4000-8000-000000000001', project_id: CREST, inbox_id: INBOX_SCOUT.id, routing_local_part: 'crest',
-    routing_domain: 'relay.example.com', routing_address: 'crest@relay.example.com', public_address: 'crest@example.com', owner_member_id: null,
-    enabled: true, last_received_at: hoursAgo(2), created_at: hoursAgo(380), updated_at: hoursAgo(380),
-  },
-];
 let threads: InboxThreadDetail[] | null = null;
 const store = () => (threads ??= buildThreads());
-
-const ROUTING_LOCAL_PART = /^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$/;
-
-/** The demo's checks mirror the server's: a valid local part, one owner per routing address. */
-function demoAddressRow(base: ProjectEmailAddress, input: Partial<ProjectEmailAddressInput>): ProjectEmailAddress {
-  const publicAddress = input.public_address !== undefined ? (input.public_address?.trim().toLowerCase() || null) : base.public_address;
-  if (publicAddress && !normalizeAddress(publicAddress)) throw new Error('Enter the public address in full, such as acme@yourdomain.com.');
-  const typed = input.routing_local_part !== undefined ? input.routing_local_part.trim().toLowerCase() : base.routing_local_part;
-  const local = typed || (publicAddress ? publicAddress.split('@')[0].replace(/[^a-z0-9._-]/g, '') : '');
-  if (!local) throw new Error('Enter the routing address, such as acme, or a public address to take it from.');
-  if (!ROUTING_LOCAL_PART.test(local)) throw new Error('Use letters, numbers, dots, dashes or underscores');
-  const routing = `${local}@${base.routing_domain}`;
-  if (settings.some((inbox) => inbox.routing_address === routing)) throw new Error('An inbox already uses that routing address.');
-  if (demoAddresses.some((row) => row.id !== base.id && row.routing_address === routing)) throw new Error('Another project email address already uses that routing address.');
-  return {
-    ...base,
-    inbox_id: input.inbox_id ?? base.inbox_id,
-    routing_local_part: local,
-    routing_address: routing,
-    public_address: publicAddress,
-    enabled: input.enabled ?? base.enabled,
-    // A new route waits for its first email again, as on the server.
-    last_received_at: routing === base.routing_address && publicAddress === base.public_address ? base.last_received_at : null,
-    updated_at: new Date().toISOString(),
-  };
-}
 
 const waitingSuggestionCount = (detail: InboxThreadDetail) =>
   detail.messages.reduce((total, m) => total + (m.plan?.items ?? []).filter((item) => (item.state === 'pending' || item.state === 'accepting') && item.type !== 'ask' && item.type !== 'reply_owed').length, 0);
@@ -672,7 +639,7 @@ function summary(detail: InboxThreadDetail): InboxThreadSummary {
     } : null,
     subject: detail.meeting?.title || latest.subject || detail.subject,
     project: detail.project,
-    projects: detail.projects.map(({ address: _address, ...project }) => project),
+    projects: detail.projects,
     last_message_at: latest.received_at,
     message_count: detail.messages.length,
     sender: latest.original_sender ?? (latest.from ? { name: latest.from.name, address: latest.from.address } : null),
@@ -967,40 +934,6 @@ export const demoInbox = {
     await pause();
     demoSenders = demoSenders.filter((row) => !(row.id === senderId && row.project_id === projectId));
   },
-
-  async listAddresses(projectId: string): Promise<ProjectEmailAddressList> {
-    await pause();
-    return structuredClone({
-      relay_domain: relay,
-      addresses: demoAddresses.filter((row) => row.project_id === projectId),
-      inboxes: settings.map((inbox) => ({ id: inbox.id, name: inbox.name, address: inbox.address, enabled: inbox.enabled })),
-    });
-  },
-
-  async addAddress(projectId: string, input: ProjectEmailAddressInput): Promise<ProjectEmailAddress> {
-    await pause();
-    const now = new Date().toISOString();
-    const row = demoAddressRow({
-      id: clientUuid(), project_id: projectId, inbox_id: input.inbox_id, routing_local_part: '', routing_domain: relay,
-      routing_address: '', public_address: null, owner_member_id: null, enabled: true, last_received_at: null, created_at: now, updated_at: now,
-    }, input);
-    demoAddresses = [...demoAddresses, row];
-    return structuredClone(row);
-  },
-
-  async updateAddress(projectId: string, addressId: string, input: Partial<ProjectEmailAddressInput>): Promise<ProjectEmailAddress> {
-    await pause();
-    const base = demoAddresses.find((row) => row.id === addressId && row.project_id === projectId);
-    if (!base) throw new Error('Address not found');
-    const row = demoAddressRow(base, input);
-    demoAddresses = demoAddresses.map((existing) => (existing.id === addressId ? row : existing));
-    return structuredClone(row);
-  },
-
-  async removeAddress(projectId: string, addressId: string): Promise<void> {
-    await pause();
-    demoAddresses = demoAddresses.filter((row) => !(row.id === addressId && row.project_id === projectId));
-  },
 };
 
 // -- Settings ----------------------------------------------------------------
@@ -1028,7 +961,7 @@ let settings: InboxSettings[] = [
     routing_address: `scout@${relay}`, handler_member_id: SCOUT.id, enabled: true, retention_days: 90, max_attachment_mb: 25,
     agent_readable_types: ['image', 'pdf', 'text'], summary_interval_minutes: 30, filter_auto_mail: true, aliases: [], triage_mode: 'legacy', auto_apply: false, verification_code: 'VM-7K2Q',
     verified_at: hoursAgo(240), last_received_at: hoursAgo(0.6), last_error: null, last_error_at: null,
-    access_member_ids: [SCOUT.id, SARAH.id], message_count: 9, project_address_count: 0, created_at: hoursAgo(300), owner_member_id: null,
+    access_member_ids: [SCOUT.id, SARAH.id], message_count: 9, address_count: 0, created_at: hoursAgo(300), owner_member_id: null,
     ...demoHandlers(SCOUT.id),
   },
   {
@@ -1036,7 +969,7 @@ let settings: InboxSettings[] = [
     routing_address: `billing@${relay}`, handler_member_id: ATLAS.id, enabled: true, retention_days: 180, max_attachment_mb: 10,
     agent_readable_types: ['pdf'], summary_interval_minutes: 60, filter_auto_mail: true, aliases: [], triage_mode: 'legacy', auto_apply: false, verification_code: 'VM-3XPA',
     verified_at: null, last_received_at: hoursAgo(9), last_error: 'Attachment invoice-scan.tiff was over the 10 MB limit and was not stored',
-    last_error_at: hoursAgo(9), access_member_ids: [ATLAS.id], message_count: 1, project_address_count: 0, created_at: hoursAgo(20), owner_member_id: null,
+    last_error_at: hoursAgo(9), access_member_ids: [ATLAS.id], message_count: 1, address_count: 0, created_at: hoursAgo(20), owner_member_id: null,
     ...demoHandlers(ATLAS.id),
   },
 ];
@@ -1147,7 +1080,7 @@ export const demoInboxSettings = {
   },
   async list(): Promise<InboxSettingsList> {
     await pause();
-    const inboxes = settings.map((inbox) => withMakePersonal({ ...inbox, project_address_count: allYourAddresses().filter((row) => row.inbox_id === inbox.id).length }));
+    const inboxes = settings.map((inbox) => withMakePersonal({ ...inbox, address_count: demoYourAddresses.filter((row) => row.inbox_id === inbox.id).length }));
     return structuredClone({ relay_domain: relay, inboxes });
   },
   async create(input: InboxSettingsInput): Promise<InboxSettings> {
@@ -1218,7 +1151,7 @@ export const demoInboxSettings = {
     const created: InboxSettings = {
       ...settings[0], id: clientUuid(), name: 'You', address: input.address.toLowerCase(), routing_local_part: local, routing_domain: relay,
       routing_address: `${local}@${relay}`, handler_member_id: input.handler_member_id, enabled: input.enabled, aliases: [], verified_at: null,
-      verification_code: 'VM-DEMO', last_received_at: null, last_error: null, last_error_at: null, message_count: 0, project_address_count: 0,
+      verification_code: 'VM-DEMO', last_received_at: null, last_error: null, last_error_at: null, message_count: 0, address_count: 0,
       access_member_ids: [...new Set([...input.access_member_ids, ...(input.handler_member_id ? [input.handler_member_id] : [])])],
       created_at: new Date().toISOString(), owner_member_id: 'demo-you', triage_mode: 'plans', auto_apply: input.auto_apply ?? false, ...demoHandlers(input.handler_member_id),
     };
@@ -1255,7 +1188,7 @@ export const demoInboxSettings = {
   async yourAddresses({ review = false }: { review?: boolean } = {}): Promise<YourAddressList> {
     await pause();
     return structuredClone({
-      addresses: allYourAddresses(),
+      addresses: demoYourAddresses,
       domains: demoOwnDomains,
       inboxes: settings.map(({ id, name, routing_address, enabled, handler_member_id }) => ({ id, name, routing_address, enabled, handler_member_id })),
       unlisted: review ? demoUnlistedByDomain() : [],
@@ -1266,68 +1199,32 @@ export const demoInboxSettings = {
     await pause();
     const address = normalizeAddress(input.address);
     if (!address) throw new Error('Enter the address in full, such as hello@yourdomain.com.');
-    if (allYourAddresses().some((row) => row.address === address)) throw new Error(`${address} is already one of your addresses.`);
+    if (demoYourAddresses.some((row) => row.address === address)) throw new Error(`${address} is already one of your addresses.`);
     if (settings.some((inbox) => inbox.address === address || inbox.routing_address === address)) throw new Error(`${address} is an inbox's own address.`);
     const inbox = input.inbox_id ? settings.find((row) => row.id === input.inbox_id) : primaryInbox();
     if (!inbox) throw new Error(input.inbox_id ? 'Choose the inbox this address delivers to.' : 'Set up an inbox first.');
     demoIgnored.delete(address);
-    if (input.project_id) {
-      const now = new Date().toISOString();
-      const row = demoAddressRow({
-        id: clientUuid(), project_id: input.project_id, inbox_id: inbox.id, routing_local_part: '', routing_domain: relay,
-        routing_address: '', public_address: null, owner_member_id: input.owner_member_id, enabled: true, last_received_at: null, created_at: now, updated_at: now,
-      }, { public_address: address });
-      demoAddresses = [...demoAddresses, row];
-      return structuredClone(fromProjectRow(row));
-    }
     const row: YourAddress = {
-      id: clientUuid(), address, project_id: null, owner_member_id: input.owner_member_id, routing_address: null,
+      id: clientUuid(), address, owner_member_id: input.owner_member_id, routing_address: null,
       inbox_id: inbox.id, enabled: true, last_received_at: null,
     };
-    demoForwarders = [...demoForwarders, row];
+    demoYourAddresses = [...demoYourAddresses, row];
     return structuredClone(row);
   },
-  /** As on the server: a project brings a relay address of its own; losing the project keeps it. */
   async updateYourAddress(addressId: string, input: YourAddressPatchInput): Promise<YourAddress> {
     await pause();
-    const projectRow = demoAddresses.find((row) => row.id === addressId);
-    const forwarder = demoForwarders.find((row) => row.id === addressId);
-    if (!projectRow && !forwarder) throw new Error('Address not found');
+    const current = demoYourAddresses.find((row) => row.id === addressId);
+    if (!current) throw new Error('Address not found');
     if (input.inbox_id && !settings.some((inbox) => inbox.id === input.inbox_id)) throw new Error('Choose the inbox this address delivers to.');
-    const current = projectRow ? fromProjectRow(projectRow) : forwarder!;
     const next: YourAddress = { ...current, ...input };
-    if (!next.project_id) {
-      demoAddresses = demoAddresses.filter((existing) => existing.id !== addressId);
-      demoForwarders = forwarder ? demoForwarders.map((existing) => (existing.id === addressId ? next : existing)) : [...demoForwarders, next];
-      return structuredClone(next);
-    }
-    if (projectRow) {
-      const row: ProjectEmailAddress = {
-        ...projectRow, project_id: next.project_id, owner_member_id: next.owner_member_id, inbox_id: next.inbox_id, enabled: next.enabled,
-        updated_at: new Date().toISOString(),
-      };
-      demoAddresses = demoAddresses.map((existing) => (existing.id === addressId ? row : existing));
-      return structuredClone(fromProjectRow(row));
-    }
-    const now = new Date().toISOString();
-    const kept = next.routing_address;
-    const base: ProjectEmailAddress = {
-      id: addressId, project_id: next.project_id, inbox_id: next.inbox_id,
-      routing_local_part: kept ? kept.split('@')[0] : '', routing_domain: kept ? kept.split('@')[1] : relay, routing_address: kept ?? '',
-      public_address: next.address, owner_member_id: next.owner_member_id, enabled: next.enabled,
-      last_received_at: kept ? next.last_received_at : null, created_at: now, updated_at: now,
-    };
-    const row = kept ? base : demoAddressRow(base, { public_address: next.address });
-    demoForwarders = demoForwarders.filter((existing) => existing.id !== addressId);
-    demoAddresses = [...demoAddresses, row];
-    return structuredClone(fromProjectRow(row));
+    demoYourAddresses = demoYourAddresses.map((row) => (row.id === addressId ? next : row));
+    return structuredClone(next);
   },
   async removeYourAddress(addressId: string): Promise<void> {
     await pause();
-    const removed = allYourAddresses().find((row) => row.id === addressId);
+    const removed = demoYourAddresses.find((row) => row.id === addressId);
     if (!removed) throw new Error('Address not found');
-    demoAddresses = demoAddresses.filter((row) => row.id !== addressId);
-    demoForwarders = demoForwarders.filter((row) => row.id !== addressId);
+    demoYourAddresses = demoYourAddresses.filter((row) => row.id !== addressId);
     demoIgnored.add(removed.address);
   },
   async ignoreAddress(input: string): Promise<void> {
@@ -1356,10 +1253,14 @@ export const demoInboxSettings = {
 
 const DOMAIN_PATTERN = /^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
-let demoForwarders: YourAddress[] = [
+let demoYourAddresses: YourAddress[] = [
   {
-    id: '9b9b9b9b-0101-4000-8000-000000000001', address: 'sarah@example.com', project_id: null, owner_member_id: SARAH.id,
+    id: '9b9b9b9b-0101-4000-8000-000000000001', address: 'sarah@example.com', owner_member_id: SARAH.id,
     routing_address: null, inbox_id: INBOX_SCOUT.id, enabled: true, last_received_at: hoursAgo(5),
+  },
+  {
+    id: '9b9b9b9b-0001-4000-8000-000000000001', address: 'studio@example.com', owner_member_id: null,
+    routing_address: null, inbox_id: INBOX_SCOUT.id, enabled: true, last_received_at: hoursAgo(2),
   },
 ];
 let demoOwnDomains: OwnDomain[] = [];
@@ -1379,7 +1280,7 @@ const demoUnlisted: UnlistedAddress[] = [
  * public mail service's. Each names the inbox its latest mail arrived at.
  */
 function demoUnlistedByDomain(): UnlistedDomain[] {
-  const listed = new Set(allYourAddresses().map((row) => row.address));
+  const listed = new Set(demoYourAddresses.map((row) => row.address));
   const notOurs = new Set([relay, ...demoOwnDomains.map((row) => row.domain), ...demoDomains.map((row) => row.domain)]);
   const byDomain = new Map<string, UnlistedAddress[]>();
   for (const row of demoUnlisted) {
@@ -1394,17 +1295,6 @@ function demoUnlistedByDomain(): UnlistedDomain[] {
 
 function primaryInbox(): InboxSettings | null {
   return settings.find((inbox) => inbox.enabled) ?? settings[0] ?? null;
-}
-
-function fromProjectRow(row: ProjectEmailAddress): YourAddress {
-  return {
-    id: row.id, address: row.public_address ?? row.routing_address, project_id: row.project_id, owner_member_id: row.owner_member_id,
-    routing_address: row.routing_address, inbox_id: row.inbox_id, enabled: row.enabled, last_received_at: row.last_received_at,
-  };
-}
-
-function allYourAddresses(): YourAddress[] {
-  return [...demoAddresses.map(fromProjectRow), ...demoForwarders];
 }
 
 /** The demo's email standing: its own, else read from its check level. */

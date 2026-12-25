@@ -264,7 +264,8 @@ const aiHome = readFileSync(join(root, 'src/components/ai/AiHomePage.tsx'), 'utf
 const aiHeader = aiHome.slice(aiHome.indexOf('<Header'), aiHome.indexOf('<Tabs'));
 const directory = aiHome.slice(aiHome.indexOf("panel('agents'"), aiHome.indexOf("panel('suggestions'"));
 check('only the personal detail page keeps its own header guide',
-  /personal\s*\?\s*guideButton\('assistant', true\)/.test(aiHeader) && aiHeader.match(/guideButton\(/g)?.length === 1);
+  aiHome.includes("const personalGuide = personal && guideButton('assistant', true);")
+  && aiHeader.match(/personalGuide/g)?.length === 2 && !aiHeader.includes('guideButton('));
 check('the personal card and both company rosters get the correct guide',
   /<AssistantCard .*guide=\{guideButton\('assistant'\)/.test(directory)
   && /<AgentOrgChart .*guide=\{guideButton\('agents'\)/.test(directory)

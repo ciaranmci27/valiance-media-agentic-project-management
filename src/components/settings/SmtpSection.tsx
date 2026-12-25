@@ -547,11 +547,9 @@ export function SmtpSection() {
                         value={testTo}
                         onChange={setTestTo}
                         placeholder="Recipient email"
-                        size="sm"
                         onKeyDown={(e) => e.key === 'Enter' && handleSendTest(account.id)}
                       />
                       <Button
-                        size="sm"
                         onClick={() => handleSendTest(account.id)}
                         disabled={testSending || !testTo.trim()}
                       >

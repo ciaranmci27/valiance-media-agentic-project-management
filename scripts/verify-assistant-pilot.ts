@@ -111,6 +111,11 @@ async function main() {
     await replyToMessage(service, caller, ordinary.message.id, { text: 'Wrong reply' });
     assert.equal((await read()).ready, false);
     await replyToMessage(service, caller, next, { text: 'No tasks found' });
+    await q("UPDATE pm.chat_messages SET text = 'I couldn''t finish that request. If you asked me to take an action, please check what changed before trying again.' WHERE reply_to_id = $1", [next]);
+    const broken = await read();
+    assert.equal(broken.state, 'failed', 'a lookup followed by a failed turn is not an answer');
+    assert.equal(broken.ready, false);
+    await q("UPDATE pm.chat_messages SET text = 'No tasks found' WHERE reply_to_id = $1", [next]);
     const complete = await read();
     assert.equal(complete.ready, true);
     await q("UPDATE pm.assistant_key_support SET runtime='custom' WHERE api_key_id=$1", [keyId]);

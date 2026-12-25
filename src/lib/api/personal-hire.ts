@@ -76,7 +76,7 @@ export async function hirePersonalAssistant(service: SupabaseClient, caller: Age
   const { data: settings, error: settingsError } = await service.from('business_settings').select('assistants_enabled').limit(1).maybeSingle();
   if (settingsError && !/assistants_enabled/.test(settingsError.message ?? '')) throw settingsError;
   if ((settings as Row | null)?.assistants_enabled !== true) {
-    throw new ApiError(423, 'LOCKED', 'Assistants are off: turn them on first, or the assistant waits on hold', { reason: 'assistants_off' });
+    throw new ApiError(423, 'LOCKED', 'Assistants are off: turn them on first, or the assistant stays paused', { reason: 'assistants_off' });
   }
   const { data: person, error: personError } = await service.from('team_members').select('id, name, role, status').eq('id', body.person_id).maybeSingle();
   if (personError) throw personError;

@@ -355,7 +355,7 @@ function EditMemberForm({ member, onClose }: { member: TeamMember; onClose: () =
                   if (!tzOpen) updateTimezoneDropdownPosition();
                   setTzOpen(!tzOpen);
                 }}
-                className="w-full flex items-center justify-between px-3 py-2 text-sm bg-surface-raised border border-white/[0.08] rounded-lg hover:border-white/[0.12] transition-colors text-left"
+                className="w-full flex items-center justify-between px-3 py-[7px] text-sm bg-input-bg border border-input-border rounded-input hover:border-input-border-hover transition-colors text-left"
               >
                 <span className="flex items-center gap-2 text-white">
                   <Globe size={14} className="text-zinc-500" />
@@ -386,7 +386,6 @@ function EditMemberForm({ member, onClose }: { member: TeamMember; onClose: () =
                         value={tzSearch}
                         onChange={(e) => setTzSearch(e.target.value)}
                         placeholder="Search timezones"
-                        className="bg-white/[0.03] py-1.5 rounded-md"
                         autoFocus
                       />
                     </div>

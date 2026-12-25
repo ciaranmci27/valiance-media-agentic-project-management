@@ -12,7 +12,7 @@ import { MODULE_IDS, type ModuleId } from '@/lib/modules/registry';
 
 export const WELCOME_PATH = '/welcome';
 export const AFTER_SETUP_PATH = '/dashboard';
-export const AI_SETUP_PATH = '/ai?tab=setup';
+export const AI_SETUP_PATH = '/setup/ai';
 
 export interface SetupGateInput {
   role: string | null | undefined;
@@ -29,6 +29,15 @@ export interface SetupGateInput {
 /** The wizard itself (not /welcome/set-password, the signed-out page for invited people). */
 export function isWelcomePath(pathname: string): boolean {
   return pathname === WELCOME_PATH;
+}
+
+/** Setting up one assistant or the company's AI: guided, full screen, for people already in the app. */
+export const ASSISTANT_SETUP_PATH = '/setup/assistant';
+export const COMPANY_AI_SETUP_PATH = AI_SETUP_PATH;
+
+/** Pages the shell shows without the sidebar: every guided setup. */
+export function isGuidedPath(pathname: string): boolean {
+  return isWelcomePath(pathname) || pathname === ASSISTANT_SETUP_PATH || pathname === COMPANY_AI_SETUP_PATH;
 }
 
 /** Where this person should be instead of `pathname`, or null to stay. */

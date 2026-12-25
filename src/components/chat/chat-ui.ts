@@ -1,3 +1,5 @@
+import { AGENT_STATE } from '@/lib/agent-state';
+import { troubleLine } from '@/lib/agent-trouble';
 import type { Presence } from '@/lib/agents-ui';
 import type { AppChatAgent, AppChatSettingsView } from '@/lib/chat/app-chat';
 
@@ -55,19 +57,16 @@ export function agentLine(agent: Pick<AppChatAgent, 'role' | 'kind' | 'state_wor
   return agent.state_words ? `${what} · ${agent.state_words}` : what;
 }
 
-/**
- * The dot in chat, in a messaging app's terms: green available (ready or
- * working on yours), grey paused or on hold, red offline, with the words.
- * Chat's own colours: the org chart keeps the agent vocabulary.
- */
-export function chatPresence(agent: Pick<AppChatAgent, 'state' | 'state_words'>): { presence: Presence; presenceColor: string; label: string } {
+/** The dot in chat, in the words every agent screen uses (lib/agent-state). */
+export function chatPresence(agent: Pick<AppChatAgent, 'state' | 'state_words'>): { presence: Presence; label: string } {
   switch (agent.state) {
-    case 'working': return { presence: 'working', presenceColor: 'text-emerald-400', label: 'Available, working on your message' };
-    case 'paused': return { presence: 'paused', presenceColor: 'text-zinc-500', label: 'Paused' };
-    case 'on_hold': return { presence: 'paused', presenceColor: 'text-zinc-500', label: agent.state_words ?? 'On hold' };
-    case 'offline': return { presence: 'offline', presenceColor: 'text-red-500', label: agent.state_words === 'Getting ready' ? 'Getting ready' : 'Offline' };
-    case 'not_responding': return { presence: 'offline', presenceColor: 'text-red-500', label: 'Not responding' };
-    default: return { presence: 'idle', presenceColor: 'text-emerald-400', label: 'Available' };
+    case 'working': return { presence: 'working', label: AGENT_STATE.working.label };
+    case 'paused': return { presence: 'paused', label: AGENT_STATE.paused.label };
+    case 'on_hold': return { presence: 'paused', label: agent.state_words ?? AGENT_STATE.paused.label };
+    case 'offline': return agent.state_words === AGENT_STATE.starting.label
+      ? { presence: 'paused', label: AGENT_STATE.starting.label } : { presence: 'offline', label: AGENT_STATE.offline.label };
+    case 'not_responding': return { presence: 'offline', label: AGENT_STATE.offline.label };
+    default: return { presence: 'idle', label: AGENT_STATE.online.label };
   }
 }
 
@@ -77,7 +76,9 @@ export function chatPresence(agent: Pick<AppChatAgent, 'state' | 'state_words'>)
  * used-up AI budget uses the server's line (who was told), so the row under
  * your message shows only Extend.
  */
-export function awayLine(agent: Pick<AppChatAgent, 'name' | 'state' | 'state_words'> & { budget?: { line: string } | null }): string {
+export function awayLine(agent: Pick<AppChatAgent, 'name' | 'state' | 'state_words' | 'trouble'> & { budget?: { line: string } | null }): string {
+  // It still tries each message, so the line never promises to hold it.
+  if (agent.trouble && agent.state === 'not_responding') return `${agent.name} can't answer right now. ${troubleLine(agent.trouble)}`;
   const { label } = chatPresence(agent);
   const how = agent.state === 'on_hold' && agent.budget?.line ? agent.budget.line
     : label === 'AI budget used up' ? `${agent.name}'s AI budget is used up.`

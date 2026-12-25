@@ -277,7 +277,6 @@ function LeadFieldItem({ definition, value, isEditing, onStartEdit, onStopEdit, 
             onChange={setEditValue}
             onKeyDown={handleKeyDown}
             placeholder={definition.placeholder || ''}
-            size="sm"
             autoFocus
             className="flex-1"
           />
@@ -296,7 +295,6 @@ function LeadFieldItem({ definition, value, isEditing, onStartEdit, onStopEdit, 
             onChange={setEditValue}
             placeholder={definition.placeholder || ''}
             rows={3}
-            size="sm"
             autoFocus
           />
           <div className="flex justify-end gap-2">
@@ -556,7 +554,6 @@ function MultiSelectEditor({
             onChange={setCustomInput}
             onKeyDown={handleCustomKeyDown}
             placeholder="Add custom tag"
-            size="sm"
             className="flex-1"
           />
           <button

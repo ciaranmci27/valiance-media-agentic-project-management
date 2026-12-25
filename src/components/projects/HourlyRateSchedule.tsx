@@ -148,7 +148,6 @@ export function HourlyRateSchedule({
           label="Effective date"
           value={effectiveDate}
           onChange={setEffectiveDate}
-          size="sm"
           className="flex-1"
         />
         <NumberInput
@@ -159,7 +158,6 @@ export function HourlyRateSchedule({
           step={5}
           prefix={affix.position === 'prefix' ? affix.symbol : undefined}
           suffix={affix.position === 'suffix' ? `${affix.symbol}/hr` : '/hr'}
-          size="sm"
           className="flex-1"
         />
         <Button size="sm" onClick={addRate} disabled={saving || rate === ''} icon={<Plus size={14} />}>

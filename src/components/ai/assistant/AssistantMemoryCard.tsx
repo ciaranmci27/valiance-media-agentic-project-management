@@ -162,7 +162,7 @@ function Memory({ assistantName, canWrite, isDemo, onOpenSettings, memberId }: P
             ? 'New notes will appear here when your assistant can save them.'
             : data?.remembering
             ? `Tell ${assistantName} what to remember, like "Remember that I prefer short updates".`
-            : 'Turn on Remember things for me in Settings, then tell your assistant what to remember.'}
+            : 'Turn on Remember things for me in Abilities, then tell your assistant what to remember.'}
           action={settings}
         />
       ) : (

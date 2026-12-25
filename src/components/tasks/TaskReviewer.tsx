@@ -32,7 +32,7 @@ export function TaskReviewer({ task }: { task: Task }) {
   return (
     <DetailRow icon={Eye} label="Reviewer">
       {editable && (people.length || task.reviewer_id) ? (
-        <Select ariaLabel="Reviewer" size="sm" compact value={task.reviewer_id ?? ''}
+        <Select ariaLabel="Reviewer" compact value={task.reviewer_id ?? ''}
           ariaDisabled={saving} searchable={people.length > 7} onChange={value => void change(value)}
           options={[
             { value: '', label: 'No reviewer' },

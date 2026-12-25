@@ -227,7 +227,7 @@ const UUID = '[0-9a-f-]{36}';
 /** A project's sub-resources, by their path segment, as a person says them. */
 const PROJECT_PARTS: Record<string, string> = {
   'time-entries': 'time entry', goals: 'goal', initiatives: 'section', contacts: 'project contact', context: 'project note',
-  'email-addresses': 'project email address', 'email-domains': 'project email domain', 'email-senders': 'project email sender',
+  'email-domains': 'project email domain', 'email-senders': 'project email sender',
   credentials: 'shared credential', agents: 'project agent', communications: 'client email', 'client-notifications': 'client email',
   portal: 'client portal', archive: 'project', members: 'project member', invoices: 'invoice', 'billing-plan': 'billing plan',
   'hourly-rates': 'hourly rate', retainers: 'retainer',

@@ -228,7 +228,7 @@ export async function notifyBudgetSpent(db: SupabaseClient, agentId: string, sta
       user_id: id,
       title: `${name} spent its budget`,
       message: `${name} reached its ${cap} budget for the ${l.budget_period}. Its new runs and other writes are refused until it resets or you raise it; it still reads and its usage is still recorded.`,
-      link: `/ai/agents/${agentId}?tab=rules`,
+      link: `/ai/agents/${agentId}?tab=limits`,
       entity_type: 'member',
       entity_id: agentId,
     }));

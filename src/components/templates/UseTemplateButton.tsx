@@ -86,7 +86,7 @@ export function TemplatePicker({ projectId, trigger, onPick, onManage }: {
       <Popover anchorRef={anchor} open={open} onClose={() => setOpen(false)} align="start" width={320} className={MENU}>
         {rows.length > 6 && (
           <div className="px-2 pb-1 pt-1">
-            <TextInput size="sm" value={query} onChange={setQuery} placeholder="Search templates" leftIcon={Search} autoFocus aria-label="Search templates" />
+            <TextInput value={query} onChange={setQuery} placeholder="Search templates" leftIcon={Search} autoFocus aria-label="Search templates" />
           </div>
         )}
         <div role="listbox" aria-label="Templates" className="max-h-80 overflow-y-auto">

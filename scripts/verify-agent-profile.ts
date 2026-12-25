@@ -9,10 +9,11 @@
  */
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { agentDetail } from '@/lib/api/agent-workspace';
+import { agentTabOf } from '../src/lib/agent-sections';
 import {
   activeKeys, agentHolds, dropsViewer, endedKeys, escalateDefaultLabel, heldKeyScopes, keyState, newKeyPresetScopes, startingKeyScopes,
   ownerPickerOptions, ownersEditorStart, ownersSaveBody, rulesDraftOf, rulesPatch, startRulesForm, syncRulesForm,
-  agentSubtitle, instancesLine, profileTabOf, profileTabs, PROFILE_TABS, demoProfileView,
+  agentSubtitle, instancesLine, profileSection, profileTabOf, profileTabs, ADVANCED_ANCHOR, PROFILE_TABS, demoProfileView,
 } from '@/lib/agent-profile';
 import { draftAfterSave, ownerGroupState, profileChat, profileDestination, profileProjects } from '@/components/agent/profile/profile-state';
 import { statusSentence } from '@/lib/agent-status';
@@ -209,28 +210,33 @@ async function serverOwners() {
   check('one worker or none says nothing', instancesLine({ count: 1, working: 1 }) === null && instancesLine({ count: 0, working: 0 }) === null && instancesLine(null) === null);
   check('three working is "3 working now"', instancesLine({ count: 3, working: 3 }) === '3 working now', instancesLine({ count: 3, working: 3 }));
   check('some idle are counted apart', instancesLine({ count: 3, working: 1 }) === '3 running, 1 working now', instancesLine({ count: 3, working: 1 }));
-  check('Profile and Activity come before project setup', PROFILE_TABS.join() === 'overview,profile,activity,projects,connections,rules,billing,access', PROFILE_TABS);
-  check('leave out gated tabs for viewers without either permission', profileTabs(false, false).join() === 'overview,profile,projects,connections,rules,access');
-  check('billing and runs have separate permissions', profileTabs(false, true).includes('billing') && !profileTabs(false, true).includes('activity')
-    && profileTabs(true, false).includes('activity') && !profileTabs(true, false).includes('billing'));
-  check('never offer someone else’s personal connections', !profileTabs(true, true, true).includes('connections'));
+  const parts = (over = {}) => profileTabs({ activity: true, limits: true, ...over });
+  const tabsOf = (keys: readonly (typeof PROFILE_TABS)[number][]) => keys.map(key => agentTabOf(profileSection(key))).join();
+  check('every agent page has the same five tabs in order, each one page',
+    tabsOf(parts({ activity: false })) === 'overview,abilities,profile,connections,settings', tabsOf(parts({ activity: false })));
+  check('runs and limits each follow their own permission', !parts({ activity: false }).includes('activity')
+    && !parts({ limits: false }).includes('limits') && parts().length === PROFILE_TABS.length);
+  check('old tab links open the part that now holds them', profileTabOf('billing').tab === 'limits' && profileTabOf('connections').tab === 'projects'
+    && profileTabOf(null, '#rp-limits').tab === 'limits' && profileTabOf('access', '#access-audience').tab === 'projects' && profileTabOf('access', '#access-powers').tab === 'rules');
   check('technical anchors and new tab names resolve to their existing sections',
-    profileTabOf('advanced').tab === 'access' && profileTabOf('settings').tab === 'rules'
-    && profileTabOf('access', '#cn-pack').anchor === 'cn-pack' && profileTabOf(null, '#cn-host').tab === 'access');
-  check('activity has its own tab', profileTabOf('activity').tab === 'activity');
+    ['access', 'advanced'].every(key => { const at = profileTabOf(key); return at.tab === 'limits' && at.anchor === ADVANCED_ANCHOR; }) && profileTabOf('settings').tab === 'rules'
+    && profileTabOf('access', '#cn-pack').anchor === 'cn-pack' && profileTabOf(null, '#cn-host').tab === 'limits');
+  check('an activity link points at the feed', profileTabOf('activity').anchor === 'ov-activity');
   check('old Activity anchor opens Activity', profileTabOf(null, '#ov-activity').tab === 'activity');
   check('old Identity anchor opens Profile', profileTabOf('rules', '#rp-identity').tab === 'profile' && profileTabOf(null, '#rp-identity').tab === 'profile');
-  check('an old Agent notes link lands on Rules', profileTabOf('notes').tab === 'rules' && profileTabOf('notes').anchor === 'rp-notes');
-  check('an old Connect link lands on Access', profileTabOf('connect').tab === 'access' && profileTabOf('connect').anchor === 'cn-host');
+  check('an Agent notes link lands on Memory under Profile', profileTabOf('notes').tab === 'profile' && profileTabOf('notes').anchor === 'rp-notes' && profileTabOf('rules', '#rp-notes').anchor === 'rp-notes');
+  check('an old Connect link lands on Connect a host in Settings', profileTabOf('connect').tab === 'limits' && profileTabOf('connect').anchor === 'cn-host');
   check('a runs link opens Activity', profileTabOf('runs').tab === 'activity');
-  const managerTabs = profileTabs(true, false);
+  const managerTabs = parts();
   const runs = profileDestination('runs', '', managerTabs);
-  check('a run bookmark selects Runs under Activity', runs.active === 'activity' && runs.view === 'runs');
+  check('a run bookmark points at Runs inside a manager\'s own assistant', runs.active === 'activity' && runs.anchor === 'profile-runs');
+  const page = parts({ activity: false });
+  check('a company agent has one Overview, with no second row of tabs: activity links scroll down to it',
+    page.filter(key => profileSection(key) === 'overview').join() === 'overview'
+    && (['activity', 'runs'] as const).every((tab, i) => { const at = profileDestination(tab, '', page); return at.active === 'overview' && at.anchor === ['ov-activity', 'profile-runs'][i]; }));
   const anchored = profileDestination('runs', '#ov-activity', managerTabs);
-  check('a legacy activity anchor selects recent activity over runs', anchored.view === 'activity' && anchored.anchor === 'ov-activity');
-  const blocked = profileDestination('runs', '', profileTabs(false, true));
-  check('billing access cannot open or warm a bookmarked run feed', blocked.active === 'overview' && blocked.view === 'overview');
-  check('profile bookmark waits for profile access', profileDestination('profile', '', ['overview']).view === 'overview');
+  check('a legacy activity anchor selects recent activity over runs', anchored.active === 'activity' && anchored.anchor === 'ov-activity');
+  check('profile bookmark waits for profile access', profileDestination('profile', '', ['overview']).active === 'overview');
   check('anything else is Overview', profileTabOf('nope').tab === 'overview' && profileTabOf(null).tab === 'overview');
   const idleNow = statusSentence({ mood: 'idle', since: NOW - 5_000, sinceMeans: 'idle', telemetry: 'live' } as never, NOW);
   check('a fresh idle never says a clock reading', !/under a minute|0s/.test(idleNow) && idleNow === 'Idle, active just now', idleNow);

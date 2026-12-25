@@ -174,28 +174,18 @@ async function projectNames(supabase: SupabaseClient, ids: string[]): Promise<Ma
   return new Map(found.map((project) => [project.id, project.name]));
 }
 
-/** The project addresses that filed threads (project_source address), by id. */
-async function projectAddresses(supabase: SupabaseClient, ids: unknown[]): Promise<Map<string, Row>> {
-  const unique = [...new Set(ids.filter((id): id is string => typeof id === 'string' && !!id))];
-  if (unique.length === 0) return new Map();
-  const found = await rows<Row>(comms(supabase).from('endpoints').select('id, routing_address, public_address').in('id', unique));
-  return new Map(found.map((row) => [row.id as string, row]));
-}
-
 /**
  * The thread's project as the agent sees it: source says how it got there
  * (mapped, inferred: chosen among the candidates, guessed: chosen with none,
- * person: set by a person, or address: sent to one of the project's own
- * addresses, a person's mapping), and address names that address while it exists.
+ * person: set by a person, or address: older mail filed by the address it was
+ * sent to).
  */
-function threadProject(thread: Row | undefined, names: Map<string, string>, addresses: Map<string, Row>) {
+function threadProject(thread: Row | undefined, names: Map<string, string>) {
   if (!thread?.project_id) return null;
-  const address = thread.project_address_id ? addresses.get(thread.project_address_id as string) : undefined;
   return {
     id: thread.project_id,
     name: names.get(thread.project_id as string) ?? null,
     source: thread.project_source,
-    address: address ? { id: address.id, routing_address: address.routing_address, public_address: address.public_address ?? null } : null,
   };
 }
 
@@ -207,30 +197,25 @@ function visibleProject(access: AccessContext | undefined, id: unknown) {
 const SOURCE_RANK: Record<string, number> = { person: 1, address: 2, mapped: 3, inferred: 4, guessed: 5 };
 
 /**
- * Every project each conversation is filed on, strongest first: id, name,
- * source (how it got there) and, for address, the project address.
+ * Every project each conversation is filed on, strongest first: id, name and
+ * source (how it got there).
  */
 async function conversationProjects(supabase: SupabaseClient, conversationIds: string[], access?: AccessContext): Promise<Map<string, Row[]>> {
   const unique = [...new Set(conversationIds.filter(Boolean))];
   const byConversation = new Map<string, Row[]>();
   if (unique.length === 0) return byConversation;
   const filed = (await rows<Row>(comms(supabase).from('conversation_projects')
-    .select('conversation_id, project_id, source, endpoint_id, created_at').in('conversation_id', unique)))
+    .select('conversation_id, project_id, source, created_at').in('conversation_id', unique)))
     .filter(row => visibleProject(access, row.project_id));
-  const [names, addresses] = await Promise.all([
-    projectNames(supabase, filed.map((row) => row.project_id as string)),
-    projectAddresses(supabase, filed.map((row) => row.endpoint_id)),
-  ]);
+  const names = await projectNames(supabase, filed.map((row) => row.project_id as string));
   filed.sort((a, b) => (SOURCE_RANK[a.source as string] - SOURCE_RANK[b.source as string])
     || String(a.created_at).localeCompare(String(b.created_at)) || String(a.project_id).localeCompare(String(b.project_id)));
   for (const row of filed) {
-    const address = row.endpoint_id ? addresses.get(row.endpoint_id as string) : undefined;
     const list = byConversation.get(row.conversation_id as string) ?? [];
     list.push({
       id: row.project_id,
       name: names.get(row.project_id as string) ?? null,
       source: row.source,
-      address: address ? { id: address.id, routing_address: address.routing_address, public_address: address.public_address ?? null } : null,
     });
     byConversation.set(row.conversation_id as string, list);
   }
@@ -299,15 +284,14 @@ export async function listMessages(
   const threadIds = [...new Set(messages.map((message) => message.thread_id as string))];
   const [senders, threadRows, attachments, candidates, triage] = await Promise.all([
     ids.length ? rows<Row>(comms(supabase).from('participants').select('message_id, address, name').in('message_id', ids).eq('kind', 'from')) : [],
-    threadIds.length ? rows<Row>(comms(supabase).from('conversations').select('id, project_id, project_source, project_address_id').in('id', threadIds)) : [],
+    threadIds.length ? rows<Row>(comms(supabase).from('conversations').select('id, project_id, project_source').in('id', threadIds)) : [],
     ids.length ? rows<Row>(comms(supabase).from('attachments').select('message_id').in('message_id', ids)) : [],
     ids.length ? rows<Row>(comms(supabase).from('message_candidates').select('message_id, project_id').in('message_id', ids)) : [],
     latestTriageByMessage(supabase, ids),
   ]);
   const threads = threadRows.filter(thread => visibleProject(access, thread.project_id));
-  const [names, addresses, forwarders, filed] = await Promise.all([
+  const [names, forwarders, filed] = await Promise.all([
     projectNames(supabase, threads.map((thread) => thread.project_id as string)),
-    projectAddresses(supabase, threads.map((thread) => thread.project_address_id)),
     forwarderNames(supabase, messages),
     conversationProjects(supabase, threadIds, access),
   ]);
@@ -336,7 +320,7 @@ export async function listMessages(
         auto_mail_reason: message.auto_mail_reason,
         sorting: sortingOf(message),
         // The strongest of its projects, as older readers know it.
-        project: threadProject(thread, names, addresses),
+        project: threadProject(thread, names),
         projects: filed.get(message.thread_id as string) ?? [],
         candidate_project_ids: [...new Set(candidates.filter((row) => row.message_id === message.id && visibleProject(access, row.project_id)).map((row) => row.project_id))],
         attachment_count: attachments.filter((row) => row.message_id === message.id).length,
@@ -505,7 +489,7 @@ async function rowsOrNone<T extends Row>(query: PromiseLike<{ data: unknown; err
  * inbox's owner, else the member the inbox sends its decisions to, else
  * nobody (null). Their addresses: their member email, the endpoints they own,
  * and for a personal inbox its address, routing address, aliases and every
- * endpoint (project address) that delivers to it. Compared by addressKey.
+ * address that delivers to it. Compared by addressKey.
  */
 async function inboxPerson(supabase: SupabaseClient, inboxId: string, decisionMemberId: string | null): Promise<Set<string> | null> {
   const [inbox] = await rowsOrNone<Row>(comms(supabase).from('inboxes').select('owner_member_id, address, routing_address, aliases').eq('id', inboxId));
@@ -562,7 +546,7 @@ export async function messageDetail(supabase: SupabaseClient, message: Accessibl
 async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMessage, memberId: string | null, maxChars: number, access: AccessContext | null | undefined, textOffset: number | null): Promise<Row> {
   const [inbox, thread, threadMessages, meeting, handling] = await Promise.all([
     comms(supabase).from('inboxes').select('id, name, address, agent_readable_types').eq('id', message.inbox_id).single(),
-    comms(supabase).from('conversations').select('id, subject_normalized, project_id, project_source, project_address_id, summary, last_message_at').eq('id', message.thread_id).single(),
+    comms(supabase).from('conversations').select('id, subject_normalized, project_id, project_source, summary, last_message_at').eq('id', message.thread_id).single(),
     rows<Row>(comms(supabase).from('messages')
       .select(`id, channel, status, subject, received_at, sent_at, text_body, html_body, new_text, is_forward, auth, auto_mail_reason, internet_message_id, kind, topic, sort_action, sort_reason, superseded_by, ${ROUTING_COLUMNS}`)
       .eq('thread_id', message.thread_id)
@@ -620,9 +604,8 @@ async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMe
       ])
     : [[], new Set<string>()];
   const inTrash = (task: Row) => !live.has(task.id as string) || !!(task.project as { deleted_at: string | null } | null)?.deleted_at;
-  const [names, addresses, forwarders, filed, scope] = await Promise.all([
+  const [names, forwarders, filed, scope] = await Promise.all([
     projectNames(supabase, [thread.data.project_id, ...candidates.map((row) => row.project_id as string), ...tasks.map((task) => task.project_id as string)]),
-    projectAddresses(supabase, [thread.data.project_address_id]),
     forwarderNames(supabase, threadMessages),
     conversationProjects(supabase, [message.thread_id]),
     projectScope(supabase, message.id),
@@ -768,7 +751,7 @@ async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMe
       // A meeting's details: title, times, organizer and its Google Doc (organizer-written: data).
       ...(meeting.data ? { meeting: meeting.data } : {}),
       // The strongest of its projects, as older readers know it.
-      project: threadProject(thread.data as Row, names, addresses),
+      project: threadProject(thread.data as Row, names),
       // Every project the conversation is filed on, strongest first.
       projects: filed.get(message.thread_id) ?? [],
       // The projects this email may touch: each item goes on one of them.

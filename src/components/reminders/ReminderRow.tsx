@@ -13,7 +13,7 @@ import { ReminderWhenEditor } from './ReminderWhenEditor';
 import { Avatar } from '@/components/ui/Avatar';
 import { toast } from '@/components/ui/Toast';
 import { ReminderOwnerPicker, reminderOwnerWords, useReminderOwnerChoices } from './ReminderOwnerPicker';
-import { addDays, dayKey, nextMonday, reminderGroup, whenLabel } from '@/lib/reminders';
+import { addDays, dayKey, nextMonday, reminderGroup, reminderZone, whenLabel } from '@/lib/reminders';
 import { taskPath } from '@/lib/task-path';
 
 const WHEN_TONE = {
@@ -37,7 +37,7 @@ interface ReminderRowProps {
 }
 
 export function ReminderRow({ reminder, showContext = false, withinProjectId, variant = 'compact', onOpenTask }: ReminderRowProps) {
-  const { updateReminder, deleteReminder, tasks, getProject, getTeamMember } = useApp();
+  const { updateReminder, deleteReminder, tasks, getProject, getTeamMember, team } = useApp();
   const { teamMemberId, access } = useAuth();
   const [editingTitle, setEditingTitle] = useState(false);
   const [title, setTitle] = useState(reminder.title);
@@ -48,8 +48,9 @@ export function ReminderRow({ reminder, showContext = false, withinProjectId, va
   const canChangeOwner = !!ownerChoices && ownerChoices.length > 1;
 
   const done = reminder.status === 'done';
-  const group = reminderGroup(reminder);
-  const when = whenLabel(reminder);
+  const zone = reminderZone(reminder, team);
+  const group = reminderGroup(reminder, undefined, zone);
+  const when = whenLabel(reminder, undefined, zone);
   const canDelete = reminder.owner_id === teamMemberId || reminder.created_by === teamMemberId || canManageAllTasks(access);
   const owner = reminder.owner_id !== teamMemberId ? getTeamMember(reminder.owner_id) : undefined;
   const task = showContext && reminder.task_id ? tasks.find(t => t.id === reminder.task_id) : undefined;
@@ -125,7 +126,7 @@ export function ReminderRow({ reminder, showContext = false, withinProjectId, va
         <div className="flex-1 min-w-0">
           {editingTitle ? (
             <form onSubmit={(e) => { e.preventDefault(); saveTitle(); }}>
-              <TextInput value={title} onChange={setTitle} onBlur={saveTitle} autoFocus size="sm" aria-label="Reminder text" />
+              <TextInput value={title} onChange={setTitle} onBlur={saveTitle} autoFocus aria-label="Reminder text" />
             </form>
           ) : bandTask && onOpenTask ? (
             <button
@@ -214,7 +215,7 @@ export function ReminderRow({ reminder, showContext = false, withinProjectId, va
       <div className="flex-1 min-w-0">
         {editingTitle ? (
           <form onSubmit={(e) => { e.preventDefault(); saveTitle(); }}>
-            <TextInput value={title} onChange={setTitle} onBlur={saveTitle} autoFocus size="sm" aria-label="Reminder text" />
+            <TextInput value={title} onChange={setTitle} onBlur={saveTitle} autoFocus aria-label="Reminder text" />
           </form>
         ) : (
           <p className={`text-sm leading-snug break-words ${done ? 'text-zinc-500 line-through' : 'text-zinc-200'}`}>

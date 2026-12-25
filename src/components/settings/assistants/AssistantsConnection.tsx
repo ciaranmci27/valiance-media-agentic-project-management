@@ -36,8 +36,8 @@ function GuideLink({ children = 'How to connect your AI server' }: { children?: 
  * The AI server card's Assistants line (AI > Setup): the AI server is the
  * server that runs your agents and assistants. The app holds each
  * assistant's settings, chat and record; it never runs the AI itself. Until
- * the server connects, every assistant stays "Getting ready", then "Not
- * working". The steps make the assistants key here (assistants.provision,
+ * the server connects, every assistant stays "Starting", then
+ * "Offline". The steps make the assistants key here (assistants.provision,
  * webhooks.manage and the scopes the assistants need), shown once, link the
  * guide, and read "Waiting for your AI server" until it collects its first
  * assistant's key, then "Connected". Status rows that need it point here
@@ -123,7 +123,7 @@ export function AssistantsConnection({ assistantsOn }: { assistantsOn: boolean }
             <Step n={2} done={state !== 'none'} title="Give it to your AI server" line="Use it only on your separate host. Keep it private.">
               <div className="mt-1.5"><GuideLink /></div>
             </Step>
-            <Step n={3} done={false} title="Your AI server starts each assistant" line="It collects every assistant's own key and listens for their chat. Assistants read Getting ready until then." />
+            <Step n={3} done={false} title="Your AI server starts each assistant" line="It collects every assistant's own key and listens for their chat. Assistants read Starting until then." />
           </ol>
           {state === 'waiting' && (
             <p className="text-xs text-zinc-500">Lost the key? <button type="button" onClick={() => void makeKey()} disabled={busy}

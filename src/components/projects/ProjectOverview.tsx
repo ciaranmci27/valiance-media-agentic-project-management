@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
-import { compareReminders, nextReminderFor, reminderGroup, whenLabel } from '@/lib/reminders';
+import { compareReminders, nextReminderFor, reminderGroup, reminderZone, whenLabel } from '@/lib/reminders';
 import { invoiceOutstanding } from '@/lib/invoice-payments';
 import { computeInvoiceSummary } from '@/lib/invoice-summary';
 import { getWorkedHours } from '@/lib/time-entry-utils';
@@ -96,7 +96,7 @@ function ProjectActivityCard({ projectId }: { projectId: string }) {
  */
 export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContacts, onEditProject, can }: ProjectOverviewProps) {
   const {
-    getProject, getTasksByProject, getTeamMember, getContactsByProject, reminders, addReminder, updateProject,
+    team, getProject, getTasksByProject, getTeamMember, getContactsByProject, reminders, addReminder, updateProject,
     getInvoicesByProject, getTimeEntriesByProject, getPortalSettings, getPortalUpdates, loadErrors, refreshData,
   } = useApp();
   const { isDemoMode } = useDemo();
@@ -108,14 +108,14 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
 
   // ── Needs you ──
   const dueReminders = reminders
-    .filter(r => r.project_id === projectId && r.status === 'open' && ['overdue', 'today'].includes(reminderGroup(r)))
+    .filter(r => r.project_id === projectId && r.status === 'open' && ['overdue', 'today'].includes(reminderGroup(r, undefined, reminderZone(r, team))))
     .sort(compareReminders);
   // The project's own reminders (no task) that are not due yet. Shown under
   // Needs you as Later, never counted: a task's reminders already show as
   // its next step in In progress.
   const laterReminders = reminders
     .filter(r => r.project_id === projectId && r.task_id === null && r.status === 'open'
-      && ['upcoming', 'no_date'].includes(reminderGroup(r)))
+      && ['upcoming', 'no_date'].includes(reminderGroup(r, undefined, reminderZone(r, team))))
     .sort(compareReminders);
 
   const invoicesFailed = can.invoices && loadErrors.includes('invoices');
@@ -321,8 +321,9 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
               {inProgress.slice(0, IN_PROGRESS_LIMIT).map(task => {
                 const people = assignees(task);
                 const next = nextReminderFor(reminders, task.id)?.next;
-                const nextWhen = next ? whenLabel(next) : null;
-                const nextOverdue = next ? reminderGroup(next) === 'overdue' : false;
+                const nextZone = next ? reminderZone(next, team) : undefined;
+                const nextWhen = next ? whenLabel(next, undefined, nextZone) : null;
+                const nextOverdue = next ? reminderGroup(next, undefined, nextZone) === 'overdue' : false;
                 const due = task.due_date ? `Due ${shortDate(task.due_date)}` : null;
                 return (
                   <button key={task.id} type="button" onClick={() => onOpenTask(task.id)} className={ROW_CLASS}>
@@ -394,7 +395,6 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
                         onChange={(v) => updateProject(projectId, { [field]: v || null })}
                         placeholder="Not set"
                         ariaLabel={field === 'start_date' ? 'Start date' : 'Due date'}
-                        size="sm"
                         clearable
                         maxDate={field === 'start_date' ? project?.due_date || undefined : undefined}
                         minDate={field === 'due_date' ? project?.start_date || undefined : undefined}

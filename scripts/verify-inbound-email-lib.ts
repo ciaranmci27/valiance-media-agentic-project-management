@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict';
 import { normalizeSubject, hasForwardPrefix } from '../src/lib/communications/email/subject';
 import { chooseThread, referencedIds } from '../src/lib/communications/email/threading';
-import { mergeClientSenders, resolveMapping, threadProjectDecision } from '../src/lib/communications/mapping';
+import { mergeClientSenders, resolveMapping } from '../src/lib/communications/mapping';
 import { detectAutoMail } from '../src/lib/communications/email/auto-mail';
 import { extractNewText, isForwardedMessage } from '../src/lib/communications/email/quoted';
 import { htmlToText } from '../src/lib/communications/email/html-text';
@@ -104,12 +104,6 @@ async function main() {
   check([single.project_id, single.candidates.length, single.candidate_project_ids], ['p1', 2, ['p1']], 'one project by contact and domain is mapped');
   const several = resolveMapping({ contactProjectIds: ['p1', 'p2'], domainProjectIds: [] });
   check([several.project_id, several.candidate_project_ids], [null, ['p1', 'p2']], 'several candidates leave the project open');
-  const viaAddress = { id: 'a1', project_id: 'p7' };
-  check(threadProjectDecision({ project_id: 'p9' }, single, null).project_id, null, 'a thread keeps its project');
-  check(threadProjectDecision({ project_id: 'p9' }, single, viaAddress).project_id, null, 'a thread keeps its project over a project address');
-  check(threadProjectDecision({ project_id: null }, single, null), { project_id: 'p1', project_source: 'mapped', project_address_id: null }, 'a thread without one takes the mapping');
-  check(threadProjectDecision(null, single, viaAddress), { project_id: 'p7', project_source: 'address', project_address_id: 'a1' }, 'a project address outranks the mapping');
-  check(threadProjectDecision(null, several, viaAddress).project_id, 'p7', 'a project address settles several candidates');
 
   // Public domains.
   for (const domain of ['gmail.com', 'outlook.com', 'hotmail.co.uk', 'yahoo.fr', 'gmx.de', 'icloud.com', 'proton.me', 'aol.com', 'live.com', 'googlemail.com'])
@@ -564,8 +558,6 @@ async function main() {
   check([senderTwice.project_id, senderTwice.candidate_project_ids], [null, ['p1', 'p2']], 'one sender on two projects leaves the project open');
   const senderAndContact = resolveMapping({ contactProjectIds: ['p1'], domainProjectIds: [], senderProjectIds: ['p1'] });
   check([senderAndContact.project_id, senderAndContact.candidates.map((c) => c.reason)], ['p1', ['contact', 'sender']], 'contact and sender on one project map it');
-  check(threadProjectDecision(null, bySender, { id: 'a1', project_id: 'p7' }), { project_id: 'p7', project_source: 'address', project_address_id: 'a1' },
-    'a project address outranks a sender match');
   check([validateClientSenderAddress(' Bob@GMAIL.com '), validateClientSenderAddress('bob').ok],
     [{ ok: true, address: 'bob@gmail.com' }, false], 'a sender address is lowercased, public services allowed; a non-address is refused');
   const merged = mergeClientSenders(

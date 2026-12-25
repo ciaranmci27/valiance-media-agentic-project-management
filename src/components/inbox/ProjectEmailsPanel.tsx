@@ -1,6 +1,6 @@
 'use client';
 
-import { AtSign, Globe, Mail, Route, Users } from 'lucide-react';
+import { Globe, Mail, Route, Users } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { useFillHeight } from '@/lib/use-fill-height';
 import { InboxView, type InboxLink } from './InboxView';
@@ -8,7 +8,7 @@ import { InboxView, type InboxLink } from './InboxView';
 const ROUTES = [
   { icon: Users, title: 'From a contact', body: 'Anyone on this project’s contact list.' },
   { icon: Globe, title: 'From a sender domain', body: 'Everyone at a company, like @partner.com.' },
-  { icon: AtSign, title: 'To the project’s address', body: 'Its own address, like project@yourdomain.' },
+  { icon: Mail, title: 'Filed by hand', body: 'Any email someone files here from the Inbox.' },
 ];
 
 /**

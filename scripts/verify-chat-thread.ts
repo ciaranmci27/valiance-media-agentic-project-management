@@ -436,11 +436,11 @@ async function refusedFiles() {
 // The line above the message box while an agent cannot answer names how it is, in the agent lists' words.
 {
   const away = (state: AppChatAgent['state'], state_words: string | null) => awayLine({ name: 'Ashley', state, state_words });
-  check('away line: paused, on hold, offline and getting ready each say so', away('paused', 'Paused') === "Ashley is paused. It gets your message when it's back."
-    && away('on_hold', 'On hold') === "Ashley is on hold. It gets your message when it's back."
+  check('away line: paused, offline and starting each say so', away('paused', 'Paused') === "Ashley is paused. It gets your message when it's back."
+    && away('on_hold', 'Paused') === "Ashley is paused. It gets your message when it's back."
     && away('offline', "Can't answer right now") === "Ashley is offline. It gets your message when it's back."
-    && away('offline', 'Getting ready') === "Ashley is getting ready. It gets your message when it's back."
-    && away('not_responding', 'Not responding') === "Ashley is not responding. It gets your message when it's back.");
+    && away('offline', 'Starting') === "Ashley is starting. It gets your message when it's back."
+    && away('not_responding', 'Not responding') === "Ashley is offline. It gets your message when it's back.");
   check('away line: a used-up AI budget and a host that is down read as sentences', away('on_hold', 'AI budget used up') === "Ashley's AI budget is used up. It gets your message when it's back."
     && away('on_hold', "Can't answer right now") === "Ashley can't answer right now. It gets your message when it's back.");
   check('away line: a used-up AI budget says the server\'s line (who was told) once, so the row under the message is Extend alone',

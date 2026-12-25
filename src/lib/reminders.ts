@@ -1,15 +1,18 @@
-import type { Reminder } from '@/lib/types';
+import type { Reminder, TeamMember } from '@/lib/types';
 import { parseDateOnly } from '@/lib/date-utils';
 import { appLocale } from '@/lib/region';
 import { canBeAssignedInProject } from '@/lib/access-control';
+import { appTimeZone, profileTimeZone } from '@/lib/time-zone';
 
 /**
  * How reminders read on screen: when each is due, which group it sits in,
- * and which one is a task's next step. Dates are the viewer's local days;
- * a dated reminder with no time is due at 8 am (the bell's hour).
+ * and which one is a task's next step. A reminder is due by its owner's
+ * clock, as the bell rings it (pm.send_due_reminders): pass the owner's zone
+ * for someone else's; the default is the viewer's own profile zone. One with
+ * no time is due at 8 am (the bell's hour).
  */
 
-export const DEFAULT_REMINDER_HOUR = 8;
+const DEFAULT_REMINDER_TIME = '08:00';
 
 /** A local day as YYYY-MM-DD. */
 export function dayKey(date: Date): string {
@@ -45,13 +48,25 @@ export function toTimeInput(time: string | null): string {
   return time ? time.slice(0, 5) : '';
 }
 
-/** The moment a dated reminder is due, in the viewer's local time. */
-export function dueMoment(reminder: Pick<Reminder, 'remind_on' | 'remind_at'>): Date | null {
-  if (!reminder.remind_on) return null;
-  const date = parseDateOnly(reminder.remind_on);
-  const [h, m] = (reminder.remind_at ?? `${DEFAULT_REMINDER_HOUR}:00`).split(':').map(Number);
-  date.setHours(h, m || 0, 0, 0);
-  return date;
+const clocks = new Map<string, Intl.DateTimeFormat>();
+
+/** The day (YYYY-MM-DD) and time (HH:MM:SS) a clock in the zone shows. Formatters are kept: lists ask once per row. */
+function clockIn(zone: string, now: Date): { day: string; time: string } {
+  let clock = clocks.get(zone);
+  if (!clock) {
+    clock = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    });
+    clocks.set(zone, clock);
+  }
+  const part = Object.fromEntries(clock.formatToParts(now).map(({ type, value }) => [type, value]));
+  return { day: `${part.year}-${part.month}-${part.day}`, time: `${part.hour}:${part.minute}:${part.second}` };
+}
+
+/** The clock a reminder is due by: its owner's zone, or the viewer's own when the owner is not in the list. */
+export function reminderZone(reminder: Pick<Reminder, 'owner_id'>, team: readonly TeamMember[]): string {
+  const owner = team.find(member => member.id === reminder.owner_id);
+  return owner ? profileTimeZone(owner) : appTimeZone();
 }
 
 export type ReminderGroup = 'overdue' | 'today' | 'upcoming' | 'no_date' | 'done';
@@ -64,22 +79,22 @@ export const REMINDER_GROUP_LABELS: Record<ReminderGroup, string> = {
   done: 'Done',
 };
 
-export function reminderGroup(reminder: Reminder, now: Date = new Date()): ReminderGroup {
+export function reminderGroup(reminder: Reminder, now: Date = new Date(), zone: string = appTimeZone()): ReminderGroup {
   if (reminder.status === 'done') return 'done';
   if (!reminder.remind_on) return 'no_date';
-  const today = dayKey(now);
+  const { day: today, time } = clockIn(zone, now);
   if (reminder.remind_on < today) return 'overdue';
   if (reminder.remind_on > today) return 'upcoming';
   // Today: a set time that has passed is overdue; the default 8 am is not,
   // so "today" stays today all day.
-  if (reminder.remind_at && (dueMoment(reminder)?.getTime() ?? 0) < now.getTime()) return 'overdue';
+  if (reminder.remind_at && reminder.remind_at < time) return 'overdue';
   return 'today';
 }
 
 /** Short "when" for a reminder: "Today 2:30 pm", "Tomorrow", "Fri", "Oct 30". */
-export function whenLabel(reminder: Pick<Reminder, 'remind_on' | 'remind_at'>, now: Date = new Date()): string | null {
+export function whenLabel(reminder: Pick<Reminder, 'remind_on' | 'remind_at'>, now: Date = new Date(), zone: string = appTimeZone()): string | null {
   if (!reminder.remind_on) return null;
-  const today = dayKey(now);
+  const today = clockIn(zone, now).day;
   const date = parseDateOnly(reminder.remind_on);
   let label: string;
   if (reminder.remind_on === today) label = 'Today';
@@ -90,11 +105,14 @@ export function whenLabel(reminder: Pick<Reminder, 'remind_on' | 'remind_at'>, n
   } else {
     label = date.toLocaleDateString(appLocale(), {
       month: 'short', day: 'numeric',
-      ...(date.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}),
+      ...(date.getFullYear() !== Number(today.slice(0, 4)) ? { year: 'numeric' } : {}),
     });
   }
   return reminder.remind_at ? `${label} ${timeLabel(reminder.remind_at)}` : label;
 }
+
+/** When it is due on its owner's clock, as text that sorts. */
+const dueKey = (reminder: Reminder) => reminder.remind_on && `${reminder.remind_on}T${reminder.remind_at ?? DEFAULT_REMINDER_TIME}`;
 
 /**
  * Open reminders in the order they matter: dated ones by when they are due,
@@ -103,11 +121,10 @@ export function whenLabel(reminder: Pick<Reminder, 'remind_on' | 'remind_at'>, n
 export function compareReminders(a: Reminder, b: Reminder): number {
   if (a.status !== b.status) return a.status === 'open' ? -1 : 1;
   if (a.status === 'done') return (b.completed_at ?? '').localeCompare(a.completed_at ?? '');
-  const ad = dueMoment(a)?.getTime();
-  const bd = dueMoment(b)?.getTime();
-  if (ad !== undefined && bd !== undefined && ad !== bd) return ad - bd;
-  if (ad !== undefined && bd === undefined) return -1;
-  if (ad === undefined && bd !== undefined) return 1;
+  const [ad, bd] = [dueKey(a), dueKey(b)];
+  if (ad && bd && ad !== bd) return ad < bd ? -1 : 1;
+  if (ad && !bd) return -1;
+  if (!ad && bd) return 1;
   return a.created_at.localeCompare(b.created_at);
 }
 

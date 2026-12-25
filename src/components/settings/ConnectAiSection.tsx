@@ -206,7 +206,7 @@ export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false, anchor }
                 description="Connect a tool to use it with your projects and tasks." />
             )
           ) : (
-            <div className="card-scroll">
+            <div className={view.connections.length > 3 ? 'card-scroll' : 'grow'}>
               <p className="mb-2 text-xs font-medium text-zinc-400">Connected apps</p>
               <ul className="divide-y divide-white/[0.06] overflow-hidden rounded-lg border border-white/[0.08]" aria-label="Connected apps">
                 {view.connections.map((connection) => (

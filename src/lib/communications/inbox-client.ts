@@ -4,7 +4,7 @@ import { configuredRelay } from './email/relay';
 import { demoInbox, demoInboxSettings } from './inbox-demo';
 import type {
   AgentWorkUndo, ClientEmailDomain, InboxPlanItem, ClientSenderAddress, ClientSenderAddressList, InboxReplyDraft, MeetingAddAllResult, MeetingDismissResult, MeetingDismissUndo, InboxSettings, InboxSettingsInput, InboxSettingsList, InboxTab, InboxThreadDetail, InboxThreadList,
-  InboxMemberList, InboxMemberRole, InboxMembershipList, MxStatus, MyInboxInput, MyInboxList, PersonalInboxHealth, ProjectEmailAddress, ProjectEmailAddressInput, ProjectEmailAddressList, SetThreadProjectRequest, SetThreadProjectResult,
+  InboxMemberList, InboxMemberRole, InboxMembershipList, MxStatus, MyInboxInput, MyInboxList, PersonalInboxHealth, SetThreadProjectRequest, SetThreadProjectResult,
   OwnDomain, TaskSourceEmails, YourAddress, YourAddressInput, YourAddressList, YourAddressPatchInput,
   InboxFilter, ThreadHandledResult, ThreadHandledUndo,
 } from './inbox-types';
@@ -360,21 +360,6 @@ export function inboxClient(isDemo: boolean) {
     async removeSender(projectId: string, senderId: string): Promise<void> {
       if (isDemo) return demoInbox.removeSender(projectId, senderId);
       await call(`/api/workspace/projects/${projectId}/email-senders/${senderId}`, { method: 'DELETE' });
-    },
-    listAddresses(projectId: string): Promise<ProjectEmailAddressList> {
-      return isDemo ? demoInbox.listAddresses(projectId) : call(`/api/workspace/projects/${projectId}/email-addresses`);
-    },
-    addAddress(projectId: string, input: ProjectEmailAddressInput): Promise<ProjectEmailAddress> {
-      return isDemo ? demoInbox.addAddress(projectId, input) : post(`/api/workspace/projects/${projectId}/email-addresses`, input);
-    },
-    updateAddress(projectId: string, addressId: string, input: Partial<ProjectEmailAddressInput>): Promise<ProjectEmailAddress> {
-      return isDemo
-        ? demoInbox.updateAddress(projectId, addressId, input)
-        : patch(`/api/workspace/projects/${projectId}/email-addresses/${addressId}`, input);
-    },
-    async removeAddress(projectId: string, addressId: string): Promise<void> {
-      if (isDemo) return demoInbox.removeAddress(projectId, addressId);
-      await call(`/api/workspace/projects/${projectId}/email-addresses/${addressId}`, { method: 'DELETE' });
     },
   };
 }

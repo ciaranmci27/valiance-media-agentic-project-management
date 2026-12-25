@@ -313,14 +313,13 @@ function InlineAdd({ label, placeholder, onAdd }: { label: string; placeholder: 
         onChange={setText}
         placeholder={placeholder}
         aria-label={label}
-        size="sm"
         className="flex-1"
         autoFocus
         // preventDefault marks the Escape as handled, so the panel stays open.
         onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } }}
         onBlur={() => { if (!text.trim()) close(); }}
       />
-      <Button type="submit" size="sm" disabled={!text.trim()}>Add</Button>
+      <Button type="submit" disabled={!text.trim()}>Add</Button>
     </form>
   );
 }
@@ -701,7 +700,6 @@ export function TaskDetailContent({
               onChange={(v) => updateTask(task.id, { due_date: v || null })}
               placeholder="Not set"
               ariaLabel="Due date"
-              size="sm"
               clearable
               inputClassName={`${INLINE_DATE_CLASS} ${dueOverdue ? '!text-red-300' : ''}`}
             />
@@ -961,7 +959,6 @@ export function TaskDetailContent({
                     }}
                     aria-label="Edit criterion"
                     autoFocus
-                    size="sm"
                   />
                 </form>
               ) : (
@@ -1116,7 +1113,6 @@ export function TaskDetailContent({
                           aria-label="Edit comment"
                           autoFocus
                           rows={2}
-                          size="sm"
                         />
                         <div className="flex gap-2">
                           <Button type="submit" size="sm" disabled={edit.saving || !edit.text.trim()}>
@@ -1150,7 +1146,6 @@ export function TaskDetailContent({
             error={reply.failed ? 'Comment not sent. Try again.' : undefined}
             placeholder="Write a comment"
             aria-label="Write a comment"
-            size="sm"
             rows={1}
             autoResize
             maxHeight={160}

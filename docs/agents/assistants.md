@@ -16,7 +16,7 @@ For admins. Give every person their own AI assistant: it keeps their tasks and r
 2. In **AI Agents > Setup**, turn on **Allow personal assistants**.
 3. Choose **Edit name** to set an optional name such as "Helper". The sidebar and each person's page use this name.
 
-Turning assistants off puts every assistant on hold: its writes answer `423 assistants_off` (reads, heartbeats and telemetry still work), nobody new gets one, and chat gets "Assistants are off in this workspace right now." People still see theirs on their page, on hold, with Pause, Undo and the switches.
+Turning assistants off pauses every assistant: its writes answer `423 assistants_off` (reads, heartbeats and telemetry still work), nobody new gets one, and chat gets "Assistants are off in this workspace right now." People still see theirs on their page, on hold, with Pause, Undo and the switches.
 
 ### 2. Choose who gets one
 
@@ -124,7 +124,7 @@ When the person's assistant will not answer right now, the app says so itself, u
 
 | Assistant | Answer | The message |
 |---|---|---|
-| On hold | "Nova is on hold for now. It will reply when it's back." | Recorded and sent to it; it answers once resumed |
+| Paused on its agent page, or with every agent | "Nova is paused for now. It will reply when it's back." | Recorded and sent to it; it answers once resumed |
 | Paused by them | "Nova is paused. Resume it on your Assistant page and it will pick up what you sent." with a link | Held, then sent to it when resumed (the newest 20, oldest first; older ones are kept, not sent) |
 | Paused by an admin | "Nova was paused by an admin. It will pick up what you sent when they resume it." | Held, then sent when resumed, the same way |
 | Not connected, or its service stopped | "Nova can't answer right now: its key expired or was revoked. Your admin has been told." (the reason, then who fixes it: "Fix it in AI > Setup." for an Owner, or when nobody else could be told) | Recorded and sent to it |
@@ -171,19 +171,19 @@ The server enforces each one. The assistant is also told in words, so it does no
 
 ## Troubleshooting "paused"
 
-AI > Setup > **Status** lists every assistant. Each one that needs you says why; **Fix** opens the AI server card's Assistants line. The person sees "Not working" with the reason and who fixes it ("Your admin has been told" only when someone was; an Owner, or someone nobody else could be told about, reads "Fix it in AI > Setup"). The admin gets a notification, at most once a day: an Owner's opens the AI server card, another admin's opens the agent's page.
+AI Agents lists every assistant with its status, and AI > Setup counts the ones that need you, with a link there. Open one to see why and what to do. The person sees "Offline" with the reason and who fixes it ("Your admin has been told" only when someone was; an Owner, or someone nobody else could be told about, reads "Fix it in AI > Setup"). The admin gets a notification, at most once a day: an Owner's opens the AI server card, another admin's opens the agent's page.
 
 | Status | Why | Fix |
 |---|---|---|
-| Getting ready | Just made. The AI server has not collected its key yet (it has 15 minutes). | Check the service is running and polling `needs_key=true`. |
-| Not working: "It was never connected to the service that runs it." | No key after 15 minutes. | Connect the AI server (AI > Setup > AI server). |
-| Not working: "Its key expired or was revoked." | It had a key, and it ran out or was revoked (or its person was suspended and is back). | Have the service collect a new key (`POST /api/v1/assistants/{id}/key`). If one exists but is expiring, rotate it instead. |
-| Not working: "The service that runs it stopped reporting." | Its last heartbeat is older than three of its promised intervals. | Restart the service. Check it beats for this assistant. |
+| Starting | Just made. The AI server has not collected its key yet (it has 15 minutes). | Check the service is running and polling `needs_key=true`. |
+| Offline: "It was never connected to the service that runs it." | No key after 15 minutes. | Connect the AI server (AI > Setup > AI server). |
+| Offline: "Its key expired or was revoked." | It had a key, and it ran out or was revoked (or its person was suspended and is back). | Have the service collect a new key (`POST /api/v1/assistants/{id}/key`). If one exists but is expiring, rotate it instead. |
+| Offline: "The service that runs it stopped reporting." | Its last heartbeat is older than three of its promised intervals. | Restart the service. Check it beats for this assistant. |
 | Paused by them | The person pressed Pause. | Only they resume it, from their page. |
-| On hold: "Assistants are off." | An Owner switched assistants off. | Turn them on in AI > Setup. |
-| On hold: "Paused by an admin." | Someone other than the person suspended the assistant's account. Deliberate, so nobody is notified. | Reactivate it from the Team page or its agent page. |
-| On hold: "Every agent is paused." | An Owner paused every agent (Settings > Security). | Resume agents there. |
-| On hold: "Paused on its agent page." | Someone paused this agent from its profile or with `paused: true`. | Resume it on its agent page. |
-| On hold: "On hold, and the service that runs it is not responding." | On hold, and its service also stopped reporting (the same rule as above). Resuming alone will not bring it back. | Restart the service, then resume. |
+| Paused: "Assistants are off." | An Owner switched assistants off. | Turn them on in AI > Setup. |
+| Paused: "Paused by an admin." | Someone other than the person suspended the assistant's account. Deliberate, so nobody is notified. | Reactivate it from the Team page or its agent page. |
+| Paused: "Every agent is paused." | An Owner paused every agent (Settings > Security). | Resume agents there. |
+| Paused: "Paused on its agent page." | Someone paused this agent from its profile or with `paused: true`. | Resume it on its agent page. |
+| Paused: "Paused, and the service that runs it is not responding." | Paused, and its service also stopped reporting (the same rule as above). Resuming alone will not bring it back. | Restart the service, then resume. |
 
-On hold is deliberate, so nobody is notified, unless its service also stopped reporting: then the admins get the same notification as above, at most once a day. The person sees "On hold" on their page, with why. While on hold the assistant can still read and report, but its other writes answer `423`, replies in chat included: chat messages are still recorded and sent to it, and it answers once resumed. See [Limits and pause](work-loop.md#limits-and-pause).
+A pause is deliberate, so nobody is notified, unless its service also stopped reporting: then the admins get the same notification as above, at most once a day. The person sees "Paused" on their page, with why. Until it is resumed the assistant can still read and report, but its other writes answer `423`, replies in chat included: chat messages are still recorded and sent to it, and it answers once resumed. See [Limits and pause](work-loop.md#limits-and-pause).

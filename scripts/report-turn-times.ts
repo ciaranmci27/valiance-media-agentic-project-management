@@ -20,11 +20,10 @@
  *   and one handled without a reply are counted but left out of both.
  */
 import { Client } from 'pg';
+import { isFailedReply } from '../src/lib/chat/failed-reply';
 
 export type Query = <T>(sql: string, params: unknown[]) => Promise<T[]>;
 
-/** The runtime's reply when a turn failed (runtime/agent_runtime/chat.py, FAILED_REPLY). */
-export const FAILED_REPLY_PREFIX = "Sorry, I couldn't finish that just now.";
 const DAY_MS = 86_400_000;
 export const BUCKETS = ['0 steps', '1-2 steps', '3+ steps', 'steps not recorded', 'all'] as const;
 export type Bucket = (typeof BUCKETS)[number];
@@ -176,7 +175,7 @@ async function period(query: Query, agentId: string, label: Period['label'], fro
     const hasReply = row.reply_status !== null;
     if (!hasReply && ['pending', 'notified'].includes(row.request_status)) { open++; continue; }
     if (!hasReply && row.request_status !== 'unanswered') { handledWithoutReply++; continue; }
-    const failed = !hasReply || row.reply_status === 'failed' || (row.reply_text ?? '').startsWith(FAILED_REPLY_PREFIX);
+    const failed = !hasReply || row.reply_status === 'failed' || isFailedReply(row.reply_text);
     const steps = Array.isArray(row.steps) ? row.steps : null;
     const stepMs = (steps ?? []).reduce((total, step) => total + (count(step?.ms) ?? 0), 0);
     const worked = count(row.worked_ms);

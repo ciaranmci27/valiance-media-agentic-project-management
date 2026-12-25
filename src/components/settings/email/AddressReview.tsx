@@ -217,7 +217,7 @@ export function AddressReview({
         }}
         returnFocus={() => toggleRef.current ?? fallbackFocus()}
         title={`Make ${domainTarget ?? 'this domain'} yours?`}
-        message={`Every address on ${domainTarget ?? 'it'}, listed or not, will read as written to you: ${handler} treats mail to any of them as a message addressed to you, and none is suggested here again. Listed addresses keep their project and whose. You can remove the domain later under Your domains.`}
+        message={`Every address on ${domainTarget ?? 'it'}, listed or not, will read as written to you: ${handler} treats mail to any of them as a message addressed to you, and none is suggested here again. Listed addresses keep whose they are. You can remove the domain later under Your domains.`}
         confirmLabel="Make it yours"
         variant="default"
       />

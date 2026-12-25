@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { comms } from '@/lib/communications/db';
 import { INBOUND_EMAIL_BUCKET, MAX_OBJECT_BYTES } from '../email/storage-limits';
 import { mapAddresses } from '../map-addresses';
-import { threadProjectDecision } from '../mapping';
 import { pmStorage } from '@/lib/supabase/storage';
 
 /**
@@ -255,7 +254,8 @@ export async function ingestMeetingPackage(
     p_decision: {
       status: 'new',
       thread_id: conversationId,
-      ...threadProjectDecision(conversationRow.data as { project_id: string | null }, mapping, null),
+      // A conversation already on a project keeps it.
+      project_id: (conversationRow.data as { project_id: string | null }).project_id ? null : mapping.project_id,
       routing_basis: 'team_recipients',
       forwarded_by_member_id: memberId,
       candidates: mapping.candidates,

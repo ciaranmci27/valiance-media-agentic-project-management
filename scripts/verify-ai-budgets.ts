@@ -705,6 +705,8 @@ async function main() {
 
     // ── A company agent's own budget: held the same way, and extending it lifts its limits' hard stop ──
     const cog = await member('Cog', 'agent');
+    // Past its first minutes: one still starting holds chat for that reason instead.
+    await run("UPDATE pm.team_members SET created_at = now() - interval '1 day' WHERE id = $1", [cog.id]);
     await run('INSERT INTO pm.agent_owners (agent_id, member_id) VALUES ($1, $2)', [cog.id, adam.id]);
     await lib.setAiBudget(service, as(adam, 'admin'), { scope: 'member', member_id: cog.id, monthly_usd: 5 });
     await spend(cog.id, 5);

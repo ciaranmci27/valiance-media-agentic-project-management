@@ -854,7 +854,6 @@ function SlotEditor({ field, value, defaultValue, onChange, onReset, disabled }:
           rows={field.rows ?? 3}
           placeholder={field.placeholder}
           disabled={disabled}
-          size="sm"
           autoResize
         />
       ) : (
@@ -863,7 +862,6 @@ function SlotEditor({ field, value, defaultValue, onChange, onReset, disabled }:
           onChange={onChange}
           placeholder={field.placeholder}
           disabled={disabled}
-          size="sm"
         />
       )}
     </div>

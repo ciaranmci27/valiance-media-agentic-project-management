@@ -9,12 +9,13 @@ import { useRemembered } from '@/lib/use-remembered';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
 import { agentsListRead, agentTreeRead, runningAgentRunsRead, useAgentWarmer } from '@/lib/reads';
-import { NO_AI_SERVER_LABEL, agentPageHref, orgChartRows, orgChartSplit, orgChartView, orgPresence, runsOnItsOwn, type RosterView } from '@/lib/ai-home';
+import { agentPageHref, orgChartRows, orgChartSplit, orgChartView, orgPresence, runsOnItsOwn, type RosterView } from '@/lib/ai-home';
 import { useApp } from '@/lib/store';
-import type { Presence } from '@/lib/agents-ui';
+import { STATE_PRESENCE } from '@/lib/agent-state';
 import { splitRetired } from '@/lib/agent-retire-ui';
 import type { AgentTreeNode } from '@/lib/api/agent-hierarchy';
 import { useAgentPresence } from '@/lib/use-agent-presence';
+import { useAgentTroubles } from '@/lib/use-agent-troubles';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { Button } from '@/components/ui/Button';
 import { CompanyAgentsCard } from './company/CompanyAgentsCard';
@@ -70,6 +71,7 @@ export function AgentOrgChart({ memberId, guide, onHire, agentsPaused = false, a
   const tree = useRead(agentTreeRead(isDemoMode));
   const running = useRead(runningAgentRunsRead(isDemoMode));
   const { signals } = useAgentPresence();
+  const troubleOf = useAgentTroubles();
   // Only an absent server needs the external-template exception. The normal
   // directory doesn't need assignments, project membership or owners.
   const list = useRead(agentServerConnected === false ? agentsListRead(isDemoMode) : null);
@@ -222,12 +224,12 @@ export function AgentOrgChart({ memberId, guide, onHire, agentsPaused = false, a
     const known = node.retired_at ? 'suspended' : entry?.presence ?? (node.status === 'suspended' ? 'suspended' : 'idle');
     // An agent that has shown it runs on its own (telemetry, health, its own key used, external) never waits on the AI server; unknown until the roster loads.
     const ownRuntime = entry ? runsOnItsOwn({ lastSeenAt: entry.trace.seenAt, hasHealth: !!entry.agentHealth, ownKeyUsed: usedKeyOwners.has(node.id), external: external.has(node.id) }) : undefined;
-    const presence = node.retired_at ? { label: 'Retired', tone: 'neutral' as const } : orgPresence(known, runs, { agentsPaused, agentServerConnected, runsOnItsOwn: ownRuntime });
-    // The face's dot agrees with the words: running work reads as working.
-    const dot: Presence = known === 'suspended' ? known : known === 'paused' || (agentsPaused && !node.retired_at) ? 'paused' : runs > 0 ? 'working' : known;
+    const presence = node.retired_at ? { label: 'Retired', tone: 'neutral' as const, detail: null, noServer: false, state: 'paused' as const } : orgPresence(known, runs, { agentsPaused, agentServerConnected, runsOnItsOwn: ownRuntime, trouble: troubleOf(node.id) });
+    // The face's dot is the pill's own state, so the two always agree.
+    const dot = STATE_PRESENCE[presence.state];
     const reports = node.report_ids.map((id) => names.get(id)).filter(Boolean) as string[];
     // Not running for want of an AI server: the fix sits beside the row for who can make it.
-    const fix = serverFixHref && presence.label === NO_AI_SERVER_LABEL;
+    const fix = serverFixHref && presence.noServer;
     return { dot, presence, reports, fix, avatar: node.avatar_url };
   }
 
@@ -250,7 +252,8 @@ export function AgentOrgChart({ memberId, guide, onHire, agentsPaused = false, a
             <span className="truncate">{node.audience_summary.words}</span>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <Pill tone={presence.tone} dot>{presence.label}</Pill>
+            <Pill tone={presence.tone} dot live={presence.state === 'working'}>{presence.label}</Pill>
+            {presence.detail && <span className="min-w-0 flex-1 truncate text-xs text-zinc-400">{presence.detail}</span>}
             {!fix && reports.length > 0 && (
               <span className="inline-flex items-center gap-1 text-xs text-zinc-400">
                 <Network size={13} aria-hidden="true" />{reports.length}<span className="sr-only"> reports, {reports.join(', ')}</span>
@@ -299,7 +302,10 @@ export function AgentOrgChart({ memberId, guide, onHire, agentsPaused = false, a
               {node.depth > 0 && !node.reachable_directly && <p className="mt-0.5">Only through {names.get(node.orchestrator_id ?? '') ?? 'its orchestrator'}</p>}
               {node.ask_first && <p className="mt-0.5">Asks a manager first</p>}
             </div>
-            <Pill tone={presence.tone} dot className="justify-self-end">{presence.label}</Pill>
+            <span className="flex flex-col items-end gap-1 justify-self-end">
+              <Pill tone={presence.tone} dot live={presence.state === 'working'}>{presence.label}</Pill>
+              {presence.detail && <span className="text-xs text-zinc-400">{presence.detail}</span>}
+            </span>
           </div>
         </Link>
         {fix && (

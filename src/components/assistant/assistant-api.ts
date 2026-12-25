@@ -2,6 +2,7 @@
 
 import { workspaceApi, WorkspaceApiError } from '@/lib/agent-workspace';
 import { actionRules } from '@/lib/assistant-actions';
+import { abilitiesLoaded, applySetupChange, EMPTY_SETUP } from '@/lib/assistant-setup';
 import { instantSave, type SaveTarget } from '@/lib/instant-save';
 import { loadRead, peekReadBase, type Read } from '@/lib/query-cache';
 import { myAssistantRead } from '@/lib/reads';
@@ -14,13 +15,17 @@ export const ASSISTANT_LANE = 'my-assistant';
  * How the page reads with a choice made. Only what the person chose changes:
  * what the assistant may be given (`configurable`) stays the server's answer.
  */
-export function applyAssistantChange(view: MyAssistantView, { switches, paused }: UpdateMyAssistant): MyAssistantView {
+export function applyAssistantChange(view: MyAssistantView, { switches, paused, setup }: UpdateMyAssistant): MyAssistantView {
   const { assistant, capabilities } = view;
-  if (!assistant || (!switches && paused === undefined)) return view;
+  if (!assistant || (!switches && !setup && paused === undefined)) return view;
   const next = { ...assistant };
   if (switches) next.preferences = { ...assistant.preferences, switches: { ...assistant.preferences.switches, ...switches } };
   if (paused && assistant.state !== 'on_hold') Object.assign(next, { state: 'paused', reason: null });
   if (paused === false && assistant.state === 'paused') Object.assign(next, { state: 'working', reason: null });
+  if (setup) {
+    // The server's own rule: finished only once it is known what the assistant can do.
+    next.setup = applySetupChange(assistant.setup ?? EMPTY_SETUP, setup, undefined, abilitiesLoaded(view));
+  }
   if (!switches || !capabilities) return { ...view, assistant: next };
   const on = capabilities.configurable.filter(key => switches[key] === true && !capabilities.enabled.includes(key));
   const enabled = [...capabilities.enabled.filter(key => switches[key] !== false), ...on];

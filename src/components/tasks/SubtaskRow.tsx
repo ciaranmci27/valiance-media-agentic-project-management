@@ -119,7 +119,7 @@ export function SubtaskRow({ task, parent, onOpen, className = '', board = false
     triggerClassName: `flex items-center justify-center ${controlSize}`,
   };
   const dateProps = {
-    size: 'sm' as const, compact: { label: date }, clearable: true, disabled: saving,
+    compact: { label: date }, clearable: true, disabled: saving,
     minDate: task.start_date || undefined, value: task.due_date || '',
     onChange: (value: string) => void save({ due_date: value || null }),
   };
@@ -144,7 +144,6 @@ export function SubtaskRow({ task, parent, onOpen, className = '', board = false
           </Tooltip>
           {draft !== null && rights.edit ? (
             <TextInput
-              size="sm"
               className="min-w-0 flex-1"
               autoFocus
               aria-label="Rename subtask"

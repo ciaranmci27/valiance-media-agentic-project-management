@@ -53,20 +53,17 @@ export type AgentRulesUpdate = z.infer<typeof agentRulesUpdateSchema>;
 /** The plain labels the Team page shows, so the screen and the docs say the same. */
 export const AGENT_RULE_LABELS = {
   agent_self_assign: 'Can pick up unassigned work',
-  agent_close_policy: 'When it finishes',
-  agent_create_policy: 'New tasks it creates',
+  agent_close_policy: 'Send finished work to review',
+  agent_create_policy: 'Ask before adding tasks',
   agent_escalate_to: 'Escalates to',
 } as const;
 
-export const CLOSE_POLICY_OPTIONS: { value: AgentClosePolicy; label: string; detail: string }[] = [
-  { value: 'close', label: 'Close the task', detail: 'Setting a task to Done finishes it.' },
-  { value: 'review', label: 'Send to review', detail: 'Done moves the task to In review for a person to check.' },
-];
-
-export const CREATE_POLICY_OPTIONS: { value: AgentCreatePolicy; label: string; detail: string }[] = [
-  { value: 'live', label: 'Go live', detail: 'New tasks appear on the board right away.' },
-  { value: 'approval', label: 'Need approval', detail: 'Each new task waits in Suggestions until someone approves it.' },
-];
+/** What each switch does, on and off: the same line whichever way it is set. */
+export const AGENT_RULE_HELP = {
+  agent_self_assign: 'On: it claims ready work nobody is assigned to. Off: it works only what it is given.',
+  agent_close_policy: 'On: finished tasks wait in In review for a person to check. Off: they go straight to Done.',
+  agent_create_policy: 'On: new tasks wait for someone to approve them. Off: they go straight onto the board.',
+} as const;
 
 /**
  * The rules as the screens edit them: the four, plus the group an agent may

@@ -12,7 +12,7 @@ export function assistantIssue(assistant: Assistant, inboxState?: InboxSortingSt
   const reasons: string[] = [];
   if (!assistant.enabled || inboxState === 'off' || candidate === 'off') reasons.push(off);
   if (assistant.state === 'paused') reasons.push('Your assistant is paused.');
-  if (assistant.state === 'getting_ready') reasons.push('Your assistant is still getting ready.');
+  if (assistant.state === 'getting_ready') reasons.push('Your assistant is still starting.');
   if (assistant.reason) reasons.push(reasonWords(assistant.reason));
   if (candidate === 'unavailable' && assistant.state === 'working') reasons.push(unavailable);
   if (inboxState === 'missing_access') reasons.push('Your assistant needs access to this inbox.');

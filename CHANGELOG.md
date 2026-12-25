@@ -9,6 +9,37 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.148 (2026-12-25)
+
+### Added
+
+- When an agent can't answer because the AI account is out of usage, signed out or out of credit, its status, its page, chat, AI Agents > Setup and the top banner all say why and when it clears, with a button to fix it. Three failed jobs in a row alert the people who manage the agent, once.
+- Two full-screen setups, one for company AI and one for a personal assistant. Every step opens at once, picks up where you left off and always shows a way forward. Saying hello at the end is optional.
+- Email tasks and an agent's other tasks have their own approval switches.
+- `GET /api/v1/ai-server/status` and the server's heartbeat carry the AI account's state (`account`).
+
+### Changed
+
+- Agents use one set of statuses everywhere: Working, Online, Needs you, Offline and Paused, with Starting for a new assistant.
+- Every agent and assistant has the same tabs, each a single page: Overview, Abilities, Profile, Connections, and Settings for people who manage it. Pause is in the menu. Old links still open the right place.
+- An inbox's own switch alone decides whether tasks found in its email are added at once. An agent set to ask first no longer holds them, so turn on **Ask before adding tasks from email** for its inbox if you want to approve them. Its other tasks still wait.
+- Mail setup says Working once mail has arrived, instead of asking you to check delivery.
+- Reminders ring by their owner's own time zone when they have set one. Before, everyone's rang in the workspace's.
+- A message sent while an agent is starting is kept and delivered once it is ready. Update the AI server for clearer replies when an agent can't answer.
+- Setup no longer says an assistant works when its reply failed.
+- Fields are one height on every screen.
+- The loading screen fits the visible screen on phones, so it no longer scrolls.
+- Projects no longer have their own email addresses. See Breaking.
+
+### Database
+
+- `20261224200000_agent_ux.sql`
+
+### Breaking
+
+- An email address that belonged to a project keeps receiving mail in its inbox, but new mail is no longer filed on that project because of the address. It is filed by who wrote it, like any other email. Mail already filed keeps its project. Nothing to do unless people still write to a project's address: file those from the inbox.
+- The API routes under `/api/v1/projects/:id/email-addresses` and the MCP tools `list_project_email_addresses`, `add_project_email_address`, `update_project_email_address` and `remove_project_email_address` are gone with it. Remove them from any script or agent instructions that call them. Creating or changing an inbox address refuses `project_id`, even as `null`.
+
 ## 2.0.147 (2026-12-23)
 
 ### Added

@@ -266,7 +266,6 @@ function EarningsReport({
         action={(
           <div className="w-40">
             <Select
-              size="sm"
               ariaLabel="Earnings date range"
               value={preset}
               onChange={(value) => setPreset(value as RangePreset)}

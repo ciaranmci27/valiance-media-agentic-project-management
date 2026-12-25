@@ -544,7 +544,6 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
                 <div className="grid w-48 grid-cols-2 gap-1">
                   <Select
                     ariaLabel="Month"
-                    size="sm"
                     value={String(viewMonth)}
                     onChange={(month) => jumpTo(viewYear, Number(month))}
                     options={Array.from({ length: 12 }, (_, month) => ({
@@ -554,7 +553,6 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
                   />
                   <Select
                     ariaLabel="Year"
-                    size="sm"
                     value={String(viewYear)}
                     onChange={(year) => jumpTo(Number(year), viewMonth)}
                     options={Array.from(

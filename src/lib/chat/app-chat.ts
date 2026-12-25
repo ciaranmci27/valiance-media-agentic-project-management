@@ -1,5 +1,7 @@
 import type { ChatStep } from './steps';
 import { z } from 'zod';
+import { AGENT_STATE } from '@/lib/agent-state';
+import type { AgentTrouble } from '@/lib/agent-trouble';
 import { appChatFilesSchema, type AppChatFileView } from './app-files-shared';
 
 /**
@@ -192,7 +194,7 @@ export interface AppChatAgent {
   kind: 'assistant' | 'company';
   /** What it does, in a few words (its role or template), or null. */
   role: string | null;
-  /** How it is right now: ready, working (on a message from this person), paused, on_hold, offline (not connected), not_responding (its last 3 requests went unanswered, until it answers again). */
+  /** How it is right now: ready, working (on a message from this person), paused, on_hold, offline (not connected), not_responding (its last 3 requests went unanswered, or its AI account cannot be used, until it answers again). */
   state: 'ready' | 'working' | 'paused' | 'on_hold' | 'offline' | 'not_responding';
   /** The words for a state that is not ready ("Paused", "Can't answer right now", "AI budget used up"), or null. */
   state_words: string | null;
@@ -205,6 +207,8 @@ export interface AppChatAgent {
    * (paused, on hold, budget used up, getting ready, not responding).
    */
   unavailable?: AppChatUnavailable | null;
+  /** Its AI account cannot be used right now, and why (lib/agent-trouble.ts). Messages are still tried. */
+  trouble?: AgentTrouble | null;
 }
 
 /** Why an agent cannot answer until it is reconnected. */
@@ -518,8 +522,8 @@ export function chatWait(input: {
     if (budget) return { kind: 'away', why: 'budget', budget, show_line: !saidAlready };
     switch (input.agent?.state) {
       case 'paused': return { kind: 'away', why: 'paused' };
-      case 'on_hold': return { kind: 'away', why: input.agent.state_words === 'On hold' ? 'on_hold' : 'offline' };
-      case 'offline': return { kind: 'away', why: input.agent.state_words === 'Getting ready' ? 'getting_ready' : 'offline' };
+      case 'on_hold': return { kind: 'away', why: input.agent.state_words === AGENT_STATE.paused.label ? 'on_hold' : 'offline' };
+      case 'offline': return { kind: 'away', why: input.agent.state_words === AGENT_STATE.starting.label ? 'getting_ready' : 'offline' };
       default: return null;
     }
   };

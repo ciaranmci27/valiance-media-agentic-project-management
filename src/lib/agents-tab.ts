@@ -556,7 +556,7 @@ export function agentRulesInWords(
   return [
     rules.agent_self_assign ? 'Picks up unassigned work' : 'Works only when assigned',
     rules.agent_close_policy === 'review' ? 'Sends finished work to review' : 'Closes its own tasks',
-    rules.agent_create_policy === 'approval' ? 'New tasks need approval' : 'New tasks go live',
+    rules.agent_create_policy === 'approval' ? 'Asks before adding tasks' : 'Adds tasks right away',
     `Escalates to ${escalatesTo}`,
   ];
 }

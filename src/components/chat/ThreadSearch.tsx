@@ -157,7 +157,6 @@ export function ThreadSearch({ agentId, items, scroller, onReveal, onCurrent, on
           value={query}
           onChange={setQuery}
           leftIcon={Search}
-          size="sm"
           autoFocus
           className="min-w-0 basis-full @[24rem]/chat-thread:flex-1"
           inputClassName="max-sm:[&_input]:text-base"

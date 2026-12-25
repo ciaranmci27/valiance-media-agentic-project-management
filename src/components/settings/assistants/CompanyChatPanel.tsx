@@ -123,9 +123,9 @@ export function CompanyChatPanel({ connection, isDemo = false }: { connection: C
                     <p className="truncate text-sm text-zinc-100">{route.channel_name ?? route.channel_id}</p>
                   </div>
                   <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2">
-                    <div className="min-w-0"><Select size="sm" ariaLabel={`Agent for ${route.channel_name ?? route.channel_id}`} value={choices.value(`${route.id}:agent_id`, route.agent_id)} options={agentOptions}
+                    <div className="min-w-0"><Select ariaLabel={`Agent for ${route.channel_name ?? route.channel_id}`} value={choices.value(`${route.id}:agent_id`, route.agent_id)} options={agentOptions}
                       onChange={(value) => reroute(route, { agent_id: value })} /></div>
-                    <div className="min-w-0"><Select size="sm" ariaLabel={`What ${agentName(route.agent_id)} hears in ${route.channel_name ?? route.channel_id}`} value={choices.value(`${route.id}:listen`, route.listen)} options={LISTEN_OPTIONS}
+                    <div className="min-w-0"><Select ariaLabel={`What ${agentName(route.agent_id)} hears in ${route.channel_name ?? route.channel_id}`} value={choices.value(`${route.id}:listen`, route.listen)} options={LISTEN_OPTIONS}
                       onChange={(value) => reroute(route, { listen: value as ChatListenMode })} /></div>
                     <IconButton size="sm" tone="danger" icon={<Trash2 />} disabled={busy === route.id}
                       label={`Unmap ${route.channel_name ?? route.channel_id}`}
@@ -136,12 +136,12 @@ export function CompanyChatPanel({ connection, isDemo = false }: { connection: C
             </ul>
           )}
           <form className="grid grid-cols-1 items-start gap-3 @[24rem]:grid-cols-2 @[40rem]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_auto]" onSubmit={(event) => { event.preventDefault(); void addChannel(); }}>
-            <TextInput size="sm" aria-label="Group or channel" placeholder={connection.provider === 'telegram' ? 'Group name' : 'Channel name, like #general'} value={channel}
+            <TextInput aria-label="Group or channel" placeholder={connection.provider === 'telegram' ? 'Group name' : 'Channel name, like #general'} value={channel}
               onChange={(value) => { setChannel(value); setChannelError(null); }} />
-            <Select size="sm" ariaLabel="Agent for the new channel" value={channelAgent || fallback?.id || ''} options={agentOptions} placeholder="Agent"
+            <Select ariaLabel="Agent for the new channel" value={channelAgent || fallback?.id || ''} options={agentOptions} placeholder="Agent"
               disabled={connection.agents.length === 0} onChange={setChannelAgent} />
-            <Select size="sm" ariaLabel="What it hears in the new channel" value={listen} options={LISTEN_OPTIONS} onChange={(value) => setListen(value as ChatListenMode)} />
-            <Button size="sm" type="submit" variant="secondary" disabled={busy === 'add-channel'}>{busy === 'add-channel' ? 'Adding' : 'Add'}</Button>
+            <Select ariaLabel="What it hears in the new channel" value={listen} options={LISTEN_OPTIONS} onChange={(value) => setListen(value as ChatListenMode)} />
+            <Button type="submit" variant="secondary" disabled={busy === 'add-channel'}>{busy === 'add-channel' ? 'Adding' : 'Add'}</Button>
           </form>
           {channelError && <p className="text-sm text-red-300" role="alert">{channelError}</p>}
           {(connection.recent_channels ?? []).length > 0 && (
@@ -234,10 +234,10 @@ function ChooseAgents({ connection, candidates, onClose }: { connection: ChatCon
                   disabled={blocked}
                   onChange={(checked) => setPicked((prev) => (checked ? [...prev, agent.id] : prev.filter((id) => id !== agent.id)))}
                   label={agent.name}
-                  description={agent.can_act_for ? undefined : 'Needs "Act for a person" on its Advanced tab'}
+                  description={agent.can_act_for ? undefined : 'Needs "Act for a person" in its Settings'}
                 />
                 {!agent.can_act_for && (
-                  <Button size="sm" variant="ghost" href={`/ai/agents/${agent.id}?tab=access`}>Open Advanced</Button>
+                  <Button size="sm" variant="ghost" href={`/ai/agents/${agent.id}?tab=access`}>Open Settings</Button>
                 )}
               </li>
             );

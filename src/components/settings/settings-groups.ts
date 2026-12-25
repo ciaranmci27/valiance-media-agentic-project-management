@@ -122,7 +122,7 @@ export function settingsSubtitle(group: SettingsGroup | null, pathname: string, 
     if (pathname === EMAIL_PAGES.mine && show.myInbox) return 'Connect your own address and check that mail arrives.';
     if (pathname === EMAIL_PAGES.handler && show.emailInboxes) return 'Choose who reads and sorts mail in each team inbox.';
     if (pathname === EMAIL_PAGES.personal && show.personalInboxes) return 'Check whether personal inboxes are receiving mail.';
-    if (pathname === EMAIL_PAGES.addresses && show.emailInboxes) return 'Choose where to file messages sent to each address.';
+    if (pathname === EMAIL_PAGES.addresses && show.emailInboxes) return 'List the addresses mail comes in on and whose each one is.';
     if (pathname === EMAIL_PAGES.rules && show.mailRules) return 'Choose how to handle mail from specific senders or domains.';
     if (pathname === EMAIL_PAGES.sending && show.smtp) return 'Set up the accounts your workspace uses to send email.';
     if (pathname === EMAIL_PAGES.receiving && show.receiving) return 'Set up your domain to receive mail in this workspace.';

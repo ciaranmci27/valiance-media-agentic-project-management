@@ -206,27 +206,9 @@ export type MakeInboxPersonalRequest = z.infer<typeof makeInboxPersonalSchema>;
 /** Whether Owners may read personal inboxes. */
 export const personalInboxPolicySchema = z.object({ owners_read_personal: z.boolean() }).strict();
 
-/**
- * A project's own email address. The routing local part follows the inbox
- * rules; left empty, it takes the public address's local part. The routing
- * domain is the relay domain when the address is created, and stays.
- */
-export const projectAddressSchema = z.object({
-  inbox_id: z.string().uuid(),
-  routing_local_part: routingLocalPart,
-  public_address: z.string().trim().toLowerCase().max(320).nullable(),
-  enabled: z.boolean(),
-}).strict();
-export type ProjectAddressRequest = z.infer<typeof projectAddressSchema>;
-
-export const projectAddressPatchSchema = projectAddressSchema.partial().strict()
-  .refine((value) => Object.keys(value).length > 0, 'Send at least one field to change');
-export type ProjectAddressPatch = z.infer<typeof projectAddressPatchSchema>;
-
-/** One of your addresses: what people write to, its project (if any) and whose it is (a person, or null for the company). */
+/** One of your addresses: what people write to, whose it is (a person, or null for the company) and the inbox it delivers to. */
 export const yourAddressSchema = z.object({
   address: z.string().trim().toLowerCase().min(3).max(320),
-  project_id: z.string().uuid().nullable(),
   owner_member_id: z.string().uuid().nullable(),
   inbox_id: z.string().uuid().optional(),
 }).strict();
@@ -237,7 +219,6 @@ export const ownDomainSchema = z.object({ domain: z.string().trim().toLowerCase(
 export const ignoredAddressSchema = z.object({ address: z.string().trim().toLowerCase().min(3).max(320) }).strict();
 
 export const yourAddressPatchSchema = z.object({
-  project_id: z.string().uuid().nullable(),
   owner_member_id: z.string().uuid().nullable(),
   enabled: z.boolean(),
   inbox_id: z.string().uuid(),

@@ -11,7 +11,7 @@ import {
   type AssistantCapabilities, type AssistantActivity, type AssistantActivityItem, type AssistantFixer, type AssistantPreferences, type AssistantServiceView, type AssistantState, type AssistantStatus,
   type AssistantStatusRow, type AssistantSwitch, type AssistantUndo, type BrokenReason, type ChatConnectionCard, type MyAssistantView, type UpdateMyAssistant,
 } from '@/lib/assistant';
-import { applySetupChange, readSetup, EMPTY_SETUP, type AssistantSetupStored } from '@/lib/assistant-setup';
+import { abilitiesLoaded, applySetupChange, readSetup, EMPTY_SETUP, type AssistantSetupStored } from '@/lib/assistant-setup';
 import { chatProviderLabel } from '@/lib/chat/types';
 import { chatAdapter } from '@/lib/chat/providers';
 import { TELEMETRY_EVENT_TYPES } from '@/lib/agent-events';
@@ -524,7 +524,13 @@ export async function updateMyAssistant(service: SupabaseClient, memberId: strin
     }
   }
   if (input.setup !== undefined) {
-    const next = applySetupChange(await readSetupStored(service, agent.id), input.setup);
+    // Setup is finished only once the server has said what the assistant can do, so no step is skipped unseen.
+    const finishing = 'step' in input.setup && input.setup.step === 'try' && input.setup.state !== null;
+    const stored = await readSetupStored(service, agent.id);
+    if (finishing && !stored.finished_at && !abilitiesLoaded(await myAssistantView(service, memberId, access))) {
+      throw new ApiError(409, 'CONFLICT', 'Your assistant is not online yet, so setup cannot finish. Your choices are saved.');
+    }
+    const next = applySetupChange(stored, input.setup);
     const { error } = await service.from('assistant_preferences').upsert({ agent_id: agent.id, setup: next }, { onConflict: 'agent_id' });
     if (error) {
       if (/setup/.test(error.message ?? '') && (error.code === '42703' || error.code === 'PGRST204')) {

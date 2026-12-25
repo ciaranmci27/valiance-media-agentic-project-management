@@ -165,7 +165,6 @@ export function CommunicationAutomationCard({ projectId, onOpenPortal }: { proje
               options={ALERT_MODE_OPTIONS}
               value={alertMode}
               onChange={(mode) => upsertPortalSettings(projectId, { alert_mode: mode as AlertMode })}
-              size="sm"
             />
           </div>
 
@@ -195,7 +194,6 @@ export function CommunicationAutomationCard({ projectId, onOpenPortal }: { proje
                   <div className="flex items-center gap-1">
                     <div className="w-20">
                       <NumberInput
-                        size="sm"
                         aria-label="New threshold percentage"
                         value={newThreshold}
                         onChange={setNewThreshold}
@@ -241,7 +239,6 @@ export function CommunicationAutomationCard({ projectId, onOpenPortal }: { proje
                 An alert goes out each time tracked work crosses another multiple of this amount.
               </p>
               <NumberInput
-                size="sm"
                 aria-label="Amount per alert"
                 value={dollarIntervalInput}
                 onChange={setDollarIntervalInput}

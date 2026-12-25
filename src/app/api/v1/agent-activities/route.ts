@@ -1,5 +1,6 @@
 import { afterResponse } from '@/lib/api/after-response';
 import { checkBudgetAfterUsage, enforceRunSpend } from '@/lib/api/agent-limits';
+import { tellOfFailingAgent } from '@/lib/api/agent-trouble';
 import { evaluateAiBudgets } from '@/lib/api/ai-budgets';
 import { z } from 'zod';
 import { withApi } from '@/lib/api/middleware';
@@ -288,6 +289,10 @@ export const POST = withApi(async ({ supabase, body, apiKeyId, teamMemberId, acc
     afterResponse('usage budget check', async () => { await checkBudgetAfterUsage(supabase, agentId); });
     // AI budgets (role, person, the agent's own): its standing this month, told at 80% and 100%.
     afterResponse('ai budget check', async () => { await evaluateAiBudgets(supabase, agentId); });
+  }
+  // The third job in a row that failed: its managers hear once.
+  if (agentId && parsed.activity_type === 'turn.failed') {
+    afterResponse('failing agent check', async () => { await tellOfFailingAgent(supabase, agentId); });
   }
   // Usage under a run past what one run may spend stops that run (the usage is kept).
   const usageRunId = parsed.activity_type === 'usage.recorded' ? (record.metadata as Record<string, unknown>)?.run_id : null;

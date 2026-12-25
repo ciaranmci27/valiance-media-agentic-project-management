@@ -149,11 +149,13 @@ export function EmailOverview() {
     myInboxes: mine ? mine.inboxes : mine,
     memberships: memberships ? memberships.inboxes : memberships,
     teamInboxes: inboxes ? inboxes.inboxes : inboxes,
+    personalInboxes: inboxes?.personal,
     sending: smtp ? { ready: smtp.encryptionConfigured && smtp.accounts.length > 0 } : smtp,
   });
   const health = state.health !== 'hidden' && (
     <MailSetupCard
       problems={state.problems}
+      lastMailAt={state.lastMailAt}
       relay={show.receiving ? relay : false}
       smtp={show.smtp ? smtp : false}
       rules={show.mailRules ? (isDemoMode ? 'demo' : rules) : false}

@@ -8,6 +8,7 @@ import { Pill } from '@/components/ui/Pill';
 import {
   agentRuntimeImage, AGENT_RUNTIME_IMAGE_DEFAULT, AI_SERVER_DOCS_URL, serverUpdateStatus, type AiServerView, type ServerUpdate,
 } from '@/lib/ai-server';
+import { COMPANY_AI_SETUP_PATH } from '@/lib/setup/gate';
 import { AiServerLine } from './AiServerLine';
 
 const GUIDE = {
@@ -36,7 +37,7 @@ function Command({ text }: { text: string }) {
 /** Both the install wizard and Updates use the same host-side opt-in. */
 export function ServerUpdateGuide({ guide, version }: { guide: ServerUpdate['guide']; version: string }) {
   const [open, setOpen] = useState(false);
-  if (guide === 'connection') return <Button size="sm" variant="secondary" href="/ai?tab=setup#ai-server-card">Check setup</Button>;
+  if (guide === 'connection') return <Button size="sm" variant="secondary" href={COMPANY_AI_SETUP_PATH}>Check setup</Button>;
   const custom = agentRuntimeImage() !== AGENT_RUNTIME_IMAGE_DEFAULT;
   const linking = guide === 'link' || guide === 'existing';
   return (

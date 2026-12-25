@@ -86,8 +86,8 @@ async function main() {
   const { templateScheduleSchema, taskRepeatSchema } = await import('../../src/lib/schedules');
   const { askQuestion, requestApproval } = await import('../../src/lib/api/questions');
   const { askQuestionSchema, requestApprovalSchema } = await import('../../src/lib/questions');
-  const { createInbox, setRelayDomain, addProjectAddress } = await import('../../src/lib/communications/inbox-settings-service');
-  const { inboxSettingsSchema, projectAddressSchema } = await import('../../src/lib/communications/schemas');
+  const { createInbox, setRelayDomain, addClientSender } = await import('../../src/lib/communications/inbox-settings-service');
+  const { inboxSettingsSchema } = await import('../../src/lib/communications/schemas');
   const { ingestInbound } = await import('../../src/lib/communications/email/ingest');
 
   const service: SupabaseClient = createPmClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
@@ -404,21 +404,20 @@ async function main() {
     done(`Inbox hello@${DOMAIN} (routes from ${inbox?.routing_address as string}), handled by Atlas`);
   }
   const websiteId = projectIds['Website relaunch'];
-  const projectAddress = await one('endpoints', 'routing_local_part', 'brightside', 'id, routing_address');
-  if (!projectAddress && websiteId) {
-    await addProjectAddress(inboxCtx, websiteId, projectAddressSchema.parse({ inbox_id: inbox!.id, routing_local_part: 'brightside', public_address: null, enabled: true }));
-    done(`Project address brightside@${RELAY} files mail to Website relaunch`);
+  if (websiteId && !await one('client_addresses', 'address', 'casey@brightside.example', 'id')) {
+    await addClientSender(inboxCtx, websiteId, 'casey@brightside.example');
+    done('Mail from casey@brightside.example files to Website relaunch');
   }
   const route = inbox!.routing_address as string;
   const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
   const emails = [
-    { id: 'seed-email-1', to: `brightside@${RELAY}`, from: { name: 'Casey Brooks', address: 'casey@brightside.example' }, subject: 'Homepage feedback',
+    { id: 'seed-email-1', to: route, from: { name: 'Casey Brooks', address: 'casey@brightside.example' }, subject: 'Homepage feedback',
       text: 'Hi Morgan,\n\nThe new homepage looks great. Could the hero headline be shorter, and can we see a version with the green palette?\n\nThanks,\nCasey', minutes: 300 },
     { id: 'seed-email-2', to: route, from: { name: 'Dana Ortiz', address: 'dana@northwind.example' }, subject: 'Quote for a new booking app',
       text: 'Hello,\n\nWe are looking for a team to build a booking app for our three clinics. Could you send a rough quote and timeline?\n\nBest,\nDana Ortiz\nNorthwind Clinics', minutes: 180 },
     { id: 'seed-email-3', to: route, from: { name: 'Stripe', address: 'receipts@stripe.example' }, subject: 'Your receipt from Acme Hosting',
       text: 'Receipt #1043. Amount paid: $49.00. Thank you for your business.', minutes: 90 },
-    { id: 'seed-email-4', to: `brightside@${RELAY}`, from: { name: 'Casey Brooks', address: 'casey@brightside.example' }, subject: 'Re: Homepage feedback',
+    { id: 'seed-email-4', to: route, from: { name: 'Casey Brooks', address: 'casey@brightside.example' }, subject: 'Re: Homepage feedback',
       text: 'One more thing: please keep the old blog URLs working after launch.\n\nCasey', minutes: 30, replyTo: 'seed-email-1' },
   ];
   let ingested = 0;

@@ -42,8 +42,12 @@ import { isNewTopicCommand, isNewTopicMessage, startTopic } from './topics';
  *    connection's workspace (or, for providers with no workspaces, one with
  *    none). Someone unknown gets a one-time link to connect their account
  *    (the existing link handshake), and no second one while that link is
- *    still open (unused and unexpired). Someone suspended or with no
- *    assistant gets one plain line.
+ *    still open (unused and unexpired). A link message that could not be
+ *    sent closes its link, so the next message gets a new one. Someone
+ *    suspended or with no assistant gets one plain line.
+ *  - An assistant still starting (its key not collected yet) says so once,
+ *    and the message is held for it like a paused one's: it is delivered
+ *    when the assistant first asks for its messages.
  *  - A paused assistant (by its person, or by an admin) is not sent the
  *    message yet: it is held (unrouted, for its agent, not handled) and
  *    delivered when the assistant works again, oldest first, the newest
@@ -114,14 +118,14 @@ const refused = (): InboundResult => done({ error: 'Unauthorized' }, 401);
 /**
  * Answers in the conversation the message came from (in a company channel,
  * threaded under it), recorded as outbound; a send failure is recorded,
- * never thrown.
+ * never thrown. Answers whether it was sent.
  */
 async function answer(
   service: SupabaseClient,
   ctx: Ctx,
   inbound: { id: string | null; conversationId: string; threadId: string | null; replyTo?: string | null },
   text: string,
-): Promise<void> {
+): Promise<boolean> {
   let externalId: string | null = null;
   let error: string | null = null;
   try {
@@ -135,6 +139,32 @@ async function answer(
     conversation_id: inbound.conversationId, thread_id: inbound.threadId, external_message_id: externalId,
     reply_to_id: inbound.id, text, error,
   });
+  return !error;
+}
+
+/** Words to answer with, and the link request they carry, if any. */
+interface LinkWords {
+  text: string;
+  linkId: string | null;
+}
+
+/**
+ * Sends words that may carry a one-time link. When they never went out (the
+ * provider refused, the message was a duplicate, recording it failed), the
+ * link is closed, so the person is not told to use one they never got.
+ */
+async function withLink<T extends { told: boolean }>(service: SupabaseClient, words: LinkWords, send: (text: string) => Promise<T>): Promise<T> {
+  let told = false;
+  try {
+    const result = await send(words.text);
+    told = result.told;
+    return result;
+  } finally {
+    if (words.linkId && !told) {
+      const { error } = await service.from('identity_link_requests').update({ expires_at: new Date().toISOString() }).eq('id', words.linkId).is('consumed_at', null);
+      if (error) console.error(`[chat] could not close unsent link ${words.linkId}`, error.code);
+    }
+  }
 }
 
 /**
@@ -399,20 +429,20 @@ async function startedMessageAnswered(service: SupabaseClient, connectionId: str
  * expired, a fresh one at once. The link names nobody as its requester: the
  * person started it themselves by messaging the bot.
  */
-async function strangerWords(service: SupabaseClient, ctx: Ctx, parsed: Message, workspaceId: string | null, appUrl: string): Promise<string> {
-  if (!parsed.direct) return CHAT_WORDS.linkDirectly;
+async function strangerWords(service: SupabaseClient, ctx: Ctx, parsed: Message, workspaceId: string | null, appUrl: string): Promise<LinkWords> {
+  if (!parsed.direct) return { text: CHAT_WORDS.linkDirectly, linkId: null };
   const { adapter } = ctx;
   let openQuery = service.from('identity_link_requests').select('id').eq('provider', adapter.identityProvider).eq('external_id', parsed.userId)
     .is('consumed_at', null).gt('expires_at', new Date().toISOString());
   openQuery = workspaceId === null ? openQuery.is('workspace_id', null) : openQuery.eq('workspace_id', workspaceId);
   const { data: open } = await openQuery.limit(1);
-  if ((open ?? []).length) return CHAT_WORDS.linkAgain;
+  if ((open ?? []).length) return { text: CHAT_WORDS.linkAgain, linkId: null };
   const link = await createLinkRequest(service, { memberId: null, keyId: null } as unknown as { memberId: string; keyId: string | null }, {
     provider: adapter.identityProvider, external_id: parsed.userId, workspace_id: workspaceId, handle: parsed.userHandle,
   }, appUrl, { withCode: true });
   let workspace = 'this workspace';
   try { workspace = (await readStoredBrand(service)).settings.name?.trim() || workspace; } catch { /* the default name */ }
-  return CHAT_WORDS.linkPrompt(workspace, link.url, link.code);
+  return { text: CHAT_WORDS.linkPrompt(workspace, link.url, link.code), linkId: link.id };
 }
 
 /** The sender: a verified identity in this connection's workspace, and its member when that is an active person. */
@@ -434,19 +464,23 @@ async function senderOf(service: SupabaseClient, ctx: Ctx, parsed: Message) {
 async function handlePersonal(service: SupabaseClient, ctx: Ctx, parsed: Message, appUrl: string): Promise<InboundResult> {
   const { connection } = ctx;
   const record = recorder(service, connection, parsed);
-  const unrouted = async (fields: Row, words: string | null): Promise<InboundResult> => {
+  const recordAndTell = async (fields: Row, words: string): Promise<{ result: InboundResult; told: boolean }> => {
     const id = await record({ status: 'unrouted', handled_at: new Date().toISOString(), ...fields });
-    if (!id) return done({ status: 'duplicate' });
-    if (words) await answer(service, ctx, { id, conversationId: parsed.conversationId, threadId: parsed.threadId }, words);
-    return done({ status: 'unrouted', id });
+    if (!id) return { result: done({ status: 'duplicate' }), told: false };
+    const told = await answer(service, ctx, { id, conversationId: parsed.conversationId, threadId: parsed.threadId }, words);
+    return { result: done({ status: 'unrouted', id }), told };
   };
+  const unrouted = async (fields: Row, words: string): Promise<InboundResult> => (await recordAndTell(fields, words)).result;
 
   const [modules, settings] = await Promise.all([enabledModuleSet(service), readAssistantSettings(service)]);
   if (!modules.has('agents') || !settings.enabled) return unrouted({}, CHAT_WORDS.assistantsOff);
 
   // Who is it? Only a verified linked account in this connection's workspace says.
   const sender = await senderOf(service, ctx, parsed);
-  if (!sender.identity) return unrouted({}, await strangerWords(service, ctx, parsed, sender.workspaceId, appUrl));
+  if (!sender.identity) {
+    const words = await strangerWords(service, ctx, parsed, sender.workspaceId, appUrl);
+    return (await withLink(service, words, (text) => recordAndTell({}, text))).result;
+  }
   if (!sender.person) return unrouted({ identity_id: sender.identity.id }, CHAT_WORDS.inactive);
   const member = sender.person;
   const known = { member_id: member.id, identity_id: sender.identity.id };
@@ -468,9 +502,11 @@ async function handlePersonal(service: SupabaseClient, ctx: Ctx, parsed: Message
     spell: budget ? budgetSpell(budget) : `${status.state}:${status.reason ?? ''}:${status.since ?? ''}`,
     text: budget
       ? await budgetHoldWords(service, budget, { agentName: agent.name, company: false, readerId: member.id, appUrl })
-      : quietWords(status, agent.name, settings.label, `${appUrl.replace(/\/+$/, '')}/assistant`, fixer),
+      : startingWords(status, agent.name) ?? quietWords(status, agent.name, settings.label, `${appUrl.replace(/\/+$/, '')}/assistant`, fixer),
     addressed: true,
   };
+  // Not to be sent to it yet: it is still starting, paused by its person or an admin, or its AI budget is used up.
+  const holding = status.state === 'getting_ready' || status.state === 'paused' || (status.state === 'on_hold' && (status.reason === 'paused_by_admin' || !!budget));
   const tellAdmins = () => alert
     ? notifyAssistantBroken(service, { id: agent.id, name: agent.name }, { id: member.id, name: member.name }, alert)
     : Promise.resolve(0);
@@ -483,11 +519,10 @@ async function handlePersonal(service: SupabaseClient, ctx: Ctx, parsed: Message
       if (added.state === 'duplicate') return done({ status: 'duplicate', id: added.id });
       await tellAdmins();
       await noticeOnce(service, { ...quiet, replyToId: added.id });
-      const held = status.state === 'paused' || (status.state === 'on_hold' && (status.reason === 'paused_by_admin' || !!budget));
       // Every photo waits its own turn; the last one's wait finds the album
       // complete and sends it. If this server stops first, the assistant's
       // next poll does (deliverHeldChat).
-      if (!held) {
+      if (!holding) {
         afterResponse('album delivery', async () => {
           await new Promise((resolve) => setTimeout(resolve, albumTiming.waitMs + 100));
           await deliverHeldChat(service, agent.id);
@@ -497,10 +532,10 @@ async function handlePersonal(service: SupabaseClient, ctx: Ctx, parsed: Message
     }
   }
 
-  // Paused by its person or by an admin, or its AI budget used up: held for
-  // it (unrouted, not handled), never sent to it now; deliverHeldChat sends
-  // it on resume (or once the budget is extended, raised or a new month starts).
-  if (status.state === 'paused' || (status.state === 'on_hold' && (status.reason === 'paused_by_admin' || !!budget))) {
+  // Held for it (unrouted, not handled), never sent to it now: deliverHeldChat
+  // sends it once it has started, on resume, or once the budget is extended,
+  // raised or a new month starts.
+  if (holding) {
     const id = await record({ ...known, agent_id: agent.id, status: 'unrouted' });
     if (!id) return done({ status: 'duplicate' });
     await tellAdmins();
@@ -533,7 +568,7 @@ async function handlePersonal(service: SupabaseClient, ctx: Ctx, parsed: Message
  * hears so once (reply), never silence. Only ever called for a DM.
  */
 async function newTopicFromChat(
-  service: SupabaseClient, memberId: string, agent: { id: string; name: string }, kind: 'personal' | 'company', reply: (words: string) => Promise<void>,
+  service: SupabaseClient, memberId: string, agent: { id: string; name: string }, kind: 'personal' | 'company', reply: (words: string) => Promise<unknown>,
 ): Promise<InboundResult> {
   try {
     const result = await startTopic(service, { memberId, agent, kind });
@@ -675,12 +710,13 @@ async function handleCompany(service: SupabaseClient, ctx: Ctx, parsed: Message,
   const record = recorder(service, connection, parsed);
   // A channel answer starts a thread on the message; a DM answers in place.
   const replyTo = parsed.direct ? null : parsed.messageId;
-  const unrouted = async (fields: Row, words: string | null): Promise<InboundResult> => {
+  const recordAndTell = async (fields: Row, words: string | null): Promise<{ result: InboundResult; told: boolean }> => {
     const id = await record({ status: 'unrouted', handled_at: new Date().toISOString(), is_direct: parsed.direct, route: decision.route, ...fields });
-    if (!id) return done({ status: 'duplicate' });
-    if (words) await answer(service, ctx, { id, conversationId: parsed.conversationId, threadId: parsed.threadId, replyTo }, words);
-    return done({ status: 'unrouted', id });
+    if (!id) return { result: done({ status: 'duplicate' }), told: false };
+    const told = !!words && await answer(service, ctx, { id, conversationId: parsed.conversationId, threadId: parsed.threadId, replyTo }, words);
+    return { result: done({ status: 'unrouted', id }), told };
   };
+  const unrouted = async (fields: Row, words: string | null): Promise<InboundResult> => (await recordAndTell(fields, words)).result;
   if (!modules.has('agents')) return unrouted({}, decision.kind === 'request' ? CHAT_WORDS.agentsOff : null);
 
   const sender = await senderOf(service, ctx, parsed);
@@ -704,7 +740,10 @@ async function handleCompany(service: SupabaseClient, ctx: Ctx, parsed: Message,
   }
 
   // A request: only from a linked, active person.
-  if (!sender.identity) return unrouted({}, await strangerWords(service, ctx, parsed, sender.workspaceId, appUrl));
+  if (!sender.identity) {
+    const words = await strangerWords(service, ctx, parsed, sender.workspaceId, appUrl);
+    return (await withLink(service, words, (text) => recordAndTell({}, text))).result;
+  }
   if (!sender.person) return unrouted({ identity_id: sender.identity.id }, CHAT_WORDS.inactive);
   const known = { member_id: sender.person.id, identity_id: sender.identity.id };
   const agent = decision.agent;
@@ -736,7 +775,7 @@ async function handleCompany(service: SupabaseClient, ctx: Ctx, parsed: Message,
     spell: budget ? budgetSpell(budget) : `${status.state}:${status.reason ?? ''}:${status.since ?? ''}`,
     text: budget
       ? await budgetHoldWords(service, budget, { agentName: agent.name, company: true, readerId: sender.person.id, appUrl })
-      : companyQuietWords(status, agent.name),
+      : startingWords(status, agent.name) ?? companyQuietWords(status, agent.name),
     addressed: true,
   };
   const fields = { ...known, agent_id: agent.id, is_direct: parsed.direct, route: decision.route, ...(decision.route === 'reply' && started ? { reply_to_id: started.id } : {}) };
@@ -748,14 +787,14 @@ async function handleCompany(service: SupabaseClient, ctx: Ctx, parsed: Message,
     await noticeOnce(service, { ...quiet, replyToId: id });
     return done({ status: 'unrouted', id });
   }
-  // Its AI budget used up: held for it (unrouted, not handled), sent once it is back.
-  if (budget) {
+  // Still starting, or its AI budget used up: held for it (unrouted, not handled), sent once it can answer.
+  if (budget || status.state === 'getting_ready') {
     const heldId = await record({ ...fields, status: 'unrouted' });
     if (!heldId) return done({ status: 'duplicate' });
     await noticeOnce(service, { ...quiet, replyToId: heldId });
     return done({ status: 'unrouted', id: heldId, held: true });
   }
-  // Anything held for it while its budget was used up goes first, oldest first.
+  // Anything held for it goes first, oldest first.
   await deliverHeldChat(service, agent.id);
   const id = await record({ ...fields, status: 'pending' });
   if (!id) return done({ status: 'duplicate' });
@@ -840,6 +879,9 @@ export function quietWords(status: AssistantStatus, name: string, page: string, 
   if (status.state === 'broken') return QUIET_WORDS.broken(name, brokenWhy(status), fixer);
   return null;
 }
+
+/** In a chat app, an agent whose key is not collected yet; the app's own chat shows its Starting status instead. */
+const startingWords = (status: AssistantStatus, name: string): string | null => (status.state === 'getting_ready' ? QUIET_WORDS.starting(name) : null);
 
 /** A company agent: on hold (a pause meant to end) says it will answer; suspended, unconnected or a dead host says it can't. */
 export function companyQuietWords(status: AssistantStatus, name: string): string | null {
@@ -959,8 +1001,8 @@ export async function heldChatOf(service: SupabaseClient, agentId: string, optio
 
 /**
  * Sends an agent what was held for it while it was paused (a personal
- * assistant, by its person or an admin) or while an AI budget that covers it
- * was used up (any agent): inbound messages recorded for it as unrouted and
+ * assistant, by its person or an admin), still starting, or while an AI budget
+ * that covers it was used up (any agent): inbound messages recorded for it as unrouted and
  * not yet handled. Nothing goes while a budget still stops it. The newest HELD_CHAT_LIMIT go to it, oldest first, as
  * pending messages (and to its webhook, as any message); older ones are
  * marked handled and stay in the record. Only for an agent that is not

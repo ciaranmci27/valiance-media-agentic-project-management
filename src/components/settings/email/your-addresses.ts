@@ -3,7 +3,7 @@ import type { YourAddress, YourAddressInbox } from '@/lib/communications/inbox-t
 
 /** Small helpers shared by Settings > Email > Your addresses and its parts. */
 
-/** The Select value for "no project" and for the company. */
+/** The Select value for the company, and for an inbox that is gone. */
 export const NONE = '';
 
 export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

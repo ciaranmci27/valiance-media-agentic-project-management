@@ -22,7 +22,6 @@ export function HexColorField({
   onChange,
   onValidityChange,
   resetLabel = 'Use default',
-  size = 'default',
   disabled = false,
 }: {
   label: string;
@@ -34,7 +33,6 @@ export function HexColorField({
   onChange: (next: string | null) => void;
   onValidityChange?: (valid: boolean) => void;
   resetLabel?: string;
-  size?: 'default' | 'sm';
   disabled?: boolean;
 }) {
   const id = useId();
@@ -70,11 +68,9 @@ export function HexColorField({
     onChange(null);
   };
 
-  const control = size === 'sm' ? 'sm' : 'default';
-
   return (
     <div>
-      <label htmlFor={id} className={fieldLabelClass(control)}>{label}</label>
+      <label htmlFor={id} className={fieldLabelClass()}>{label}</label>
       <div className="mt-1.5 flex items-start gap-2">
         <ColorInput
           value={(normalizeHex(text) ?? value ?? fallback).toLowerCase()}
@@ -86,7 +82,6 @@ export function HexColorField({
           }}
           ariaLabel={`${label}: pick a color`}
           disabled={disabled}
-          size={control}
           className="flex-shrink-0"
         />
         <TextInput
@@ -99,20 +94,18 @@ export function HexColorField({
           spellCheck={false}
           autoComplete="off"
           disabled={disabled}
-          size={control}
           aria-describedby={hint ? hintId : undefined}
           error={showError ? 'Use a hex color like #5B8A8A' : undefined}
-          className={size === 'sm' ? 'w-[6.5rem] flex-shrink-0' : 'w-[9.5rem] flex-shrink-0'}
+          className="w-[7.5rem] flex-shrink-0"
           inputClassName="font-mono tabular-nums uppercase"
         />
         {value !== null && (
           <Button
             type="button"
             variant="ghost"
-            size={size === 'sm' ? 'sm' : 'md'}
             onClick={reset}
             disabled={disabled}
-            icon={<RotateCcw size={size === 'sm' ? 12 : 14} aria-hidden="true" />}
+            icon={<RotateCcw size={14} aria-hidden="true" />}
             aria-label={`${label}: ${resetLabel.toLowerCase()}`}
           >
             {resetLabel}

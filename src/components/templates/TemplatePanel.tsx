@@ -524,7 +524,6 @@ function TemplateEditor({ template, starter, presetProject, onClose, onUse, onSc
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
                     <TextInput
-                      size="sm"
                       value={keyDate.label}
                       onChange={(label) => set({ keyDates: draft.keyDates.map((k) => (k.uid === keyDate.uid ? { ...k, label } : k)) })}
                       placeholder="Launch date"
@@ -567,7 +566,6 @@ function TemplateEditor({ template, starter, presetProject, onClose, onUse, onSc
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
                     <TextInput
-                      size="sm"
                       value={role.label}
                       onChange={(label) => set({ roles: draft.roles.map((r) => (r.uid === role.uid ? { ...r, label } : r)) })}
                       placeholder="Designer"
@@ -582,7 +580,6 @@ function TemplateEditor({ template, starter, presetProject, onClose, onUse, onSc
                 </div>
                 <div className="mt-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
                   <Select
-                    size="sm"
                     ariaLabel={`Default for ${role.label || 'this role'}`}
                     value={role.default_member_id ?? ''}
                     onChange={(value) => set({ roles: draft.roles.map((r) => (r.uid === role.uid ? { ...r, default_member_id: value || null } : r)) })}
@@ -628,7 +625,6 @@ function TemplateEditor({ template, starter, presetProject, onClose, onUse, onSc
                     </button>
                     <div className="min-w-0 flex-1">
                       <TextInput
-                        size="sm"
                         value={task.title}
                         onChange={(title) => patchTask(task.uid, { title })}
                         placeholder={index === 0 ? 'Write the launch brief' : 'Task title'}
@@ -647,15 +643,14 @@ function TemplateEditor({ template, starter, presetProject, onClose, onUse, onSc
                   </div>
                   {expanded && (
                     <div className="space-y-3 border-t border-white/[0.06] px-3 pb-3 pt-3">
-                      <Textarea size="sm" label="Description" value={task.description} onChange={(description) => patchTask(task.uid, { description })} rows={2} autoResize maxLength={10_000} placeholder="Steps, links, anything worth knowing" error={errorAt(`items[${index}].description`)} />
-                      <Select size="sm" label="Who does it" visibleLabel="Who does it" value={whoValue(task)} onChange={(value) => patchTask(task.uid, whoPatch(value))} options={whoOptions} searchable={whoOptions.length > 8}
+                      <Textarea label="Description" value={task.description} onChange={(description) => patchTask(task.uid, { description })} rows={2} autoResize maxLength={10_000} placeholder="Steps, links, anything worth knowing" error={errorAt(`items[${index}].description`)} />
+                      <Select label="Who does it" visibleLabel="Who does it" value={whoValue(task)} onChange={(value) => patchTask(task.uid, whoPatch(value))} options={whoOptions} searchable={whoOptions.length > 8}
                         error={errorAt(`items[${index}].role`) ?? errorAt(`items[${index}].assignee`)} />
                       <DueField task={task} keyDates={draft.keyDates} onChange={(patch) => patchTask(task.uid, patch)}
                         error={errorAt(`items[${index}].start_in_days`) ?? errorAt(`items[${index}].buffer_days`) ?? errorAt(`items[${index}].due_in_days`) ?? errorAt(`items[${index}].anchor`)} label={`Task ${index + 1}`} />
                       {draft.items.length > 1 && (
                         <div>
                           <MultiSelect
-                            size="sm"
                             label="Waits on"
                             placeholder="Nothing"
                             value={task.depends_on}
@@ -671,7 +666,6 @@ function TemplateEditor({ template, starter, presetProject, onClose, onUse, onSc
                       )}
                       <div className="grid grid-cols-2 gap-2">
                         <Select
-                          size="sm"
                           label="Priority"
                           visibleLabel="Priority"
                           value={task.priority}
@@ -690,9 +684,9 @@ function TemplateEditor({ template, starter, presetProject, onClose, onUse, onSc
                             <li key={subtask.uid} className="flex items-start gap-1.5">
                               <CornerDownRight size={13} className="mt-2 flex-shrink-0 text-zinc-500" aria-hidden="true" />
                               <div className="min-w-0 flex-1 space-y-1.5">
-                                <TextInput size="sm" value={subtask.title} onChange={(title) => patchSub(task.uid, subtask.uid, { title })} placeholder="Subtask title" aria-label="Subtask title" maxLength={TEMPLATE_TITLE_MAX}
+                                <TextInput value={subtask.title} onChange={(title) => patchSub(task.uid, subtask.uid, { title })} placeholder="Subtask title" aria-label="Subtask title" maxLength={TEMPLATE_TITLE_MAX}
                                   error={errorAt(`items[${index}].subtasks[${j}].title`)} />
-                                <Select size="sm" ariaLabel="Who does the subtask" value={whoValue(subtask)} onChange={(value) => patchSub(task.uid, subtask.uid, whoPatch(value))} options={whoOptions} searchable={whoOptions.length > 8} />
+                                <Select ariaLabel="Who does the subtask" value={whoValue(subtask)} onChange={(value) => patchSub(task.uid, subtask.uid, whoPatch(value))} options={whoOptions} searchable={whoOptions.length > 8} />
                                 <DueField task={subtask} keyDates={draft.keyDates} onChange={(patch) => patchSub(task.uid, subtask.uid, patch)} compact
                                   error={errorAt(`items[${index}].subtasks[${j}].start_in_days`) ?? errorAt(`items[${index}].subtasks[${j}].buffer_days`) ?? errorAt(`items[${index}].subtasks[${j}].due_in_days`) ?? errorAt(`items[${index}].subtasks[${j}].anchor`)} label="Subtask" />
                               </div>
@@ -729,8 +723,8 @@ function TemplateEditor({ template, starter, presetProject, onClose, onUse, onSc
                 return (
                   <li key={field.key} className="rounded-lg bg-white/[0.03] p-2.5">
                     <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
-                      <TextInput size="sm" label={`{${field.key}}`} value={field.label} onChange={(label) => setField({ label })} maxLength={60} error={errorAt(`fields[${index}].label`)} />
-                      <Select size="sm" label="Type" visibleLabel="Type" value={field.type ?? 'text'}
+                      <TextInput label={`{${field.key}}`} value={field.label} onChange={(label) => setField({ label })} maxLength={60} error={errorAt(`fields[${index}].label`)} />
+                      <Select label="Type" visibleLabel="Type" value={field.type ?? 'text'}
                         onChange={(value) => setField({ type: value as TemplateFieldType, options: value === 'choice' ? field.options ?? [] : undefined })}
                         options={FIELD_TYPES} error={errorAt(`fields[${index}].type`)} />
                     </div>
@@ -792,12 +786,11 @@ function DueField({ task, keyDates, onChange, error, label, compact = false }: {
       {!compact && <p className="mb-1.5 text-xs font-medium text-zinc-300">Due</p>}
       <div className="flex flex-wrap items-start gap-1.5">
         {(parts.when === 'before' || parts.when === 'after') && (
-          <NumberInput size="sm" min={1} max={3650} value={parts.count} onChange={(value) => setParts(parts.when, value === '' ? 1 : value)} aria-label={`${label}: days`} className="w-20" />
+          <NumberInput min={1} max={3650} value={parts.count} onChange={(value) => setParts(parts.when, value === '' ? 1 : value)} aria-label={`${label}: days`} className="w-20" />
         )}
-        <Select size="sm" ariaLabel={`${label}: when it is due`} value={parts.when} onChange={(value) => setParts(value as DueWhen, parts.count)} options={DUE_WHEN} className="w-32" />
+        <Select ariaLabel={`${label}: when it is due`} value={parts.when} onChange={(value) => setParts(value as DueWhen, parts.count)} options={DUE_WHEN} className="w-32" />
         {(parts.when !== 'none' || start.when !== 'none') && (
           <Select
-            size="sm"
             ariaLabel={`${label}: key date`}
             value={anchor}
             onChange={(value) => onChange({ anchorUid: value })}
@@ -814,17 +807,17 @@ function DueField({ task, keyDates, onChange, error, label, compact = false }: {
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-zinc-400">Start</span>
             {(start.when === 'before' || start.when === 'after') && (
-              <NumberInput size="sm" min={1} max={3650} value={start.count}
+              <NumberInput min={1} max={3650} value={start.count}
                 onChange={value => onChange({ start_in_days: daysOfParts(start.when, value === '' ? 1 : value) })}
                 aria-label={`${label}: start offset`} className="w-20" />
             )}
-            <Select size="sm" ariaLabel={`${label}: when it starts`} value={start.when}
+            <Select ariaLabel={`${label}: when it starts`} value={start.when}
               onChange={value => onChange({ start_in_days: daysOfParts(value as DueWhen, start.count) })}
               options={DUE_WHEN.map(option => option.value === 'none' ? { ...option, label: 'No start date' } : option)} className="w-32" />
             {start.when !== 'none' && <span className="break-words text-xs text-zinc-400">{keyDates.find(k => k.uid === anchor)?.label}</span>}
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <NumberInput size="sm" label="Buffer days" min={0} max={365} value={task.buffer_days ?? 0}
+            <NumberInput label="Buffer days" min={0} max={365} value={task.buffer_days ?? 0}
               onChange={value => onChange({ buffer_days: value === '' ? 0 : value })} className="w-32" />
             <Checkbox label="Milestone" checked={!!task.milestone} onChange={milestone => onChange({ milestone })} />
           </div>

@@ -291,23 +291,23 @@ function LiveState({ data }: { data: AiGuideData }) {
         <GuideLiveState
           tone="done"
           leading={face}
-          label="Ready"
+          label="Online"
           detail={`${assistant.name} is ready for you.`}
           action={canChat && assistantChat ? <Button size="sm" onClick={() => ask('', assistantChat.id)}>Say hello</Button> : undefined}
         />
       );
     case 'getting_ready':
-      return <GuideLiveState tone="waiting" leading={face} label="Getting ready" detail={`${assistant.name} takes a few minutes to start.`} action={open} />;
+      return <GuideLiveState tone="waiting" leading={face} label="Starting" detail={`${assistant.name} takes a few minutes to start.`} action={open} />;
     case 'paused':
-      return <GuideLiveState tone="off" leading={face} label="Paused by you" detail={`${assistant.name} waits until you resume it.`} action={<Button href={GUIDE_SETUP_HREFS.assistant} size="sm">Resume</Button>} />;
+      return <GuideLiveState tone="off" leading={face} label="Paused" detail={`${assistant.name} waits until you resume it.`} action={<Button href={GUIDE_SETUP_HREFS.assistant} size="sm">Resume</Button>} />;
     case 'on_hold':
-      return <GuideLiveState tone="off" leading={face} label="On hold" detail={assistant.reason ? HOLD_WORDS[assistant.reason as HoldReason]?.person : undefined} />;
+      return <GuideLiveState tone="off" leading={face} label="Paused" detail={assistant.reason ? HOLD_WORDS[assistant.reason as HoldReason]?.person : undefined} />;
     default:
       return (
         <GuideLiveState
           tone="problem"
           leading={face}
-          label="Not working"
+          label="Offline"
           detail={assistant.reason ? `${BROKEN_WORDS[assistant.reason as BrokenReason] ?? ''} ${fixerWords(assistant.fixer)}`.trim() : fixerWords(assistant.fixer)}
           action={assistant.fixer === 'settings' && isOwner ? <Button href={GUIDE_SETUP_HREFS.aiSetup} size="sm">Fix</Button> : open}
         />

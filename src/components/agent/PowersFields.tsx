@@ -5,7 +5,7 @@ import { useMemo, type ReactNode } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { scopeGroups, AGENT_SCOPE_BEYOND_ROLE, AGENT_SCOPE_OWNER_ONLY, type ScopeGroup } from '@/lib/agents-ui';
 import {
-  AGENT_RULE_LABELS, CLOSE_POLICY_OPTIONS, CREATE_POLICY_OPTIONS, ESCALATE_DEFAULT_LABEL, type AgentRulesDraft,
+  AGENT_RULE_HELP, AGENT_RULE_LABELS, ESCALATE_DEFAULT_LABEL, type AgentRulesDraft,
 } from '@/lib/agent-rules';
 import { groupTargetLabel } from '@/lib/groups';
 import { AUTONOMY_FIELD_LABEL, AUTONOMY_WORDS, autonomyChoices, type AutonomyLevel } from '@/lib/autonomy-levels';
@@ -158,7 +158,7 @@ export function RulesFields({ value, onChange, people, groups = [], disabled, es
           checked={value.agent_self_assign}
           onChange={(on) => onChange({ ...value, agent_self_assign: on })}
           label={AGENT_RULE_LABELS.agent_self_assign}
-          description="On: it claims ready work nobody is assigned to. Off: it works only what it is given."
+          description={AGENT_RULE_HELP.agent_self_assign}
           disabled={disabled}
         />
       </div>
@@ -166,8 +166,8 @@ export function RulesFields({ value, onChange, people, groups = [], disabled, es
         <Toggle
           checked={value.agent_close_policy === 'review'}
           onChange={(on) => onChange({ ...value, agent_close_policy: on ? 'review' : 'close' })}
-          label="Send finished work to review"
-          description={(value.agent_close_policy === 'review' ? CLOSE_POLICY_OPTIONS[1] : CLOSE_POLICY_OPTIONS[0]).detail}
+          label={AGENT_RULE_LABELS.agent_close_policy}
+          description={AGENT_RULE_HELP.agent_close_policy}
           disabled={disabled}
         />
       </div>
@@ -175,8 +175,8 @@ export function RulesFields({ value, onChange, people, groups = [], disabled, es
         <Toggle
           checked={value.agent_create_policy === 'approval'}
           onChange={(on) => onChange({ ...value, agent_create_policy: on ? 'approval' : 'live' })}
-          label="New tasks need approval"
-          description={(value.agent_create_policy === 'approval' ? CREATE_POLICY_OPTIONS[1] : CREATE_POLICY_OPTIONS[0]).detail}
+          label={AGENT_RULE_LABELS.agent_create_policy}
+          description={AGENT_RULE_HELP.agent_create_policy}
           disabled={disabled}
         />
       </div>

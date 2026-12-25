@@ -1,18 +1,20 @@
 'use client';
 
 import { useEffect } from 'react';
+import { AgentPageActionsSkeleton, AgentPageTitleSkeleton } from '@/components/agent/AgentPage';
 import { ProfileSession } from '@/components/agent/profile/ProfileSession';
 import { useFormSnapshot } from '@/lib/use-form-snapshot';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Bone, Skeleton } from '@/components/ui/Skeleton';
 import { Header } from '@/components/layout/Header';
 import {
-  AccessSkeleton, BillingSkeleton, OverviewSkeleton, ProjectsSkeleton, RulesSkeleton, useProfileHash,
+  OverviewSkeleton, PeopleSkeleton, RulesSkeleton, SettingsSkeleton, useProfileHash,
 } from '@/components/agent/profile/ProfileLoading';
 import { ProfileActivitySkeleton } from '@/components/agent/profile/ActivityLayout';
-import { TAB_LABELS, TAB_SUBTITLES, profileDestination, profileSubtitles } from '@/components/agent/profile/profile-state';
+import { TAB_SUBTITLES, profileDestination, profileSubtitles } from '@/components/agent/profile/profile-state';
 import { ProfileSkeleton } from '@/components/ai/profile/ProfileLayout';
-import { profileTabs } from '@/lib/agent-profile';
+import { profileSection, profileTabs } from '@/lib/agent-profile';
+import { AGENT_TAB_LABELS, agentTabOf } from '@/lib/agent-sections';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -88,26 +90,29 @@ function CheckingProfile() {
   const { isDemoMode } = useDemo();
   const manager = hasPermission(access, 'agents.manage');
   const billing = isModuleEnabled(access, 'billing') && hasPermission(access, 'billing.manage');
-  const tabs = profileTabs(manager, billing);
-  const { active, view } = profileDestination(useSearchParams().get('tab'), useProfileHash(), tabs);
+  const tabs = profileTabs({ activity: false, limits: true });
+  const { active } = profileDestination(useSearchParams().get('tab'), useProfileHash(), tabs);
   return (
     <Skeleton label="Checking access">
       <div aria-hidden="true" inert>
-        <Header title={<Bone className="h-8 w-40 max-w-full" />} wrapTitle
+        <Header title={<AgentPageTitleSkeleton />} wrapTitle
           subtitle={TAB_SUBTITLES[active]} subtitleOptions={profileSubtitles(tabs)}
-          back={manager && <Bone className="h-7 w-24" />} actions={<Bone className="h-9 w-24 rounded-lg" />} />
+          back={manager && <Bone className="h-7 w-24" />} actions={<AgentPageActionsSkeleton more={false} />} />
         <div className="p-4 lg:p-6">
           <div className="border-b border-white/[0.08] px-3 pt-2 pb-2.5 text-sm font-medium text-zinc-400">
-            {TAB_LABELS[active]}
+            {AGENT_TAB_LABELS[agentTabOf(profileSection(active))]}
           </div>
           <div className="pt-6">
-            {view === 'profile' && <ProfileSkeleton isDemo={isDemoMode} />}
-            {view === 'rules' && <RulesSkeleton notes={false} />}
-            {view === 'projects' && <ProjectsSkeleton canAdd={false} />}
-            {view === 'access' && <AccessSkeleton personal={false} />}
-            {view === 'billing' && <BillingSkeleton />}
-            {view === 'overview' && <OverviewSkeleton />}
-            {active === 'activity' && <ProfileActivitySkeleton personal={false} runsFirst={view === 'runs'} />}
+            {active === 'profile' && <ProfileSkeleton isDemo={isDemoMode} />}
+            {active === 'rules' && <RulesSkeleton />}
+            {active === 'projects' && <PeopleSkeleton personal={false} canAdd={false} />}
+            {active === 'limits' && <SettingsSkeleton billing={billing} />}
+            {active === 'overview' && (
+              <div className="space-y-6">
+                <OverviewSkeleton />
+                {manager && <ProfileActivitySkeleton personal={false} />}
+              </div>
+            )}
           </div>
         </div>
       </div>

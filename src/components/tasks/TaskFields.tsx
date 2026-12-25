@@ -306,7 +306,7 @@ export function PickField({ display, options, selected, onChange, multiple, canE
       <Popover anchorRef={anchor} open={open} onClose={() => setOpen(false)} align="start" width={288} className={MENU}>
         {searchable && (
           <div className="px-2 pb-1 pt-1">
-            <TextInput size="sm" value={query} onChange={setQuery} placeholder="Search" leftIcon={Search} autoFocus aria-label={`Search ${label.toLowerCase()}`} />
+            <TextInput value={query} onChange={setQuery} placeholder="Search" leftIcon={Search} autoFocus aria-label={`Search ${label.toLowerCase()}`} />
           </div>
         )}
         <div role="listbox" aria-multiselectable={multiple || undefined} aria-label={label} className="max-h-72 overflow-y-auto">
@@ -383,7 +383,6 @@ export function TagsField({ value, onChange, canEdit }: { value: string[]; onCha
       {canEdit && (adding ? (
         <div className="w-40 max-w-full">
           <TextInput
-            size="sm"
             value={draft}
             onChange={setDraft}
             autoFocus

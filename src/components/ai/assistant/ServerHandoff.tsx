@@ -1,11 +1,12 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Server, UserRoundCog } from 'lucide-react';
+import { Server } from 'lucide-react';
 import { CopyButton } from '@/components/agent/ConnectPanel';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { ModalAdvanced } from '@/components/ui/Modal';
 import { Skeleton, Bone, SkeletonRows } from '@/components/ui/Skeleton';
 import { Select } from '@/components/ui/inputs/Select';
 import { workspaceApi, WorkspaceApiError } from '@/lib/agent-workspace';
@@ -83,63 +84,54 @@ function useHandoff(id?: string) {
   return { allowed, loading, data, failed, reload, busy, error, act };
 }
 
-/** Owners only. The copy action is plain public instructions for an external technician. */
-export function ServerHandoff({ connected }: { connected: boolean | null }) {
+/**
+ * The setup's quiet side door (Owners only): someone else prepares the
+ * computer, and says so once. A pending or finished request shows by itself;
+ * otherwise it stays folded. Only the Owner ever holds the key.
+ */
+export function ServerHandoff() {
   const { team } = useApp();
   const { teamMemberId } = useAuth();
   const [chosen, setChosen] = useState('');
-  const [showChecklist, setShowChecklist] = useState(false);
   const { allowed, data, failed, reload, busy, error, act } = useHandoff();
-  // An existing invitation can be managed even before the server check finishes.
-  if (!allowed || (connected !== false && data?.state !== 'pending')) return null;
+  if (!allowed) return null;
   const options = team.filter((member) => member.id !== teamMemberId && member.status === 'active'
     && ['owner', 'admin', 'member'].includes(member.role)).map((member) => ({ value: member.id, label: member.name, detail: member.email }));
   const recipient = team.find((member) => member.id === data?.technician)?.name ?? 'Your teammate';
-  const open = data?.state === 'pending';
-  const ready = data?.state === 'ready';
 
   return (
-    <Card title="Ask IT to prepare the server" icon={<UserRoundCog />}
-      description="Optional. A teammate can prepare the computer and report when it’s ready. Only you connect it to this workspace."
-      action={<>
-        {open && <Button size="sm" variant="secondary" disabled={busy} onClick={reload}>Check status</Button>}
-        <Button size="sm" variant="secondary" aria-expanded={showChecklist} aria-controls="external-it-checklist" onClick={() => setShowChecklist(!showChecklist)}>
-          {showChecklist ? 'Hide IT checklist' : 'View IT checklist'}
-        </Button>
-      </>}>
-      {failed ? (
-        <EmptyState variant="error" title="Couldn’t check the invitation" description="Refresh before making another invitation." onRetry={reload} />
-      ) : !data ? <Skeleton label="Checking invitations"><Bone className="h-5 w-40 max-w-full" /></Skeleton>
-        : open ? (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p role="status" className="text-sm text-zinc-300">{recipient} can report readiness until {formatDateTime(data.expires_at!)}.</p>
-            <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act({ action: 'revoke', id: data.id! })}>
-              {busy ? 'Revoking' : 'Revoke invitation'}
-            </Button>
-          </div>
-        ) : (
-          <>
-            {ready && <p role="status" className="mb-3 text-sm text-zinc-200">{recipient} reported the host is ready. Check your private access, then choose “I have a server” above to connect it.</p>}
-            {(data.state === 'expired' || data.state === 'revoked') && <p role="status" className="mb-3 text-sm text-zinc-300">Invitation {data.state}. A new invitation lasts 24 hours.</p>}
-            <div className="text-sm text-zinc-300">
-              {options.length > 0 ? (
-                <div className="mt-3 flex flex-wrap items-end gap-3">
-                  <Select className="min-w-0 flex-auto sm:max-w-sm" visibleLabel="Teammate" value={chosen} onChange={setChosen}
-                    options={options} placeholder="Choose a teammate" disabled={busy} searchable={options.length > 8}
-                    helperText="PM sends a notification using their delivery preferences. Only this person can use it, once, within 24 hours." />
-                  <Button size="sm" disabled={busy || !options.some((option) => option.value === chosen)}
-                    onClick={() => void act({ action: 'invite', technician: chosen })}>{busy ? 'Inviting' : 'Invite teammate'}</Button>
-                </div>
-              ) : <p className="mt-3">No other active staff yet. Use the checklist for external IT.</p>}
+    <div className="space-y-3">
+      {data?.state === 'pending' && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-white/[0.04] px-3.5 py-3 text-sm text-zinc-300">
+          <p className="min-w-0 flex-1 basis-56">{recipient} is getting the computer ready. They can tell you here until {formatDateTime(data.expires_at!)}.</p>
+          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void act({ action: 'revoke', id: data.id! })}>
+            {busy ? 'Cancelling' : 'Cancel request'}
+          </Button>
+        </div>
+      )}
+      {data?.state === 'ready' && (
+        <p role="status" className="rounded-lg bg-white/[0.04] px-3.5 py-3 text-sm text-zinc-200">{recipient} says the computer is ready. Make the connection key to carry on.</p>
+      )}
+      {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+      <ModalAdvanced label="Someone else looks after your servers?">
+        <p className="text-sm leading-relaxed text-zinc-400">Ask them to prepare the computer. You still connect it yourself: the key only ever goes to you.</p>
+        {failed ? (
+          <EmptyState compact variant="error" title="Could not check for a request" description="Check your connection and try again." onRetry={reload} />
+        ) : !data ? <Skeleton label="Checking for a request"><Bone className="h-9 w-full max-w-sm" /></Skeleton>
+          : data.state !== 'pending' && options.length > 0 && (
+            <div className="flex flex-wrap items-end gap-3">
+              <Select className="min-w-0 flex-auto sm:max-w-xs" visibleLabel="Teammate" value={chosen} onChange={setChosen}
+                options={options} placeholder="Choose a teammate" disabled={busy} searchable={options.length > 8} />
+              <Button type="button" variant="secondary" disabled={busy || !options.some((option) => option.value === chosen)}
+                onClick={() => void act({ action: 'invite', technician: chosen })}>{busy ? 'Asking' : 'Ask them'}</Button>
             </div>
-          </>
-        )}
-      {error && <p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
-      <div id="external-it-checklist" hidden={!showChecklist} className="mt-3 space-y-3 text-sm text-zinc-300">
-        <Checklist />
-        <CopyButton text={checklist.map((line, i) => `${i + 1}. ${line}`).join('\n')} what="Checklist" label="Copy checklist" />
-      </div>
-    </Card>
+          )}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-zinc-400">
+          <CopyButton text={checklist.map((line, i) => `${i + 1}. ${line}`).join('\n')} what="Checklist" label="Copy the checklist" />
+          <span>for someone outside PM.</span>
+        </div>
+      </ModalAdvanced>
+    </div>
   );
 }
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { COMPANY_AI_SETUP_PATH } from '@/lib/setup/gate';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { SkeletonRows } from '@/components/ui/Skeleton';
 import { useRouter } from 'next/navigation';
@@ -23,7 +24,8 @@ import type { AttentionRow as Row } from '@/lib/my-attention';
 import { waitedWords } from '@/lib/ai-home';
 import { Textarea } from '@/components/ui/inputs/Textarea';
 import { timeAgo } from '@/lib/task-times';
-import { formatDateTime, formatFull } from '@/lib/time-format';
+import { formatAgo, formatDateTime, formatFull } from '@/lib/time-format';
+import { troubleAction, troubleFix, troubleLine } from '@/lib/agent-trouble';
 import { aiServerDownSinceWords } from '@/lib/ai-server';
 import { BUDGET_SNOOZE_KIND, SNOOZE_CHOICES, snoozeUntil, type SnoozeChoice, type SnoozeKind } from '@/lib/notifications';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
@@ -204,13 +206,15 @@ export function NeedsYouView({ items, onOpenTask, limit, review = false }: {
     switch (row.kind) {
       case 'ai_server': {
         // An Owner's only: nothing on the AI server answers until it is back. Not snoozable; it leaves when the server beats again.
-        const since = row.payload.since;
+        const { since, account } = row.payload;
+        const fix = account && troubleAction(account);
         return decisionRow(row, {
           icon: <Server size={16} className="text-red-300" aria-hidden="true" />,
-          title: 'Your AI server stopped responding',
-          context: '',
-          meta: <time dateTime={since} title={formatFull(since)} className="flex-shrink-0 tabular-nums">{aiServerDownSinceWords(since)}</time>,
-          action: <Button size="sm" href="/ai?tab=setup#ai-server">Open AI server</Button>,
+          title: account ? 'Your AI agents can’t answer' : 'Your AI server stopped responding',
+          context: account ? `${troubleLine(account)} ${troubleFix(account, true)}` : '',
+          meta: <time dateTime={since} title={formatFull(since)} className="flex-shrink-0 tabular-nums">{account ? `Since ${formatAgo(since, { midSentence: true })}` : aiServerDownSinceWords(since)}</time>,
+          action: fix ? <Button size="sm" href={fix.href} {...(fix.external ? { target: '_blank', rel: 'noreferrer' } : {})}>{fix.label}</Button>
+            : <Button size="sm" href={account ? aiHomeHref('setup') : COMPANY_AI_SETUP_PATH}>Open AI server</Button>,
         });
       }
       case 'approval':
@@ -256,7 +260,6 @@ export function NeedsYouView({ items, onOpenTask, limit, review = false }: {
                 onChange={(value) => setReplies((now) => ({ ...now, [row.key]: value }))}
                 label={`Reply to ${agentName}`}
                 placeholder="Your answer goes on the task"
-                size="sm"
                 rows={2}
                 autoResize
                 autoFocus

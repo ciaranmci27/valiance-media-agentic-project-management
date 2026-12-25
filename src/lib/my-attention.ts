@@ -1,3 +1,4 @@
+import type { AgentTrouble } from '@/lib/agent-trouble';
 import type { AiBudgetUsage } from '@/lib/ai-budgets';
 import type { AgentNeedsYou } from '@/lib/agents-tab';
 import type { NeedsYouItem } from '@/lib/autonomy';
@@ -48,7 +49,7 @@ export type AttentionRow = { key: string; at: string; agentId: string | null } &
   | { kind: 'approval' | 'question'; payload: { question: AgentNeedsYou['questions'][number] } }
   | { kind: 'blocked'; payload: { blocked: AgentNeedsYou['blocked'][number] } }
   | { kind: 'merge' | 'review'; payload: { review: AgentNeedsYou['inReview'][number] } }
-  | { kind: 'ai_server'; payload: { since: string } }
+  | { kind: 'ai_server'; payload: { since: string; account?: AgentTrouble } }
   | { kind: 'budget'; payload: { budget: AiBudgetUsage } }
 );
 
@@ -61,12 +62,12 @@ export function attentionRows(items: NeedsYouItem[], agents: Pick<AgentNeedsYou,
   const blocks = new Map(agents.blocked.map(row => [row.task.id, row]));
   const reviews = new Map(agents.inReview.map(row => [row.task.id, row]));
   const rows: AttentionRow[] = [];
-  for (const { kind, openQuestion: question, since, budget, task } of items) {
+  for (const { kind, openQuestion: question, since, budget, account, task } of items) {
     if (kind === 'question' && question) {
       rows.push({ key: `q:${question.id}`, kind: question.kind === 'approval' ? 'approval' : 'question',
         at: question.created_at, agentId: question.asked_by, payload: { question } });
     } else if (kind === 'ai_server' && since) {
-      rows.push({ key: 'a:server', kind, at: since, agentId: null, payload: { since } });
+      rows.push({ key: 'a:server', kind, at: since, agentId: null, payload: { since, account } });
     } else if (kind === 'budget' && budget) {
       rows.push({ key: `g:${budget.subject.id}`, kind, at: since ?? budget.period_start,
         agentId: budget.subject.kind === 'agent' ? budget.subject.id : null, payload: { budget } });

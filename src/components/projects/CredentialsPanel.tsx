@@ -613,7 +613,6 @@ export function CredentialsPanel({ projectId }: CredentialsPanelProps) {
           onChange={(v) => setField(def.key, v)}
           options={def.options.map((o) => ({ value: o, label: o }))}
           placeholder={def.placeholder}
-          size="sm"
         />
       );
     }
@@ -624,7 +623,6 @@ export function CredentialsPanel({ projectId }: CredentialsPanelProps) {
           onChange={(v) => setField(def.key, v)}
           placeholder={placeholder}
           rows={3}
-          size="sm"
         />
       );
     }
@@ -635,7 +633,6 @@ export function CredentialsPanel({ projectId }: CredentialsPanelProps) {
           onChange={(v) => setField(def.key, v)}
           placeholder={placeholder}
           autoComplete="new-password"
-          size="sm"
           showIcon={false}
         />
       );
@@ -646,7 +643,6 @@ export function CredentialsPanel({ projectId }: CredentialsPanelProps) {
         onChange={(v) => setField(def.key, v)}
         placeholder={def.placeholder}
         autoComplete="off"
-        size="sm"
       />
     );
   };
@@ -688,7 +684,6 @@ export function CredentialsPanel({ projectId }: CredentialsPanelProps) {
           value={label}
           onChange={setLabel}
           placeholder={`Name (e.g. ${category === 'credit_card' ? 'Company Amex' : category === 'ach' ? 'Operating Account' : 'Email Login'})`}
-          size="sm"
         />
 
         {/* Type-specific fields; half-width fields pair up in a 2-col grid */}
@@ -705,7 +700,6 @@ export function CredentialsPanel({ projectId }: CredentialsPanelProps) {
           onChange={(v) => setField('notes', v)}
           placeholder="Notes (optional)"
           rows={2}
-          size="sm"
         />
 
         <div className="flex items-center gap-2 justify-end">

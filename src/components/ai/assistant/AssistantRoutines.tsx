@@ -19,8 +19,8 @@ import { useDemo } from '@/lib/demo-context';
 import { invalidateTables, peekRead, setReadData, useRead } from '@/lib/query-cache';
 import { WEEKDAY_SHORT } from '@/lib/schedules';
 import { formatDateTime } from '@/lib/time-format';
+import { ROUTINES_PATH, saveRoutine, scheduleDraft } from './routine-schedule';
 
-const path = '/api/workspace/assistant/routines';
 const words = {
   triage: ['Inbox checks', 'Check mail every five minutes. Review the results in Inbox.'],
   'email-summary': ['Inbox summary', 'Summarize recent conversations in the inboxes you share.'],
@@ -43,7 +43,7 @@ function Routines({ assistant, identity, onChanged, triageOnly }: Props & { iden
   const read = {
     key: 'assistant-routines:' + identity,
     tables: ['assistant_preferences', 'assistant_routine_outcomes', 'assistant_key_support', 'api_keys', 'communications.inbox_access', 'business_settings', 'team_members', 'team_member_permissions', 'role_permissions'],
-    load: () => workspaceApi<AssistantRoutineView>(path),
+    load: () => workspaceApi<AssistantRoutineView>(ROUTINES_PATH),
   };
   const { data, failed, reload, revalidating, refreshFailed } = useRead(read);
   const [editing, setEditing] = useState<{ row: Row; version: string | null } | null>(null);
@@ -71,8 +71,15 @@ function Routines({ assistant, identity, onChanged, triageOnly }: Props & { iden
     setSaving(setting.id);
     setError('');
     try {
-      const result = await workspaceApi<AssistantRoutineView>(path, { method: 'PATCH', body: { agent_id: assistant.id, version, setting } });
-      if (peekRead(read) === data && result.agent_id === assistant.id) setReadData(read, () => result);
+      const { view, conflict } = await saveRoutine(workspaceApi, assistant.id, setting, version);
+      if (peekRead(read) === data && view.agent_id === assistant.id) setReadData(read, () => view);
+      if (conflict) {
+        // The window stays open with what they typed; the next press saves over the current version.
+        setEditing(open => open && { row: view.routines.find(row => row.id === open.row.id) ?? open.row, version: view.version });
+        setError(editing ? 'Your routines changed somewhere else. Your schedule here is kept. Save again to use it.'
+          : 'Your routines changed somewhere else. This list is up to date now, so try again.');
+        return;
+      }
       setEditing(null);
       onChanged?.();
     } catch (failure) {
@@ -150,9 +157,10 @@ function Schedule({ row, busy, error, onClose, onSave }: {
 }) {
   const appZone = useAppTimeZone();
   const current = row.setting && 'time' in row.setting ? row.setting : null;
-  const [time, setTime] = useState(current?.time ?? '');
-  const [timezone, setZone] = useState(current?.timezone ?? appZone);
-  const [days, setDays] = useState(current?.weekdays ?? []);
+  const [draft] = useState(() => scheduleDraft(row.setting, appZone));
+  const [time, setTime] = useState(draft.time);
+  const [timezone, setZone] = useState(draft.timezone);
+  const [days, setDays] = useState(draft.weekdays);
   const parsed = routineSettingSchema.safeParse({ id: row.id, enabled: true, time, timezone, weekdays: days });
   return (
     <Modal isOpen title={words[row.id][0] + ' schedule'} onClose={onClose} size="sm" primaryAction={{

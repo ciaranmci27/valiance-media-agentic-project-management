@@ -1,66 +1,102 @@
 import { hasPermission, isModuleEnabled, KEY_ONLY_PERMISSIONS, PERMISSION_IMPLIED_BY, type AccessContext } from '@/lib/access-control';
-import { normalizeModules } from '@/lib/modules/registry';
-import { aiHomeHref } from '@/lib/ai-home';
-import type { AssistantCapabilities } from '@/lib/assistant';
-import { actionRules } from '@/lib/assistant-actions';
-import { featureHref, type PersonalOptions } from '@/lib/assistant-management';
+import { SWITCH_WORDS, type AssistantSwitch, type MyAssistantView } from '@/lib/assistant';
+import { actionInWorkspace, actionRules } from '@/lib/assistant-actions';
+import type { FeatureOption, PersonalOptions } from '@/lib/assistant-management';
+import { abilitiesLoaded, emailInWorkspace, wantsEmail } from '@/lib/assistant-setup';
 
-const topics = [
-  ['tasks.read', 'Find my next task'],
-  ['tasks.create', 'Turn requests into tasks'],
-  ['reminders.create', 'Keep track of reminders'],
-  ['inbox.triage', 'Sort my inbox'],
-  ['inbox.drafts', 'Draft email replies'],
-  ['projects.read', 'Look up projects'],
-  ['team.read', 'Look up teammates'],
-  ['invoices.read', 'Check invoices'],
-  ['invoices.draft', 'Prepare invoice drafts'],
-  ['reports.read', 'Check billing reports'],
-  ['contacts.read', 'Find client contacts'],
-] as const;
+/**
+ * What a person can turn on while setting up their assistant: a short list
+ * of real abilities, the everyday ones first. Everything else is on its
+ * Abilities tab. The server decides what each one may do; this only leaves
+ * out what the workspace or the person has no use for.
+ */
 
-type Goal = { value: string; label: string; href: string; action: 'review' | 'request' | 'enable' | 'connect' };
+/** One row per ability; where two are listed, the first one on offer stands for both. */
+const EVERYDAY: readonly (readonly AssistantSwitch[])[] = [
+  ['read_work'], ['create_tasks'], ['remind_me'], ['remember'], ['track_time'], ['read_clients'], ['draft_invoices', 'read_billing'],
+];
 
-/** The server decides eligibility. Also hide stale suggestions as soon as the member's access changes. */
-function visible(access: AccessContext, id: string): boolean {
-  if (id.startsWith('inbox.')) return hasPermission(access, 'inbound_email.personal');
+/**
+ * - on, off: its switch, saved at once;
+ * - grant: off, and turning it on adds the access it needs;
+ * - ask: an Owner allows it first; declined says they said no before;
+ * - waiting: asked, no Owner has decided yet;
+ * - later: its abilities have not loaded, so nothing can be saved yet.
+ */
+export type HelpState = 'on' | 'off' | 'grant' | 'ask' | 'waiting' | 'later';
+
+export interface HelpItem {
+  /** The switch it saves; email covers sorting and drafts, and is set up in its own step. */
+  key: AssistantSwitch | 'email';
+  label: string;
+  help: string;
+  state: HelpState;
+  declined: boolean;
+  /** Email only: an Owner has to allow sorting, or it needs a grant first. */
+  option?: FeatureOption;
+}
+
+export const EMAIL_HELP = {
+  label: 'Help with my email',
+  help: 'Sorts new mail and drafts replies for you to send. You connect your inbox next.',
+};
+
+/** The person holds what the ability needs, in the app and for their assistant. */
+function permitted(access: AccessContext, id: string): boolean {
+  const { any } = actionRules[id];
+  // Memory needs no permission: it is the person's own.
+  if (!any.length) return true;
   if (id === 'invoices.draft') return hasPermission(access, 'invoices.manage') && hasPermission(access, 'invoices.manage', 'api');
-  return actionRules[id].any.some(permission => [permission, ...(PERMISSION_IMPLIED_BY[permission] ?? [])].some(p =>
+  return any.some(permission => [permission, ...(PERMISSION_IMPLIED_BY[permission] ?? [])].some(p =>
     (KEY_ONLY_PERMISSIONS.has(p) || hasPermission(access, p)) && hasPermission(access, p, 'api')));
 }
 
-export function canChoosePersonalGoals(access: AccessContext | null): access is AccessContext {
+function visible(access: AccessContext, setting: AssistantSwitch): boolean {
+  return Object.keys(actionRules).some(id => actionRules[id].setting === setting && permitted(access, id)
+    && (!actionRules[id].any.length || actionInWorkspace(access, id)));
+}
+
+export function canChooseHelp(access: AccessContext | null): access is AccessContext {
   return !!access && access.status === 'active' && isModuleEnabled(access, 'agents') && access.role !== 'agent' && access.role !== 'guest';
 }
 
-/** Goal selection is navigation only. Neither a saved preference nor a removal-only control proves access. */
-export function personalGoals(access: AccessContext | null, agentId: string, caps: AssistantCapabilities | undefined, data?: PersonalOptions) {
-  const goals: Goal[] = [];
-  if (!canChoosePersonalGoals(access)) return goals;
-  const member = access.modules ? { ...access, modules: normalizeModules(access.modules) } : access;
-  const offers = data?.agent_id === agentId ? data.options : [];
-  for (const [id, label] of topics) {
-    if (!visible(member, id)) continue;
-    const { setting } = actionRules[id];
-    const option = offers.find(row => row.setting === setting && row.actions.includes(id));
-    // A single offer may include an already-usable task lookup alongside
-    // a new project lookup. Don't suggest expanding access for the former.
-    const direct = caps?.configurable.includes(setting) && (caps.actions.includes(id) || (!option && setting !== 'read_work'));
-    if (direct) {
-      goals.push({ value: id, label, href: aiHomeHref('assistant', { view: 'settings' }, 'assistant-switch-' + setting), action: 'review' });
-    } else if (option && (option.action === 'enable' || option.action === 'request' || (option.action === 'connect' && option.reason === 'mailbox'))) {
-      goals.push({ value: id, label, href: featureHref(id), action: option.action });
-    } else if (!option && id === 'inbox.triage' && caps?.inboxSetup) {
-      goals.push({ value: id, label, href: aiHomeHref('assistant', { view: 'settings' }, 'sort-inbox'), action: 'connect' });
-    }
+/** An offer that can still lead somewhere from here. Restricted and manual ones are explained on Abilities. */
+function offerState(option: FeatureOption | undefined): HelpState | null {
+  if (!option || option.reason === 'manual' || option.reason === 'restricted') return null;
+  return option.action === 'enable' ? 'grant' : option.action === 'request' ? 'ask' : option.action === 'pending' ? 'waiting' : null;
+}
+
+/** The list for this person, now. `options` is what the server offers beyond the switches (undefined while loading). */
+export function helpItems(access: AccessContext | null, view: Pick<MyAssistantView, 'assistant' | 'capabilities'>, options?: PersonalOptions): HelpItem[] {
+  const { assistant, capabilities } = view;
+  if (!canChooseHelp(access) || !assistant) return [];
+  const loaded = abilitiesLoaded(view);
+  const offers = options?.agent_id === assistant.id ? options.options : [];
+  const { switches } = assistant.preferences;
+
+  const item = (setting: AssistantSwitch): HelpItem | null => {
+    if (!visible(access, setting)) return null;
+    const row = { key: setting, ...SWITCH_WORDS[setting], declined: false };
+    if (!loaded) return { ...row, state: 'later' };
+    if (capabilities?.configurable.includes(setting)) return { ...row, state: switches[setting] ? 'on' : 'off' };
+    const option = offers.find(offer => offer.setting === setting);
+    const state = offerState(option);
+    return state && { ...row, state, declined: option?.reason === 'declined', option };
+  };
+
+  const items = EVERYDAY.flatMap(choices => {
+    const found = choices.map(item).find(row => row);
+    return found ? [found] : [];
+  });
+
+  if (emailInWorkspace(access)) {
+    const wanted = wantsEmail(view);
+    const option = offers.find(offer => offer.setting === 'sort_inbox');
+    const usable = !loaded || !!capabilities && (capabilities.inboxSetup
+      || capabilities.configurable.includes('sort_inbox') || capabilities.configurable.includes('draft_replies'));
+    // An inbox can be connected before the assistant is ready, so this one never waits for it.
+    const state = usable ? wanted ? 'on' as const : 'off' as const : option?.reason === 'mailbox' ? wanted ? 'on' as const : 'off' as const : offerState(option);
+    if (state) items.splice(Math.min(items.length, 4), 0, { key: 'email', ...EMAIL_HELP, state, declined: option?.reason === 'declined', option });
   }
-  // When this shared switch is off its exact topics are unknown. Don't
-  // advertise a project lookup to someone who may have only file access.
-  if (caps?.configurable.includes('read_work') && !caps.enabled.includes('read_work')
-    && !goals.some(goal => actionRules[goal.value].setting === 'read_work')
-    && Object.keys(actionRules).some(id => actionRules[id].setting === 'read_work' && visible(member, id))) {
-    goals.push({ value: 'read_work', label: 'Review work access', action: 'review',
-      href: aiHomeHref('assistant', { view: 'settings' }, 'assistant-switch-read_work') });
-  }
-  return goals;
+  return items;
 }

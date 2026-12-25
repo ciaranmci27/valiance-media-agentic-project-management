@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { API_ENDPOINT_PERMISSION_SET, apiScopesFor, isModuleEnabled, type AccessContext, type PermissionKey } from '@/lib/access-control';
+import { ACCOUNT_TROUBLES, troubleHolds } from '@/lib/agent-trouble';
 import { findAgentTemplate } from '@/lib/agent-templates';
 import {
   aiServerDownByKey, AI_SERVER_KEY_NEVER, AI_SERVER_ROUTE_PERMISSIONS, HEARTBEAT_STALE_SECONDS, MODEL_HOLD_REASONS, MODEL_HOLD_WORDS,
@@ -18,6 +19,7 @@ import { insertAuditRows, logAudit } from './audit';
 import { ApiError, forbidden, notFound } from './errors';
 import { revokeKeyTree } from './key-revoke';
 import { rotateApiKey, ROTATION_OVERLAP_MAX_HOURS } from './key-rotate';
+import { accountNotice, accountTroubleByKey, reportedAccount } from './agent-trouble';
 import { readBackupSummary } from './ai-server-backups';
 import { readAssistantSettings } from './assistant';
 import { currentApiKeyId, currentAuditVia } from './request-context';
@@ -206,8 +208,8 @@ export async function makeAiServerKey(service: SupabaseClient, access: AccessCon
   return { key: made.key as unknown as Row, secret: made.secret, scopes, ...(revoked ? { revoked_key_ids: revoked } : {}) };
 }
 
-const multipleKeys = () => new ApiError(409, 'CONFLICT', 'This agent has more than one current key. Review the connections on its Advanced tab.', { reason: 'multiple_live_keys' });
-const recoverCompanyKey = 'On the Advanced tab, an Owner can turn hosting off if needed, keep or create one active scoped key directly in the app, then turn hosting back on.';
+const multipleKeys = () => new ApiError(409, 'CONFLICT', 'This agent has more than one current key. Review the connections on its Settings tab.', { reason: 'multiple_live_keys' });
+const recoverCompanyKey = 'On the Settings tab, an Owner can turn hosting off if needed, keep or create one active scoped key directly in the app, then turn hosting back on.';
 const manualConnection = () => new ApiError(409, 'CONFLICT', `This server cannot take over that connection. ${recoverCompanyKey}`, { reason: 'manual_connection' });
 
 /** Bind an Owner's move to a specific key before changing any settings. */
@@ -233,7 +235,7 @@ export async function planAiServerMove(service: SupabaseClient, agent: Row) {
     throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Update the database before moving a manual connection.', { reason: 'migration_pending' });
   }
   if (key.permissions !== 'scoped' || key.paused_at || key.disabled_at) {
-    throw new ApiError(409, 'CONFLICT', 'An Owner can move an active scoped key. Check its status on the Advanced tab.', { reason: 'key_not_transferable' });
+    throw new ApiError(409, 'CONFLICT', 'An Owner can move an active scoped key. Check its status on the Settings tab.', { reason: 'key_not_transferable' });
   }
   return {
     runtime_key_scopes: [...new Set(key.scopes)].sort(),
@@ -331,17 +333,17 @@ async function withAgentColumns<T>(read: (columns: string) => PromiseLike<T>): P
  */
 interface AiServerServes { assistants: boolean; company: boolean; listed: string[] }
 
-async function keyServes(service: SupabaseClient, keyIds: string[]): Promise<AiServerServes> {
+export async function keyServes(service: SupabaseClient, keyIds: string[]): Promise<AiServerServes> {
   const bindings = await Promise.all(keyIds.map((id) => hostKeyBinding(service, id)));
   return { assistants: bindings.some((b) => b.allAssistants), company: bindings.some((b) => b.allRuntimeAgents), listed: [...new Set(bindings.flatMap((b) => b.listed))] };
 }
 
 /** Whether a key runs this agent: its all-assistants or all-runtime-agents setting, or an assistant ticked on it by name (as the feed and leases serve it). */
-function servesAgent(serves: AiServerServes, agent: Row): boolean {
+export function servesAgent(serves: AiServerServes, agent: Row): boolean {
   return agent.delegate_of ? serves.assistants || serves.listed.includes(agent.id) : serves.company;
 }
 
-async function runtimeAgentRows(service: SupabaseClient, serves: AiServerServes, assistantsEnabled?: boolean): Promise<Row[]> {
+export async function runtimeAgentRows(service: SupabaseClient, serves: AiServerServes, assistantsEnabled?: boolean): Promise<Row[]> {
   const assistantsOn = (serves.assistants || serves.listed.length > 0) && (assistantsEnabled ?? (await readAssistantSettings(service)).enabled);
   const [personal, company] = await Promise.all([
     assistantsOn
@@ -656,7 +658,7 @@ async function collectOnce(service: SupabaseClient, caller: AiServerCaller, gran
     const grantable = grantableScopes(granter);
     const scopes = wanted.filter((scope) => (!limit || limit.has(scope)) && held.has(scope) && grantable.has(scope));
     if (scopes.length === 0) {
-      throw new ApiError(422, 'VALIDATION_ERROR', 'None of this agent\'s scopes can be granted: an Owner gives it powers on its Advanced tab', { reason: 'scopes_required', template_scopes: wanted });
+      throw new ApiError(422, 'VALIDATION_ERROR', 'None of this agent\'s scopes can be granted: an Owner gives it powers on its Settings tab', { reason: 'scopes_required', template_scopes: wanted });
     }
     const granted = await checkKeyGrant(service, granter, { memberId: agentId, scopes });
     const key = await insertApiKey(service, {
@@ -697,6 +699,13 @@ const capacitySchema = z.object({
   pressure: z.enum(['none', 'memory', 'cpu', 'provider']),
 }).strict().refine(({ limit, target, running }) => target <= limit && running <= limit);
 
+/** Why a runtime's AI account cannot be used (runtime/agent_runtime/trouble.py). */
+export const accountSchema = z.object({
+  kind: z.enum(ACCOUNT_TROUBLES),
+  since: z.string().datetime({ offset: true }),
+  resets_at: z.string().datetime({ offset: true }).optional(),
+}).strict();
+
 const updateStateSchema = z.enum(['linked', 'waiting', 'updating', 'failed']);
 
 // Older app versions leave this column untouched on upsert. Never attach
@@ -715,6 +724,8 @@ function hostSample(row: Row) {
 export const aiServerHeartbeatSchema = z.object({
   capacity: capacitySchema.optional(),
   update_state: updateStateSchema.optional(),
+  /** Why its AI account cannot be used, null while it works; left out until a job has shown which (lib/api/agent-trouble.ts). */
+  account: accountSchema.nullable().optional(),
   agent_beats: z.array(batchedBeat).min(1).max(64).refine((rows) =>
     new Set(rows.map((row) => row.member_id.toLowerCase())).size === rows.length).optional(),
   version: z.string().trim().max(50).optional(),
@@ -810,6 +821,11 @@ export async function recordAiServerHeartbeat(service: SupabaseClient, caller: A
   }
   const takesOver = !!instance && row?.instance_id !== instance;
   const acceptedInstance = instance ?? row?.instance_id ?? null;
+  // A runtime that just restarted does not know yet: what it last said stands until its
+  // reset time. Past it, the beat stores none, so its end is told once.
+  const accountSaid = input.account !== undefined ? { account: input.account }
+    : !takesOver && row?.capacity && 'account' in row.capacity ? { account: row.capacity.account } : null;
+  if (accountSaid?.account && !troubleHolds({ resets_at: accountSaid.account.resets_at ?? null })) accountSaid.account = null;
   const beat: Row = {
     api_key_id: caller.apiKeyId,
     instance_id: acceptedInstance,
@@ -823,8 +839,8 @@ export async function recordAiServerHeartbeat(service: SupabaseClient, caller: A
     chat_workers: input.chat_workers,
     errors: input.errors ?? [],
     reported_at: now,
-    capacity: input.capacity || input.update_state ? {
-      values: input.capacity ?? null, update_state: input.update_state ?? null, reported_at: now, instance_id: acceptedInstance,
+    capacity: input.capacity || input.update_state || accountSaid ? {
+      ...accountSaid, values: input.capacity ?? null, update_state: input.update_state ?? null, reported_at: now, instance_id: acceptedInstance,
     } : null,
     // null when the runtime does not say (an older runtime).
     backups_enabled: input.backups?.enabled ?? null,
@@ -846,6 +862,7 @@ export async function recordAiServerHeartbeat(service: SupabaseClient, caller: A
   const stored = data as Row;
   // Only when the beat's model was kept: before the migration there is nothing to compare.
   if ('model' in beat) await tellOwnersOfModel(service, caller.apiKeyId, row, beat);
+  if ('capacity' in beat) await tellOwnersOfAccount(service, caller.apiKeyId, row, beat);
   return presentHeartbeat(stored);
 }
 
@@ -872,6 +889,21 @@ async function tellOwnersOfModel(service: SupabaseClient, apiKeyId: string, befo
       entityId: `${apiKeyId}:hold`,
     });
   }
+  await tellOwners(service, notes.map((note) => ({ ...note, category: 'agent_activity' })));
+}
+
+/** The Owners hear once when the AI account stops working, and once when it works again. */
+async function tellOwnersOfAccount(service: SupabaseClient, apiKeyId: string, before: Row | null, beat: Row) {
+  const now = reportedAccount(beat);
+  if (now === undefined) return;
+  // As it was stored, even past its reset time: the end is told by this beat.
+  const was = accountSchema.safeParse(before?.capacity?.account).data;
+  const note = accountNotice(was ? { ...was, resets_at: null, detail: null } : null, now);
+  if (note) await tellOwners(service, [{ ...note, entityId: `${apiKeyId}:account`, category: now ? 'agent_offline' : 'agent_back' }]);
+}
+
+/** Never fails the beat. */
+async function tellOwners(service: SupabaseClient, notes: { title: string; message: string | null; entityId: string; category: string }[]) {
   if (notes.length === 0) return;
   try {
     const { data: owners, error } = await service.from('team_members').select('id').eq('role', 'owner').eq('status', 'active');
@@ -880,12 +912,12 @@ async function tellOwnersOfModel(service: SupabaseClient, apiKeyId: string, befo
       for (const note of notes) {
         await upsertNotification(service, {
           userId: owner.id as string, title: note.title.slice(0, 200), message: note.message?.slice(0, 500) ?? null, link: '/ai?tab=setup#ai-server',
-          entityType: 'ai_server', entityId: note.entityId, category: 'agent_activity',
+          entityType: 'ai_server', entityId: note.entityId, category: note.category,
         });
       }
     }
   } catch (error) {
-    console.error('[ai-server] could not tell the Owners about the model', error);
+    console.error('[ai-server] could not tell the Owners', error);
   }
 }
 
@@ -952,20 +984,22 @@ export async function aiServerView(service: SupabaseClient, access: AccessContex
   const keys = ((data ?? []) as Row[]).filter(liveKey);
   if (keys.length === 0) return EMPTY_VIEW(assistantsOn);
   const ids = keys.map((key) => key.id as string);
-  const [{ beats, latestId, backup }, { data: marks }, agents, collected] = await Promise.all([
+  const [{ beats, latestId, backup }, { data: marks }, agents, collected, accounts] = await Promise.all([
     heartbeatsAndBackup(service, keys),
     // The down alert (pm.ai_server_watch). Before the migration there is none: no outage.
     service.from('watchdog_marks').select('subject_id, since').eq('kind', 'ai_server_down').in('subject_id', ids),
     keyServes(service, ids).then(serves => runtimeAgentRows(service, serves, assistantsOn)).then(rows => runtimeAgentCounts(service, rows)),
     readAll<Row>((from, to) => service.from('api_keys').select('team_member_id, expires_at, revoked_at').in('created_by_key_id', ids).is('revoked_at', null).order('id').range(from, to))
       .catch(() => [] as Row[]),
+    accountTroubleByKey(service).catch(() => new Map<string, never>()),
   ]);
   const pausedKeys = new Set(keys.filter((key) => key.paused_at).map((key) => key.id as string));
   const downBy = aiServerDownByKey(
     beats.map((row) => ({ api_key_id: row.api_key_id as string, reported_at: row.reported_at as string, watched: !pausedKeys.has(row.api_key_id) })),
     new Map(((marks ?? []) as Row[]).map((row) => [row.subject_id as string, row.since as string])),
   );
-  const beatBy = new Map(beats.map((row) => [row.api_key_id as string, { ...presentHeartbeat(row), ...hostSample(row), down_since: downBy.get(row.api_key_id) ?? null }]));
+  const beatBy = new Map(beats.map((row) => [row.api_key_id as string, { ...presentHeartbeat(row), ...hostSample(row), down_since: downBy.get(row.api_key_id) ?? null,
+    account: accounts.get(row.api_key_id) ?? null }]));
   const latest = latestId ? beatBy.get(latestId) ?? null : null;
   return {
     app_version: currentVersion(),

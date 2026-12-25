@@ -75,14 +75,13 @@ export const sameLimits = (a: LimitsDraft, b: LimitsDraft) => JSON.stringify(a) 
 export const DEMO_NOTICE = 'Demo mode: changes are not saved.';
 
 /**
- * Pauses or resumes one agent: one call, no confirmation (it is undone by
- * the same button). Answers whether it took.
+ * Pauses or resumes one agent: one call, no confirmation (each undoes the
+ * other). Answers whether it took.
  */
 export function useAgentPause(agentId: string, agentName: string) {
   const { isDemoMode } = useDemo();
   const [busy, setBusy] = useState(false);
-  /** quiet: the caller shows the result in place (an UndoLine), so no toast on success. */
-  const setPaused = async (paused: boolean, { quiet = false }: { quiet?: boolean } = {}): Promise<boolean> => {
+  const setPaused = async (paused: boolean): Promise<boolean> => {
     if (isDemoMode) {
       toast('info', DEMO_NOTICE);
       return false;
@@ -93,7 +92,7 @@ export function useAgentPause(agentId: string, agentName: string) {
       await optimistic(agentChanges(agentId, { pausedAt: paused ? new Date().toISOString() : null }),
         () => workspaceApi(`/api/workspace/agents/${encodeURIComponent(agentId)}`, { method: 'PATCH', body: { paused } }));
       invalidateTables(['team_members']);
-      if (!quiet) toast('success', paused ? `${agentName} is paused` : `${agentName} is working again`);
+      toast('success', paused ? `${agentName} is paused` : `${agentName} is working again`);
       return true;
     } catch (error) {
       toast('error', error instanceof Error ? error.message : 'Could not change it');
@@ -123,11 +122,10 @@ export function LimitsPanel({ className = '', agentName, limits, usage, pausedAt
 
   return (
     <Card
-      fill
       title="Limits"
       icon={<Gauge />}
       id="rp-limits"
-      className={`scroll-mt-6 ${className}`}
+      className={`@container scroll-mt-6 ${className}`}
       description={`How hard ${agentName} may run. Over its budget, or with a run past its limit, it is refused writes as if paused: it still reads, reports its heartbeat and its usage. Spend is what its host reports, so set a limit with your AI provider too.`}
     >
       <div className="space-y-4">
@@ -136,7 +134,7 @@ export function LimitsPanel({ className = '', agentName, limits, usage, pausedAt
             Paused {formatAgo(pausedAt, { midSentence: true })}. It reads and reports only.
           </p>
         )}
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-4 @lg:grid-cols-2 @4xl:grid-cols-3">
           {copies && (
             <NumberInput label="Copies at once" description={copies.canEdit ? 'Copies of it working at the same time, each with its own timer.' : 'Copies of it working at the same time. Who manages it changes this.'} value={copies.value} onChange={copies.onChange} min={1} max={100} step={1} disabled={!copies.canEdit} placeholder="1" />
           )}

@@ -89,7 +89,6 @@ function QuoteDraftItem({ quote, onNote, onRemove, onKeyDown, fieldRef }: {
         value={quote.note}
         onChange={onNote}
         onKeyDown={onKeyDown}
-        size="sm"
         rows={1}
         autoResize
         maxHeight={120}

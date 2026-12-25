@@ -96,7 +96,7 @@ export function AssistantChatCard({ connections, assistantName, isDemo, setup = 
                         Open {connection.provider_label}
                       </Button>
                     )}
-                    <p className="mt-2 text-xs text-zinc-500">The link works once and expires in 15 minutes. Message the bot again for a new link.</p>
+                    <p className="mt-2 text-xs text-zinc-500">The link works once and expires in 15 minutes. If it expires or never arrives, message the bot again.</p>
                   </div>
                 )}
               </li>

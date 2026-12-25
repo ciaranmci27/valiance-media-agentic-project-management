@@ -296,7 +296,7 @@ async function main() {
     const emailTasksRoute = await import('../src/app/api/v1/inbound-emails/[id]/tasks/route');
     const emailTasksAlias = await import('../src/app/api/v1/inbox/messages/[id]/tasks/route');
     const draftAnswerRoute = await import('../src/app/api/v1/inbound-emails/reply-drafts/[id]/route');
-    const { undoItem } = await import('../src/lib/communications/plans');
+    const { acceptItem, undoItem } = await import('../src/lib/communications/plans');
     const { inboxPeopleIds } = await import('../src/lib/communications/inbox-visibility');
     const settings = await import('../src/lib/communications/inbox-settings-service');
     const { ingestInbound } = await import('../src/lib/communications/email/ingest');
@@ -466,7 +466,7 @@ async function main() {
     const toLeads = await emailTask(keys.scout, ids.inboxA, 'Email task group');
     check('email task: a group default goes to its leads', toLeads.answer.status === 201 && JSON.stringify(toLeads.assignees) === JSON.stringify([ids.nina]), [toLeads.answer.body, toLeads.assignees]);
 
-    // The agent's create policy holds for a plan as for the task API: approval makes a suggestion.
+    // Two separate switches: the agent's create policy covers the task API, the inbox's auto_apply covers its plans.
     await q("UPDATE pm.team_members SET agent_create_policy = 'approval' WHERE id = $1", [ids.scout]);
     const suggested = await emailTask(keys.scout, ids.inboxA, 'Email task approval');
     check('email task: approval policy answers 202 with a suggestion for the group lead', suggested.answer.status === 202 && suggested.answer.body?.data?.needs_approval === true
@@ -474,15 +474,28 @@ async function main() {
     const tasksBefore = (await q<{ n: number }>('SELECT count(*)::int AS n FROM pm.tasks'))[0].n;
     const approvalPlan = await runPlan(keys.scout, ids.inboxA, 'Holiday hours notice');
     const planTask = approvalPlan.items.find((i) => i.type === 'create_task') as Loose;
-    const suggestion = planTask?.result?.suggestion_id
-      ? (await q('SELECT status, assigned_to, project_id, metadata FROM pm.task_suggestions WHERE id = $1', [planTask.result.suggestion_id]))[0] : null;
-    check('plan: an agent whose new tasks need approval gets a suggestion, never a task', approvalPlan.answer.status === 201 && planTask?.state === 'done'
-      && planTask?.result?.needs_approval === true && !planTask?.task_id && (await q<{ n: number }>('SELECT count(*)::int AS n FROM pm.tasks'))[0].n === tasksBefore,
-      [planTask, approvalPlan.answer.body?.error]);
-    check('plan: the suggestion keeps the email and goes to the inbox default', suggestion?.status === 'pending' && suggestion.metadata?.message_id === approvalPlan.message.message
-      && suggestion.assigned_to === ids.nina && suggestion.project_id === ids.acme, suggestion);
-    const undone = await undoItem({ db: service, memberId: ids.scout, access: (await resolveMemberAccess(service, ids.scout))!, channel: 'api', asPerson: false }, planTask.id);
-    check('plan: undoing it declines the waiting suggestion', (await q('SELECT status FROM pm.task_suggestions WHERE id = $1', [planTask.result.suggestion_id]))[0]?.status === 'declined' && !undone.changed_since, undone);
+    check('plan: the inbox switch alone decides, so an agent that asks before other tasks still adds this one', approvalPlan.answer.status === 201
+      && planTask?.state === 'done' && planTask?.decision === 'apply' && !!planTask?.task_id
+      && (await q<{ n: number }>('SELECT count(*)::int AS n FROM pm.tasks'))[0].n === tasksBefore + 1, [planTask, approvalPlan.answer.body?.error]);
+    check('plan: and makes no second copy in Suggestions', (await q<{ n: number }>("SELECT count(*)::int AS n FROM pm.task_suggestions WHERE metadata->>'message_id' = $1", [approvalPlan.message.message]))[0].n === 0);
+    // The other way round: other tasks go live, and an inbox that asks first keeps this one on the email.
+    await q("UPDATE pm.team_members SET agent_create_policy = 'live' WHERE id = $1", [ids.scout]);
+    await q('UPDATE pm.inboxes SET auto_apply = false WHERE id = $1', [ids.inboxA]);
+    const waitingPlan = await runPlan(keys.scout, ids.inboxA, 'Holiday hours change');
+    const waitingTask = waitingPlan.items.find((i) => i.type === 'create_task') as Loose;
+    check('plan: an inbox that asks first leaves its task waiting on the email', waitingPlan.answer.status === 201 && waitingTask?.state === 'pending'
+      && waitingTask?.decision === 'propose' && !waitingTask?.task_id, waitingTask);
+    const accepted = await acceptItem({ db: service, memberId: ids.owner, access: (await resolveMemberAccess(service, ids.owner))!, channel: 'web', asPerson: true } as never, waitingTask.id);
+    check('plan: a person adding it from the email creates the task', (await q<{ n: number }>('SELECT count(*)::int AS n FROM pm.tasks'))[0].n === tasksBefore + 2, accepted);
+    await q('UPDATE pm.inboxes SET auto_apply = true WHERE id = $1', [ids.inboxA]);
+    // One it made into a suggestion before 2.0.148: undo still declines it.
+    const scoutActor = { db: service, memberId: ids.scout, access: (await resolveMemberAccess(service, ids.scout))!, channel: 'api' as const, asPerson: false };
+    const olderPlan = await runPlan(keys.scout, ids.inboxA, 'Older plan notice');
+    const older = (olderPlan.items.find((i) => i.type === 'create_task') as Loose).id;
+    const suggestion = suggested.answer.body.data.id;
+    await q("UPDATE pm.plan_items SET task_id = NULL, result = $2 WHERE id = $1", [older, JSON.stringify({ task_id: null, suggestion_id: suggestion, needs_approval: true })]);
+    const undone = await undoItem(scoutActor, older);
+    check('plan: undoing an older one declines its waiting suggestion', (await q('SELECT status FROM pm.task_suggestions WHERE id = $1', [suggestion]))[0]?.status === 'declined' && !undone.changed_since, undone);
     await q("UPDATE pm.team_members SET agent_create_policy = 'live' WHERE id = $1", [ids.scout]);
 
     // A reminder from an email that names no owner: the inbox's default assignee.

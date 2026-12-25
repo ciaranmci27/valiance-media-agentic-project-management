@@ -475,7 +475,6 @@ export function BrandSection({ onDirty }: { onDirty: (dirty: boolean) => void })
                           {BRAND_SHADES.map((shade) => (
                             <HexColorField
                               key={shade}
-                              size="sm"
                               label={`Shade ${shade}`}
                               value={overrides[shade] ?? null}
                               fallback={generated[shade]}

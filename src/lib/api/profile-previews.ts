@@ -48,12 +48,12 @@ export async function profilePreviewAvailability(service: SupabaseClient, agentI
   else if (!host) reason = 'Live preview needs an agent connected to the AI server.';
   else if (!host.live) reason = 'Reconnect the AI server and refresh to try a sample.';
   else if (!host.supported) reason = 'Update the AI server and refresh to try a sample.';
-  else if (host.paused) reason = 'Live preview is on hold while AI is paused.';
+  else if (host.paused) reason = 'Live preview is paused while AI is paused.';
   else if (!host.ready) reason = 'The AI provider is offline. Refresh when it reconnects.';
   if (!reason) {
     try {
       const status = await loadAgentStatus(service, agentId, { notify: false });
-      if (!status.agent || status.paused) reason = 'Live preview is on hold while AI is paused.';
+      if (!status.agent || status.paused) reason = 'Live preview is paused while AI is paused.';
       else if (!status.can_start_work) reason = 'There is no AI budget left for a sample.';
     } catch {
       reason = 'Could not check AI usage. Refresh before trying a sample.';
@@ -70,7 +70,7 @@ async function editor(service: SupabaseClient, caller: AgentCaller, agentId: str
 
 async function checkStart(service: SupabaseClient, agentId: string) {
   const status = await loadAgentStatus(service, agentId);
-  if (!status.agent || status.paused) throw conflict('Live preview is on hold while AI is paused.');
+  if (!status.agent || status.paused) throw conflict('Live preview is paused while AI is paused.');
   if (!status.can_start_work) throw new ApiError(402, 'BUDGET_EXCEEDED', 'There is no AI budget left for a sample.');
   if (status.limits?.max_concurrent_runs != null) await enforceRunStart(service, agentId);
 }

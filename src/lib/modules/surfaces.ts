@@ -116,10 +116,10 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       'api/inbound-email', 'api/internal/inbound-email',
       'api/workspace/inbox', 'api/workspace/email-addresses', 'api/workspace/email-domains', 'api/workspace/email-inboxes',
       'api/workspace/my-inbox',
-      'api/workspace/projects/[id]/email-addresses', 'api/workspace/projects/[id]/email-domains',
-      'api/workspace/projects/[id]/email-senders', 'api/workspace/tasks/[id]/source-emails',
-      // A project's email (its own addresses, sender domains and addresses) over the API.
-      'api/v1/projects/[id]/email-addresses', 'api/v1/projects/[id]/email-domains', 'api/v1/projects/[id]/email-senders',
+      'api/workspace/projects/[id]/email-domains', 'api/workspace/projects/[id]/email-senders',
+      'api/workspace/tasks/[id]/source-emails',
+      // A project's email (sender domains and addresses) over the API.
+      'api/v1/projects/[id]/email-domains', 'api/v1/projects/[id]/email-senders',
       // Your own inbox over your own key (Settings > Email > Your inbox).
       'api/v1/me/inboxes',
       '(protected)/inbox',
@@ -199,6 +199,8 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       'api/v1/assistants', 'api/v1/assistant-setups', 'api/workspace/assistants',
       // The AI home (your assistant, Company AI, Setup, agent pages) and the old /agent addresses that redirect there.
       '(protected)/ai', '(protected)/agent',
+      // Setting up your own assistant and the company's AI, one step at a time.
+      '(protected)/setup/assistant', '(protected)/setup/ai',
       // My Assistant (now a redirect into the AI home), its chat (inbound from providers, replies and the poll), and chat connections.
       'api/workspace/assistant', 'api/workspace/chat-connections', 'api/v1/assistant', 'api/v1/chat', 'api/chat', '(protected)/assistant',
       // My Assistant and my personal agents over a person's own key or connected AI tool.

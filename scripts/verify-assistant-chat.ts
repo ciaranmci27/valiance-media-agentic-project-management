@@ -1178,7 +1178,7 @@ async function main() {
       const body = event(id, 'U_ANA', text);
       return inbound(slackId, body, slackSigned(body));
     };
-    const ON_HOLD_LINE = "Nova is on hold for now. It will reply when it's back.";
+    const ON_HOLD_LINE = "Nova is paused for now. It will reply when it's back.";
     await s.q('UPDATE pm.business_settings SET agents_paused_at = now(), agents_paused_by = $1', [s.owner]);
     providerCalls.length = 0;
     const held1 = await fromAnaNow('EvHold1', 'Book the venue for Friday');
@@ -1208,7 +1208,7 @@ async function main() {
     providerCalls.length = 0;
     const newStranger = event('EvStrangerHold', 'U_NEWCOMER', 'hi', 'D_NEWCOMER');
     await inbound(slackId, newStranger, slackSigned(newStranger));
-    check('strangers: still today\'s link prompt, never the on-hold line', slackLines().length === 1 && /\/link\/pl_/.test(slackLines()[0]) && !/on hold/.test(slackLines()[0]), providerCalls);
+    check('strangers: still today\'s link prompt, never the on-hold line', slackLines().length === 1 && /\/link\/pl_/.test(slackLines()[0]) && !/is paused/.test(slackLines()[0]), providerCalls);
 
     // A dead host while on hold: Status and her page say so; the admins hear once a day.
     await s.q("INSERT INTO pm.agent_health (member_id, container_running, turn_running, reported_at, expected_interval_seconds) VALUES ($1, true, false, now() - interval '10 minutes', 60)", [s.anaAgent]);

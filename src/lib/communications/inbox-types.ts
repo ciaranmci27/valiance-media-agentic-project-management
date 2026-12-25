@@ -41,7 +41,7 @@ export type TriageOutcome = 'no_action' | 'task' | 'needs_reply' | 'needs_human'
 /**
  * How a thread got its project. inferred: the agent chose among the mapping
  * candidates; guessed: the agent chose with no candidates to go on; address:
- * sent to one of the project's own addresses.
+ * filed by the address it was sent to, which only older mail was.
  */
 export type ProjectSource = 'mapped' | 'inferred' | 'guessed' | 'person' | 'address';
 
@@ -167,8 +167,6 @@ export interface ThreadProject {
   id: string;
   name: string;
   source: ProjectSource;
-  /** For source address, in thread detail: the address it came through (public, else routing), while it exists. */
-  address?: string | null;
 }
 
 export interface InboxThreadSummary {
@@ -711,8 +709,8 @@ export interface InboxSettings {
   last_error_at: string | null;
   access_member_ids: string[];
   message_count: number;
-  /** Project email addresses that deliver to this inbox. */
-  project_address_count: number;
+  /** How many of your addresses deliver to this inbox. */
+  address_count: number;
   created_at: string;
   /** A personal inbox's person; null for a shared inbox. */
   owner_member_id: string | null;
@@ -747,6 +745,8 @@ export interface InboxHandler {
  */
 export interface PersonalInboxHealth {
   needs_repair?: boolean;
+  /** Its forwarding address is on the domain saved now, so its mail proves that one works. Never the address itself. */
+  current_relay?: boolean;
   id: string;
   name: string;
   address: string;
@@ -904,53 +904,17 @@ export interface ClientSenderAddressList {
   addresses: ClientSenderAddress[];
 }
 
-/** A project's own email address: mail to routing_address lands in the inbox, filed on the project. */
-export interface ProjectEmailAddress {
-  id: string;
-  project_id: string;
-  inbox_id: string;
-  routing_local_part: string;
-  routing_domain: string;
-  routing_address: string;
-  /** What clients write to, e.g. owner@yourcompany.com; mail to it reads as written to us. */
-  public_address: string | null;
-  /** Whose address it is: a person, or the company when null. */
-  owner_member_id: string | null;
-  enabled: boolean;
-  /** When mail last came through this address; null until the first email. */
-  last_received_at: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface ProjectEmailAddressInbox {
-  id: string;
-  name: string;
-  address: string;
-  enabled: boolean;
-}
-
-export interface ProjectEmailAddressList {
-  /** The domain a new address's routing address takes. */
-  relay_domain: string;
-  addresses: ProjectEmailAddress[];
-  /** Inboxes an address can deliver to. */
-  inboxes: ProjectEmailAddressInbox[];
-}
-
 /**
  * One of your addresses (Settings > Email > Your addresses): mail comes in on
- * it and reads as written to you or the company. With a project, everything
- * sent to it is that project's, through its own relay address.
+ * it and reads as written to you or the company.
  */
 export interface YourAddress {
   id: string;
   /** What people write to; the relay address when it has no public one. */
   address: string;
-  project_id: string | null;
   /** Whose it is: a person, or the company when null. */
   owner_member_id: string | null;
-  /** Its own relay address; null when it forwards to the inbox's. */
+  /** A relay address of its own, which some older addresses have; null when it forwards to the inbox's. */
   routing_address: string | null;
   inbox_id: string;
   enabled: boolean;
@@ -1000,19 +964,11 @@ export interface YourAddressList {
 /** A new one of your addresses; owner_member_id null is the company. inbox_id defaults to the first enabled inbox. */
 export interface YourAddressInput {
   address: string;
-  project_id: string | null;
   owner_member_id: string | null;
   inbox_id?: string;
 }
 
-export type YourAddressPatchInput = Partial<Pick<YourAddress, 'project_id' | 'owner_member_id' | 'enabled' | 'inbox_id'>>;
-
-export interface ProjectEmailAddressInput {
-  inbox_id: string;
-  routing_local_part: string;
-  public_address: string | null;
-  enabled: boolean;
-}
+export type YourAddressPatchInput = Partial<Pick<YourAddress, 'owner_member_id' | 'enabled' | 'inbox_id'>>;
 
 /** Fired on window when inbox data may have changed (sidebar badge, open views). */
 export const INBOX_UPDATED_EVENT = 'inbox-updated';

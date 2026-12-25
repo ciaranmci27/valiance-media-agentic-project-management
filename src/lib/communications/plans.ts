@@ -23,8 +23,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { isModuleEnabled, type AccessContext } from '@/lib/access-control';
 import { accessAllows, accessAllowsProject, resolveMemberAccess } from '@/lib/api/access';
 import { ApiError, moduleOff, notFound } from '@/lib/api/errors';
-import { createTaskAs, suggestInstead } from '@/lib/api/create-task';
-import { loadMemberRules } from '@/lib/api/agent-rules';
+import { createTaskAs } from '@/lib/api/create-task';
 import { createReminder } from '@/lib/api/reminders';
 import { assistantJobOrigin, checkAssistantJob } from '@/lib/api/assistant-jobs';
 import { withRequestMemo } from '@/lib/api/request-memo';
@@ -597,19 +596,8 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
           ...(assignee ? { assignee_ids: assignee } : {}),
           source_note: sourceNote(message),
         };
-        // The agent's own create policy holds here as on POST /tasks: new tasks that need
-        // approval become a suggestion (the email in its metadata, linked once approved).
-        // A person accepting a proposal creates the task as theirs.
-        const rules = actor.asPerson ? null : await loadMemberRules(db, memberId);
-        if (rules?.isAgent && rules.rules.agent_create_policy === 'approval') {
-          const { data: suggestion } = await suggestInstead(
-            { supabase: db, body, apiKeyId: actor.apiKeyId ?? '', teamMemberId: memberId, access, scopes: actor.scopes ?? [] },
-            rules, body, `/api/v1/inbox/messages/${message.id}/plan`, { message_id: message.id }, canAssignOthers,
-          );
-          const result = { task_id: null, suggestion_id: suggestion.id as string, needs_approval: true, suggested_assignee_id: item.suggested_assignee_id ?? null };
-          await save(result);
-          return result;
-        }
+        // Whether an email's tasks wait is the inbox's own switch (triage-policy), not the agent's
+        // create policy: that one covers the tasks it adds anywhere else.
         const created = await createTaskAs({ supabase: db, memberId, access, canAssignOthers, channel: actor.channel }, body);
         taskId = created.id as string;
         await save({ task_id: taskId });
@@ -1214,7 +1202,8 @@ export async function submitPlan(actor: PlanActor, message: PlanMessage, body: P
     }
   }
 
-  const facts = { ...(await messageFacts(db, message.id)), autoApply: await inboxAutoApply(db, message.inbox_id) };
+  const [read, autoApply] = await Promise.all([messageFacts(db, message.id), inboxAutoApply(db, message.inbox_id)]);
+  const facts = { ...read, autoApply };
   const prepared = await prepare(actor, message, facts, body);
   const { data: plan, error: planError } = await comms(db).from('plans').insert({
     message_id: message.id,

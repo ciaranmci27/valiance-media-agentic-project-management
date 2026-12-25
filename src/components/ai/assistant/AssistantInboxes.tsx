@@ -1,5 +1,6 @@
 'use client';
 
+import { ChoiceGrid } from '@/components/agent/profile/ChoiceGrid';
 import { useEffect, useRef, useState } from 'react';
 import { SkeletonRows } from '@/components/ui/Skeleton';
 import { EMAIL_PAGES } from '@/components/settings/settings-groups';
@@ -27,22 +28,27 @@ type Sharing = { shown: AssistantInboxView; inboxes: Record<string, boolean> };
 type Props = {
   assistant: NonNullable<MyAssistantView['assistant']>;
   onReadyChange?: (ready: boolean) => void;
+  /** Connects an inbox right here (the setup wizard); left out, the empty list links to Settings > Email. */
+  onConnect?: () => void;
 };
+
+export function assistantInboxesRead(memberId: string, agentId: string): Read<AssistantInboxView> {
+  return {
+    key: `assistant-inboxes:${memberId}:${agentId}`,
+    tables: [...changes, 'communications.inboxes', 'business_settings', 'api_keys', 'assistant_key_support'],
+    load: () => workspaceApi<AssistantInboxView>(path),
+  };
+}
 
 export function AssistantInboxes(props: Props) {
   const { access, teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
   if (isDemoMode || !teamMemberId || !hasPermission(access, 'inbound_email.personal') || !isModuleEnabled(access, 'inbox') || !isModuleEnabled(access, 'agents')) return null;
-  const identity = teamMemberId + ':' + props.assistant.id;
-  return <Choices key={identity} {...props} identity={identity} />;
+  return <Choices key={teamMemberId + ':' + props.assistant.id} {...props} memberId={teamMemberId} />;
 }
 
-function Choices({ assistant, identity, onReadyChange }: Props & { identity: string }) {
-  const read: Read<AssistantInboxView> = {
-    key: 'assistant-inboxes:' + identity,
-    tables: [...changes, 'communications.inboxes', 'business_settings', 'api_keys', 'assistant_key_support'],
-    load: () => workspaceApi<AssistantInboxView>(path),
-  };
+function Choices({ assistant, memberId, onReadyChange, onConnect }: Props & { memberId: string }) {
+  const read = assistantInboxesRead(memberId, assistant.id);
   const { data, failed, reload } = useRead(read);
   const [shown, setShown] = useState(SHOW_MORE_STEP);
   const [error, setError] = useState('');
@@ -63,7 +69,7 @@ function Choices({ assistant, identity, onReadyChange }: Props & { identity: str
   if (failed || (data && data.agent_id !== assistant.id)) return <EmptyState compact variant="error" title="Could not check inbox sharing" onRetry={reload} />;
   if (!data) return <SkeletonRows label="Checking your inboxes" rows={2} action className="-mx-4 lg:-mx-5" />;
   if (!data.inboxes.length) return <EmptyState compact title="Connect a personal inbox" description="Forward a copy of your mail to PM, then choose what to share."
-    action={<Button size="sm" href={EMAIL_PAGES.mine}>Set up forwarding</Button>} />;
+    action={onConnect ? <Button type="button" size="sm" onClick={onConnect}>Set up forwarding</Button> : <Button size="sm" href={EMAIL_PAGES.mine}>Set up forwarding</Button>} />;
 
   const save = async (inboxes: Record<string, boolean>) => {
     setError('');
@@ -107,9 +113,9 @@ function Choices({ assistant, identity, onReadyChange }: Props & { identity: str
         {!data.legacy && ' New inboxes stay private until you share them.'}
       </p>
       {!data.can_share && <p className="text-xs text-zinc-400">New sharing is unavailable. You can still remove access.</p>}
-      <div className="divide-y divide-white/[0.06]">
+      <div className="space-y-4">
         {data.legacy && (data.sorting || shared.length > 0) && (
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 flex-1 basis-44">
               <p className="text-sm font-medium text-input-text">New inboxes</p>
               <p className="mt-1 text-xs leading-relaxed text-zinc-400">
@@ -119,13 +125,13 @@ function Choices({ assistant, identity, onReadyChange }: Props & { identity: str
             <Button size="sm" variant="secondary" onClick={() => void save({})}>Keep private</Button>
           </div>
         )}
-        {data.inboxes.slice(0, shown).map(row => (
-          <Toggle key={row.id} className="py-3 last:pb-0" label={<span className="wrap-anywhere">{row.name && row.name !== row.address ? row.name + ' · ' : ''}{row.address}</span>}
+        <ChoiceGrid>{data.inboxes.slice(0, shown).map(row => (
+          <Toggle key={row.id} className="min-w-0" label={<span className="wrap-anywhere">{row.name && row.name !== row.address ? row.name + ' · ' : ''}{row.address}</span>}
             checked={row.shared} disabled={!row.shared && (!data.can_share || !row.enabled)}
             onChange={on => void save({ [row.id]: on })}
             description={row.state === 'off' ? 'Forwarding is off.' : row.state === 'problem' ? 'Check forwarding in inbox settings.'
               : row.received_at ? 'Last email received ' + formatAgo(row.received_at, { midSentence: true }) : 'Send yourself a test email to check forwarding.'} />
-        ))}
+        ))}</ChoiceGrid>
         <ShowMore shown={shown} total={data.inboxes.length} onMore={() => setShown(shown + SHOW_MORE_STEP)} noun="inboxes" />
       </div>
       {error && <p role="alert" className="text-xs text-input-error">{error}</p>}

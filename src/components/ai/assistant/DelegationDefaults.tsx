@@ -167,7 +167,7 @@ export function DelegationDefaults() {
           <p className="mt-3 text-xs text-zinc-400">Choose which extra features people can enable, which need approval and which stay off. Manually connected assistants always need approval. A stricter default can stop features that depend on it.</p>
           {data.preview && !!data.defaults.length && (
             <div className="mt-4 flex flex-wrap items-end gap-3">
-              <Select className="w-full sm:w-72" size="sm" visibleLabel="Preview for" value={example}
+              <Select className="w-full sm:w-72" visibleLabel="Preview for" value={example}
                 options={[{ value: 'member', label: 'Member role defaults' }, { value: 'limited', label: 'Task read access only' }]}
                 onChange={value => setExample(value === 'limited' ? 'limited' : 'member')} />
               <p className="min-w-0 flex-1 basis-64 text-xs text-zinc-400">This example assumes a managed assistant supports the feature and needs access. A person’s own restrictions and required approvals still apply.</p>
@@ -192,7 +192,7 @@ export function DelegationDefaults() {
                               : data.preview[example][row.setting] === 'request' ? 'Can request' : 'Unavailable in this example'}
                           </p>}
                         </div>
-                        <Select className="w-full sm:w-48" size="sm" ariaLabel={`Default for ${SWITCH_WORDS[row.setting].label}`}
+                        <Select className="w-full sm:w-48" ariaLabel={`Default for ${SWITCH_WORDS[row.setting].label}`}
                           value={rules.value(row.setting, row.mode)} options={modes} onChange={(value) => changeRule(row, value as FeatureMode)} />
                       </li>
                     ))}

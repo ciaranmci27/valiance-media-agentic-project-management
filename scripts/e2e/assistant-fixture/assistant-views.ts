@@ -8,13 +8,14 @@ import { NO_FORGOTTEN } from '../../../src/lib/assistant-setup';
 const agent = DEMO_MY_ASSISTANT.assistant!;
 const profile = 'agents/' + agent.id + '/profile';
 const autonomy = 'agents/' + agent.id + '/autonomy';
+/** Each link, the tab it opens, one read it needs, and what shows before and after that read. */
 const sections = [
   ['profile', 'Profile', profile, 'Loading profile', 'Identity'],
-  ['activity', 'Activity', 'assistant/activity', 'Loading activity', 'Recent activity'],
+  ['activity', 'Overview', 'assistant/activity', 'Loading activity', 'Recent activity'],
   ['connections', 'Connections', 'me/identities', 'Loading chat accounts', 'Chat accounts'],
-  ['memory', 'Memory', 'assistant/memory', 'Loading what it remembers', 'What Sage knows about you'],
-  ['settings', 'Settings', autonomy, 'Loading assistant settings', 'Assistant settings'],
-  ['overview', 'Overview', 'ai-budgets/mine', 'Loading overview', 'Sage'],
+  ['memory', 'Profile', 'assistant/memory', 'Loading what it remembers', 'What Sage knows about you'],
+  ['settings', 'Abilities', autonomy, 'Loading abilities', 'What it does for you'],
+  ['overview', 'Overview', 'ai-budgets/mine', 'Loading overview', /Sage Online$/],
 ] as const;
 
 function hold() {
@@ -23,8 +24,12 @@ function hold() {
   return { ready, release };
 }
 
-/** Delay access and the individual read separately. A warm return does neither again. */
-export async function exerciseAssistantViews(page: Page) {
+/**
+ * Delay access and the individual read separately. A warm return does neither again.
+ * Answers every view whose cards moved while loading, so one jump does not hide the other checks.
+ */
+export async function exerciseAssistantViews(page: Page): Promise<string[]> {
+  const moved: string[] = [];
   const api = '**/api/workspace/**';
   const counts = new Map<string, number>();
   let identity = hold();
@@ -61,6 +66,16 @@ export async function exerciseAssistantViews(page: Page) {
     }
   };
   const tab = (name: string) => page.getByRole('tab', { name, exact: true });
+  // Pausing is rare, so it sits in the header's menu on every tab.
+  const more = page.getByRole('button', { name: 'More actions for Sage', exact: true });
+  const canPause = async () => {
+    await more.click();
+    const pause = page.getByRole('menuitem', { name: 'Pause', exact: true });
+    await pause.waitFor();
+    assert(await pause.isEnabled());
+    await page.keyboard.press('Escape');
+    await pause.waitFor({ state: 'hidden' });
+  };
   const card = page.locator('main section.glass-card:visible').first();
   const top = () => card.evaluate(el => el.getBoundingClientRect().top + window.scrollY);
   await page.route(api, respond);
@@ -83,21 +98,23 @@ export async function exerciseAssistantViews(page: Page) {
       await requested;
       await tab(label).waitFor();
       assert.equal(await tab(label).getAttribute('aria-selected'), 'true');
-      assert(Math.abs(await top() - start) < 2, view + ' moved after identity');
-      const pause = page.getByLabel('Assistant settings', { exact: true }).getByRole('button', { name: 'Pause', exact: true });
-      const before = view === 'settings' ? await pause.boundingBox() : null;
+      const known = await top();
+      if (Math.abs(known - start) >= 2) moved.push(`${view} moved ${known - start}px after identity`);
+      const before = view === 'settings' ? await more.boundingBox() : null;
       await checkAnchor(hash, 'before content');
       const loaded = page.waitForResponse('**/api/workspace/' + resource);
       content.release();
       await loaded;
       await page.getByRole('heading', { name: heading, exact: true }).last().waitFor();
       await page.getByRole('status', { name: loading, exact: true }).waitFor({ state: 'hidden' });
-      assert(Math.abs(await top() - start) < 2, view + ' moved after content');
+      const ready = await top();
+      if (Math.abs(ready - known) >= 2) moved.push(`${view} moved ${ready - known}px after content`);
       await checkAnchor(hash, 'loaded');
       if (before) {
         await page.getByRole('status', { name: 'Loading approval choices' }).waitFor({ state: 'hidden' });
-        assert.deepEqual(await pause.boundingBox(), before);
-        assert(await pause.isEnabled());
+        assert.deepEqual(await more.boundingBox(), before);
+        await canPause();
+        assert(await page.getByRole('switch', { name: 'Read work', exact: true }).isEnabled(), 'Other abilities stay usable');
         const failure = page.getByRole('alert').filter({ hasText: 'Could not load approval choices' });
         await failure.waitFor();
         await failure.getByRole('button', { name: 'Try again' }).click();
@@ -106,9 +123,11 @@ export async function exerciseAssistantViews(page: Page) {
       }
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), view + ' overflow');
       assert.equal(counts.get(resource), view === 'settings' ? 2 : 1);
-      for (const [, , other] of sections) if (other !== resource) assert(!counts.has(other), 'Unrequested ' + other);
+      for (const [, tab, other] of sections) if (tab !== label) assert(!counts.has(other), 'Unrequested ' + other);
     }
-    for (const [, label, resource, loading] of sections.slice(0, -1)) {
+    for (const [view, label, resource, loading] of sections) {
+      // Two links share a tab, and Overview is already open.
+      if (label === 'Overview' || view === 'memory') continue;
       const warmed = page.waitForResponse('**/api/workspace/' + resource);
       await tab(label).focus();
       await warmed;
@@ -121,24 +140,27 @@ export async function exerciseAssistantViews(page: Page) {
     }
     counts.clear();
     await page.goto('/ai?directory&tab=assistant&view=profile&guest-assistant');
-    await tab('Overview').waitFor();
-    assert.equal(await tab('Overview').getAttribute('aria-selected'), 'true');
-    assert.equal(await tab('Profile').count(), 0);
-    await tab('Settings').focus();
-    await tab('Settings').click();
-    await page.getByRole('heading', { name: 'Assistant settings' }).waitFor();
-    assert(await page.getByRole('button', { name: 'Pause', exact: true }).isEnabled());
+    // A guest's Profile holds only what it remembers, never the private profile editor.
+    await page.getByRole('heading', { name: 'What Sage knows about you', exact: true }).waitFor();
+    assert.equal(await tab('Profile').getAttribute('aria-selected'), 'true');
+    assert.equal(await page.getByRole('heading', { name: 'Identity', exact: true }).count(), 0);
+    await tab('Abilities').focus();
+    await tab('Abilities').click();
+    await page.getByRole('heading', { name: 'What it does for you' }).waitFor();
+    await canPause();
     assert(!await page.getByRole('heading', { name: 'Routines' }).count());
+    assert(!await page.getByRole('heading', { name: 'When it asks first' }).count());
     for (const path of [profile, autonomy, 'assistant/routines', 'assistant/access']) {
       assert(!counts.has(path), 'Guest requested ' + path);
     }
     memory = false;
     counts.clear();
     await page.goto('/ai?directory&tab=assistant&view=memory');
-    await tab('Overview').waitFor();
-    assert.equal(await tab('Overview').getAttribute('aria-selected'), 'true');
-    assert(!await tab('Memory').count() && !counts.has('assistant/memory'));
-    console.log('Passed assistant views', page.viewportSize()?.width, await page.locator('html').getAttribute('data-theme'));
+    await page.getByRole('heading', { name: 'Identity', exact: true }).waitFor();
+    assert.equal(await tab('Profile').getAttribute('aria-selected'), 'true');
+    assert(!await page.locator('#assistant-memory').count() && !counts.has('assistant/memory'), 'No memory without that ability');
+    console.log('Checked assistant views', page.viewportSize()?.width, await page.locator('html').getAttribute('data-theme'));
+    return moved;
   } finally {
     identity.release();
     content.release();

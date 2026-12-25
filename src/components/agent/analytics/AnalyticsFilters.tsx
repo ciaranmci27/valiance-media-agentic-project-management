@@ -45,7 +45,7 @@ function OptionSection({ label, noun, options, selected, onChange, grouped }: {
         </FilterOption>
       )}
       {searchable && (
-        <TextInput type="search" size="sm" aria-label={`Search ${noun}`} placeholder={`Search ${noun}`} value={q} onChange={setQ}
+        <TextInput type="search" aria-label={`Search ${noun}`} placeholder={`Search ${noun}`} value={q} onChange={setQ}
           leftIcon={Search} clearable className="w-full" />
       )}
       {visible.length === 0 ? (
@@ -87,7 +87,7 @@ export function AnalyticsFilters({
   return (
     <>
       <div className="flex max-w-full flex-wrap items-center gap-2">
-        <FilterButton size="sm" focusPanel activeCount={active} onClear={() => { onAgents(new Set()); onProjects(new Set()); }} title="Show only">
+        <FilterButton fillOnPhone focusPanel activeCount={active} onClear={() => { onAgents(new Set()); onProjects(new Set()); }} title="Show only">
           {unavailable && (
             <p className="text-xs text-zinc-400">Some selected agents are unavailable. Clear all or choose a new group.</p>
           )}
@@ -97,14 +97,14 @@ export function AnalyticsFilters({
           ))}
           <OptionSection label="Projects" noun="projects" options={projects} selected={selectedProjectIds} onChange={onProjects} />
         </FilterButton>
-        <Select size="sm" ariaLabel="Date range" className="min-w-32" value={preset} onChange={(v) => onPreset(v as RangePreset)}
+        <Select ariaLabel="Date range" className="min-w-32" value={preset} onChange={(v) => onPreset(v as RangePreset)}
           options={PRESET_OPTIONS.map((o) => ({ value: o.value, label: o.label }))} />
       </div>
       {preset === 'custom' && (
         <div className="grid w-full min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2 sm:w-74">
-          <DateInput ariaLabel="Start date" placeholder="Start date" value={customStart} onChange={onCustomStart} size="sm" className="min-w-0"
+          <DateInput ariaLabel="Start date" placeholder="Start date" value={customStart} onChange={onCustomStart} className="min-w-0"
             maxDate={customEnd && customEnd < todayKey ? customEnd : todayKey} clearable />
-          <DateInput ariaLabel="End date" placeholder="End date" value={customEnd} onChange={onCustomEnd} size="sm" className="min-w-0"
+          <DateInput ariaLabel="End date" placeholder="End date" value={customEnd} onChange={onCustomEnd} className="min-w-0"
             minDate={customStart || undefined} maxDate={todayKey} clearable />
         </div>
       )}

@@ -140,7 +140,6 @@ function Review({ draft, given, header, onClose }: {
         onChange={setNote}
         placeholder={`Add a note for ${agent} (optional)`}
         aria-label="Note with your decision"
-        size="sm"
         rows={1}
         autoResize
         maxHeight={120}

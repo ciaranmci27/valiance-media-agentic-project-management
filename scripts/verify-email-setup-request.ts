@@ -74,7 +74,7 @@ async function verify() {
     assert.equal((await notices(second))[0]?.link, '/settings/email/inbox', 'one failed notice cannot block another');
     assert.deepEqual(await notices(teammate), []);
     await setRelayDomain(boss, 'relay.test.internal');
-    assert.equal((await notices(teammate))[0].link, '/ai?tab=assistant');
+    assert.equal((await notices(teammate))[0].link, '/setup/assistant');
     assert.equal((await notices(second))[0].link, '/settings/email/inbox');
     assert.deepEqual(await notices(revoked), []);
     assert.ok((await notices(owner)).every(row => row.done_at && row.is_read));

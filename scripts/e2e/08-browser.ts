@@ -74,9 +74,16 @@ async function ownerOnboarding(ctx: Ctx, page: Page) {
   await page.waitForURL(url => url.pathname === '/settings/workspace');
   if (agents) {
     await gotoReady(page, '/ai?tab=setup');
-    const panel = page.locator('#setup-company-agents');
+    const panel = page.locator('#ai-server').getByRole('heading', { name: 'AI server', exact: true });
     await panel.waitFor();
     equal(await goals.count(), 0, 'Company setup is available without a saved goal');
+    // Connecting the server is full screen. It opens where things stand and leads back.
+    await gotoReady(page, '/setup/ai');
+    await page.getByRole('heading', { level: 1 }).waitFor();
+    equal(await goals.count(), 0, 'The full-screen AI setup needs no saved goal either');
+    await page.getByRole('button', { name: /^(Finish later|Close)$/ }).click();
+    await page.waitForURL(url => url.pathname === '/ai' && url.searchParams.get('tab') === 'setup');
+    await panel.waitFor();
     await gotoReady(page, '/dashboard');
     await gotoReady(page, '/ai?tab=setup');
     await panel.waitFor();
@@ -159,7 +166,7 @@ async function hireStepByStep(ctx: Ctx, page: Page): Promise<void> {
 /** Switch on manager approval and verify the saved setting. */
 async function editAccess(ctx: Ctx, page: Page): Promise<void> {
   const agent = await hire(ctx, { name: `E2E Access ${tag}`, scopes: ['tasks.read'] });
-  await gotoReady(page, `/ai/agents/${agent.agent.id}?tab=access`);
+  await gotoReady(page, `/ai/agents/${agent.agent.id}?tab=people`);
   const toggle = page.getByRole('switch', { name: 'Managers approve work from others', exact: true });
   await toggle.waitFor({ state: 'visible' });
   check((await toggle.getAttribute('aria-checked')) === 'false', 'Manager approval starts off');
@@ -169,7 +176,7 @@ async function editAccess(ctx: Ctx, page: Page): Promise<void> {
     return row?.ask_first === true ? row : null;
   });
   check(saved.ask_first === true, 'Manager approval is on in the database');
-  step('Browser: the Owner turned on manager approval in Advanced and the change saved at once');
+  step('Browser: the Owner turned on manager approval in Connections and the change saved at once');
 }
 
 /** Open a saved task link, move the task to Trash, then Undo from the toast. */

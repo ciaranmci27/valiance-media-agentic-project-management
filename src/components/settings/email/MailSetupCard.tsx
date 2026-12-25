@@ -8,7 +8,8 @@ import { Card } from '@/components/ui/Card';
 import { Pill } from '@/components/ui/Pill';
 import { EMAIL_PAGES } from '@/components/settings/settings-groups';
 import { ActionRow, LinkRow, RowList, plural, type Read } from '@/components/settings/email/overview-rows';
-import type { HealthProblem } from '@/lib/email-home';
+import { MAIL_STATE_PILL, type HealthProblem } from '@/lib/email-home';
+import { formatAgo } from '@/lib/time-format';
 import type { YourAddressList } from '@/lib/communications/inbox-types';
 import type { InboxSenderRule } from '@/lib/communications/inbox-rules';
 import type { SmtpAccountSafe } from '@/lib/email/types';
@@ -17,7 +18,7 @@ import type { SmtpAccountSafe } from '@/lib/email/types';
  * Settings > Email, for whoever sets up mail (inbound_email.setup and
  * smtp.manage, Owners by default): one line while everything works, with
  * Manage opening the pages behind it (Receiving, Sending, Mail rules,
- * Addresses and projects). When a part is not set up or failed to load, the
+ * Your addresses). When a part is not set up or failed to load, the
  * card starts open with that part first and a Fix (or Set up) button.
  */
 
@@ -44,7 +45,7 @@ interface SetupRow {
   summary?: string;
 }
 
-export function receivingSetupRow(relay: Read<string>): SetupRow {
+export function receivingSetupRow(relay: Read<string>, lastMailAt: string | null = null): SetupRow {
   const row = { key: 'receiving', href: EMAIL_PAGES.receiving, icon: <MailOpen />, title: 'Receiving' };
   if (relay === undefined) return { ...row, meta: 'Checking', broken: false };
   if (relay === null) return { ...row, meta: "We couldn't check that the app can receive mail.", broken: true, fix: 'Fix' };
@@ -52,12 +53,17 @@ export function receivingSetupRow(relay: Read<string>): SetupRow {
   if (!domain) {
     return { ...row, meta: 'Set up a relay domain first to get forwarding instructions for each inbox.', broken: true, fix: 'Set up relay domain' };
   }
-  return { ...row, meta: <span className="break-all">Domain saved: {domain}. Check the record and ask an Owner to confirm the receiving keys.</span>, broken: false, summary: `Domain saved: ${domain}` };
+  if (lastMailAt) {
+    return { ...row, meta: <span className="wrap-anywhere">Mail is arriving through {domain}. Last email {formatAgo(lastMailAt, { midSentence: true })}.</span>, broken: false, summary: `Receiving through ${domain}` };
+  }
+  return { ...row, meta: <span className="wrap-anywhere">Domain saved: {domain}. No email has reached your inboxes yet. Send a test to one of them, or open this to check the setup.</span>, broken: false, summary: `Domain saved: ${domain}` };
 }
 
-export function MailSetupCard({ problems, relay, smtp, rules, addresses }: {
+export function MailSetupCard({ problems, lastMailAt, relay, smtp, rules, addresses }: {
   /** What needs a fix (emailHomeState): those rows come first, with a Fix button, and the card starts open. */
   problems: HealthProblem[];
+  /** When mail last arrived (emailHomeState): delivery works. */
+  lastMailAt: string | null;
   relay: Part<string>;
   smtp: Part<SmtpState>;
   /** 'demo': rules are off in demo mode. */
@@ -70,7 +76,7 @@ export function MailSetupCard({ problems, relay, smtp, rules, addresses }: {
 
   const problem = (key: HealthProblem['key']) => problems.some((p) => p.key === key);
   const rows: SetupRow[] = [];
-  if (relay !== false) rows.push(receivingSetupRow(relay));
+  if (relay !== false) rows.push(receivingSetupRow(relay, lastMailAt));
   if (smtp !== false) {
     const main = smtp ? smtp.accounts.find((account) => account.is_default) ?? smtp.accounts[0] : undefined;
     const others = smtp ? smtp.accounts.length - 1 : 0;
@@ -102,13 +108,12 @@ export function MailSetupCard({ problems, relay, smtp, rules, addresses }: {
   }
   if (addresses !== false) {
     const total = addresses ? addresses.addresses.length : 0;
-    const withProject = addresses ? addresses.addresses.filter((row) => row.project_id).length : 0;
     const domains = addresses ? addresses.domains.length : 0;
     rows.push({
-      key: 'addresses', href: EMAIL_PAGES.addresses, icon: <AtSign />, title: 'Addresses and projects', broken: addresses === null,
+      key: 'addresses', href: EMAIL_PAGES.addresses, icon: <AtSign />, title: 'Your addresses', broken: addresses === null,
       meta: addresses === undefined ? 'Checking' : addresses === null ? 'Could not load the addresses'
-        : total === 0 ? 'No addresses yet. Add the addresses mail comes in on and which project each one is for.'
-          : [plural(total, 'address', 'addresses'), `${withProject} with a project`, ...(domains > 0 ? [plural(domains, 'domain', 'domains')] : [])].join(', '),
+        : total === 0 ? 'No addresses yet. Add the addresses mail comes in on.'
+          : [plural(total, 'address', 'addresses'), ...(domains > 0 ? [plural(domains, 'domain', 'domains')] : [])].join(', '),
     });
   }
 
@@ -123,7 +128,8 @@ export function MailSetupCard({ problems, relay, smtp, rules, addresses }: {
     : checking ? null
     : broken.length > 0 ? <Pill tone="problem" dot>Needs a fix</Pill>
     : problem('my_inbox') || problem('team_inbox') ? <Pill tone="waiting" dot>Check inboxes</Pill>
-    : relay !== false ? <Pill tone="waiting" dot>Check delivery</Pill> : <Pill tone="neutral" dot>Configured</Pill>;
+    : relay !== false && !lastMailAt ? <Pill tone="waiting" dot>{MAIL_STATE_PILL.waiting.label}</Pill>
+    : relay !== false ? <Pill tone="good" dot>Working</Pill> : <Pill tone="neutral" dot>Configured</Pill>;
 
   const description = checking ? 'Checking'
     : broken.length > 0 ? `${broken.map((row) => row.title).join(' and ')} ${broken.length === 1 ? 'needs' : 'need'} a look.`

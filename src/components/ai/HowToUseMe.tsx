@@ -123,7 +123,7 @@ export function HowToUseMe({
                   <Skeleton label="Checking chat" className="shrink-0"><Bone className="h-7 w-20 rounded-lg" /></Skeleton>
                 )}
                 {chat.status === 'failed' && <Button size="sm" variant="secondary" onClick={onRetry}>Try again</Button>}
-                {chat.status === 'unavailable' && chat.repair && <Button size="sm" variant="secondary" onClick={onRepair}>Open Advanced</Button>}
+                {chat.status === 'unavailable' && chat.repair && <Button size="sm" variant="secondary" onClick={onRepair}>Open Settings</Button>}
                 {chatWorks && (
                   <Button size="sm" variant="secondary" onClick={() => openAsk({ agentId: agent.id, context: null })}>Chat now</Button>
                 )}

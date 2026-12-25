@@ -1,4 +1,5 @@
 import { API_ENDPOINT_PERMISSIONS, PERMISSION_GROUPS, type PermissionKey } from '@/lib/access-control';
+import { AGENT_STATE } from '@/lib/agent-state';
 import { DEFAULT_AGENT_RULES, type AgentRulesDraft } from '@/lib/agent-rules';
 import { NEW_AGENT_KEY_DAYS, NEW_AGENT_LIMITS } from '@/lib/agent-defaults';
 import type { AgentLimits } from '@/lib/agent-limits';
@@ -712,14 +713,14 @@ export function presenceOf(mood: AgentMood | null, suspended: boolean, paused = 
 }
 
 export const PRESENCE_LABELS: Record<Presence, string> = {
-  working: 'Working',
-  reviewing: 'Reviewing',
-  idle: 'Idle',
-  blocked: 'Blocked',
-  offline: 'Offline',
-  shipped: 'Shipped',
-  suspended: 'Suspended',
-  paused: 'Paused',
+  working: AGENT_STATE.working.label,
+  reviewing: AGENT_STATE.working.label,
+  idle: AGENT_STATE.online.label,
+  blocked: AGENT_STATE.needs_you.label,
+  offline: AGENT_STATE.offline.label,
+  shipped: AGENT_STATE.online.label,
+  suspended: AGENT_STATE.paused.label,
+  paused: AGENT_STATE.paused.label,
 };
 
 /** Busy first, then needs-a-person, then waiting, then switched off: a roster's status order. */

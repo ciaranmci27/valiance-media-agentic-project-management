@@ -183,7 +183,7 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
             spellCheck={false}
             enterKeyHint="go"
             // 16px on phones so the browser never zooms in (DESIGN.md Rule 23).
-            className="w-full rounded-lg border border-input-border bg-input-bg py-2 pl-9 pr-3 text-base text-input-text outline-none transition-all duration-150 placeholder:text-input-text-placeholder hover:border-input-border-hover focus:border-input-border-focus focus:ring-2 focus:ring-input-ring sm:text-sm"
+            className="w-full rounded-lg border border-input-border bg-input-bg py-[7px] pl-9 pr-3 text-base text-input-text outline-none transition-all duration-150 placeholder:text-input-text-placeholder hover:border-input-border-hover focus:border-input-border-focus focus:ring-2 focus:ring-input-ring sm:text-sm"
           />
         </div>
 

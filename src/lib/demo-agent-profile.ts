@@ -224,7 +224,7 @@ export function demoAgentContext(agentId: string): string {
     '## Rules',
     '- Picks up unassigned work',
     '- Closes its own tasks',
-    '- New tasks go live',
+    '- Adds tasks right away',
     `- Escalates to its owners (${detail.owners.map((o) => o.name).join(', ')})`,
     '',
     '## Limits',

@@ -8,6 +8,9 @@ import { gateAgentWork, loadAgentAccess, mayGiveAgentWork, memberManagesAgent, m
 import { agentColors } from '@/lib/api/agent-colors';
 import { alertOf, assistantFixer, findPersonalAgent, missingAssistantSchema, notifyAssistantBroken, readAssistantSettings, statesOf } from '@/lib/api/assistant';
 import { assistantCapabilities } from '@/lib/api/assistant-access';
+import { accountTroubleByAgent } from '@/lib/api/agent-trouble';
+import { AGENT_STATE } from '@/lib/agent-state';
+import { troubleShort, type AgentTrouble } from '@/lib/agent-trouble';
 import { assistantExamples } from '@/lib/assistant-setup';
 import { ASSISTANT_SERVICE_HREF, type AssistantStatus } from '@/lib/assistant';
 import type { AiBudgetStop } from '@/lib/api/ai-budgets';
@@ -288,8 +291,8 @@ function appState(status: { state: string; reason?: string | null; hostDown?: bo
   switch (status.state) {
     case 'working': return { state: 'ready', state_words: null };
     case 'paused': return { state: 'paused', state_words: 'Paused' };
-    case 'on_hold': return { state: 'on_hold', state_words: status.hostDown ? "Can't answer right now" : status.reason === 'budget_used_up' ? 'AI budget used up' : 'On hold' };
-    case 'getting_ready': return { state: 'offline', state_words: 'Getting ready' };
+    case 'on_hold': return { state: 'on_hold', state_words: status.hostDown ? "Can't answer right now" : status.reason === 'budget_used_up' ? 'AI budget used up' : AGENT_STATE.paused.label };
+    case 'getting_ready': return { state: 'offline', state_words: AGENT_STATE.starting.label };
     default: return { state: 'offline', state_words: "Can't answer right now" };
   }
 }
@@ -313,9 +316,11 @@ export function budgetWaitOf(stop: AiBudgetStop, agent: { name: string; kind: 'a
 
 async function presentAgents(service: SupabaseClient, rows: { row: Row; kind: 'assistant' | 'company' }[], working: Map<string, string | null>, reader: AppChatPerson): Promise<AppChatAgent[]> {
   const ids = rows.map((entry) => entry.row.id as string);
-  const [states, quiet, tones] = rows.length
-    ? await Promise.all([statesOf(service, rows.map((entry) => entry.row)), notRespondingAgents(service, ids), agentColors(service, ids)])
-    : [new Map(), new Set<string>(), new Map<string, number>()];
+  const [states, quiet, tones, troubles] = rows.length
+    ? await Promise.all([statesOf(service, rows.map((entry) => entry.row)), notRespondingAgents(service, ids), agentColors(service, ids),
+      // Only the reason beside a status: a failed read never costs the chats.
+      accountTroubleByAgent(service, ids).catch(() => new Map<string, AgentTrouble>())])
+    : [new Map(), new Set<string>(), new Map<string, number>(), new Map<string, AgentTrouble>()];
   // Only for agents that cannot answer until reconnected (rare): who fixes each, as this reader reads it.
   const unavailable = new Map<string, AppChatUnavailable>();
   await Promise.all(rows.map(async ({ row, kind }) => {
@@ -329,6 +334,7 @@ async function presentAgents(service: SupabaseClient, rows: { row: Row; kind: 'a
     const state = appState(status);
     const budget = status?.budget ? budgetWaitOf(status.budget, { name: row.name ?? 'Agent', kind }, reader) : null;
     const until = working.get(row.id);
+    const trouble = state.state === 'ready' ? troubles.get(row.id) ?? null : null;
     const busy = state.state === 'ready' && !!until && Date.parse(until) > Date.now();
     return {
       id: row.id,
@@ -338,10 +344,12 @@ async function presentAgents(service: SupabaseClient, rows: { row: Row; kind: 'a
       kind,
       role: kind === 'assistant' ? 'Your assistant' : roleWords(row.agent_role),
       ...(busy ? { state: 'working' as const, state_words: 'Working' }
+        : trouble ? { state: 'not_responding' as const, state_words: troubleShort(trouble) }
         : state.state === 'ready' && quiet.has(row.id) ? { state: 'not_responding' as const, state_words: 'Not responding' }
           : state),
       budget,
       unavailable: unavailable.get(row.id) ?? null,
+      trouble,
     };
   });
 }
@@ -1558,6 +1566,11 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
       if (quiet) await appNotice(service, at(row), quiet, `quiet:${person.id}:${target.row.id}:${spell}`);
       return { message: presentMessage(row, connections), delivery: 'not_sent', notice: quiet };
     }
+  }
+  // Still starting: held for it, and sent when it first asks for its messages. The chat shows Starting meanwhile, so no line joins the history.
+  if (status.state === 'getting_ready') {
+    const row = await record({ status: 'unrouted' });
+    return { message: presentMessage(row, connections), delivery: 'held', notice: null };
   }
   // Anything held for it (paused, or its budget used up) goes first, oldest first. Read above: usually nothing.
   if (held.length) await deliverHeldChat(service, target.row.id, held);

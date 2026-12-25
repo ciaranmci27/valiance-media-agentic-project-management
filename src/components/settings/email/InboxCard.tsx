@@ -86,7 +86,7 @@ export function InboxCard({
   const { isDemoMode } = useDemo();
   const status = inboxStatus(inbox, isDemoMode);
   const error = status.tone === 'problem' && currentError(inbox);
-  const count = inbox.project_address_count;
+  const count = inbox.address_count;
 
   return (
     <li id={inboxRowId(inbox.id)} tabIndex={-1}

@@ -25,6 +25,19 @@ const capture = process.argv.includes('--screenshots');
 const agent_id = DEMO_MY_ASSISTANT.assistant!.id;
 const modules = MODULE_IDS.filter(id => id !== 'inbox');
 
+// The company AI setup is full screen. The shared outage notice stays mounted above it here,
+// to prove it hides itself on the page that explains the outage. Every other screen is page.tsx.
+const entry = `
+  import { createRoot } from 'react-dom/client';
+  if (location.pathname === '/setup/ai') {
+    const { AiSetupWizard } = require('@/components/setup/ai/AiSetupWizard');
+    const { WorkspaceNotices } = require('@/components/layout/WorkspaceNotices');
+    const main = document.querySelector('main');
+    main.className = 'app-main min-h-dvh';
+    createRoot(main).render(<><WorkspaceNotices /><AiSetupWizard /></>);
+  } else require('./assistant-fixture/page');
+`;
+
 async function assets() {
   const dir = process.argv.find(arg => arg.startsWith('--static='))?.slice(9) || '.next/static';
   const styles = (await readdir(dir, { recursive: true })).filter(path => path.endsWith('.css'));
@@ -35,7 +48,7 @@ async function assets() {
     '@/components/layout/TimeZoneSync', 'next/navigation', 'next/link'].map(name => [name, providers]));
   // Hoisted Next components must use the same React instance as the fixture renderer.
   for (const name of ['react', 'react-dom']) alias[name] = resolve(require.resolve(name + '/package.json'), '..');
-  const js = await build({ entryPoints: [resolve(__dirname, 'assistant-fixture/page.tsx')], tsconfig: 'tsconfig.json',
+  const js = await build({ stdin: { contents: entry, resolveDir: __dirname, loader: 'tsx' }, jsx: 'automatic', tsconfig: 'tsconfig.json',
     bundle: true, write: false, alias, minify: false, loader: { '.css': 'empty' }, define: { 'process.env': JSON.stringify({ NODE_ENV: 'production',
       ...(process.argv.includes('--analytics') || process.argv.includes('--autosave') || process.argv.includes('--project-tasks') ? { NEXT_PUBLIC_SUPABASE_URL: origin, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture-only' } : {}),
     }) } });
@@ -48,6 +61,10 @@ async function exercisePersonalInbox(page: Page) {
     access_member_ids: [], handler_member_id: null, verified_at: null, last_received_at: null, message_count: 0 };
   const receiving = { ...waiting, last_received_at: '2026-01-01T12:00:00Z', message_count: 1 };
   const other = { ...waiting, id: 'other', address: 'other@example.test', routing_address: 'other@relay.test' };
+  // Without an assistant the inbox and its settings stay on this page.
+  const mine = '**/api/workspace/assistant';
+  const alone = (route: Route) => route.fulfill({ json: { success: true, data: { ...DEMO_MY_ASSISTANT, assistant: null } } });
+  await page.route(mine, alone);
   for (const [inboxes, expected, retry] of [
     [[receiving], address, false],
     [[], 'How this works', false],
@@ -79,6 +96,16 @@ async function exercisePersonalInbox(page: Page) {
       await page.unroute(path);
     }
   }
+  await page.unroute(mine, alone);
+  // With one, a connected inbox lives on the assistant's Abilities.
+  const path = '**/api/workspace/my-inbox';
+  await page.route(path, route => route.fulfill({ json: { data: { inboxes: [receiving], owners_read_personal: false, relay_domain: 'relay.test' } } }));
+  try {
+    await page.goto('/settings/email/inbox?mail&member');
+    await page.waitForURL(url => url.pathname + url.search + url.hash === '/ai?tab=assistant&view=settings#my-inbox');
+  } finally {
+    await page.unroute(path);
+  }
 }
 
 async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, width: number, theme: string) {
@@ -108,12 +135,15 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
     else reads.add(resource);
     switch (resource) {
       case 'brand': return {};
+      case 'agents/troubles': return { agents: {} };
+      case 'updates': return { role: 'install', pending: [] };
       case 'groups': return { groups: [] };
       case 'me/connections': return { ready: true, enabled: true, api_enabled: true, mcp_url: origin + '/api/mcp',
         workspace_name: 'Example', scopes: ['projects.read'], connections: [] };
       case 'modules': return { modules, setupCompleted: !!body?.completeSetup };
       case 'setup-checks': return { emailConfigured: false, communications: 'ready', env: [] };
       case 'ai-server': return connected ? demoAiServerView() : { ...demoAiServerView(), keys: [], heartbeat: null, collected: 0 };
+      case 'ai-server/key': return { key: { id: demoAiServerView().keys[0].id }, secret: demoAiServerView().keys[0].prefix + 'a'.repeat(42) };
       case 'ai-server/handoff': return { state: 'none' };
       case 'assistants/service': return { ...DEMO_ASSISTANT_SERVICE, keys: [] };
       case 'assistants/settings': return DEMO_ASSISTANT_SETTINGS;
@@ -276,42 +306,50 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
     assert.deepEqual(writes.splice(0), [{ modules, completeSetup: true }]);
     reads.delete('assistants/service');
     await page.goto('/ai?tab=setup');
-    await page.getByRole('heading', { name: 'Company agents', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'AI server', exact: true }).waitFor();
     assert.equal(await page.getByRole('group', { name: 'What would you like to set up?' }).count(), 0);
     await page.getByText('No requests waiting for review.').waitFor();
     assert.equal(await page.getByText('Incoming email').count(), 0);
-    await page.getByText(/waiting for your AI server to confirm/).waitFor();
-    assert.equal(await button('Ask about my tasks').count(), 0);
+    await page.getByText('Not connected yet', { exact: true }).waitFor();
     assert(!reads.has('assistants/service'), 'A collapsed separate host needs no service read');
     const advanced = page.locator('#ai-server-options-toggle');
     await advanced.click();
     await page.getByText('Running 3 assistants.', { exact: true }).waitFor();
     assert(reads.has('assistants/service'), 'Opening the separate host checks the service');
     await advanced.click();
-    await button('I have a server').click();
-    await button('Use this server').waitFor();
+    await page.getByRole('link', { name: 'Set up your AI', exact: true }).click();
+    const step = (name: string) => page.getByRole('heading', { name, level: 1, exact: true });
+    await step('Pick your AI').waitFor();
+    await button('Continue').click();
+    await step('Connect the server').waitFor();
+    assert.deepEqual(writes, [], 'Looking through setup makes no key');
+    await button('Make the connection key').click();
+    await button('Copy command').waitFor();
+    assert.deepEqual(writes.splice(0), [{}], 'One key, asked for once');
     await screenshot('installation');
-    await button('Use this server').click();
-    await page.getByText('Connect to this workspace', { exact: true }).waitFor();
+    const looked = page.waitForResponse('**/api/workspace/ai-server');
+    await button('Check now').click();
+    await (await looked).finished();
+    assert.equal(await step('Connected').count(), 0, 'Only a report from the server connects it');
+    assert.equal(await button('Ask it').count(), 0);
     connected = true;
-    await page.goto(home);
-    const combo = page.getByRole('combobox', { name: 'Choose a goal (optional)' });
-    await combo.click();
-    assert.equal(await page.getByText('Sort my inbox').count(), 0);
-    await page.getByText('Look up projects', { exact: true }).click();
+    await button('Check now').click();
+    await step('Connected').waitFor();
+    await button('Continue').click();
+    await step('See it work').waitFor();
+    await button('Ask it').waitFor();
     // Only the switch says so now, and exerciseSwitches checks that.
     const enable = async () => {
       const granted = page.waitForResponse(response => response.url().endsWith('/assistant/access') && response.request().method() === 'POST');
       await page.getByRole('dialog').getByRole('button', { name: 'Enable' }).click();
       await granted;
     };
-    const review = page.getByRole('link', { name: 'Review access request' });
-    assert.equal(await review.getAttribute('href'), link);
-    await screenshot('goal');
-    await review.click();
+    await page.goto(link);
     await button('Request access').waitFor();
+    assert.equal(await page.getByText('Sort my inbox').count(), 0);
+    await screenshot('goal');
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'assistant-action-projects.read');
-    assert.deepEqual(writes, [], 'A goal and a deep link never grant access');
+    assert.deepEqual(writes, [], 'A deep link never grants access');
     await button('Request access').click();
     await button('Send request').click();
     await page.getByText('Waiting for an owner').waitFor();
@@ -319,7 +357,7 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
     assert(!reads.has('assistant/inboxes'), 'No disabled inbox read');
     await page.goto('/ai?tab=setup');
     await button('Decline').waitFor();
-    await button('Ask about my tasks').waitFor();
+    await page.getByRole('link', { name: 'Manage', exact: true }).waitFor();
     await page.getByText('View defaults', { exact: true }).click();
     await page.getByRole('combobox', { name: 'Preview for' }).click();
     await page.getByText('Task read access only', { exact: true }).click();

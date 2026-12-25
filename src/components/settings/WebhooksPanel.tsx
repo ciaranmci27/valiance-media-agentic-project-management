@@ -508,7 +508,6 @@ export function WebhooksPanel() {
             <span className="text-xs text-zinc-400">Latest {deliveryLimit}</span>
             {endpoints.length > 1 && (
               <Select
-                size="sm"
                 ariaLabel="Show deliveries for"
                 value={deliveriesFor}
                 onChange={(scope) => { setDeliveryLimit(25); setDeliveriesFor(scope); }}
@@ -516,7 +515,7 @@ export function WebhooksPanel() {
                 className="w-44"
               />
             )}
-            <Button size="sm" variant="secondary" onClick={() => { void handleRunNow(); }} disabled={running} icon={<Send size={13} aria-hidden="true" />}>
+            <Button variant="secondary" onClick={() => { void handleRunNow(); }} disabled={running} icon={<Send size={13} aria-hidden="true" />}>
               {running ? 'Sending' : 'Send pending now'}
             </Button>
             <Tooltip content="Refresh deliveries">

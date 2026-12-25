@@ -81,13 +81,18 @@ export async function exerciseTabReads(page: Page) {
       reads++;
       await route.fulfill({ json: { success: true, data: { assistants: [] } } });
     };
+    // The open server options also list the agents each server key runs.
+    const served = /\/api\/workspace\/api-keys\/[^/]+\/agents$/;
+    const servedAgents = (route: Route) => route.fulfill({ json: { success: true,
+      data: { key_id: 'fixture-key', agent_ids: [], all_assistants: true, all_runtime_agents: true, agents: [] } } });
     await page.route(status, roster);
+    await page.route(served, servedAgents);
     try {
       const first = page.waitForResponse(status);
       await setup.click();
       await first;
-      await page.getByRole('button', { name: 'Check connection', exact: true }).click();
-      const detail = page.getByRole('button', { name: 'Retry', exact: true });
+      await page.locator('#ai-server-options-toggle').click();
+      const detail = page.getByRole('link', { name: 'Recovery guide', exact: true });
       await detail.waitFor();
       assert(!(await budgetsStillCached()), 'A hidden tab releases its reads for eviction');
       await agents.click();
@@ -103,6 +108,7 @@ export async function exerciseTabReads(page: Page) {
       assert.equal(reads, 2, 'Returning preserves the open section and refreshes once');
     } finally {
       await page.unroute(status, roster);
+      await page.unroute(served, servedAgents);
     }
   } finally {
     await page.unroute(path, respond);

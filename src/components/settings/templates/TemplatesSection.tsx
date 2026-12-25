@@ -184,14 +184,13 @@ export function TemplatesSection() {
             </div>
             {all.length > 6 && (
               <div className="sm:w-56">
-                <TextInput size="sm" value={query} onChange={(value) => { setQuery(value); setLimit(PAGE); }} placeholder="Search templates" leftIcon={Search} aria-label="Search templates" clearable />
+                <TextInput value={query} onChange={(value) => { setQuery(value); setLimit(PAGE); }} placeholder="Search templates" leftIcon={Search} aria-label="Search templates" clearable />
               </div>
             )}
           </div>
           {filter === 'project' && (
             <div className="mb-3 sm:max-w-xs">
               <Select
-                size="sm"
                 ariaLabel="Project"
                 value={projectFilter}
                 onChange={(value) => { setProjectFilter(value); setLimit(PAGE); }}

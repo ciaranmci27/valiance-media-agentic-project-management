@@ -14,7 +14,7 @@ export const APP_CHAT_TOOLS: PmTool[] = [
     name: 'list_app_chats',
     lead: 'List your chats with AI agents in the app.',
     progressLabel: 'Listing app chats',
-    detail: `Every agent you may write to (your own assistant first, then company agents you may reach), each with its state (ready, working, paused, on_hold, offline, not_responding), the last message with it on any channel, and how many of its answers in the app you have not read; open_agent_id names the chat to open when none is named (the agent you talked to last, else your assistant). ${PEOPLE}`,
+    detail: `Every agent you may write to (your own assistant first, then company agents you may reach), each with its state (ready, working, paused, on_hold, offline, not_responding) and trouble (why, while its AI account cannot be used; messages are still tried), the last message with it on any channel, and how many of its answers in the app you have not read; open_agent_id names the chat to open when none is named (the agent you talked to last, else your assistant). ${PEOPLE}`,
     input: z.object({}).strict(),
     permission: 'notifications.manage_own',
     peopleOnly: true,

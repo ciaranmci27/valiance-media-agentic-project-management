@@ -30,7 +30,7 @@ export async function exerciseDirectory(page: Page, screen: (name: string) => Pr
     const path = new URL(route.request().url()).pathname.slice('/api/workspace/'.length);
     const respond = (data: unknown) => route.fulfill({ json: { success: true, data } });
     if (route.request().method() !== 'GET') return route.fallback();
-    if (/^agents\/[^/]+(\/autonomy)?$/.test(path) && path !== 'agents/tree') {
+    if (/^agents\/[^/]+(\/autonomy)?$/.test(path) && path !== 'agents/tree' && path !== 'agents/troubles') {
       warmed.push(path);
       return respond(null);
     }
@@ -60,7 +60,9 @@ export async function exerciseDirectory(page: Page, screen: (name: string) => Pr
       case 'ai-server': {
         watches++;
         const server = demoAiServerView();
-        return respond({ ...server, heartbeat: { ...server.heartbeat, down_since: since } });
+        // A server that is down stopped reporting then, on the key it uses too.
+        const heartbeat = { ...server.heartbeat!, down_since: since, ...since && { reported_at: since } };
+        return respond({ ...server, heartbeat, keys: server.keys.map(key => ({ ...key, heartbeat })) });
       }
       default: return route.fallback();
     }
@@ -214,10 +216,10 @@ export async function exerciseDirectory(page: Page, screen: (name: string) => Pr
     await heartbeat(null);
     await heartbeat('2026-01-02T00:00:00Z');
     await warning.waitFor();
-    assert.equal(await warning.getAttribute('href'), '/ai?tab=setup#ai-server');
+    assert.equal(await warning.getAttribute('href'), '/setup/ai');
     await screen('outage');
     await warning.click();
-    await page.locator('#ai-server').waitFor();
+    await page.getByRole('heading', { name: 'Your AI server is offline', exact: true }).waitFor();
     assert.equal(await warning.count(), 0);
     since = null;
     await page.goto(home);

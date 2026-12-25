@@ -2,6 +2,7 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import type { AccessContext } from '@/lib/access-control';
+import { isFailedReply } from '@/lib/chat/failed-reply';
 import { APP_PILOT_PREFIX } from '@/lib/chat/types';
 import { requireAgentsEnabled } from './agents';
 import { findPersonalAgent, readAssistantSettings, statesOf } from './assistant';
@@ -43,7 +44,7 @@ export async function recordPilotLookup(db: SupabaseClient, agent: string, perso
 }
 
 type PilotState = 'off' | 'missing' | 'manual' | 'connecting' | 'paused' | 'no_access' | 'available'
-  | 'waiting' | 'looked_up' | 'unverified' | 'expired' | 'verified';
+  | 'waiting' | 'looked_up' | 'failed' | 'unverified' | 'expired' | 'verified';
 export interface AssistantPilotView {
   state: PilotState;
   ready: boolean;
@@ -83,6 +84,14 @@ export async function readAssistantPilot(db: SupabaseClient, owner: AccessContex
     if (['pending', 'notified'].includes(request.status) && Date.now() < end) {
       return view(request.assistant_lookup_at ? 'looked_up' : 'waiting', request.id);
     }
+    if (request.status === 'replied') {
+      const { data, error } = await db.from('chat_messages').select('text')
+        .eq('reply_to_id', request.id).eq('agent_id', agent.id).eq('direction', 'outbound')
+        .order('created_at', { ascending: false }).limit(1).maybeSingle();
+      if (error) throw error;
+      // Looking the tasks up and then breaking is no answer.
+      if (isFailedReply(data?.text)) return view('failed', request.id);
+    }
     if (request.status === 'replied' && request.assistant_lookup_at && request.assistant_lookup_key_id
       && eligible.some(v => v.keyId === request.assistant_lookup_key_id)) {
       const { data, error } = await db.from('chat_messages').select('id')
@@ -110,7 +119,7 @@ export const pilotSchema = z.object({ agent_id: z.uuid(), after: z.uuid().nullab
 export async function sendAssistantPilot(db: SupabaseClient, owner: AccessContext, input: z.infer<typeof pilotSchema>) {
   const current = await readAssistantPilot(db, owner);
   if (current.agent_id !== input.agent_id) throw forbidden('Your assistant changed. Refresh setup.');
-  if (current.message_id !== input.after || !['available', 'expired', 'unverified'].includes(current.state)) return current;
+  if (current.message_id !== input.after || !['available', 'failed', 'expired', 'unverified'].includes(current.state)) return current;
   const { sendAppMessage } = await import('@/lib/chat/app');
   const sent = await sendAppMessage(db, { id: owner.member_id, access: owner, channel: 'app' },
     { agent_id: input.agent_id, text: PROMPT }, { after: input.after });

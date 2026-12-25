@@ -383,7 +383,7 @@ export interface Reminder {
   notes: string;
   /** Day it is due (yyyy-mm-dd), or null for "no date". */
   remind_on: string | null;
-  /** Time of day (HH:MM:SS) on remind_on; null means 8 am workspace time. */
+  /** Time of day (HH:MM:SS) on remind_on; null means 8 am. In its owner's time zone. */
   remind_at: string | null;
   /** Whose reminder it is: the person the due bell goes to. */
   owner_id: string;

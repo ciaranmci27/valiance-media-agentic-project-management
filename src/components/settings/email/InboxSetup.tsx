@@ -71,7 +71,6 @@ export function RelayDomainRow({
             }}
             placeholder="relay.yourdomain.com"
             error={error}
-            size="sm"
             autoFocus
             autoComplete="off"
             spellCheck={false}

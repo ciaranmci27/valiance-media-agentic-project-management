@@ -1,10 +1,11 @@
 import { useSyncExternalStore, type ReactNode } from 'react';
-import { Gauge, KeyRound, ListChecks, Network, PlayCircle, Receipt, Server, ShieldCheck, StickyNote, Users } from 'lucide-react';
+import { Gauge, KeyRound, ListChecks, Network, PlayCircle, Receipt, Server, ShieldCheck, Users } from 'lucide-react';
 import { DataTable } from '@/components/ui/DataTable';
-import { Card, CardRow } from '@/components/ui/Card';
+import { Card } from '@/components/ui/Card';
 import { Bone, Skeleton, SkeletonRows } from '@/components/ui/Skeleton';
 import { ICONS } from '@/lib/icons';
 import { AUTONOMY_FIELD_LABEL } from '@/lib/autonomy-levels';
+import { ChoiceGrid } from './ChoiceGrid';
 
 function subscribeToHash(change: () => void) {
   window.addEventListener('hashchange', change);
@@ -29,37 +30,56 @@ export function FieldPlaceholder({ label }: { label?: string }) {
   );
 }
 
-export function RulesSkeleton({ notes, showApproval = true }: { notes: boolean; showApproval?: boolean }) {
+/** `managedOnly`: a manager's own assistant, whose first card its page already shows. */
+export function RulesSkeleton({ managedOnly = false }: { managedOnly?: boolean }) {
+  const works = (
+    <Card className="@container" title="How it works" icon={<ListChecks />}>
+      <Skeleton label="Loading choices"><ChoiceGrid>{[0, 1].map(i => <SwitchPlaceholder key={i} />)}</ChoiceGrid></Skeleton>
+    </Card>
+  );
+  return managedOnly ? works : (
+    <div className="space-y-6">
+      <Card className="@container" title="When it asks first" icon={<ShieldCheck />}>
+        <Skeleton label="Loading choices">
+          <ChoiceGrid>
+            <FieldPlaceholder label={AUTONOMY_FIELD_LABEL} />
+            {[0, 1, 2].map(i => <SwitchPlaceholder key={i} />)}
+          </ChoiceGrid>
+        </Skeleton>
+      </Card>
+      {works}
+    </div>
+  );
+}
+
+function SwitchPlaceholder() {
   return (
-    <Skeleton label="Loading rules" className="space-y-6">
-      <CardRow className="lg:grid-cols-2">
-        <Card fill title="How it works" icon={<ListChecks />} description={<Bone className="h-4 w-48 max-w-full" />}>
-          <div className="divide-y divide-white/[0.06]">
-            {showApproval && <div className="py-3 last:pb-0"><FieldPlaceholder label={AUTONOMY_FIELD_LABEL} /></div>}
-            {[0, 1, 2, 3].map(i => (
-              <div key={i} className="space-y-1.5 py-3 last:pb-0">
-                <div className="flex items-center gap-2.5">
-                  <Bone className="h-6 w-11 shrink-0 rounded-full" />
-                  <Bone className="h-4 w-1/2" />
-                </div>
-                <Bone className="h-4 w-full" />
-              </div>
-            ))}
-            <div className="py-3 last:pb-0"><FieldPlaceholder /></div>
-          </div>
-        </Card>
-        <Card fill className={notes ? 'lg:row-span-2' : undefined} title="Limits" icon={<Gauge />} description={<Bone className="h-12 w-56 max-w-full" />}>
-          <div className="grid gap-4 sm:grid-cols-2">
-            {Array.from({ length: 9 }, (_, i) => <FieldPlaceholder key={i} />)}
-          </div>
-          <div className="mt-4 space-y-1.5">
-            <Bone className="h-5 w-16" />
-            <Bone className="h-5 w-2/3" />
-          </div>
-        </Card>
-        {notes && <Card title="Agent notes" icon={<StickyNote />}><Bone className="h-14 w-full rounded-xl" /></Card>}
-      </CardRow>
-    </Skeleton>
+    <div className="space-y-2">
+      <div className="flex items-center gap-2.5"><Bone className="h-6 w-11 shrink-0 rounded-full!" /><Bone className="h-4 w-1/2" /></div>
+      <Bone className="h-3 w-5/6" />
+    </div>
+  );
+}
+
+/** Settings: limits, billing for who sets it, then how it runs. `own`: a manager's own assistant. */
+export function SettingsSkeleton({ billing, own = false }: { billing: boolean; own?: boolean }) {
+  return (
+    <div className="space-y-6">
+      <Card className="@container" title="Limits" icon={<Gauge />} description={<Bone className="h-4 w-56 max-w-full" />}>
+        <Skeleton label="Loading limits" className="grid gap-4 @lg:grid-cols-2 @4xl:grid-cols-3">
+          {Array.from({ length: 9 }, (_, i) => <FieldPlaceholder key={i} />)}
+        </Skeleton>
+      </Card>
+      {billing && <BillingSkeleton />}
+      {own && <Card title="Admin controls" icon={<Users />}><Skeleton label="Loading access"><Bone className="h-5 w-2/3" /></Skeleton></Card>}
+      <Card title="Where it runs" icon={<Server />}><FieldPlaceholder /></Card>
+      <Card title="Agent keys" icon={<KeyRound />}>
+        <div className="space-y-2">
+          <Bone className="h-4 w-2/3" />
+          <Bone className="h-4 w-1/2" />
+        </div>
+      </Card>
+    </div>
   );
 }
 
@@ -115,7 +135,7 @@ export function GuideSkeleton({ name }: { name: string }) {
 
 export function AccessColumns({ main, side }: { main: ReactNode; side: ReactNode }) {
   return (
-    <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
+    <div className="grid gap-6 lg:grid-cols-2">
       <div className="flex min-w-0 flex-col gap-6">{main}</div>
       <div className="flex min-w-0 flex-col gap-6">{side}</div>
     </div>
@@ -125,13 +145,6 @@ export function AccessColumns({ main, side }: { main: ReactNode; side: ReactNode
 export function AccessFieldsSkeleton() {
   return (
     <Skeleton label="Loading access" className="flex flex-col gap-6">
-      <Card title="Works for" icon={<Network />} id="access-works-for">
-        <div className="space-y-4">
-          <FieldPlaceholder />
-          <Bone className="h-4 w-2/3" />
-          <Bone className="h-6 w-1/2" />
-        </div>
-      </Card>
       <Card title="Who can use it" icon={<Users />} id="access-audience">
         <div className="grid gap-4 sm:grid-cols-2">
           <FieldPlaceholder />
@@ -142,25 +155,16 @@ export function AccessFieldsSkeleton() {
   );
 }
 
-export function AccessSkeleton({ personal, own = false }: { personal: boolean; own?: boolean }) {
+/** Connections: who can use it and where it works. Your own assistant's page already says it is yours. */
+export function PeopleSkeleton({ personal, own = false, canAdd }: { personal: boolean; own?: boolean; canAdd: boolean }) {
   return (
-    <AccessColumns
-      main={<>
-        {personal ? (
-          <Card title={own ? 'Admin controls' : 'Who it works for'} icon={<Users />}>
-            <Skeleton label="Loading access"><Bone className="h-5 w-2/3" /></Skeleton>
-          </Card>
-        ) : <AccessFieldsSkeleton />}
-        <Card title="Where it runs" icon={<Server />}><FieldPlaceholder /></Card>
-        {!personal && <Card title="Managed by" icon={<ShieldCheck />}><Bone className="h-6 w-32" /></Card>}
-      </>}
-      side={<Card title="Agent keys" icon={<KeyRound />}>
-        <div className="space-y-2">
-          <Bone className="h-4 w-2/3" />
-          <Bone className="h-4 w-1/2" />
-        </div>
-      </Card>}
-    />
+    <div className="space-y-6">
+      {!own && (personal
+        ? <Card title="Who it works for" icon={<Users />}><Skeleton label="Loading access"><Bone className="h-5 w-2/3" /></Skeleton></Card>
+        : <AccessColumns main={<><AccessFieldsSkeleton /><Card title="Managed by" icon={<ShieldCheck />}><Bone className="h-6 w-32" /></Card></>}
+          side={<Card title="Works for" icon={<Network />}><FieldPlaceholder /></Card>} />)}
+      <ProjectsSkeleton canAdd={canAdd} />
+    </div>
   );
 }
 
@@ -182,13 +186,10 @@ export function OverviewSkeleton() {
   return (
     <Skeleton label="Loading overview">
       <Card>
-        <div className="flex flex-col gap-4 sm:flex-row">
-          <Bone className="h-[72px] w-[72px] shrink-0 rounded-full!" />
-          <div className="min-w-0 flex-1 space-y-2">
-            <Bone className="h-5 w-40" />
-            <Bone className="h-4 w-32" />
-            <Bone className="h-5 w-2/3" />
-          </div>
+        <div className="space-y-2">
+          <Bone className="h-6 w-2/3" />
+          <Bone className="h-5 w-40" />
+          <Bone className="h-4 w-32" />
         </div>
         <div className="mt-4 border-t border-white/[0.06] pt-4"><Bone className="h-6 w-28" /></div>
       </Card>

@@ -1,4 +1,4 @@
-import { AGENT_SECTIONS } from './agent-sections';
+import type { AgentSection } from './agent-sections';
 import { profileDraftOf, type ProfileView } from '@/lib/agent-personalization';
 import { agentRulesOf, ESCALATE_DEFAULT_LABEL, type AgentRulesDraft } from '@/lib/agent-rules';
 import type { BudgetPeriod } from '@/lib/agent-limits';
@@ -229,25 +229,41 @@ export function instancesLine(pool: { count: number; working: number } | null | 
   return pool.working >= pool.count ? `${pool.count} working now` : `${pool.count} running, ${pool.working} working now`;
 }
 
-/** An agent page's sections, in order. */
-export const PROFILE_TABS = AGENT_SECTIONS.filter(key => key !== 'memory').map(key => key === 'settings' ? 'rules' : key);
+/**
+ * A company agent page's parts, in tab order (agent-sections). Memory ends Profile and the technical
+ * setup ends Settings (`limits`). Activity ends Overview; it is a part of its own only inside a manager's own assistant.
+ */
+export const PROFILE_TABS = ['overview', 'activity', 'rules', 'profile', 'projects', 'limits'] as const;
 export type ProfileTab = (typeof PROFILE_TABS)[number];
+/** Where Settings turns technical: where it runs, its keys, connecting a host. */
+export const ADVANCED_ANCHOR = 'agent-advanced';
 
-export function profileTabs(manageAgents: boolean, manageBilling: boolean, personal = false): ProfileTab[] {
-  return PROFILE_TABS.filter(key => (key !== 'activity' || manageAgents) && (key !== 'billing' || manageBilling)
-    && (key !== 'connections' || !personal));
+/** The shared name of a part: its tab, label and place on an assistant's page follow from it. */
+export function profileSection(key: ProfileTab): AgentSection {
+  return key === 'rules' ? 'settings' : key === 'activity' ? 'overview' : key === 'projects' ? 'connections' : key;
+}
+
+/** Limits show to anyone who may see its usage or set its billing. */
+export function profileTabs({ activity, limits }: { activity: boolean; limits: boolean }): ProfileTab[] {
+  return PROFILE_TABS.filter(key => (key !== 'activity' || activity) && (key !== 'limits' || limits));
 }
 
 /** Keep old deep links, including anchors that were once part of Overview or Rules. */
 export function profileTabOf(requested: string | null | undefined, hash = ''): { tab: ProfileTab; anchor: string | null } {
   if (hash === '#rp-identity') return { tab: 'profile', anchor: 'rp-identity' };
   if (hash === '#ov-activity') return { tab: 'activity', anchor: 'ov-activity' };
-  if (hash === '#cn-host' || hash === '#cn-pack') return { tab: 'access', anchor: hash.slice(1) };
-  if (hash === '#rp-notes' || hash === '#rp-limits') return { tab: 'rules', anchor: hash.slice(1) };
-  if (requested === 'advanced') return { tab: 'access', anchor: null };
-  if (requested === 'settings') return { tab: 'rules', anchor: null };
-  if (requested === 'runs') return { tab: 'activity', anchor: null };
-  if (requested === 'notes') return { tab: 'rules', anchor: 'rp-notes' };
-  if (requested === 'connect') return { tab: 'access', anchor: 'cn-host' };
+  if (hash === '#cn-host' || hash === '#cn-pack') return { tab: 'limits', anchor: hash.slice(1) };
+  if (hash === '#rp-notes') return { tab: 'profile', anchor: 'rp-notes' };
+  if (hash === '#rp-limits') return { tab: 'limits', anchor: 'rp-limits' };
+  if (hash === '#access-audience' || hash === '#access-works-for' || hash === '#access-managers') return { tab: 'projects', anchor: hash.slice(1) };
+  if (hash === '#access-powers' || hash === '#access-permissions') return { tab: 'rules', anchor: hash.slice(1) };
+  if (requested === 'access' || requested === 'advanced') return { tab: 'limits', anchor: ADVANCED_ANCHOR };
+  if (requested === 'settings' || requested === 'abilities') return { tab: 'rules', anchor: null };
+  if (requested === 'billing') return { tab: 'limits', anchor: null };
+  if (requested === 'connections' || requested === 'people') return { tab: 'projects', anchor: null };
+  if (requested === 'memory' || requested === 'notes') return { tab: 'profile', anchor: 'rp-notes' };
+  if (requested === 'runs') return { tab: 'activity', anchor: 'profile-runs' };
+  if (requested === 'activity') return { tab: 'activity', anchor: 'ov-activity' };
+  if (requested === 'connect') return { tab: 'limits', anchor: 'cn-host' };
   return { tab: PROFILE_TABS.find((key) => key === requested) ?? 'overview', anchor: null };
 }

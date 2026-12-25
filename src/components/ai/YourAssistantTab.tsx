@@ -1,22 +1,22 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { useFillHeight } from '@/lib/use-fill-height';
 import { useFormSnapshot } from '@/lib/use-form-snapshot';
-import { AgentAvatar } from '@/components/agent/AgentAvatar';
+import { AgentAvatar, AgentStatePill } from '@/components/agent/AgentAvatar';
+import { ASSISTANT_STATE } from '@/lib/agent-state';
+import { stateWithTrouble } from '@/lib/agent-trouble';
+import { useAgentTroubles } from '@/lib/use-agent-troubles';
 import { Card, CardActions, CardRow } from '@/components/ui/Card';
-import { Pill } from '@/components/ui/Pill';
-import { assistantPanel, managementView } from '@/lib/agent-sections';
+import { AGENT_TAB_LABELS, agentTabOf, assistantPanel, managementView } from '@/lib/agent-sections';
 import { ManagementSkeleton } from '@/components/agent/profile/ManagementSkeleton';
 import { connectionBlock } from './assistant/assistant-view';
 import { sortingFor } from './assistant/inbox-status';
-import { PERSON_STATE_WORDS } from '@/lib/assistant';
 import { openAsk } from '@/lib/chat/app-chat-client';
 import { useApp } from '@/lib/store';
-import { ASSISTANT_VIEW_LABELS, type AssistantView } from '@/lib/ai-home';
+import type { AssistantView } from '@/lib/ai-home';
 import { ProfileSkeleton } from './AgentProfilePanel';
 import { ActivitySkeleton } from '@/components/assistant/AssistantActivityBand';
-import { AssistantSettingsSkeleton } from '@/components/assistant/AssistantSettingsCard';
+import { AssistantAbilitiesSkeleton } from '@/components/assistant/AssistantSettingsCard';
 import { MemorySkeleton } from './assistant/AssistantMemoryCard';
 import { AssistantChatCard, ChatAccountsSkeleton } from '@/components/assistant/AssistantChatCard';
 import { AssistantHome, AssistantOverviewCard, AssistantSections, type AssistantNavigation } from './assistant/AssistantHome';
@@ -57,14 +57,12 @@ function useGuestTools(check: boolean, demo: boolean) {
 
 /** When only two columns fit, keep the personal list beside both connection cards. */
 function Connections({ chat, apps, keys }: { chat?: ReactNode; apps?: ReactNode; keys?: ReactNode }) {
-  const { ref, style } = useFillHeight<HTMLDivElement>({ min: 400 });
   const count = [chat, apps, keys].filter(Boolean).length;
   const columns = count === 3 ? '@[44rem]:grid-cols-2 @[68rem]:grid-cols-3' : count === 2 ? '@[44rem]:grid-cols-2' : '';
   return (
-    <div ref={ref} style={style} className="@container">
+    <div className="@container">
       <SectionsAsCards>
-        {/* A minimum lets expanded setup instructions grow the row on short screens. */}
-        <CardRow className={`${columns} lg:@[44rem]:min-h-[var(--fill-h)]`}>
+        <CardRow className={columns}>
           {chat}
           {apps}
           {keys && <div className={count === 3 ? '@[44rem]:col-start-2 @[44rem]:row-start-1 @[44rem]:row-span-2 @[68rem]:col-start-3 @[68rem]:row-span-1' : ''}>{keys}</div>}
@@ -83,33 +81,22 @@ function AssistantDetailSkeleton({ section, isDemo, management }: { section: Ass
   return (
     <div className="space-y-6">
       <div aria-hidden="true" className="border-b border-white/[0.08] px-3 pt-2 pb-2.5 text-sm font-medium text-zinc-400">
-        {ASSISTANT_VIEW_LABELS[panel]}
+        {AGENT_TAB_LABELS[agentTabOf(panel)]}
       </div>
-      {managed && <ManagementSkeleton view={managed} />}
-      {section === 'profile' && <ProfileSkeleton personal isDemo={isDemo} />}
-      {panel === 'activity' && <ActivitySkeleton />}
-      {management && section === 'activity' && <ManagementSkeleton view="history" />}
+      {managed && panel !== 'overview' && <ManagementSkeleton view={managed} />}
+      {panel === 'profile' && !guest && <ProfileSkeleton personal isDemo={isDemo} />}
       {section === 'memory' && <MemorySkeleton isDemo={isDemo} />}
-      {section === 'connections' && (
+      {panel === 'connections' && (
         <Connections chat={<ChatAccountsSkeleton />}
           apps={(!guest || connectScopesFor(access).length > 0) && <ConnectAiSkeleton />}
           keys={!guest && !isDemo && <PersonalKeysSkeleton />} />
       )}
-      {panel === 'settings' && <AssistantSettingsSkeleton />}
+      {panel === 'settings' && <AssistantAbilitiesSkeleton />}
       {management && section === 'settings' && <ManagementSkeleton view="rules" />}
-      {section === 'overview' && (
+      {panel === 'overview' && <>
         <Skeleton label="Loading overview">
           <AssistantOverviewCard
-            identity={(
-              <>
-                <Bone className="h-14 w-14 shrink-0 rounded-full!" />
-                <div className="space-y-2">
-                  <Bone className="h-4 w-24" />
-                  <Bone className="h-5 w-16 rounded-full!" />
-                </div>
-              </>
-            )}
-            actions={[0, 1].map(i => <Bone key={i} className="h-9 rounded-lg" />)}
+            status={<div className="space-y-2"><Bone className="h-6 w-2/3" /><Bone className="h-4 w-1/2" /></div>}
             prompts={(
               <div className="space-y-2">
                 <Bone className="h-4 w-20" />
@@ -118,7 +105,9 @@ function AssistantDetailSkeleton({ section, isDemo, management }: { section: Ass
             )}
           />
         </Skeleton>
-      )}
+        <ActivitySkeleton />
+        {management && <ManagementSkeleton view="history" />}
+      </>}
     </div>
   );
 }
@@ -158,6 +147,7 @@ export function AssistantCard({ hub, guide, onManage, onOpenSetup }: AssistantPr
   const { isDemoMode } = useDemo();
   const read = useRead(myAssistantRead(isDemoMode));
   const assistant = hub.access.assistantContent ? hub.assistant?.assistant : null;
+  const troubleOf = useAgentTroubles();
   const isGuest = access?.role === 'guest';
   const guestTools = useGuestTools(isGuest && !!hub.assistant && !assistant, isDemoMode);
   const canRequest = hub.access.assistantContent && !isGuest;
@@ -213,9 +203,7 @@ export function AssistantCard({ hub, guide, onManage, onOpenSetup }: AssistantPr
             <span className="block text-xs text-zinc-400">Your assistant</span>
             <span className="flex flex-wrap items-center gap-2">
               <span className="wrap-anywhere text-base font-semibold text-white group-hover:underline">{assistant.name}</span>
-              <Pill tone={working ? 'good' : assistant.state === 'broken' ? 'problem' : 'waiting'} dot>
-                {PERSON_STATE_WORDS[assistant.state]}
-              </Pill>
+              <AgentStatePill state={stateWithTrouble(ASSISTANT_STATE[assistant.state], troubleOf(assistant.id))} />
             </span>
             {hub.assistant?.capabilities?.configurable.includes('sort_inbox') && (
               <span className="block text-xs text-zinc-400">{sortingFor(assistant).summary}</span>

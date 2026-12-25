@@ -23,7 +23,7 @@ The company
 ## The rules the app keeps
 
 - **No skipping levels.** An agent hands work only to the agents directly under it. To reach an agent further down, work goes through the agent above it (`403 not_your_report` otherwise).
-- **Who can use an agent narrows down the chart.** A person may use an agent only if they are in its own "Who can use it" and in every orchestrator's above it. The agent's Advanced tab shows the limit it inherits in plain words.
+- **Who can use an agent narrows down the chart.** A person may use an agent only if they are in its own "Who can use it" and in every orchestrator's above it. Its page, under **Connections**, shows the limit it inherits in plain words.
 - **Only through its orchestrator.** Turn it on for a specialist and people reach it only by asking its orchestrator.
 - **Ask first.** Turn it on and the agent's managers approve once before it takes work from someone who does not manage it.
 - **Acting for the person who asked.** A company agent works for the person behind each request, within what that person may do, at every hop of the chain.

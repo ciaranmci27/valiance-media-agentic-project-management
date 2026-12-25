@@ -123,7 +123,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
     name: 'update_my_assistant',
     lead: 'Change your own assistant: name, tone, switches, pause.',
     progressLabel: 'Updating my assistant',
-    detail: `For your own key or connected AI tool. Send only what changes: name (at most 60), tone (${ASSISTANT_TONES.join(', ')}), personality (a note on how it should be, at most ${PERSONALITY_MAX}, null clears it), avatar_tone (1 to ${AVATAR_TONES}), switches (${ASSISTANT_SWITCHES.join(', ')}: each true or false), paused, setup (the setup wizard's progress: { step: ${SETUP_STEPS.join(', ')}, state: done, skipped (inbox and chat only) or null } or { reset: true }; assistant.setup reads it back). Resuming an assistant an admin paused is refused (403 paused_by_admin): ask the admin. Answers the same view as get_my_assistant.`,
+    detail: `For your own key or connected AI tool. Send only what changes: name (at most 60), tone (${ASSISTANT_TONES.join(', ')}), personality (a note on how it should be, at most ${PERSONALITY_MAX}, null clears it), avatar_tone (1 to ${AVATAR_TONES}), switches (${ASSISTANT_SWITCHES.join(', ')}: each true or false), paused, setup (the setup wizard's progress: { step: ${SETUP_STEPS.join(', ')}, state: done, skipped (inbox, chat and try only) or null } or { reset: true }; assistant.setup reads it back). Resuming an assistant an admin paused is refused (403 paused_by_admin): ask the admin. Answers the same view as get_my_assistant.`,
     input: z.object({
       name: z.string().min(1).max(60).optional(),
       tone: z.enum(ASSISTANT_TONES).optional(),

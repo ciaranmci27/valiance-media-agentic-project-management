@@ -46,7 +46,7 @@ Agents (no sign-in; each has an API key in the env file as `LOCAL_AGENT_<NAME>_A
 - Groups Design and Client services.
 - Projects Website relaunch, Mobile app MVP and Q1 marketing campaign, each with tasks, subtasks, an initiative with log entries, and one task that repeats weekly.
 - Templates: Client onboarding (company-wide, roles, key dates, dependencies) and Weekly campaign report (Q1 marketing campaign) with a schedule every Friday.
-- Inbox hello@acme.test (Atlas handles it) and a project address for Website relaunch, with four emails: a client thread with a reply, a lead and a receipt.
+- Inbox hello@acme.test (Atlas handles it) and a client sender address for Website relaunch, with four emails: a client thread with a reply, a lead and a receipt.
 - Questions and approvals: Atlas asks the Owner about a quote, Forge asks the Owner to approve a deploy, Lens asks the Design group.
 
 ## Addresses

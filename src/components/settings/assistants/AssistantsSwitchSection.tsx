@@ -25,7 +25,7 @@ import { demoBlocked } from './demo';
  * and controls, and nobody new gets one until it is back on. Assistants run
  * on AI agents, so with that switched off this says where to turn it on.
  */
-export function AssistantsSwitchSection({ agentsOn, action }: { agentsOn: boolean; action?: ReactNode }) {
+export function AssistantsSwitchSection({ agentsOn, footer }: { agentsOn: boolean; footer?: ReactNode }) {
   const { isDemoMode } = useDemo();
   const read = useRead(assistantSettingsReadFor(isDemoMode));
   const settings = read.data;
@@ -64,7 +64,6 @@ export function AssistantsSwitchSection({ agentsOn, action }: { agentsOn: boolea
         icon={ICONS.ai}
         headingId="assistants-heading"
         title="Personal assistants"
-        action={action}
       />
       {!agentsOn ? (
         <p className="rounded-lg bg-white/[0.03] px-4 py-3 text-sm text-zinc-300">
@@ -119,6 +118,7 @@ export function AssistantsSwitchSection({ agentsOn, action }: { agentsOn: boolea
               </Modal>
             </div>
           )}
+          {allowed && footer}
         </div>
       )}
     </section>

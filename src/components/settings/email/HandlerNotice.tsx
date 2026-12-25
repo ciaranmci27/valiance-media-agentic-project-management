@@ -19,7 +19,7 @@ export function HandlerNotice({ issue, agentId, personal, embedded }: {
   if (personal && !view?.capabilities?.configurable.includes('sort_inbox')) return null;
   const href = !isModuleEnabled(access, 'agents') ? null
     : personal ? aiHomeHref('assistant', {}, 'sort-inbox')
-    : agentId && hasPermission(access, 'agents.manage') ? agentPageHref(agentId, 'access') : null;
+    : agentId && hasPermission(access, 'agents.manage') ? agentPageHref(agentId, 'abilities') : null;
   return (
     <div role="status" className="space-y-1 rounded-lg bg-amber-500/[0.08] px-3 py-2 text-sm text-amber-300">
       <p>{issue}</p>

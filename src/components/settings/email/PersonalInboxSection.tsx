@@ -26,7 +26,7 @@ import { useAuth } from '@/lib/auth-context';
 import { useAiHub } from '@/lib/use-ai-hub';
 import { useDemo } from '@/lib/demo-context';
 import { announceInboxChange, inboxSettingsClient } from '@/lib/communications/inbox-client';
-import { AUTO_APPLY_WORDS, OWNERS_READ_PERSONAL_LINE, type InboxSettings, type MyInboxInput } from '@/lib/communications/inbox-types';
+import { OWNERS_READ_PERSONAL_LINE, type InboxSettings, type MyInboxInput } from '@/lib/communications/inbox-types';
 import { SortingNotice } from '@/components/inbox/SortingNotice';
 import { HandlerNotice } from './HandlerNotice';
 import { handlerIssue, handlerOption } from './handler-readiness';
@@ -35,7 +35,7 @@ import { AutoApplyToggle } from '@/components/settings/email/InboxForm';
 import type { TeamMember } from '@/lib/types';
 
 /**
- * Settings > Email > Your inbox: connect your own email. Forward your mail to
+ * Your inbox, on your assistant's Abilities tab or in Settings > Email without one: connect your own email. Forward your mail to
  * the relay address, verify it, pick the agent that sorts it and, if you
  * like, who else may read it. Nobody else reads it, Owners included, unless
  * the workspace lets Owners read personal inboxes (then a line says so).
@@ -51,8 +51,6 @@ interface FormState {
   address: string;
   handler: string;
   access_member_ids: string[];
-  /** Apply automatically, I can undo (off: your agent only suggests). */
-  auto_apply: boolean;
 }
 
 const byName = (a: TeamMember, b: TeamMember) => a.name.localeCompare(b.name);
@@ -68,7 +66,6 @@ function inputOf(form: FormState, enabled: boolean): MyInboxInput {
     handler_member_id: handler,
     enabled,
     access_member_ids: form.access_member_ids.filter((id) => id !== handler),
-    auto_apply: form.auto_apply,
   };
 }
 
@@ -81,7 +78,11 @@ function inputOfInbox(inbox: InboxSettings, enabled = inbox.enabled): MyInboxInp
   };
 }
 
-export function PersonalInboxSection({ initial }: { initial?: MyInboxList }) {
+export function PersonalInboxSection({ initial, approvalsElsewhere = false }: {
+  initial?: MyInboxList;
+  /** Whether your assistant asks first shows beside its other approval switches, not here. */
+  approvalsElsewhere?: boolean;
+}) {
   const { isDemoMode } = useDemo();
   const { show } = useSettingsAccess();
   const turnOnLine = useTurnOnLine();
@@ -100,7 +101,7 @@ export function PersonalInboxSection({ initial }: { initial?: MyInboxList }) {
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<InboxSettings | null>(null);
-  const [form, setForm] = useState<FormState>({ address: '', handler: '', access_member_ids: [], auto_apply: false });
+  const [form, setForm] = useState<FormState>({ address: '', handler: '', access_member_ids: [] });
   const [addressError, setAddressError] = useState<string | undefined>(undefined);
   const [saving, setSaving] = useState(false);
 
@@ -163,10 +164,10 @@ export function PersonalInboxSection({ initial }: { initial?: MyInboxList }) {
   // ─── Form ───────────────────────────────────────────────────────────────────
 
   const openForm = (inbox: InboxSettings | null) => {
-    if (inbox && switches.saving(inbox.id)) return;
+    if (inbox && (switches.saving(inbox.id) || switches.saving(autoKey(inbox.id)))) return;
     setForm(inbox
-      ? { address: inbox.address, handler: inbox.handler_member_id ?? NOBODY, access_member_ids: inbox.access_member_ids.filter((id) => id !== inbox.handler_member_id), auto_apply: inbox.auto_apply }
-      : { address: '', handler: NOBODY, access_member_ids: [], auto_apply: false });
+      ? { address: inbox.address, handler: inbox.handler_member_id ?? NOBODY, access_member_ids: inbox.access_member_ids.filter((id) => id !== inbox.handler_member_id) }
+      : { address: '', handler: NOBODY, access_member_ids: [] });
     setAddressError(undefined);
     setEditing(inbox);
     setFormOpen(true);
@@ -211,8 +212,18 @@ export function PersonalInboxSection({ initial }: { initial?: MyInboxList }) {
   const toggle = (target: InboxSettings) => void switches.save(target.id, !target.enabled, async () => {
     const inbox = inboxesRef.current.find((item) => item.id === target.id) ?? target;
     const updated = await client.updateMine(inbox.id, inputOfInbox(inbox, !target.enabled));
+    inboxesRef.current = inboxesRef.current.map((item) => (item.id === updated.id ? updated : item));
     setInboxes((list) => list.map((item) => (item.id === updated.id ? updated : item)));
     announceInboxChange();
+  });
+
+  /** Whether its agent's changes apply on their own. Its own key: it never holds up the inbox's switch. */
+  const autoKey = (id: string) => `${id}:auto`;
+  const saveAutoApply = (target: InboxSettings, on: boolean) => void switches.save(autoKey(target.id), on, async () => {
+    const inbox = inboxesRef.current.find((item) => item.id === target.id) ?? target;
+    const updated = await client.updateMine(inbox.id, { ...inputOfInbox(inbox), auto_apply: on });
+    inboxesRef.current = inboxesRef.current.map((item) => (item.id === updated.id ? updated : item));
+    setInboxes((list) => list.map((item) => (item.id === updated.id ? updated : item)));
   });
 
   /** Turning off drops mail, so it asks first; turning on does not. */
@@ -297,9 +308,10 @@ export function PersonalInboxSection({ initial }: { initial?: MyInboxList }) {
             {inboxes.map((inbox) => (
               <MyInboxCard
                 key={inbox.id}
-                inbox={{ ...inbox, enabled: switches.value(inbox.id, inbox.enabled) }}
+                inbox={{ ...inbox, enabled: switches.value(inbox.id, inbox.enabled), auto_apply: switches.value(autoKey(inbox.id), inbox.auto_apply) }}
                 team={team}
                 sorting={sorting}
+                approvalsElsewhere={approvalsElsewhere}
                 toggling={switches.saving(inbox.id) || repairing === inbox.id}
                 editing={formOpen && editing?.id === inbox.id}
                 repair={!isDemoMode && relay && (
@@ -310,6 +322,7 @@ export function PersonalInboxSection({ initial }: { initial?: MyInboxList }) {
                       setInboxes((list) => list.map((row) => row.id === updated.id ? updated : row));
                     }} />
                 )}
+                onAutoApply={(on) => saveAutoApply(inbox, on)}
                 onEdit={() => openForm(inbox)}
                 onToggle={() => requestToggle({ ...inbox, enabled: switches.value(inbox.id, inbox.enabled) })}
                 onRemove={() => setRemoveTarget(inbox)}
@@ -444,12 +457,6 @@ function MyInboxForm({
         <p className="text-xs text-zinc-400">Optional. Choose who else can read this inbox.</p>
       </div>
 
-      {handler && (
-        <div className="max-w-xl">
-          <AutoApplyToggle checked={form.auto_apply} triageMode={editing?.triage_mode ?? 'plans'} onChange={(checked) => onChange({ ...form, auto_apply: checked })} />
-        </div>
-      )}
-
     </EmailEditPanel>
   );
 }
@@ -458,9 +465,11 @@ function MyInboxCard({
   inbox,
   team,
   sorting,
+  approvalsElsewhere,
   toggling,
   repair,
   editing,
+  onAutoApply,
   onEdit,
   onToggle,
   onRemove,
@@ -468,9 +477,11 @@ function MyInboxCard({
   inbox: InboxSettings;
   team: TeamMember[];
   sorting: Pick<MyInboxList, 'inbox_sorting' | 'sorting_agents'>;
+  approvalsElsewhere: boolean;
   toggling: boolean;
   repair: React.ReactNode;
   editing: boolean;
+  onAutoApply: (on: boolean) => void;
   onEdit: () => void;
   onToggle: () => void;
   onRemove: () => void;
@@ -555,13 +566,14 @@ function MyInboxCard({
           <dt className="text-zinc-400">Who else can read it</dt>
           <dd className="text-zinc-200 break-words">{others.length ? others.join(', ') : 'Nobody else'}</dd>
         </div>
-        {inbox.handler_member_id && (
-          <div className="min-w-0">
-            <dt className="text-zinc-400">{handler ? `${handler.name}'s changes` : "The agent's changes"}</dt>
-            <dd className="text-zinc-200">{inbox.auto_apply ? AUTO_APPLY_WORDS.on : AUTO_APPLY_WORDS.off}</dd>
-          </div>
-        )}
       </dl>
+
+      {/* Whoever sorts it: its primary handler, or your assistant beside or without one. */}
+      {(inbox.handler_member_id || secondary) && !(approvalsElsewhere && (secondary || inbox.handler_member_id === own?.agent_id)) && (
+        <div className="max-w-xl">
+          <AutoApplyToggle checked={inbox.auto_apply} triageMode={inbox.triage_mode} disabled={editing} onChange={onAutoApply} />
+        </div>
+      )}
 
       {/* While waiting, the checklist below says so; the line would repeat it. */}
       {(!!error || !isWaiting(inbox)) && (!inbox.enabled || forwardingAddress(inbox.routing_address)) && (

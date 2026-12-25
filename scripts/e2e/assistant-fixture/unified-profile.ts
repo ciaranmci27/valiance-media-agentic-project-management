@@ -101,6 +101,8 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
       case 'assistant/activity': return ok({ ...DEMO_MY_ASSISTANT_ACTIVITY,
         drafts: (drafts ? ['Meeting notes', 'Review proposal'] : []).map((subject, i) => ({ id: String(i), thread_id: String(i), subject })) });
       case 'agents/tree': return ok(demoAgentTree());
+      case 'agents/troubles': return ok({ agents: {} });
+      case 'api-keys/fixture-key/agents': return ok({ key_id: 'fixture-key', agent_ids: [], all_assistants: true, all_runtime_agents: true, agents: [] });
       case 'ai-server': {
         const server = demoAiServerView();
         const heartbeat = { ...server.heartbeat!, version: '1.4.0', update_state: updateState, capacity: {
@@ -131,7 +133,6 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
   await heading('Connect AI').waitFor();
   await page.getByText('My automation', { exact: true }).waitFor();
   assert(!reads.includes('api-keys/fixture-key/agents'), 'Server keys belong to workspace setup');
-  assert(!reads.includes(path), 'Everyday connections should not load administration');
   assert.equal(await page.getByRole('button', { name: /^(Show|Hide) keys$/ }).count(), 0);
   await page.getByText('Could not load AI tools', { exact: true }).waitFor();
   await page.locator('#connect-ai').getByRole('button', { name: 'Try again' }).click();
@@ -143,7 +144,7 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
   const keys = (await page.locator('#my-keys').boundingBox())!;
   if (viewport.width >= 1440) {
     for (const card of [chat, apps, keys]) {
-      assert(Math.abs(card.y + card.height - (viewport.height - 24)) <= 1, 'Connections fill the space below the tabs');
+      assert(Math.abs(card.y + card.height - (chat.y + chat.height)) <= 1, 'Connection cards share one height');
     }
     const list = (await page.locator('#my-keys .card-scroll').boundingBox())!;
     assert(keys.y + keys.height - (list.y + list.height) <= 24, 'Personal keys use the full card body');
@@ -155,10 +156,28 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
     assert(chat.y + chat.height <= apps.y && apps.y + apps.height <= keys.y, 'Connection cards stack on phones');
     assert(apps.height < viewport.height / 2, 'An empty card stays compact on phones');
   }
-  const tabs = () => page.getByRole('tablist', { name: 'Assistant views' }).getByRole('tab').allTextContents();
-  const names = await tabs();
-  assert.equal(names.at(-1)?.trim(), 'Advanced');
-  await tab('Advanced').click();
+  // A phone keeps the tabs that fit in the row, the open one always, and lists the rest under More.
+  const more = page.getByRole('tablist', { name: / sections$/ }).getByRole('button', { name: 'More', exact: true });
+  const five = ['Overview', 'Abilities', 'Profile', 'Connections', 'Settings'];
+  const tabs = async () => {
+    const names = await page.getByRole('tablist', { name: / sections$/ }).getByRole('tab').allInnerTexts();
+    if (await more.count()) {
+      await more.click();
+      await page.getByRole('menuitem').first().waitFor();
+      names.push(...await page.getByRole('menuitem').allInnerTexts());
+      await page.keyboard.press('Escape');
+    }
+    return names.map(name => name.trim()).sort((a, b) => five.indexOf(a) - five.indexOf(b));
+  };
+  const openTab = async (name: string) => {
+    if (!await tab(name).count()) {
+      await more.click();
+      await page.getByRole('menuitem', { name, exact: true }).click();
+    } else await tab(name).click();
+    await page.getByRole('tab', { name, exact: true, selected: true }).waitFor();
+  };
+  assert.deepEqual(await tabs(), five);
+  await openTab('Settings');
   await page.locator('#access-keys').waitFor();
   assert.equal(await heading('Your keys').count(), 0);
   assert.equal(await page.locator('h1:visible').count(), 1);
@@ -173,13 +192,13 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
   await page.goto('/ai/agents/' + agent.id + '?manager&tab=access');
   await page.locator('#access-keys').waitFor();
   assert.equal(new URL(page.url()).searchParams.get('tab'), 'assistant');
-  assert.deepEqual(await tabs(), names);
-  await tab('Connections').click();
+  assert.deepEqual(await tabs(), five);
+  await openTab('Connections');
   await heading('Your keys').waitFor();
   await page.goto(home + '&view=activity');
   await heading('Recent activity').waitFor();
   await heading('Reply drafts').waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Activity views' }).count(), 0);
+  assert.equal(await tab('Overview').getAttribute('aria-selected'), 'true', 'Old activity links open Overview');
   await heading('Workspace activity').waitFor();
   await page.getByRole('button', { name: 'Plan the pricing page fix' }).waitFor();
   assert.equal(await page.getByRole('tabpanel').count(), 1);
@@ -196,7 +215,11 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
   await page.getByRole('button', { name: 'Plan the pricing page fix' }).waitFor();
   await heading('Recent activity').waitFor();
   assert.equal(await heading('Reply drafts').count(), 0);
-  assert.match(await page.getByRole('tabpanel').getByRole('heading').first().innerText(), /^Runs/);
+  // A runs link opens Overview and brings its runs into view.
+  await page.waitForFunction(() => {
+    const box = document.getElementById('profile-runs')?.getBoundingClientRect();
+    return !!box && box.top >= -1 && box.top < innerHeight / 2;
+  }, null, { timeout: 4000 });
   assigned = false;
   const checking = page.waitForResponse(response => response.url().endsWith('/' + path));
   await page.goto(home + '&view=activity');
@@ -225,12 +248,12 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
     const canLeave = await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
     assert.equal(canLeave, false, 'Rechecking access keeps the leave warning for a hidden edit');
   };
-  await tab('Connections').click();
+  await openTab('Connections');
   await bills.waitFor({ state: 'hidden' });
   await recheckHidden();
-  await tab('Activity').click();
+  await openTab('Overview');
   await heading('Workspace activity').waitFor();
-  await tab('Billing').click();
+  await openTab('Settings');
   await retry.waitFor();
   assert.equal(await bills.getAttribute('aria-checked'), 'false');
   assert.deepEqual(changes, [{ may_bill: false }], 'A failed write keeps the edit without resubmitting on mount');
@@ -264,7 +287,7 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
   await bills.click();
   await turningOn;
   await bills.click();
-  await tab('Connections').click();
+  await openTab('Connections');
   await bills.waitFor({ state: 'hidden' });
   await recheckHidden();
   const correction = page.waitForResponse(response => response.ok() && response.request().method() === 'PUT' &&
@@ -273,39 +296,30 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
   await correction;
   assert.deepEqual(changes.slice(5), [{ may_bill: true }, { may_bill: false }]);
   await page.goto(home + '&view=settings');
-  await heading('Assistant settings').waitFor();
+  await heading('What it does for you').waitFor();
   await heading('Routines').waitFor();
-  assert.equal(await tab('Settings').getAttribute('aria-haspopup'), null, 'Settings is one tab');
+  assert.equal(await tab('Abilities').getAttribute('aria-selected'), 'true', 'Old settings links open Abilities');
+  assert.equal(await tab('Abilities').getAttribute('aria-haspopup'), null, 'Abilities is one tab');
   await heading('How it works').waitFor();
-  const switchOffset = async (name: string, card: string) => {
-    const control = page.getByRole('switch', { name, exact: true }).first();
-    return (await control.boundingBox())!.x - (await heading(card).boundingBox())!.x;
-  };
-  assert.equal(await switchOffset('Stream replies', 'How it works'), await switchOffset('Read work', 'Projects and tasks'),
+  // The first column of each card.
+  const switchOffset = (card: string) => heading(card).locator('xpath=ancestor::section[1]').evaluate(section =>
+    Math.min(...Array.from(section.querySelectorAll('[role="switch"]'), el => el.getBoundingClientRect().left)) - section.getBoundingClientRect().left);
+  assert.equal(await switchOffset('How it works'), await switchOffset('What it does for you'),
     'Rule switches have the same inset as capability switches');
-  await heading('Limits').waitFor();
   assert.equal(await page.getByRole('combobox', { name: 'How much it asks' }).count(), 1);
   assert.equal(await page.getByText('Permissions and keys', { exact: true }).count(), 0);
   await page.getByRole('switch', { name: 'Sort my inbox', checked: true }).waitFor();
   await page.getByRole('switch', { name: /work@example.test/, checked: true }).waitFor();
   assert.equal(await page.getByText('Check sorting schedule').count(), 0);
-  const headings = ['Personal assistance', 'Contacts', 'Sales', 'Time', 'Client updates', 'Client portal', 'Billing'];
+  const headings = ['Projects and tasks', 'Personal assistance', 'Contacts', 'Sales', 'Time', 'Client updates', 'Client portal', 'Billing'];
   const positions = await Promise.all(headings.map(async title => (await heading(title).boundingBox())!));
-  assert(positions.every((pos, i) => i === 0 || pos.y > positions[i - 1].y), 'Order related settings together');
-  if (page.viewportSize()!.width >= 1440) {
-    const first = (await heading('Projects and tasks').boundingBox())!;
-    assert(Math.abs(first.y - positions[0].y) < 2 && first.x < positions[0].x, 'Personal assistance leads the second column');
-    assert(positions.every(pos => Math.abs(pos.x - positions[0].x) < 2));
-  }
+  // In reading order. Groups with one switch may share a row on a wide screen.
+  assert(positions.every((pos, i) => i === 0 || pos.y > positions[i - 1].y || (pos.y === positions[i - 1].y && pos.x > positions[i - 1].x)),
+    'Order related settings together');
   const draft = page.getByRole('switch', { name: 'Prepare invoice drafts', exact: true });
   await draft.waitFor();
   assert.equal(await draft.getAttribute('aria-checked'), 'false');
   await page.getByText('Can pick up unassigned work', { exact: true }).waitFor();
-  if (page.viewportSize()!.width >= 1440) {
-    const notes = (await heading('Agent notes').boundingBox())!;
-    const limits = (await heading('Limits').locator('xpath=ancestor::section[1]').boundingBox())!;
-    assert(notes.y < limits.y + limits.height && notes.x < limits.x, 'Notes use the space below rules beside limits');
-  }
   await screenshot('unified-settings');
   await draft.click();
   const enable = page.getByRole('dialog', { name: 'Prepare invoice drafts?' });
@@ -341,9 +355,9 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
   // The loading card has the same heading. Wait for the live controls before measuring.
   await page.getByText('Can pick up unassigned work', { exact: true }).waitFor();
   await heading('How it works').waitFor();
-  await heading('Assistant settings').waitFor();
-  assert.equal(await tab('Settings').getAttribute('aria-selected'), 'true');
-  assert((await heading('How it works').boundingBox())!.y < (await heading('Assistant settings').boundingBox())!.y);
+  await heading('What it does for you').waitFor();
+  assert.equal(await tab('Abilities').getAttribute('aria-selected'), 'true');
+  assert((await heading('How it works').boundingBox())!.y < (await heading('What it does for you').boundingBox())!.y);
   await screenshot('unified-rules');
   reads.length = 0;
   await page.goto('/ai?directory&member&mail&tab=assistant&view=settings');
@@ -351,10 +365,14 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
   assert.equal(await heading('How it works').count(), 0);
   assert.equal(await heading('Limits').count(), 0);
   assert(!reads.includes(path), 'Personal settings alone must not load management data');
+  await page.goto('/ai?directory&member&mail&tab=assistant&view=connections');
+  await heading('Your keys').waitFor();
+  assert.equal(await heading('Project access').count(), 0);
+  assert(!reads.includes(path), 'Everyday connections should not load administration');
   reads.length = 0;
   await page.goto('/ai?directory&member&tab=assistant&view=access');
   await tab('Overview').waitFor();
-  assert.equal(await tab('Advanced').count(), 0);
+  assert.deepEqual(await tabs(), five.filter(name => name !== 'Settings'));
   assert(!reads.includes(path), 'A member must not request agent keys');
   await page.goto('/ai?directory&member&tab=assistant&view=activity');
   await heading('Recent activity').waitFor();
@@ -362,36 +380,37 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
   assert.equal(await heading('Workspace activity').count(), 0);
   assert.equal(await page.locator('#profile-runs').count(), 0);
   await page.goto('/ai/agents/' + DEMO_ATLAS + '?manager&tab=connections');
-  await heading('Chat in PM').waitFor();
-  assert.equal(await tab('Memory').count(), 0);
+  await page.getByRole('heading', { name: /^Who can use it/ }).waitFor();
+  assert.deepEqual(await tabs(), five, 'A company agent has the same tabs as an assistant');
   assert.equal(await heading('Your keys').count(), 0);
   await screenshot('unified-company');
   await page.goto('/ai?directory&manager&mail&tab=setup');
-  await heading('Workload').waitFor();
+  await heading('AI server').waitFor();
   await heading('Chat apps (optional)').waitFor();
   assert.equal(await page.getByText('What would you like to set up?', { exact: true }).count(), 0);
-  await heading('Software updates').waitFor();
+  assert.equal(await heading('Workload').count(), 0, 'Advanced stays closed until asked for');
   await screenshot('unified-setup');
   const slack = page.getByText(/Request URL for Slack/);
   assert.equal(await slack.count(), 0, 'A working connection needs no setup instructions');
   await page.getByRole('button', { name: 'Slack settings' }).click();
   await slack.waitFor();
+  await page.locator('#ai-server-options-toggle').click();
+  await heading('Workload').waitFor();
   await page.getByRole('button', { name: 'View capacity' }).click();
   await page.getByText(/Current capacity is 3 jobs/).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Ask about my tasks' }).count(), 0);
-  await page.getByRole('button', { name: 'More for the AI server' }).click();
-  await page.getByText('Set up again', { exact: true }).click();
+  // The full-screen setup opens on what is running, and offers linked updates from there.
+  await page.getByRole('link', { name: 'Manage', exact: true }).click();
+  await page.waitForURL('**/setup/ai');
+  await heading('Your AI is running').waitFor();
   const button = (name: string) => page.getByRole('button', { name, exact: true });
-  await button('Use this server').click();
-  await page.getByLabel('Saved AI server key').fill('pk_live_3d9e7b' + 'a'.repeat(42));
-  await button('Next').click();
-  await button('Next').click();
-  await heading('Update with PM').waitFor();
   await screenshot('unified-install');
   await button('Link updates').click();
   await page.getByRole('dialog').getByText(/ai-server-updates.py install/).waitFor();
   await page.keyboard.press('Escape');
-  await button('I ran it').waitFor();
+  // Replacing the key would stop every agent, so it asks first.
+  await button('Replace').click();
+  await page.getByRole('dialog', { name: 'Replace the key?' }).getByRole('button', { name: 'Cancel' }).click();
   await page.goto('/settings/updates');
   const servers = page.locator('#updates-ai-server');
   await servers.getByText('Manual', { exact: true }).waitFor();

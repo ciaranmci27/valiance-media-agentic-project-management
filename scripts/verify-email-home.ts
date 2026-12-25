@@ -53,6 +53,17 @@ check('a newer error overrides a receipt in settings', inboxStatus(delivery).ton
 check('a newer receipt clears a problem in settings', inboxStatus({ ...delivery, last_received_at: '2026-12-01T11:00:00Z' }).tone === 'good');
 check('an off inbox stays off despite an error', inboxStatus({ ...delivery, enabled: false }).tone === 'neutral');
 check('a saved relay only confirms the domain', receivingSetupRow('mail.test.org').summary === 'Domain saved: mail.test.org');
+check('a saved relay with mail arriving says so', receivingSetupRow('mail.test.org', '2026-12-01T09:00:00Z').summary === 'Receiving through mail.test.org');
+{
+  const relayDomain = 'mail.test.org';
+  const on = (id: string, domain: string, at: string | null, extra = {}) => ({ ...inbox(id, { last_received_at: at, ...extra }), routing_address: `${id}@${domain}` });
+  const seen = (fields: Partial<EmailHomeInput>) => state(OWNER, { relayDomain, ...fields }).lastMailAt;
+  check('no mail yet: nothing proves delivery', seen({ myInboxes: [on('a', relayDomain, null)] }) === null);
+  check('the latest mail in any inbox proves delivery', seen({ myInboxes: [on('a', relayDomain, '2026-12-01T09:00:00Z')], teamInboxes: [on('b', relayDomain, '2026-12-02T09:00:00Z')] }) === '2026-12-02T09:00:00Z');
+  check('a teammate\'s own inbox proves it too', seen({ personalInboxes: [{ ...on('c', relayDomain, '2026-12-01T09:00:00Z'), routing_address: undefined, current_relay: true }] }) === '2026-12-01T09:00:00Z');
+  check('mail through an old domain proves nothing about this one', seen({ myInboxes: [on('a', 'old.test.org', '2026-12-01T09:00:00Z')] }) === null);
+  check('an inbox with a problem proves nothing', seen({ myInboxes: [on('a', relayDomain, '2026-12-01T08:00:00Z', { last_error: 'Bounced', last_error_at: '2026-12-01T09:00:00Z' })] }) === null);
+}
 check('a verified forward counts as receiving before real mail', mailState(inbox('a', { verified_at: '2026-12-01T09:00:00Z' })) === 'receiving');
 check('an error with no mail since is a problem', mailState(inbox('a', { last_received_at: '2026-12-01T08:00:00Z', last_error: 'Bounced', last_error_at: '2026-12-01T09:00:00Z' })) === 'problem');
 check('mail after the error clears it', mailState(inbox('a', { last_received_at: '2026-12-01T10:00:00Z', last_error: 'Bounced', last_error_at: '2026-12-01T09:00:00Z' })) === 'receiving');

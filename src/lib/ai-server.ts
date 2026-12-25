@@ -1,4 +1,5 @@
 import { compareVersions, parseVersion } from '@/lib/updates/types';
+import { troubleFix, troubleLine, type AgentTrouble } from '@/lib/agent-trouble';
 import { ASSISTANTS_DOCS_URL } from '@/lib/assistant';
 import { formatAgo, formatDateTime, formatDay, formatElapsed, formatTime } from '@/lib/time-format';
 
@@ -178,15 +179,64 @@ export function makeBackupPassphrase(random: (bytes: Uint8Array) => Uint8Array =
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+const MARKER = 'END_OF_FILE';
+
+/**
+ * One paste that makes the AI server's folder and both files in it, for
+ * someone at the server's terminal. It moves on from an .env already there
+ * by keeping a dated copy: that file holds the passphrase of older backups.
+ */
+export function runtimeInstallCommand(files: { compose: string; env: string }): string {
+  const write = (name: string, text: string) => [`cat > ${name} <<'${MARKER}'`, text.replace(/\n+$/, ''), MARKER];
+  return [
+    'mkdir -p ~/ai-server && cd ~/ai-server && (',
+    'umask 077',
+    '[ ! -f .env ] || cp -p .env ".env.old-$(date +%s)"',
+    ...write('compose.yml', files.compose),
+    ...write('.env', files.env),
+    ')',
+  ].join('\n');
+}
+
+/** Puts a new connection key into the .env a server already has, and restarts it. Everything else in the file stays. */
+export function runtimeReplaceKeyCommand(key: string): string {
+  if (!AI_SERVER_SECRET_PATTERN.test(key)) throw new Error('Use the complete AI server key.');
+  return `sed -i.old 's/^AI_SERVER_KEY=.*/AI_SERVER_KEY=${key}/' .env && docker compose up -d`;
+}
+
+const setProvider = (provider: RuntimeProvider, model?: string) => {
+  const { envKey, models } = RUNTIME_PROVIDERS[provider];
+  const chosen = envKey ? model ?? models[0].value : 'auto';
+  if (envKey && !models.some((choice) => choice.value === chosen)) throw new Error('Choose a model listed for this provider.');
+  return `-e "s/^MODEL_PROVIDER=.*/MODEL_PROVIDER=${provider}/" -e "s/^MODEL=.*/MODEL=${chosen}/"`;
+};
+
+/**
+ * Asks for the provider's API key at the server's own prompt, puts it in
+ * .env and starts the server. PM, this browser and the shell's history
+ * never see the key.
+ */
+export function runtimeApiKeyCommand(provider: RuntimeProvider, model?: string): string {
+  const { envKey, title } = RUNTIME_PROVIDERS[provider];
+  if (!envKey) throw new Error('This provider signs in on the server.');
+  return `bash -c 'read -rsp "Paste your ${title}, then press Enter: " k; echo; k=$(printf %s "$k" | tr -d "[:space:]"); `
+    + `[ -n "$k" ] || { echo "No key entered. Run this again."; exit 1; }; `
+    + `sed -i.old -e "/^${envKey}=/d" ${setProvider(provider, model)} .env && printf "\\n${envKey}=%s\\n" "$k" >> .env && docker compose up -d'`;
+}
+
+const LOGIN_COMMAND = 'docker compose exec runtime runtime login';
+
 /** The commands to run on the server, in order. */
-export function runtimeCommands(provider: RuntimeProvider, keyOnServer = false): string[] {
-  const { envKey } = RUNTIME_PROVIDERS[provider];
-  if (keyOnServer && envKey) {
-    return [`if grep -Eq '^${envKey}=[A-Za-z0-9._-]+$' .env; then docker compose up -d; else echo 'Add ${envKey} to .env first'; fi`];
-  }
-  return provider === 'codex'
-    ? ['docker compose up -d', 'docker compose exec runtime runtime login']
-    : ['docker compose up -d'];
+export function runtimeCommands(provider: RuntimeProvider, keyOnServer = false, model?: string): string[] {
+  if (keyOnServer && RUNTIME_PROVIDERS[provider].envKey) return [runtimeApiKeyCommand(provider, model)];
+  return provider === 'codex' ? ['docker compose up -d', LOGIN_COMMAND] : ['docker compose up -d'];
+}
+
+/** The commands that move a running server to another AI provider. Its key, agents and memory stay. */
+export function runtimeSwitchCommands(provider: RuntimeProvider, model?: string): string[] {
+  return RUNTIME_PROVIDERS[provider].envKey
+    ? [runtimeApiKeyCommand(provider, model)]
+    : [`sed -i.old ${setProvider(provider)} .env && docker compose up -d`, LOGIN_COMMAND];
 }
 
 export interface AiServerCapacity {
@@ -224,6 +274,8 @@ export interface AiServerHeartbeat {
    * beat); null otherwise.
    */
   down_since?: string | null;
+  /** Why no agent on it can answer although it is connected: its AI account cannot be used. Null while it works. */
+  account?: AgentTrouble | null;
   /** Whether the runtime says its backups are on (BACKUP_PASSPHRASE set); null when it does not say. */
   backups_enabled?: boolean | null;
   /** The model the runtime runs now; null when it does not say. */
@@ -446,6 +498,8 @@ export function liveChecks(view: AiServerView | null, provider: RuntimeProvider 
     : 'Check the API key in .env, then run docker compose up -d again.';
   const providerCheck: LiveCheck = !fresh || !beat
     ? { key: 'provider', title: 'AI provider ready', state: 'waiting', line: 'Checked once the runtime reaches the app.' }
+    : beat.account
+      ? { key: 'provider', title: 'AI provider ready', state: 'problem', line: `${troubleLine(beat.account, now)} ${beat.account.kind === 'signed_out' ? loginFix : troubleFix(beat.account, true)}` }
     : beat.provider_ready
       ? { key: 'provider', title: 'AI provider ready', state: 'done', line: `Ready with ${RUNTIME_PROVIDERS[beat.provider as RuntimeProvider]?.title ?? beat.provider ?? 'the provider'}.` }
       : { key: 'provider', title: 'AI provider ready', state: 'problem', line: loginFix };
@@ -469,4 +523,59 @@ export function liveChecks(view: AiServerView | null, provider: RuntimeProvider 
 /** Whether the AI server is fully working: every required check done. */
 export function aiServerWorking(checks: readonly LiveCheck[]): boolean {
   return checks.every((check) => check.optional || check.state === 'done');
+}
+
+/** The key setup talks about: the one heard from most recently, else the newest. */
+export function mainServerKey(view: Pick<AiServerView, 'keys' | 'heartbeat'> | null | undefined): AiServerView['keys'][number] | null {
+  const keys = view?.keys ?? [];
+  return keys.find((key) => key.heartbeat && key.heartbeat.reported_at === view?.heartbeat?.reported_at) ?? keys[0] ?? null;
+}
+
+/** Where one connection really stands, from the server's own reports: the guided setup resumes from it. */
+export type ServerStage =
+  /** No key: nothing can connect. */
+  | 'none'
+  /** A key nothing has reported with yet. */
+  | 'waiting'
+  | 'paused'
+  /** It reported before, not lately. */
+  | 'offline'
+  /** It reaches PM, but has no working AI sign-in. */
+  | 'provider'
+  /** It reaches PM, but cannot hear new messages. */
+  | 'feed'
+  | 'ready';
+
+export function serverStage(key: Pick<AiServerView['keys'][number], 'heartbeat' | 'paused_at'> | null | undefined, now: Date = new Date()): ServerStage {
+  if (!key) return 'none';
+  if (key.paused_at) return 'paused';
+  const beat = key.heartbeat;
+  if (!beat) return 'waiting';
+  if (beat.down_since || !heartbeatFresh(beat, now)) return 'offline';
+  if (!beat.provider_ready || beat.account?.kind === 'signed_out') return 'provider';
+  return beat.feed_connected ? 'ready' : 'feed';
+}
+
+/** The AI server's one health line, once set up: connected, waiting or a problem, and why. */
+export function aiServerHealth(view: AiServerView | null): { status: 'connected' | 'waiting' | 'problem'; line: string } {
+  // Down (the alert people were told about): said plainly, before any check.
+  const downSince = aiServerDownSince(view);
+  if (downSince) return { status: 'problem', line: `${aiServerDownLine(downSince)} Make sure the server is on.` };
+  const checks = liveChecks(view, null);
+  if (aiServerWorking(checks)) {
+    const hosted = view?.heartbeat?.agents_hosted ?? 0;
+    return { status: 'connected', line: `Ready to answer. Running ${hosted} ${hosted === 1 ? 'agent' : 'agents'}.` };
+  }
+  const problem = checks.find((check) => check.state === 'problem');
+  if (problem) {
+    return { status: 'problem', line: {
+      reached: 'The server stopped reporting. Make sure it is still running.',
+      provider: view?.heartbeat?.account ? `${troubleLine(view.heartbeat.account)} ${troubleFix(view.heartbeat.account, true)}` : 'Your AI provider needs a working sign-in or API key.',
+      listening: 'The server cannot receive new messages.',
+      keys: 'Some agents are missing keys. Allow a minute for the server to collect them.',
+      typing: problem.line,
+    }[problem.key] };
+  }
+  if (!view?.heartbeat) return { status: 'waiting', line: 'The key is made. Waiting for the server to report for the first time.' };
+  return { status: 'waiting', line: checks.find((check) => check.state === 'waiting' && !check.optional)?.line ?? 'Waiting for your AI server.' };
 }

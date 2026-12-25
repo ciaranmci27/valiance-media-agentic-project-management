@@ -7,7 +7,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { createFullSchemaDatabase } from './full-schema-db';
-import { FAILED_REPLY_PREFIX, formatReport, parseSwitch, percentile, turnTimeReport, type Query } from './report-turn-times';
+import { formatReport, parseSwitch, percentile, turnTimeReport, type Query } from './report-turn-times';
 
 let passed = 0;
 const failures: string[] = [];
@@ -61,7 +61,7 @@ async function main() {
     await turn('2026-11-25T10:00:00Z', { reply: { afterMs: 4000, worked: 3500 }, usage: [{ input_tokens: 50_000, rounds: 1, tools_offered: 147 }] });
     await turn('2026-11-26T10:00:00Z', { reply: { afterMs: 10_000, worked: 9000, steps: [1000, 500] },
       usage: [{ input_tokens: 40_000, rounds: 2, tools_offered: 147 }, { input_tokens: 45_000, rounds: 3, tools_offered: 147 }] });
-    await turn('2026-11-27T10:00:00Z', { reply: { afterMs: 30_000, worked: 29_000, steps: [500], text: `${FAILED_REPLY_PREFIX} Please send it again in a minute.` } });
+    await turn('2026-11-27T10:00:00Z', { reply: { afterMs: 30_000, worked: 29_000, steps: [500], text: "I couldn't finish that request. If you asked me to take an action, please check what changed before trying again." } });
     await turn('2026-11-28T10:00:00Z', { stopped: true, status: 'handled', reply: { afterMs: 2000, worked: 1000 } });
     await turn('2026-11-29T10:00:00Z', { status: 'unanswered' });
     await turn('2026-11-30T10:00:00Z', { reply: { afterMs: 20_000, worked: 18_000, steps: [2000, 2000, 2000, 2000] } });

@@ -192,7 +192,6 @@ function WorkspaceChats() {
                 onChange={setQuery}
                 leftIcon={Search}
                 clearable
-                size="sm"
                 inputClassName="max-sm:[&_input]:text-base"
                 className="min-w-0 flex-1"
               />

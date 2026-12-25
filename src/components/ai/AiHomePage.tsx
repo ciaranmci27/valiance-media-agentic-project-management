@@ -1,11 +1,11 @@
 'use client';
 
+import { COMPANY_AI_SETUP_PATH } from '@/lib/setup/gate';
 import { Activity, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Card, CardRow } from '@/components/ui/Card';
 import { Clock } from 'lucide-react';
 import { assistantPanel } from '@/lib/agent-sections';
-import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -21,7 +21,7 @@ import {
   assistantViewFrom, companyRunByLine, legacyNeedsHref, type AiTab, type ActivityView, type AssistantView,
 } from '@/lib/ai-home';
 import { NO_RUN_FILTERS, RUNS_PAGE_SIZE, runFilterParams, runFiltersFrom, type RunFeedFilters } from '@/lib/agents-tab';
-import { Bone } from '@/components/ui/Skeleton';
+import { AgentPageActionsSkeleton, AgentPageTitleSkeleton } from '@/components/agent/AgentPage';
 import { Header, HeaderBack, HeaderCreate } from '@/components/layout/Header';
 import { ICONS } from '@/lib/icons';
 import { Button } from '@/components/ui/Button';
@@ -37,6 +37,7 @@ import { CompanyKnowledge } from './CompanyKnowledge';
 import { SetupTab } from './SetupTab';
 import { BudgetsTab } from './budgets/BudgetsTab';
 import { AssistantCard, YourAssistantTab } from './YourAssistantTab';
+import { AssistantPageActions, AssistantPageTitle } from './assistant/AssistantPageHeader';
 import {
   agentRunFeedRead, agentsPauseDemoRead, agentsPauseRead, agentTemplatesRead, agentTreeRead,
   myAssistantRead, useAssistantAccessRefresh, useIntent,
@@ -63,15 +64,11 @@ const SUBTITLES: Record<Exclude<AiTab, 'assistant'>, string> = {
 };
 
 const ASSISTANT_SUBTITLES: Record<ReturnType<typeof assistantPanel>, string> = {
-  overview: 'See what your assistant can help you with today.',
-  profile: 'Choose how your assistant communicates and works with you.',
-  activity: 'Review the work your assistant has done for you.',
-  memory: 'Review what your assistant remembers about your preferences.',
+  overview: 'See how your assistant is doing and what it has done for you.',
+  profile: 'Choose how your assistant works with you and see what it remembers.',
   connections: 'Link a chat account or connect an AI tool to your work.',
-  billing: 'Review how this agent’s work is billed.',
-  projects: 'See which projects this agent works on and how.',
-  access: 'Manage agent permissions, keys and server settings.',
-  settings: 'Choose what your assistant can access and do for you.',
+  limits: 'Set how much your assistant may run and spend, and where it runs.',
+  settings: 'Choose what your assistant may do and when it asks first.',
 };
 
 function watchAnchor(notify: () => void) {
@@ -109,8 +106,7 @@ export function AiHomePage() {
   }, [redirect, router]);
   const active = aiTabFrom(tab, hub.access, requestedView, anchor);
   const assistantPending = useRead(active === 'assistant' ? myAssistantRead(isDemoMode) : null).loading;
-  const billing = isModuleEnabled(access, 'billing') && hasPermission(access, 'billing.manage');
-  const section = availableAssistantView(assistantViewFrom(requestedView, anchor), hub, access?.role === 'guest', { pending: assistantPending, billing, demo: isDemoMode });
+  const section = availableAssistantView(assistantViewFrom(requestedView, anchor), hub, access?.role === 'guest', { pending: assistantPending, demo: isDemoMode });
   const activityViews = activityViewsFor(hub.access);
   const view = activityViewFrom(anchor === 'agent-updates' || tab === 'updates' ? null : requestedView, hub.access);
   const manageCompany = hub.access.companyAgents;
@@ -120,14 +116,11 @@ export function AiHomePage() {
   const guestWithout = guest && !hub.assistant?.assistant;
   const personal = active === 'assistant';
   useAssistantAccessRefresh((personal || active === 'agents') && !!hub.assistant?.assistant);
+  const mine = hub.access.assistantContent ? hub.assistant?.assistant ?? null : null;
   const assistantLabel = assistantTabLabel(hub.access.assistantContent && !guestWithout, hub.assistant?.label);
   const pageTitle = assistantPending ? (
-    <span className="relative block">
-      <span className="sr-only">Loading your assistant</span>
-      <span aria-hidden="true" className="invisible">AI</span>
-      <span className="absolute inset-0 flex items-center"><Bone className="h-6 w-28 max-w-full" /></span>
-    </span>
-  ) : personal ? hub.assistant?.assistant?.name || assistantLabel : guest ? assistantLabel : 'AI Agents';
+    <><span className="sr-only">Loading your assistant</span><AgentPageTitleSkeleton /></>
+  ) : personal ? (mine ? <AssistantPageTitle assistant={mine} /> : assistantLabel) : guest ? assistantLabel : 'AI Agents';
   const isOwner = access?.role === 'owner';
   // Who runs company AI, by name, for someone who cannot set it up.
   const ownerNames = useMemo(() => team.filter((m) => m.role === 'owner' && m.status !== 'suspended').map((m) => m.name), [team]);
@@ -219,6 +212,7 @@ export function AiHomePage() {
         href={guide.href} aria-label={`Guide, ${guide.label}`}>Guide</Button>
     );
   };
+  const personalGuide = personal && guideButton('assistant', true);
   // Only warm destinations this viewer can open. The clicked panel joins
   // the same read, including the person's saved run filters and timezone.
   const zone = () => profileTimeZone(team.find(m => m.id === teamMemberId));
@@ -286,16 +280,18 @@ export function AiHomePage() {
         title={pageTitle}
         wrapTitle={personal}
         subtitle={subtitle}
-        subtitleOptions={personal ? Object.values(ASSISTANT_SUBTITLES) : aiTabsFor(hub.access).map(describe)}
+        subtitleOptions={personal ? [...new Set(Object.values(ASSISTANT_SUBTITLES))] : aiTabsFor(hub.access).map(describe)}
         back={personal && (
           <HeaderBack href={aiHomeHref('agents', { task: searchParams.get('task') })}>
             {guest ? 'Home' : 'All agents'}
           </HeaderBack>
         )}
-        titleAction={personal ? guideButton('assistant', true) : hire && (
+        titleAction={personal ? !mine && personalGuide : hire && (
           <HeaderCreate noun="agent" href={HIRE_HREF}
             {...(isOwner ? intent(() => warmReads([agentTemplatesRead(isDemoMode), agentTreeRead(isDemoMode)])) : {})} />
         )}
+        actions={personal && mine ? <AssistantPageActions assistant={mine} isDemo={isDemoMode} guide={personalGuide} />
+          : assistantPending ? <AgentPageActionsSkeleton more={!isDemoMode} /> : undefined}
       />
 
       <div className="space-y-6 p-4 lg:p-6">
@@ -310,7 +306,7 @@ export function AiHomePage() {
                 {teamMemberId && <AgentOrgChart key={teamMemberId} memberId={teamMemberId} guide={guideButton('agents')}
                   onHire={hire ? () => router.push(HIRE_HREF) : undefined}
                   agentsPaused={!!pause.data?.paused_at} agentServerConnected={serverConnected}
-                  serverFixHref={isOwner && !isDemoMode ? aiHomeHref('setup', {}, 'ai-server') : undefined}
+                  serverFixHref={isOwner && !isDemoMode ? COMPANY_AI_SETUP_PATH : undefined}
                   emptyNote={!isOwner ? runBy : undefined} />}
               </>
             ) : !guest && <WhoYouCanAsk runBy={runBy} guide={guideButton('agents')} />}
@@ -328,7 +324,7 @@ export function AiHomePage() {
         {panel('budgets', <BudgetsTab />)}
         {panel('setup', <SetupTab active={active === 'setup'} />)}
         {panel('assistant', (
-          <YourAssistantTab hub={hub} anchor={anchor} section={section} billing={billing} visible={active === 'assistant'} onChange={openAssistant} onOpenSetup={onOpenSetup} />
+          <YourAssistantTab hub={hub} anchor={anchor} section={section} visible={active === 'assistant'} onChange={openAssistant} onOpenSetup={onOpenSetup} />
         ))}
       </div>
     </div>

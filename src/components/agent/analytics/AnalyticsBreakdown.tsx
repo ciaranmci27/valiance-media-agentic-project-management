@@ -200,7 +200,6 @@ export function AnalyticsBreakdown({
             {all.length > PAGE && (
               <TextInput
                 type="search"
-                size="sm"
                 aria-label={`Search ${dimensionNoun}`}
                 placeholder={`Search ${dimensionNoun}`}
                 value={search}
@@ -210,7 +209,7 @@ export function AnalyticsBreakdown({
                 className="w-44"
               />
             )}
-            <Select size="sm" ariaLabel="Break down by" value={dimension} onChange={(v) => pick(v as Dimension)}
+            <Select ariaLabel="Break down by" value={dimension} onChange={(v) => pick(v as Dimension)}
               options={DIMENSIONS.map((d) => ({ value: d.key, label: `By ${d.noun}` }))} />
           </>
         )}

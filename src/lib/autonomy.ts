@@ -110,12 +110,15 @@ export const LANE_HINT: Record<TaskLane, string> = {
 import { parseDateOnly } from '@/lib/date-utils';
 import type { QuestionView } from '@/lib/questions';
 import { aiBudgetMonth, type AiBudgetUsage } from '@/lib/ai-budgets';
+import { troubleHolds, type AgentTrouble } from '@/lib/agent-trouble';
 
 export interface NeedsYouItem {
   kind: 'question' | 'blocked' | 'merge' | 'review' | 'due' | 'suggestions' | 'ai_server' | 'budget';
   task?: Task;
   /** budget only: a budget used up this month (its subject: a person with their assistants, or an agent), for someone who manages AI budgets. */
   budget?: AiBudgetUsage;
+  /** ai_server only: the server runs, but its AI account cannot be used. */
+  account?: AgentTrouble;
   lane?: TaskLane;
   count?: number;
   /** blocked only: the agent's question, verbatim. */
@@ -251,10 +254,11 @@ export function computeNeedsYou(input: {
   placesLoaded?: boolean;
   /**
    * The AI server, for an Owner only (the one who can open AI > Setup):
-   * down_since while it stopped responding (pm.ai_server_watch). Left out
+   * down_since while it stopped responding (pm.ai_server_watch), account
+   * while its AI account cannot be used (lib/agent-trouble.ts). Left out
    * for everyone else.
    */
-  aiServer?: { down_since: string | null } | null;
+  aiServer?: { down_since: string | null; account?: AgentTrouble | null } | null;
   /**
    * The viewer manages AI budgets (agents.budgets), and this month's budgets
    * that are used up: one row each ("Dana's AI budget is used up", Extend).
@@ -284,7 +288,9 @@ export function computeNeedsYou(input: {
   // The AI server stopped responding: nothing an assistant or agent does
   // works until it is back, so it outranks everything. Not snoozable: it
   // leaves on its own when the server is back.
+  const account = input.aiServer?.account;
   if (teamMemberId && input.aiServer?.down_since) items.push({ kind: 'ai_server', since: input.aiServer.down_since });
+  else if (teamMemberId && account && troubleHolds(account, now.getTime())) items.push({ kind: 'ai_server', since: account.since, account });
 
   // Questions asked to you come first: whoever asked is waiting on the
   // answer, and each is one action (answer it in place). One row per question.

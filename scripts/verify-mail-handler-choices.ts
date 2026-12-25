@@ -15,7 +15,7 @@ assert.match(assistantIssue({ ...working, enabled: false })!, /Sort my inbox/);
 assert.match(assistantIssue({ ...working, state: 'paused' })!, /paused/i);
 assert.match(assistantIssue({ ...working, state: 'broken', reason: 'offline' })!, /reporting/);
 assert.match(assistantIssue({ ...working, state: 'on_hold', reason: 'budget_used_up' })!, /budget/i);
-assert.match(assistantIssue({ ...working, state: 'getting_ready' })!, /getting ready/i);
+assert.match(assistantIssue({ ...working, state: 'getting_ready' })!, /still starting/i);
 assert.match(assistantIssue(working, 'missing_access')!, /access/);
 assert.match(assistantIssue(working, 'missing_handler')!, /handler/);
 assert.match(assistantIssue(working, 'off')!, /Sort my inbox/);

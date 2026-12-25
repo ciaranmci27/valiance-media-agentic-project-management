@@ -191,7 +191,7 @@ tag(5, 'change workspace settings', 'PUT /workspace/analytics-exclusions', 'PUT 
 tag(5, 'change mail settings', 'POST /inbox/addresses', 'POST /inbox/addresses/ignored', 'PATCH /inbox/addresses/{id}', 'POST /inbox/domains', 'POST /inbox/inboxes',
   'PATCH /inbox/inboxes/{id}', 'PUT /inbox/inboxes/{id}', 'POST /inbox/inboxes/{id}/make-personal', 'POST /inbox/inboxes/{id}/members', 'POST /inbox/inboxes/{id}/members/me', 'PUT /inbox/personal-policy',
   'PUT /inbox/relay-domain', 'POST /me/email', 'POST /me/inboxes',
-  'PUT /me/inboxes/{id}', 'POST /projects/{id}/email-addresses', 'PATCH /projects/{id}/email-addresses/{addressId}', 'POST /projects/{id}/email-domains',
+  'PUT /me/inboxes/{id}', 'POST /projects/{id}/email-domains',
   'POST /projects/{id}/email-senders');
 
 // ── By what is sent ───────────────────────────────────────────────────────
@@ -243,8 +243,8 @@ table[`PATCH ${P}/agents/{id}`] = {
 const PEOPLE_ONLY = new Set([
   'PATCH /agents/{id}/profile', 'POST /agents/{id}/profile/previews',
   'DELETE /agents/{id}', 'DELETE /imports/asana/token', 'DELETE /inbox/threads/{threadId}/links', 'DELETE /inbox/threads/{threadId}/projects/{projectId}',
-  'DELETE /me/inboxes/{id}', 'DELETE /projects/{id}/email-addresses/{addressId}', 'DELETE /projects/{id}/email-domains/{domainId}',
-  'DELETE /projects/{id}/email-senders/{senderId}', 'PATCH /chat/app/settings', 'PATCH /me/assistant', 'PATCH /projects/{id}/email-addresses/{addressId}',
+  'DELETE /me/inboxes/{id}', 'DELETE /projects/{id}/email-domains/{domainId}',
+  'DELETE /projects/{id}/email-senders/{senderId}', 'PATCH /chat/app/settings', 'PATCH /me/assistant',
   'POST /agents/{id}/autonomy/hint/dismiss', 'POST /agents/{id}/autonomy/request', 'POST /agents/{id}/restore', 'POST /agents/{id}/retire',
   'POST /chat/app/conversations/{id}/read', 'POST /chat/app/conversations/{id}/topics', 'POST /chat/app/messages', 'POST /chat/app/uploads', 'POST /chat/messages/{id}/stop', 'POST /inbox/inboxes/{id}/members/me',
   'POST /inbox/plan-items/{id}/accept', 'POST /inbox/plan-items/{id}/dismiss', 'POST /inbox/plan-items/{id}/restore', 'POST /inbox/plan-items/{id}/undo',
@@ -255,7 +255,7 @@ const PEOPLE_ONLY = new Set([
   'POST /inbox/threads/{threadId}/nothing-to-do', 'POST /inbox/threads/{threadId}/nothing-to-do/undo', 'POST /inbox/threads/{threadId}/projects',
   'POST /inbox/threads/{threadId}/reopen', 'POST /inbox/threads/{threadId}/report-fake', 'POST /inbox/threads/{threadId}/send-back', 'POST /inbox/threads/{threadId}/sender-check/undo',
   'POST /me/assistant/memory/forget', 'POST /me/assistant/memory/restore', 'POST /me/assistant/request', 'POST /me/assistant/undo', 'POST /me/email', 'POST /me/inboxes',
-  'POST /payroll/adjustments', 'POST /payroll/payouts', 'POST /payroll/rates', 'POST /projects/{id}/email-addresses', 'POST /projects/{id}/email-domains',
+  'POST /payroll/adjustments', 'POST /payroll/payouts', 'POST /payroll/rates', 'POST /projects/{id}/email-domains',
   'POST /projects/{id}/email-senders', 'PUT /agents/{id}/autonomy', 'PUT /ai-budgets', 'POST /ai-budgets/extend', 'PUT /imports/asana/token', 'PUT /inbox/personal-policy', 'PUT /me/inboxes/{id}',
   'PUT /projects/{id}/credentials/{credentialId}/members', 'PUT /workspace/projects-mode', 'PUT /agents/{id}/billing'
 ].map((key) => key.replace(' ', ` ${P}`)));

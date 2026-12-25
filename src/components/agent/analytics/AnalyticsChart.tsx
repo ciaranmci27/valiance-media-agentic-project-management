@@ -96,8 +96,7 @@ export function AnalyticsChart({ title, metric, options, onPick, totalsAction, c
       <div role="group" aria-label="Chart and totals"
         className={`mb-2 flex items-center justify-between gap-x-2 gap-y-1 ${comparison ? 'flex-wrap' : ''}`}>
         {metric && !loading ? (
-          <Select
-            size="sm" compact className="w-fit min-w-0 max-w-full"
+          <Select compact className="w-fit min-w-0 max-w-full"
             triggerClassName="min-h-8 py-1 pr-1.5 text-sm font-semibold hover:bg-input-bg-hover max-sm:min-h-9"
             ariaLabel={`Chart metric, ${selectedLabel}`} options={options}
             value={metric} onChange={key => onPick(key as MetricKey)}

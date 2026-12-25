@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useId, useMemo, useState } from 'react';
 import { AlertTriangle, ChevronDown } from 'lucide-react';
 import { HandlerNotice } from './HandlerNotice';
@@ -414,11 +415,17 @@ export function InboxForm({
             {form.handler_kind === 'agent' && agents.length === 0 && ' No agents on the team yet.'}
           </p>
         )}
-        {form.handler_kind === 'agent' && (
+        {/* A saved inbox has this beside its agent's other approval switches, so there is one place to change it. */}
+        {form.handler_kind === 'agent' && (editing && handler ? (
+          <p className="text-xs text-zinc-400">
+            Whether it asks before adding tasks is in{' '}
+            <Link href={`/ai/agents/${handler.id}?tab=abilities`} className="font-medium text-brand-300 underline-offset-2 hover:underline">{handler.name}&apos;s Abilities</Link>.
+          </p>
+        ) : (
           <div className="max-w-xl">
             <AutoApplyToggle checked={form.auto_apply} triageMode={form.triage_mode} onChange={(checked) => onChange('auto_apply', checked)} />
           </div>
-        )}
+        ))}
       </div>
 
       <div className="grid grid-cols-1 gap-4">
@@ -647,8 +654,9 @@ export function InboxForm({
  * triage it says it covers the inbox's meetings only, since only plans
  * (and meetings, which are always planned) follow it.
  */
-export function AutoApplyToggle({ checked, triageMode, onChange }: {
+export function AutoApplyToggle({ checked, triageMode, disabled, onChange }: {
   checked: boolean;
+  disabled?: boolean;
   triageMode: InboxSettings['triage_mode'];
   onChange: (checked: boolean) => void;
 }) {
@@ -656,6 +664,7 @@ export function AutoApplyToggle({ checked, triageMode, onChange }: {
     <Toggle
       label={<>{AUTO_APPLY_WORDS.label}<span className="ml-2 text-xs font-normal text-zinc-400">{checked ? AUTO_APPLY_WORDS.onSwitch : AUTO_APPLY_WORDS.off}</span></>}
       checked={checked}
+      disabled={disabled}
       onChange={onChange}
       description={triageMode === 'plans' ? AUTO_APPLY_WORDS.help : `${AUTO_APPLY_WORDS.help} ${AUTO_APPLY_WORDS.olderTriage}`}
     />

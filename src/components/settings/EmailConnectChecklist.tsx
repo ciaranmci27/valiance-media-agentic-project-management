@@ -9,9 +9,8 @@ import { Pill } from '@/components/ui/Pill';
 import { Tooltip } from '@/components/ui/Tooltip';
 
 /**
- * How to connect an address, shared by Settings > Email inboxes and a
- * project's email addresses. Mail reaches the app in two hops: clients write
- * to the public address on the main domain, the mail host forwards it to the
+ * How to connect an address, on Settings > Email inboxes. Mail reaches
+ * the app in two hops: clients write to the public address on the main domain, the mail host forwards it to the
  * routing address on the relay domain, and Resend hands it to the app. The
  * checklist says exactly that, with copy buttons, then shows the live
  * status. Once mail has arrived it folds into one "Connected" line that can

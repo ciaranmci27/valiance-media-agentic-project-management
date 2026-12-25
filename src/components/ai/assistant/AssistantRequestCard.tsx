@@ -1,22 +1,14 @@
 'use client';
 
-import { useState } from 'react';
 import { Clock, Loader2 } from 'lucide-react';
 import { Bone, Skeleton } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { toast } from '@/components/ui/Toast';
-import { workspaceApi } from '@/lib/agent-workspace';
-import { useAuth } from '@/lib/auth-context';
-import { useDemo } from '@/lib/demo-context';
-import { invalidateTables, setReadData, useRead } from '@/lib/query-cache';
-import { myAssistantRead } from '@/lib/reads';
 import { ICONS } from '@/lib/icons';
 import { formatAgo } from '@/lib/time-format';
-import type { AssistantRequestView } from '@/lib/assistant-setup';
-import type { MyAssistantView } from '@/lib/assistant';
 import { ASSISTANT_VS_COMPANY } from '@/lib/assistant-setup';
-import { assistantRequestRead } from './assistant-setup-client';
+import { useAssistantRequest } from './assistant-setup-client';
 
 const article = (word: string) => (/^[aeiou]/i.test(word) ? 'an' : 'a');
 
@@ -27,40 +19,16 @@ const article = (word: string) => (/^[aeiou]/i.test(word) ? 'an' : 'a');
  * twice changes nothing. An Owner who said no leaves "Ask again".
  */
 export function AssistantRequestCard({ label }: { label: string }) {
-  const { access, teamMemberId } = useAuth();
-  const { isDemoMode } = useDemo();
-  const isOwner = access?.role === 'owner';
-  const request = useRead(isOwner ? null : assistantRequestRead(isDemoMode));
-  const [busy, setBusy] = useState(false);
+  const { isOwner, isDemo: isDemoMode, request, busy, make: create, ask: send } = useAssistantRequest();
   const word = label.toLowerCase();
   const Icon = ICONS.ai;
-
   const make = async () => {
-    if (!teamMemberId) return;
-    setBusy(true);
-    try {
-      await workspaceApi('/api/workspace/agents/personal', { method: 'POST', body: { person_id: teamMemberId } });
-      const view = await workspaceApi<MyAssistantView>('/api/workspace/assistant');
-      setReadData(myAssistantRead(isDemoMode), () => view);
-      invalidateTables(['team_members']);
-      toast('success', `Your ${word} is ready to set up`);
-    } catch (error) {
-      toast('error', error instanceof Error ? error.message : 'Could not make it. Try again.');
-    } finally {
-      setBusy(false);
-    }
+    const problem = await create();
+    toast(problem ? 'error' : 'success', problem ?? `Your ${word} is ready to set up`);
   };
-
   const ask = async () => {
-    setBusy(true);
-    try {
-      const view = await workspaceApi<AssistantRequestView>('/api/workspace/assistant/request', { method: 'POST' });
-      setReadData(assistantRequestRead(isDemoMode), () => view);
-    } catch (error) {
-      toast('error', error instanceof Error ? error.message : 'Could not ask. Try again.');
-    } finally {
-      setBusy(false);
-    }
+    const problem = await send();
+    if (problem) toast('error', problem);
   };
 
   const busyIcon = busy ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : undefined;

@@ -1,6 +1,7 @@
 'use client';
 
 import { agentAccessTables, permissionTables, projectAccessTables } from '@/lib/agent-read-scope';
+import type { AgentTrouble } from '@/lib/agent-trouble';
 import type { AiServerView } from '@/lib/ai-server';
 import { auditQuery, type AgentsPauseState, type AuditEntry, type AuditFilters, type AuditSettings } from '@/lib/audit-log';
 import { DATA_RETENTION_DEFAULTS, type DataRetentionSettings } from '@/lib/data-retention';
@@ -1775,6 +1776,14 @@ export const aiServerRead: Read<AiServerView> = {
 export const aiServerReadFor = (isDemo: boolean): Read<AiServerView> => (isDemo
   ? { key: 'ai-server:demo', tables: ['api_keys'], load: async () => demoAiServerView() }
   : aiServerRead);
+
+/** Agents that are connected but not getting work done, and why (lib/agent-trouble.ts). Asked again every minute: nothing announces it. */
+export const agentTroublesRead: Read<{ agents: Record<string, AgentTrouble> }> = {
+  key: 'agent-troubles',
+  tables: ['ai_server_heartbeats', 'team_members'],
+  ttlMs: 60_000,
+  load: () => workspaceApi<{ agents: Record<string, AgentTrouble> }>('/api/workspace/agents/troubles'),
+};
 
 /** The kill switch for every agent: whether every agent is paused, since when and by whom. */
 export const agentsPauseRead: Read<AgentsPauseState> = {

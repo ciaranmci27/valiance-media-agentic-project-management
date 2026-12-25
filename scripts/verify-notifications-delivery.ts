@@ -108,7 +108,7 @@ function pureChecks() {
   check('chat: the system path takes the person from the queue, reuses verified identities and the per-recipient limit; agents still start their own',
     outbound.includes('export async function sendSystemChatNotice') && /sendSystemChatNotice[\s\S]*identityOn\([\s\S]*`out:to:member:\$\{personId\}`, CHAT_SEND_RECIPIENT_LIMIT/.test(outbound)
       && outbound.includes("if (caller.access.role !== 'agent') throw forbidden('Only an agent starts a chat conversation'"));
-  check('N2: a broken assistant reads "Not working", never "Needs you"', read('components/settings/assistants/AssistantStatusSection.tsx').includes("broken: { label: 'Not working'"));
+  check('N2: a broken assistant reads "Offline", never "Needs you"', read('lib/agent-state.ts').includes("broken: 'offline'"));
   const myTasks = read('app/(protected)/my-tasks/page.tsx');
   const sidebar = read('components/layout/Sidebar.tsx');
   check('N2: My Tasks keeps urgent and routine asks in separate deep-linked bands with the same inline actions',

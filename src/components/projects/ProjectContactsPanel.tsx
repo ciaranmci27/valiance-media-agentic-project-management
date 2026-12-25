@@ -219,14 +219,12 @@ export function ProjectContactsPanel({ isOpen, onClose, projectId }: ProjectCont
                           value={editRole}
                           onChange={(value) => setEditRole(value)}
                           options={roleOptions}
-                          size="sm"
                         />
                         {editRole === 'Other' && (
                           <TextInput
                             value={editCustomRole}
                             onChange={setEditCustomRole}
                             placeholder="Custom role"
-                            size="sm"
                             className="w-32"
                           />
                         )}
@@ -251,10 +249,10 @@ export function ProjectContactsPanel({ isOpen, onClose, projectId }: ProjectCont
                           </label>
                         )}
                         <div className="flex items-center gap-1 ml-auto">
-                          <Button size="sm" onClick={() => handleSaveEdit(pc.id)}>
+                          <Button onClick={() => handleSaveEdit(pc.id)}>
                             Save
                           </Button>
-                          <Button size="sm" variant="ghost" onClick={() => setEditingPcId(null)}>
+                          <Button variant="ghost" onClick={() => setEditingPcId(null)}>
                             Cancel
                           </Button>
                         </div>
@@ -297,7 +295,6 @@ export function ProjectContactsPanel({ isOpen, onClose, projectId }: ProjectCont
                 onChange={setAddSearch}
                 placeholder="Search contacts"
                 leftIcon={Search}
-                size="sm"
               />
 
               {/* Contact list */}

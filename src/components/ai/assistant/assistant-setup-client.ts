@@ -1,7 +1,12 @@
 'use client';
 
+import { useState } from 'react';
 import { permissionTables } from '@/lib/agent-read-scope';
-import { optimistic, type Read } from '@/lib/query-cache';
+import { invalidateTables, optimistic, setReadData, useRead, type Read } from '@/lib/query-cache';
+import { myAssistantRead } from '@/lib/reads';
+import { useAuth } from '@/lib/auth-context';
+import { useDemo } from '@/lib/demo-context';
+import type { MyAssistantView } from '@/lib/assistant';
 import { workspaceApi } from '@/lib/agent-workspace';
 import { openAsk } from '@/lib/chat/app-chat-client';
 import { NO_FORGOTTEN, type AssistantMemoryView, type AssistantRequestView } from '@/lib/assistant-setup';
@@ -21,6 +26,44 @@ export function assistantRequestRead(isDemo: boolean): Read<AssistantRequestView
     ttlMs: 60_000,
     load: async () => (isDemo ? { state: 'unavailable', at: null, reason: 'has_assistant' } : workspaceApi<AssistantRequestView>('/api/workspace/assistant/request')),
   };
+}
+
+/**
+ * Getting an assistant, wherever it is asked for (the setup wizard, the
+ * agent page): an Owner makes their own, anyone else asks the Owners.
+ * `make` and `ask` answer with the problem in plain words, or null once done.
+ */
+export function useAssistantRequest() {
+  const { access, teamMemberId } = useAuth();
+  const { isDemoMode } = useDemo();
+  const isOwner = access?.role === 'owner';
+  const request = useRead(isOwner ? null : assistantRequestRead(isDemoMode));
+  const [busy, setBusy] = useState(false);
+
+  const run = async (work: () => Promise<void>, failed: string): Promise<string | null> => {
+    if (busy) return null;
+    setBusy(true);
+    try {
+      await work();
+      return null;
+    } catch (error) {
+      return error instanceof Error && error.message ? error.message : failed;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const make = () => run(async () => {
+    await workspaceApi('/api/workspace/agents/personal', { method: 'POST', body: { person_id: teamMemberId } });
+    const view = await workspaceApi<MyAssistantView>('/api/workspace/assistant');
+    setReadData(myAssistantRead(isDemoMode), () => view);
+    invalidateTables(['team_members']);
+  }, 'Could not make it. Try again.');
+  const ask = () => run(async () => {
+    const view = await workspaceApi<AssistantRequestView>('/api/workspace/assistant/request', { method: 'POST' });
+    setReadData(assistantRequestRead(isDemoMode), () => view);
+  }, 'Could not ask. Try again.');
+
+  return { isOwner, isDemo: isDemoMode, request, busy, make, ask };
 }
 
 /** What the person's assistant remembers about them. The demo remembers nothing. */

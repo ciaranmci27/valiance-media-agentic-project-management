@@ -10,9 +10,8 @@ import type { YourAddress, YourAddressInbox } from '@/lib/communications/inbox-t
 
 /**
  * One of your addresses. When the list itself is wide enough (a container
- * query on the list, not the window) it is a row of columns (address,
- * project, whose, the inbox when there are several, actions) under a header
- * row; narrower, it is a stacked card whose fields carry visible labels.
+ * query on the list, not the window) it is a row of columns (address, whose,
+ * the inbox when there are several, actions) under a header row; narrower, it is a stacked card whose fields carry visible labels.
  *
  * While it saves, its controls keep focus (aria-disabled, not disabled) and
  * the section ignores their input, so the keyboard never drops to the page.
@@ -39,21 +38,21 @@ export interface AddressLayout {
 }
 
 const PLAIN: AddressLayout = {
-  grid: '@2xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_5.5rem]',
+  grid: '@2xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_5.5rem]',
   header: 'hidden @2xl:grid @2xl:gap-4',
   row: '@2xl:items-start @2xl:gap-4 @2xl:py-3',
   actions: '@2xl:order-last @2xl:col-start-auto @2xl:row-start-auto @2xl:justify-end @2xl:pt-1.5',
-  fields: '@md:grid-cols-2 @2xl:contents',
+  fields: '@2xl:contents',
   label: '@2xl:hidden',
   relay: 'break-words @2xl:truncate',
 };
 
 const WITH_INBOX: AddressLayout = {
-  grid: '@3xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_5.5rem]',
+  grid: '@3xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)_5.5rem]',
   header: 'hidden @3xl:grid @3xl:gap-4',
   row: '@3xl:items-start @3xl:gap-4 @3xl:py-3',
   actions: '@3xl:order-last @3xl:col-start-auto @3xl:row-start-auto @3xl:justify-end @3xl:pt-1.5',
-  fields: '@md:grid-cols-2 @2xl:grid-cols-3 @3xl:contents',
+  fields: '@md:grid-cols-2 @3xl:contents',
   label: '@3xl:hidden',
   relay: 'break-words @3xl:truncate',
 };
@@ -90,15 +89,11 @@ export interface AddressRowProps {
   /** More than one inbox: show and change which one it delivers to. */
   showInbox: boolean;
   busy: boolean;
-  /** Set when it got a new relay address here: it waits for mail through it from then. */
-  relaySince: string | null;
   relayConfigured: boolean;
-  projectOptions: SelectOption[];
   ownerOptions: SelectOption[];
   inboxOptions: SelectOption[];
   /** The row itself, so focus can land on it after a change elsewhere. */
   rowRef: (node: HTMLLIElement | null) => void;
-  onProject: (value: string) => void;
   onOwner: (value: string) => void;
   onInbox: (value: string) => void;
   onToggle: () => void;
@@ -110,13 +105,10 @@ export function AddressRow({
   inbox,
   showInbox,
   busy,
-  relaySince,
   relayConfigured,
-  projectOptions,
   ownerOptions,
   inboxOptions,
   rowRef,
-  onProject,
   onOwner,
   onInbox,
   onToggle,
@@ -125,8 +117,8 @@ export function AddressRow({
   const hop = nextHop(row, inbox);
   const ownRelay = !!row.routing_address;
   const off = ownRelay && !row.enabled;
-  // Waiting: its own relay address has had no mail yet (or none since it got it here).
-  const waiting = ownRelay && !off && (!row.last_received_at || (relaySince !== null && row.last_received_at < relaySince));
+  // Waiting: its own relay address has had no mail yet.
+  const waiting = ownRelay && !off && !row.last_received_at;
   const layout = addressLayout(showInbox);
   const relayCode = (value: string) => (
     <code title={value} className={`min-w-0 rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-zinc-200 ${layout.relay}`}>
@@ -150,7 +142,7 @@ export function AddressRow({
         {!hop && (ownRelay || inbox) ? (
           <p className="text-xs text-zinc-400">
             {relayConfigured
-              ? ownRelay ? 'Edit and save this address in the project to get a forwarding address.' : 'Edit and save the team inbox to get a forwarding address.'
+              ? ownRelay ? 'It was added before setup. Remove it and add it again to get a forwarding address.' : 'Edit and save the team inbox to get a forwarding address.'
               : 'An Owner must set up a relay domain before mail can be forwarded.'}
           </p>
         ) : waiting && hop ? (
@@ -222,24 +214,12 @@ export function AddressRow({
 
       {/* Stacked: the fields share a grid of their own. In columns they are columns of the row. */}
       <div className={`col-span-2 grid grid-cols-1 gap-3 ${layout.fields}`}>
-        <Field label="Project" hide={layout.label}>
-          <Select
-            ariaLabel={`Project for ${row.address}`}
-            value={row.project_id ?? NONE}
-            onChange={onProject}
-            options={projectOptions}
-            searchable
-            size="sm"
-            ariaDisabled={busy}
-          />
-        </Field>
         <Field label="Whose" hide={layout.label}>
           <Select
             ariaLabel={`Whose address ${row.address} is`}
             value={row.owner_member_id ?? NONE}
             onChange={onOwner}
             options={ownerOptions}
-            size="sm"
             ariaDisabled={busy}
           />
         </Field>
@@ -251,7 +231,6 @@ export function AddressRow({
               onChange={onInbox}
               options={inboxOptions}
               placeholder="Choose an inbox"
-              size="sm"
               ariaDisabled={busy}
             />
           </Field>

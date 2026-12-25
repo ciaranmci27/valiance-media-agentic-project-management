@@ -52,7 +52,7 @@ function stateCounts(keys: readonly ApiKey[], now: number): Record<KeyTab, numbe
  * of working keys. People and Agents list only those who have keys (avatar,
  * name, key count, last use); picking one shows their keys beside the list on
  * desktop, or in its place on phones with a way back. An agent's keys link to
- * its Advanced tab, where agent keys are made and replaced (what it may do is
+ * its Settings tab, where agent keys are made and replaced (what it may do is
  * one list for company agents). Owners edit their own assistant's keys individually.
  *
  * Your own keys: New key is a short guided dialog, and each key can be
@@ -209,10 +209,13 @@ export function ApiKeysSection({ scope }: { scope: KeyListScope }) {
   const pickGroup = (next: KeyGroup) => { setGroup(next); setPicked(null); setTab('active'); };
   const pickHolder = (holder: KeyHolder<ApiKey>) => { setPicked({ group: shownGroup, memberId: holder.memberId }); setTab('active'); };
 
+  // A few keys set the card's own height. Only a long list scrolls beside the other cards.
+  const scrolls = mineScope && apiKeys.length > 4;
+
   /** The state tabs and the keys on the picked one, for one set of keys (yours, or one person's or agent's). */
   const keysByState = (keys: readonly ApiKey[], who: { own: boolean; agent: boolean; listKey: string }) => {
     const here = stateCounts(keys, now);
-    const emptyClass = mineScope ? (keys.length ? 'min-h-full' : 'grow') : undefined;
+    const emptyClass = mineScope ? (scrolls ? 'min-h-full' : 'grow') : undefined;
     const working = keys.filter((key) => key.permissions !== 'connection' && keyTabOf(key, now) === tab && tab !== 'revoked');
     const ended = keys.filter((key) => keyEnded(key)).sort((a, b) => endedAt(b) - endedAt(a));
     return {
@@ -247,7 +250,7 @@ export function ApiKeysSection({ scope }: { scope: KeyListScope }) {
       ) : who.own ? (
         <EmptyState compact icon={<KeyRound />} title="No keys yet" description="Make one to connect a script, a tool or an AI client." />
       ) : (
-        <EmptyState compact icon={<KeyRound />} title="No working keys" description={who.agent ? 'Make a new key on the agent\'s Advanced tab.' : 'Keys they make show here.'} />
+        <EmptyState compact icon={<KeyRound />} title="No working keys" description={who.agent ? 'Make a new key on the agent\'s Settings tab.' : 'Keys they make show here.'} />
       ),
     };
   };
@@ -271,7 +274,7 @@ export function ApiKeysSection({ scope }: { scope: KeyListScope }) {
       <p className="min-w-0 flex-1 text-sm text-zinc-300">
         {agentsOn ? (
           agentRow.openConnect
-            ? <>Agent keys are made and replaced on each agent&apos;s page, under Advanced, beside what it may do.</>
+            ? <>Agent keys are made and replaced on each agent&apos;s page, under Settings.</>
             : AGENT_KEYS_WHO
         ) : (
           <>
@@ -339,7 +342,7 @@ export function ApiKeysSection({ scope }: { scope: KeyListScope }) {
             </div>
 
             {shownGroup === 'mine' && (mineScope && browse.mine.length
-              ? <div className="card-scroll">{mineView.list}</div>
+              ? <div className={scrolls ? 'card-scroll' : 'flex grow flex-col'}>{mineView.list}</div>
               : mineView.list)}
 
             {shownGroup !== 'mine' && (
@@ -380,7 +383,7 @@ export function ApiKeysSection({ scope }: { scope: KeyListScope }) {
                           </div>
                           {shownGroup === 'agents' && agentRow.openConnect && detail.memberId && (
                             <Button size="sm" variant="secondary" href={`/ai/agents/${detail.memberId}?tab=access`}>
-                              Open Advanced
+                              Open Settings
                             </Button>
                           )}
                         </div>

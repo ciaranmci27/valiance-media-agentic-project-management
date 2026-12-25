@@ -229,7 +229,6 @@ export function NewTaskPanel({ projectId, assignMe = false, initialDueDate, init
               onChange={(value) => set('due_date', value)}
               placeholder="Not set"
               ariaLabel="Due date"
-              size="sm"
               clearable
               inputClassName={INLINE_DATE_CLASS}
             />

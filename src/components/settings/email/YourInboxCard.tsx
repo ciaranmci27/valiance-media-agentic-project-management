@@ -1,6 +1,7 @@
 'use client';
 
 import { SortingNotice } from '@/components/inbox/SortingNotice';
+import { useYourInboxHref } from './MyInboxPage';
 import { WorkspaceRelayRepair } from './WorkspaceRelayRepair';
 import { useDemo } from '@/lib/demo-context';
 import { UserRound } from 'lucide-react';
@@ -50,6 +51,7 @@ export function YourInboxRows({ inboxes, open = true, relay, onSaved, sorting }:
   onSaved?: (updated: InboxSettings) => void;
 }) {
   const { isDemoMode } = useDemo();
+  const settings = useYourInboxHref();
   return (
     <>
       {sortProblemsFirst(inboxes).map((item) => {
@@ -59,10 +61,10 @@ export function YourInboxRows({ inboxes, open = true, relay, onSaved, sorting }:
             // Named by its address: a personal inbox is named after its person, and the card already says Your inbox.
             meta={repair || isDemoMode ? undefined : inboxMeta(item, true)}
             actions={repair ? undefined : mailState(item, isDemoMode) === 'problem'
-              ? <Button size="sm" href={EMAIL_PAGES.mine} aria-label="Fix your inbox">Fix</Button>
+              ? <Button size="sm" href={settings} aria-label="Fix your inbox">Fix</Button>
               : open ? <>
                 {/* On a phone the state needs the room; the Guide's Open your inbox setup reaches the same page. */}
-                <span className="hidden sm:contents"><Button size="sm" variant="ghost" href={EMAIL_PAGES.mine} aria-label="Your inbox settings">Settings</Button></span>
+                <span className="hidden sm:contents"><Button size="sm" variant="ghost" href={settings} aria-label="Your inbox settings">Settings</Button></span>
                 <Button size="sm" variant="secondary" href={inboxHref(item.id)} aria-label="Open your inbox in Inbox">Open</Button>
               </> : undefined}>
             {!repair && item.enabled && sorting && (

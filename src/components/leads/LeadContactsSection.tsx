@@ -212,14 +212,12 @@ export function LeadContactsSection({ leadId, readOnly = false }: LeadContactsSe
                           value={editRole}
                           onChange={(value) => setEditRole(value)}
                           options={roleOptions}
-                          size="sm"
                         />
                         {editRole === 'Other' && (
                           <TextInput
                             value={editCustomRole}
                             onChange={setEditCustomRole}
                             placeholder="Custom role"
-                            size="sm"
                             className="w-32"
                           />
                         )}
@@ -245,10 +243,10 @@ export function LeadContactsSection({ leadId, readOnly = false }: LeadContactsSe
                           </label>
                         )}
                         <div className="flex items-center gap-1 ml-auto">
-                          <Button size="sm" onClick={() => handleSaveEdit(lc.id)}>
+                          <Button onClick={() => handleSaveEdit(lc.id)}>
                             Save
                           </Button>
-                          <Button size="sm" variant="ghost" onClick={() => setEditingLcId(null)}>
+                          <Button variant="ghost" onClick={() => setEditingLcId(null)}>
                             Cancel
                           </Button>
                         </div>
@@ -297,7 +295,6 @@ export function LeadContactsSection({ leadId, readOnly = false }: LeadContactsSe
                 onChange={setAddSearch}
                 aria-label="Search contacts"
                 placeholder="Search contacts"
-                size="sm"
                 leftIcon={Search}
               />
 

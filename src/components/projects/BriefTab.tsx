@@ -579,8 +579,8 @@ function GoalsSection({ projectId, goals, canEdit }: { projectId: string; goals:
           <TextInput label="Goal" value={title} onChange={setTitle} placeholder="Launch the new checkout" autoFocus />
           <DateInput label="Target date" value={target} onChange={setTarget} />
           <div className="flex gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setAdding(false)}>Cancel</Button>
-            <Button size="sm" disabled={!title.trim() || busy} onClick={add}>Add</Button>
+            <Button variant="ghost" onClick={() => setAdding(false)}>Cancel</Button>
+            <Button disabled={!title.trim() || busy} onClick={add}>Add</Button>
           </div>
         </div>
       )}
@@ -820,10 +820,10 @@ export function ContextBrief({ scope, emptyText, label }: {
               disabled={editors > 0} description={editors > 0 ? 'Save or cancel your entry before searching.' : undefined} />
           </div>
           {canEdit && !adding && (
-            <Button variant="secondary" size="sm" icon={<Plus size={13} aria-hidden="true" />} onClick={() => setAdding(true)}>{addLabel}</Button>
+            <Button variant="secondary" icon={<Plus size={13} aria-hidden="true" />} onClick={() => setAdding(true)}>{addLabel}</Button>
           )}
           {agentWritten > 0 && (
-            <Button variant="ghost" size="sm" icon={<Archive size={13} aria-hidden="true" />} onClick={() => void clearAgentWritten()} disabled={clearBusy !== null}>
+            <Button variant="ghost" icon={<Archive size={13} aria-hidden="true" />} onClick={() => void clearAgentWritten()} disabled={clearBusy !== null}>
               {clearBusy === 'clear' ? 'Clearing' : 'Clear what it wrote'}
             </Button>
           )}

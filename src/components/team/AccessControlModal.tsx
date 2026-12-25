@@ -372,7 +372,6 @@ function AccessEditor({ team, initialMemberId, kind = 'people', onClose }: Acces
                               {label}
                               {description}
                               <Select
-                                size="sm"
                                 ariaLabel={permission.label}
                                 value={override ?? 'inherit'}
                                 options={[

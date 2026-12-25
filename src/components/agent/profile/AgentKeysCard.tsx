@@ -29,7 +29,7 @@ import { NewApiKeyDialog } from '@/components/settings/NewApiKeyDialog';
 import { DEMO_NOTICE } from '@/components/agent/profile/LimitsPanel';
 
 /**
- * An agent's keys on its Advanced tab: each with when it was last used (or a
+ * An agent's keys on its Settings tab: each with when it was last used (or a
  * Never used flag), and one menu: Edit name, Pause or Resume (with Undo in
  * place), Replace key (one click: a new secret with the same name and
  * powers, shown once; the old one keeps working for an hour so the host

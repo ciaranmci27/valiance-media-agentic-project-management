@@ -17,8 +17,6 @@ import * as domains from '@/app/api/v1/inbox/domains/route';
 import * as domain from '@/app/api/v1/inbox/domains/[id]/route';
 import * as myInboxes from '@/app/api/v1/me/inboxes/route';
 import * as myInbox from '@/app/api/v1/me/inboxes/[id]/route';
-import * as projectAddresses from '@/app/api/v1/projects/[id]/email-addresses/route';
-import * as projectAddress from '@/app/api/v1/projects/[id]/email-addresses/[addressId]/route';
 import * as projectDomains from '@/app/api/v1/projects/[id]/email-domains/route';
 import * as projectDomain from '@/app/api/v1/projects/[id]/email-domains/[domainId]/route';
 import * as projectSenders from '@/app/api/v1/projects/[id]/email-senders/route';
@@ -43,8 +41,6 @@ export const EMAIL_ROUTE_MODULES: Record<string, Partial<Record<HttpMethod, unkn
   '/api/v1/inbox/domains/{id}': domain,
   '/api/v1/me/inboxes': myInboxes,
   '/api/v1/me/inboxes/{id}': myInbox,
-  '/api/v1/projects/{id}/email-addresses': projectAddresses,
-  '/api/v1/projects/{id}/email-addresses/{addressId}': projectAddress,
   '/api/v1/projects/{id}/email-domains': projectDomains,
   '/api/v1/projects/{id}/email-domains/{domainId}': projectDomain,
   '/api/v1/projects/{id}/email-senders': projectSenders,

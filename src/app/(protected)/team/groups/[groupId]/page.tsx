@@ -259,7 +259,7 @@ export default function GroupPage() {
           icon={<Users size={16} aria-hidden="true" />}
           afterTitle={<span className="text-xs font-normal tabular-nums text-zinc-400">{g.member_count}</span>}
           action={<>
-            <TextInput value={query} onChange={setQuery} placeholder="Search members" aria-label="Search members" leftIcon={Search} type="search" size="sm" clearable className="w-full sm:w-56" />
+            <TextInput value={query} onChange={setQuery} placeholder="Search members" aria-label="Search members" leftIcon={Search} type="search" clearable className="w-full sm:w-56" />
             {canManage && <Button size="sm" icon={<UserPlus size={14} aria-hidden="true" />} onClick={() => setAdding(true)}>Add members</Button>}
           </>}
           bodyClassName="pb-1"

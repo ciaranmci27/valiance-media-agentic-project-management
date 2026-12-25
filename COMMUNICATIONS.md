@@ -60,7 +60,7 @@ NOTIFY pgrst, 'reload config';
 | Table | What it holds |
 | --- | --- |
 | `inboxes`, `inbox_access` | An agent's inbox (e.g. the triage agent's relay address) and who may read it. |
-| `endpoints` | A project's own address (`acme@relay...`): mail through it belongs to that project. `channel` says which kind. |
+| `endpoints` | An address of its own that mail can arrive at. It never decides a project (`project_id` is no longer set). `channel` says which kind. |
 | `client_domains`, `client_addresses` | Senders mapped to a project by domain or exact address. Contacts map through `contact_emails`. |
 | `conversations` | A thread. `channel`, subject, summary. |
 | `conversation_projects` | Every project a conversation is on, with its `source` (below). |
@@ -87,7 +87,7 @@ never the other way:
 | Source | Meaning |
 | --- | --- |
 | `person` | Someone set or confirmed it, or answered the agent's question. |
-| `address` | The message came through that project's endpoint. |
+| `address` | Older mail only: it came through an address that belonged to one project. Nothing new is filed this way. |
 | `mapped` | The sender maps to exactly this one project. |
 | `inferred` | The sender maps to several; the agent picked this one. |
 | `guessed` | Nothing mapped; the agent chose from the content. Shown as "(guessed)". |
@@ -103,7 +103,6 @@ A message may touch:
 
 - **conversation**: the conversation's projects. A `guessed` one only counts
   for a teammate's message, so a client's reply can't ride on a guess.
-- **endpoint**: the project of each endpoint it came through.
 - **mapped**: its sender's candidate projects.
 - **team**: any open project, when `sender_member_id` is set (a verified
   teammate wrote or forwarded it).
@@ -117,8 +116,7 @@ A message may touch:
   set) never falls back to it, since its work would become visible to the
   whole team; there the only default project is one the person set. For a
   shared inbox: while the setting uses it (not `projects_only`) and nothing maps the message to
-  another project (no other project on its conversation, no project endpoint
-  it came through, no mapping candidate). `pm.home_project_fallback(message)`
+  another project (no other project on its conversation, no mapping candidate). `pm.home_project_fallback(message)`
   decides; `message_scope` answers it as `home_project_id`. A client's email
   that maps to a client project never reaches the home project.
   Who may file on it: the home project is the company's shared catch-all.
@@ -192,8 +190,8 @@ menu, "Make it <person>'s personal inbox" (an Owner only;
    raw message and attachments in the private bucket, then threads, maps and
    sorts it and calls `email_complete_message`.
 3. `email_complete_message` marks the message `new` or `ignored` and, when
-   the conversation has no project yet, files one: the endpoint's project,
-   else the sender's single mapping. Anything more is the agent's or a
+   the conversation has no project yet, files one: the sender's single
+   mapping. Anything more is the agent's or a
    person's call.
 4. The agent finds new work through `GET /api/v1/inbox/signal`, reads the
    message and its `project_scope`, and calls
@@ -280,6 +278,8 @@ The person's own instruction to the agent (the Owner, or the inbox's person,
 writing to the agent: intent `owner_instruction`, such as "make a task for
 this") applies whatever the switch says: being told is the approval. It still
 meets every reject rule and the checks below.
+This switch alone decides an email's tasks. The agent's own
+`agent_create_policy` covers the tasks it adds anywhere else.
 Whatever the switch says, these always wait for a person: strangers and
 prospects, a suspicious plan, a suspicious sender (standing `suspicious`, see
 Sender standing below), any item whose intent is `money` or `account_risk`
@@ -474,13 +474,9 @@ Every table and rule above is shared. A new channel needs:
    and message with the channel set and the provider's id in `external_id`
    (the Twilio SID, the Slack `ts`), and records `message_endpoints`.
 4. **Register endpoints.** A Twilio number or a Slack channel becomes an
-   `endpoints` row on its project, so `#client-acme` files on Acme the way
-   `acme@relay` does.
+   `endpoints` row. Who wrote decides the project, the same as email.
 5. **Show it.** A channel icon in the Inbox. Triage, scope, task links, the
    agent API and your agent need no change.
-
-A new email address for a project needs none of this: add it in the project's
-email settings (one `endpoints` row).
 
 ## Legacy names
 

@@ -89,7 +89,7 @@ export function projectSourceHint(project: ThreadProject, agentName: string): st
     case 'mapped': return 'Matched by a client contact, domain or email address.';
     case 'inferred': return `${agentName} chose this project. Confirm it or pick another.`;
     case 'guessed': return `${agentName} guessed this project: nothing in the email matched one. Confirm it or pick another.`;
-    case 'address': return project.address ? `Sent to ${project.address}, this project's own address.` : "Sent to this project's own email address.";
+    case 'address': return 'Filed here when it arrived.';
     default: return 'Chosen or confirmed by a person.';
   }
 }

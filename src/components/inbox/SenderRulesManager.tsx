@@ -136,7 +136,6 @@ export function SenderRulesList({
                   value={rule.action}
                   onChange={(value) => onChange(rule, { action: value as 'ignore' | 'fyi' | 'always' })}
                   options={ACTION_OPTIONS}
-                  size="sm"
                   disabled={off}
                 />
               </div>

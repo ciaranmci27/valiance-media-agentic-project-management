@@ -1,12 +1,5 @@
 import type { ProvisionPreview } from '@/lib/assistant';
 
-/** Either read can prove that assistants are in use. Both must answer before suggesting a first test. */
-export function assistantSetupState(enabled: boolean, rules: number | undefined, assigned: number | undefined) {
-  if (!enabled) return 'off';
-  if (rules || assigned) return 'existing';
-  return rules === undefined || assigned === undefined ? 'checking' : 'first';
-}
-
 /** Provisioning returns one row per template, but its total_missing counts people. */
 export function recipients(rows: ProvisionPreview['agents']) {
   const people = new Map<string, { id: string; name: string; assignments: ProvisionPreview['agents'] }>();

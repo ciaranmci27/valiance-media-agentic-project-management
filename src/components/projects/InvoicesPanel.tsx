@@ -1297,7 +1297,6 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto] sm:items-end">
             <TextInput
-              size="sm"
               label="Invoice description"
               value={li.description}
               onChange={(value) => patchLineItem(li.id, { description: value })}
@@ -1326,7 +1325,6 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
         <div className="flex flex-wrap items-start gap-2">
           <div className="w-28 flex-shrink-0">
             <Select
-              size="sm"
               value={li.item_type}
               onChange={(v) => patchLineItem(li.id, { item_type: v as InvoiceLineItemType })}
               options={typeOptions}
@@ -1334,7 +1332,6 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
           </div>
           <div className="w-28 flex-shrink-0">
             <TextInput
-              size="sm"
               value={amountDrafts[li.id] ?? (li.amount === 0 ? '' : String(li.amount))}
               onChange={(v) => updateAmountDraft(li.id, v)}
               placeholder="0.00"
@@ -1344,7 +1341,6 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
           </div>
           <div className="basis-full sm:basis-0 sm:flex-1 min-w-0 order-last sm:order-none">
             <TextInput
-              size="sm"
               value={li.description}
               onChange={(v) => patchLineItem(li.id, { description: v })}
               placeholder="Line description"
@@ -1366,7 +1362,6 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
           >
             {showFrequency && (
               <Select
-                size="sm"
                 label="Frequency"
                 value={li.recurrence_frequency || 'monthly'}
                 onChange={(v) =>
@@ -1382,13 +1377,11 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
               label="Service Start"
               value={li.service_start_date || ''}
               onChange={(v) => patchLineItem(li.id, { service_start_date: v || null })}
-              size="sm"
             />
             <DateInput
               label="Service End"
               value={li.service_end_date || ''}
               onChange={(v) => patchLineItem(li.id, { service_end_date: v || null })}
-              size="sm"
             />
           </div>
         )}
@@ -1429,7 +1422,6 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
           value={formNumber}
           onChange={setFormNumber}
           placeholder="INV-001"
-          size="sm"
         />
         <Select
           label="Status"
@@ -1439,15 +1431,14 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
             value: s,
             label: s.charAt(0).toUpperCase() + s.slice(1),
           }))}
-          size="sm"
         />
       </div>
 
       <div className={`grid gap-2 grid-cols-1 ${formStatus === 'paid' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
-        <DateInput label="Invoice date" value={formDate} onChange={setFormDate} size="sm" />
-        <DateInput label="Due date" value={formDueDate} onChange={setFormDueDate} size="sm" />
+        <DateInput label="Invoice date" value={formDate} onChange={setFormDate} />
+        <DateInput label="Due date" value={formDueDate} onChange={setFormDueDate} />
         {formStatus === 'paid' && (
-          <DateInput label="Paid date" value={formPaidDate} onChange={setFormPaidDate} size="sm" />
+          <DateInput label="Paid date" value={formPaidDate} onChange={setFormPaidDate} />
         )}
       </div>
 
@@ -1561,7 +1552,6 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
                       setUnpaidPeriodStart(value);
                       setExcludedTimeEntryIds(new Set());
                     }}
-                    size="sm"
                   />
                   <DateInput
                     label="Through"
@@ -1570,7 +1560,6 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
                       setUnpaidPeriodEnd(value);
                       setExcludedTimeEntryIds(new Set());
                     }}
-                    size="sm"
                   />
                 </div>
               )}
@@ -1609,7 +1598,6 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
 
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <TextInput
-                  size="sm"
                   label="Amount"
                   description={unpaidPickerMode === 'hours' ? 'Calculated' : undefined}
                   prefix={formMoneyPrefix}
@@ -1622,7 +1610,6 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
                   autoComplete="off"
                 />
                 <TextInput
-                  size="sm"
                   label="Hours"
                   description={unpaidPickerMode === 'amount' ? 'Calculated' : undefined}
                   value={unpaidPickerHours}
@@ -1805,7 +1792,6 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
         onChange={setFormDescription}
         placeholder="Optional notes, payment terms, or a thank-you"
         rows={2}
-        size="sm"
       />
 
       {/* File upload */}
@@ -1910,7 +1896,6 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
       </Pill>
       <div className="[&_button]:!bg-transparent [&_button]:!border-transparent [&_button]:!shadow-none [&_button]:!ring-0 [&_button]:!text-transparent [&_button]:!px-2 [&_button]:!py-0.5 [&_button]:!text-xs [&_svg]:!text-transparent [&_span]:!text-transparent">
         <Select
-          size="sm"
           ariaLabel={`Status of ${invoice.invoice_number}`}
           value={invoice.status}
           onChange={(v) => {

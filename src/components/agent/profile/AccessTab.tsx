@@ -2,6 +2,7 @@
 
 import { instantSave } from '@/lib/instant-save';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ADVANCED_ANCHOR } from '@/lib/agent-profile';
 import { AccessFieldsSkeleton, AccessColumns } from './ProfileLoading';
 import { draftAfterSave } from './profile-state';
 import { InboxPowersNote } from '@/components/agent/InboxPowersNote';
@@ -23,7 +24,7 @@ import { RUNTIME_MODEL_PATTERN } from '@/lib/ai-server';
 import type { AgentAccessView } from '@/lib/api/agent-hierarchy';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
-import { Card } from '@/components/ui/Card';
+import { Card, CardRow } from '@/components/ui/Card';
 import { ShowMore } from '@/components/ui/ShowMore';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
@@ -44,13 +45,13 @@ import { ToolProfileCard } from '@/components/agent/profile/ToolProfileCard';
 import { AccessControlModal } from '@/components/team/AccessControlModal';
 
 /**
- * An agent's Access tab: one place that shows and changes, in plain words,
- * who it works for (its orchestrator, and what "no skipping levels" means for
- * it), who can use it (Everyone, roles, groups or people, with an Except
- * list, the limit its orchestrators put on it, how many people that is, Ask
- * first, Only through its orchestrator), who manages it, what it may do (its
- * powers and its keys' scopes, edited one key at a time) and its
- * keys. Reads GET /api/workspace/agents/{id}/access and /powers; writes PUT
+ * An agent's access, in the three places people look for it:
+ * - abilities: what it may do (its powers and its keys' scopes, edited one
+ *   key at a time) and its permissions;
+ * - people: who it works for (its orchestrator), who can use it (Everyone,
+ *   roles, groups or people, with an Except list) and who manages it;
+ * - advanced: where it runs, its keys and how a host connects.
+ * Reads GET /api/workspace/agents/{id}/access and /powers; writes PUT
  * on the same. Connection instructions and the agent's own brief mount
  * only when requested, including through a direct link.
  */
@@ -69,19 +70,20 @@ function demoStops(isDemoMode: boolean): boolean {
 
 type ReportDirty = (dirty: boolean) => void;
 
-function useReportDirty(report: ReportDirty, dirty: boolean) {
-  useEffect(() => { report(dirty); }, [report, dirty]);
+function useReportDirty(report: ReportDirty | undefined, dirty: boolean) {
+  useEffect(() => { report?.(dirty); }, [report, dirty]);
 }
 
-export function AccessTab({ detail, keyPowers, suspended, managedBy, status, onAudienceDirty, onModelDirty, connect, reads, advancedOpen = false, technicalAnchor }: {
+export function AccessTab({ part, detail, keyPowers, suspended, managedBy, status, onAudienceDirty, onModelDirty, connect, reads, advancedOpen = false, technicalAnchor }: {
+  part: 'abilities' | 'people' | 'advanced';
   detail: AgentDetail;
   keyPowers: KeyPowers;
   suspended: boolean;
   /** Its owners and the way to change them (the profile's owners row). */
-  managedBy: ReactNode;
+  managedBy?: ReactNode;
   status?: ReactNode;
-  onAudienceDirty: ReportDirty;
-  onModelDirty: ReportDirty;
+  onAudienceDirty?: ReportDirty;
+  onModelDirty?: ReportDirty;
   /** How its host connects (the snippets), under its keys. */
   connect?: ReactNode;
   /** What it reads (its AGENTS.md). */
@@ -94,11 +96,11 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, status, onA
   const agentId = detail.agent.id;
   const name = detail.agent.name;
   const personal = !!detail.agent.delegate_of;
-  const access = useRead(personal ? null : agentAccessRead(agentId, isDemoMode));
+  const access = useRead(personal || part !== 'people' ? null : agentAccessRead(agentId, isDemoMode));
   useEffect(() => {
-    if (!access.data) onAudienceDirty(false);
+    if (!access.data) onAudienceDirty?.(false);
   }, [access.data, onAudienceDirty]);
-  const powers = useRead(detail.keys !== undefined && !detail.agent.delegate_of ? agentPowersRead(agentId, isDemoMode) : null);
+  const powers = useRead(part !== 'people' && detail.keys !== undefined && !personal ? agentPowersRead(agentId, isDemoMode) : null);
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const powerKeys = powers.data?.agent_id === agentId && !powers.data.personal
     ? powers.data.live_keys : [];
@@ -130,94 +132,92 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, status, onA
     <AccessControlModal kind="agents" isOpen={permissionsOpen} onClose={() => setPermissionsOpen(false)} team={team} initialMemberId={agentId} />
   ) : null;
 
-  return (
+  const keyEditor = !personal && selected && powers.data && (
+    <AgentPowersPanel key={selected.id} connection={selected} agentName={name} powers={powers.data} onClose={() => setEditingKey(null)} />
+  );
+
+  if (part === 'abilities') return (
     <>
-      <AccessColumns
-        main={personal ? (
-          <>
-            {status ?? <Card title="Who it works for" icon={<Users />} id="access-person">
-              <p className="text-sm text-zinc-300">
-                Only {detail.person?.name || 'the person this assistant belongs to'} can use this assistant.
-              </p>
-            </Card>}
-            <AssistantRunsOnCard onDirtyChange={onModelDirty} agentId={agentId} name={name} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'} />
-            {permissionsCard}
-          </>
-        ) : (
-          <>
-            {access.loading && !access.data ? (
-              <AccessFieldsSkeleton />
-            ) : !access.data ? (
-              <EmptyState variant="error" title="Could not load who can use it" description="Try again in a moment." onRetry={access.reload} framed />
-            ) : (
-              <>
-                <WorksForCard access={access.data} />
-                <WhoCanUseCard key={String(access.data.can_manage)} onDirtyChange={onAudienceDirty} access={access.data} />
-              </>
-            )}
-
-            <WhereItRunsCard onDirtyChange={onModelDirty} agentId={agentId} name={name} runtimeHosted={detail.agent.runtime_hosted === true} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'}
-              {...hostMove} blocked={detail.host_move_blocked || hostMove.blocked} />
-
-            <Card title="Managed by" icon={<ShieldCheck />} id="access-managers" description="They change its setup, get its questions and approve what it asks for.">
-              {managedBy}
-            </Card>
-          </>
-        )}
-        side={<>
-          <AgentKeysCard detail={detail} powers={keyPowers} suspended={suspended} onEditAccess={!personal && editMode === 'each' ? setEditingKey : undefined} />
-          {!personal && detail.keys !== undefined && (
-            <Card
-              title="What it may do"
-              icon={<KeyRound />}
-              id="access-powers"
-              afterTitle={powers.data && powers.data.live_keys.length > 1 ? <Pill tone="info" dot>Separate keys</Pill> : undefined}
-              action={editMode === 'single' ? <Button size="sm" variant="secondary" onClick={() => setEditingKey(powerKeys[0].id)}>Edit access</Button> : undefined}
-            >
-              {powers.loading && !powers.data ? (
-                <Skeleton label="Loading what it may do" className="space-y-2"><Bone className="h-4 w-40" /><Bone className="h-4 w-full" /></Skeleton>
-              ) : !powers.data ? (
-                <EmptyState variant="error" compact title="Could not load what it may do" onRetry={powers.reload} />
-              ) : (
-                <PowersSummary editEach={editMode === 'each'} scopes={powers.data.scopes} keys={powers.data.live_keys} outOfStep={powers.data.out_of_step} name={name} />
-              )}
-            </Card>
+      {!personal && detail.keys !== undefined && (
+        <Card
+          title="What it may do"
+          icon={<KeyRound />}
+          id="access-powers"
+          afterTitle={powers.data && powers.data.live_keys.length > 1 ? <Pill tone="info" dot>Separate keys</Pill> : undefined}
+          action={editMode === 'single' ? <Button size="sm" variant="secondary" onClick={() => setEditingKey(powerKeys[0].id)}>Edit access</Button> : undefined}
+        >
+          {powers.loading && !powers.data ? (
+            <Skeleton label="Loading what it may do" className="space-y-2"><Bone className="h-4 w-40" /><Bone className="h-4 w-full" /></Skeleton>
+          ) : !powers.data ? (
+            <EmptyState variant="error" compact title="Could not load what it may do" onRetry={powers.reload} />
+          ) : (
+            <PowersSummary editEach={editMode === 'each'} scopes={powers.data.scopes} keys={powers.data.live_keys} outOfStep={powers.data.out_of_step} name={name} />
           )}
-          {!personal && permissionsCard}
-          {connect && (
-            <>
-              <ToolProfileCard agentId={agentId} name={name} />
-              <AccessDetails
-                id="cn-host"
-                title="Connect a host"
-                icon={<Plug />}
-                description="Use an agent key to run this agent outside your AI server."
-                action="setup"
-                defaultOpen={advancedOpen || technicalAnchor === 'cn-host'}
-              >
-                {connect}
-              </AccessDetails>
-              {reads && (
-                <AccessDetails
-                  id="cn-pack"
-                  title="What it reads"
-                  icon={<FileText />}
-                  description="Preview the rules, settings and project briefs this agent receives in AGENTS.md."
-                  action="instructions"
-                  defaultOpen={technicalAnchor === 'cn-pack'}
-                >
-                  {reads}
-                </AccessDetails>
-              )}
-            </>
-          )}
-        </>}
-      />
-      {!personal && selected && powers.data && (
-        <AgentPowersPanel key={selected.id} connection={selected} agentName={name} powers={powers.data} onClose={() => setEditingKey(null)} />
+        </Card>
       )}
+      {permissionsCard}
+      {keyEditor}
       {permissionsModal}
     </>
+  );
+
+  if (part === 'people') return personal ? (
+    <Card title="Who it works for" icon={<Users />} id="access-person">
+      <p className="text-sm text-zinc-300">
+        Only {detail.person?.name || 'the person this assistant belongs to'} can use this assistant.
+      </p>
+    </Card>
+  ) : (
+    <AccessColumns
+      main={<>
+        {access.loading && !access.data ? <AccessFieldsSkeleton />
+          : !access.data ? <EmptyState variant="error" title="Could not load who can use it" description="Try again in a moment." onRetry={access.reload} framed />
+          : <WhoCanUseCard key={String(access.data.can_manage)} onDirtyChange={onAudienceDirty} access={access.data} />}
+        <Card title="Managed by" icon={<ShieldCheck />} id="access-managers" description="They change its setup, get its questions and approve what it asks for.">
+          {managedBy}
+        </Card>
+      </>}
+      side={access.data && <WorksForCard access={access.data} />}
+    />
+  );
+
+  return (
+    <div id={ADVANCED_ANCHOR} className="scroll-mt-6 space-y-6">
+      {status}
+      <CardRow className={connect ? 'lg:grid-cols-2' : ''}>
+        {personal
+          ? <AssistantRunsOnCard onDirtyChange={onModelDirty} agentId={agentId} name={name} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'} />
+          : <WhereItRunsCard onDirtyChange={onModelDirty} agentId={agentId} name={name} runtimeHosted={detail.agent.runtime_hosted === true} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'}
+            {...hostMove} blocked={detail.host_move_blocked || hostMove.blocked} />}
+        {connect && <ToolProfileCard agentId={agentId} name={name} />}
+      </CardRow>
+      <AgentKeysCard detail={detail} powers={keyPowers} suspended={suspended} onEditAccess={!personal && editMode === 'each' ? setEditingKey : undefined} />
+      {connect && (
+        <AccessDetails
+          id="cn-host"
+          title="Connect a host"
+          icon={<Plug />}
+          description="Use an agent key to run this agent outside your AI server."
+          action="setup"
+          defaultOpen={advancedOpen || technicalAnchor === 'cn-host'}
+        >
+          {connect}
+        </AccessDetails>
+      )}
+      {connect && reads && (
+        <AccessDetails
+          id="cn-pack"
+          title="What it reads"
+          icon={<FileText />}
+          description="Preview the rules, settings and project briefs this agent receives in AGENTS.md."
+          action="instructions"
+          defaultOpen={technicalAnchor === 'cn-pack'}
+        >
+          {reads}
+        </AccessDetails>
+      )}
+      {keyEditor}
+    </div>
   );
 }
 
@@ -268,7 +268,7 @@ function PowersSummary({ scopes, keys, outOfStep, name, editEach }: { editEach: 
         {liveKeys === 0 && ' It has no working key, so none of it works yet.'}
       </p>
       <InboxPowersNote scopes={scopes} liveKeys={keys} saved />
-      {editEach && <p className="text-xs text-zinc-400">Choose Edit access from the menu on the key you want to change.</p>}
+      {editEach && <p className="text-xs text-zinc-400">Its keys differ. Edit each one in Settings.</p>}
       {outOfStep && <p className="text-xs text-zinc-400">This summary includes permissions that some keys do not have.</p>}
       <p className="text-xs leading-relaxed text-zinc-400">{shown.join(', ')}</p>
       <ShowMore shown={shown.length} total={labels.length} step={8} noun="permissions" onMore={() => setLimit(limit + 8)} />
@@ -316,7 +316,7 @@ function WorksForCard({ access }: { access: AgentAccessView }) {
 
   const orchestratorName = access.orchestrator?.name ?? null;
   return (
-    <Card title="Works for" icon={<Network />} id="access-works-for">
+    <Card fill title="Works for" icon={<Network />} id="access-works-for" className="lg:grow">
       <div className="space-y-4">
         {access.can_manage ? (
           <Select
@@ -342,7 +342,7 @@ function WorksForCard({ access }: { access: AgentAccessView }) {
             {access.reports.map((report, index) => (
               <span key={report.id}>
                 {index > 0 && (index === access.reports.length - 1 ? ' and ' : ', ')}
-                <Link href={`/ai/agents/${report.id}?tab=access`} className="font-medium text-brand-300 hover:text-brand-200">{report.name}</Link>
+                <Link href={`/ai/agents/${report.id}`} className="font-medium text-brand-300 hover:text-brand-200">{report.name}</Link>
               </span>
             ))}
             .
@@ -382,7 +382,7 @@ function WorksForCard({ access }: { access: AgentAccessView }) {
 }
 
 /** Apply the whole audience explicitly. Clearing the last inclusion grants access to everyone. */
-function WhoCanUseCard({ access, onDirtyChange }: { access: AgentAccessView; onDirtyChange: ReportDirty }) {
+function WhoCanUseCard({ access, onDirtyChange }: { access: AgentAccessView; onDirtyChange?: ReportDirty }) {
   const { isDemoMode } = useDemo();
   const { team } = useApp();
   const groups = useRead(allGroupsRead(isDemoMode)).data ?? [];
@@ -474,7 +474,7 @@ function WhoCanUseCard({ access, onDirtyChange }: { access: AgentAccessView; onD
  * onto the AI server asks first when it would replace a hand-made key.
  */
 function WhereItRunsCard({ onDirtyChange, agentId, name, runtimeHosted, model, canChange, blocked, takesOver, serverKeys }: ReturnType<typeof agentHostMove> & {
-  onDirtyChange: ReportDirty;
+  onDirtyChange?: ReportDirty;
   agentId: string; name: string; runtimeHosted: boolean; canChange: boolean;
   /** Its own model on the AI server (runtime_model); null: it follows the AI server's. */
   model: string | null;
@@ -509,7 +509,7 @@ function WhereItRunsCard({ onDirtyChange, agentId, name, runtimeHosted, model, c
     ? `Your AI server runs ${name} and gets its key itself.`
     : blocked || `${name} uses a key you gave to the program that runs it.`;
   return (
-    <Card title="Where it runs" icon={<Server />} id="access-runs-on" bodyClassName="px-4 lg:px-5">
+    <Card fill title="Where it runs" icon={<Server />} id="access-runs-on" bodyClassName="px-4 lg:px-5">
       <div className="space-y-4 pb-4 lg:pb-5">
         <div>
           {canChange ? (
@@ -555,10 +555,10 @@ function WhereItRunsCard({ onDirtyChange, agentId, name, runtimeHosted, model, c
  * Where an assistant runs: always on your AI server, with its own model
  * there for a workspace Owner to set.
  */
-function AssistantRunsOnCard({ agentId, name, model, canChange, onDirtyChange }: { onDirtyChange: ReportDirty; agentId: string; name: string; model: string | null; canChange: boolean }) {
+function AssistantRunsOnCard({ agentId, name, model, canChange, onDirtyChange }: { onDirtyChange?: ReportDirty; agentId: string; name: string; model: string | null; canChange: boolean }) {
   const modelForm = useRuntimeModelForm(agentId, model, canChange, onDirtyChange);
   return (
-    <Card title="Where it runs" icon={<Server />} id="access-runs-on" bodyClassName="px-4 lg:px-5">
+    <Card fill title="Where it runs" icon={<Server />} id="access-runs-on" bodyClassName="px-4 lg:px-5">
       <div className="space-y-4 pb-4 lg:pb-5">
         <div>
           <p className="text-sm text-zinc-200">Runs on your AI server</p>
@@ -577,7 +577,7 @@ function AssistantRunsOnCard({ agentId, name, model, canChange, onDirtyChange }:
  * (PATCH /api/workspace/agents/{id}, the app's PATCH /api/v1/agents/{id});
  * empty clears it, so it follows the AI server's model. Anyone else reads it.
  */
-function useRuntimeModelForm(agentId: string, saved: string | null, canChange: boolean, onDirtyChange: ReportDirty): { field: ReactNode; bar: ReactNode } {
+function useRuntimeModelForm(agentId: string, saved: string | null, canChange: boolean, onDirtyChange: ReportDirty | undefined): { field: ReactNode; bar: ReactNode } {
   const [draft, setDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -610,7 +610,7 @@ function useRuntimeModelForm(agentId: string, saved: string | null, canChange: b
   return {
     field: (
       <TextInput label="Model" value={value} onChange={setDraft} onFocus={() => setEditing(true)} onBlur={() => setEditing(false)}
-        onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} placeholder="Follows the AI server's model" size="sm" maxLength={100} spellCheck={false}
+        onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} placeholder="Follows the AI server's model" maxLength={100} spellCheck={false}
         description="Leave it empty to follow the AI server's model." error={invalid ? 'Use letters, digits and . _ : / - only' : undefined} />
     ),
     bar: <AutoSave dirty={dirty} value={next} delay={0} saving={busy} paused={editing} disabled={invalid}

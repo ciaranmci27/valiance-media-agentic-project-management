@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { routeTool, type PmTool } from '../core';
-import { inboxSettingsSchema, myInboxSchema, projectAddressSchema, yourAddressSchema } from '@/lib/communications/schemas';
+import { inboxSettingsSchema, myInboxSchema, yourAddressSchema } from '@/lib/communications/schemas';
 import { atLeastOne, id } from './shared';
 
 const MANAGE = 'Needs inbound_email.manage (on the key, and held on the API: Owners and Admins by default), as Settings > Email.';
@@ -182,7 +182,7 @@ export const EMAIL_TOOLS: PmTool[] = [
     name: 'list_email_addresses',
     lead: 'List the addresses people write to, and your domains.',
     progressLabel: 'Listing email addresses',
-    detail: `Settings > Email > Your addresses: each address with its project, whose it is (a person or the company), its inbox and on or off; domains (yours: mail to any address on one reads as written to you); the inboxes an address may deliver to. review true also scans recent mail for addresses nobody listed (unlisted). ${MANAGE}`,
+    detail: `Settings > Email > Your addresses: each address with whose it is (a person or the company), its inbox and on or off; domains (yours: mail to any address on one reads as written to you); the inboxes an address may deliver to. review true also scans recent mail for addresses nobody listed (unlisted). ${MANAGE}`,
     input: z.object({ review: z.boolean().optional() }).strict(),
     permission: ['inbound_email.manage', 'inbound_email.read'],
     method: 'GET',
@@ -193,7 +193,7 @@ export const EMAIL_TOOLS: PmTool[] = [
     name: 'add_email_address',
     lead: 'Add an address people write to.',
     progressLabel: 'Adding email address',
-    detail: `address in full; project_id files its mail on a project (or null); owner_member_id makes it a person's (or null for the company); inbox_id is the inbox it delivers to (default the first one on). 409 when it is already listed or is an inbox's own address. ${MANAGE}`,
+    detail: `address in full; owner_member_id makes it a person's (or null for the company); inbox_id is the inbox it delivers to (default the first one on). 409 when it is already listed or is an inbox's own address. ${MANAGE}`,
     input: z.object(yourAddressSchema.shape).strict(),
     permission: 'inbound_email.manage',
     method: 'POST',
@@ -202,16 +202,15 @@ export const EMAIL_TOOLS: PmTool[] = [
   }),
   routeTool({
     name: 'update_email_address',
-    lead: 'Change an address: its project, owner, inbox, on or off.',
+    lead: 'Change an address: its owner, inbox, on or off.',
     progressLabel: 'Updating email address',
-    detail: `Send only what changes: project_id, owner_member_id (null for the company), inbox_id, enabled. Address ids come from list_email_addresses. ${MANAGE}`,
+    detail: `Send only what changes: owner_member_id (null for the company), inbox_id, enabled. Address ids come from list_email_addresses. ${MANAGE}`,
     input: z.object({
       address_id: id('address_id'),
-      project_id: id('project_id').nullable().optional(),
       owner_member_id: id('owner_member_id').nullable().optional(),
       enabled: z.boolean().optional(),
       inbox_id: inboxId.optional(),
-    }).strict().refine(atLeastOne(['project_id', 'owner_member_id', 'enabled', 'inbox_id']), 'Send at least one field to change'),
+    }).strict().refine(atLeastOne(['owner_member_id', 'enabled', 'inbox_id']), 'Send at least one field to change'),
     permission: 'inbound_email.manage',
     method: 'PATCH',
     path: '/api/v1/inbox/addresses/{id}',
@@ -323,63 +322,6 @@ export const EMAIL_TOOLS: PmTool[] = [
   }),
 
   // A project's email
-  routeTool({
-    name: 'list_project_email_addresses',
-    lead: "List a project's own email addresses.",
-    progressLabel: 'Listing project email addresses',
-    detail: 'Mail to one lands in its inbox, filed on this project. For whoever reads the project and its contacts or its mail.',
-    input: z.object({ project_id: projectId }).strict(),
-    permission: ['contacts.read', 'inbound_email.read'],
-    module: 'inbox',
-    method: 'GET',
-    path: '/api/v1/projects/{id}/email-addresses',
-    request: ({ project_id }) => ({ params: { id: project_id } }),
-  }),
-  routeTool({
-    name: 'add_project_email_address',
-    lead: 'Give a project an email address of its own.',
-    progressLabel: 'Adding project email address',
-    detail: `inbox_id (the inbox it lands in), routing_local_part (empty: from public_address), public_address (what people write to, or null), enabled. ${PROJECT_WRITE}`,
-    input: z.object({ project_id: projectId, ...projectAddressSchema.shape }).strict(),
-    permission: ['contacts.manage', 'inbound_email.triage'],
-    module: 'inbox',
-    peopleOnly: true,
-    method: 'POST',
-    path: '/api/v1/projects/{id}/email-addresses',
-    request: ({ project_id, ...body }) => ({ params: { id: project_id }, body }),
-  }),
-  routeTool({
-    name: 'update_project_email_address',
-    lead: "Change a project's email address, or turn it off.",
-    progressLabel: 'Updating project email address',
-    detail: `Send only what changes (inbox_id, routing_local_part, public_address, enabled). A new routing address retires the old one. ${PROJECT_WRITE}`,
-    input: z.object({
-      project_id: projectId,
-      address_id: id('address_id'),
-      ...projectAddressSchema.partial().shape,
-    }).strict().refine(atLeastOne(['inbox_id', 'routing_local_part', 'public_address', 'enabled']), 'Send at least one field to change'),
-    permission: ['contacts.manage', 'inbound_email.triage'],
-    module: 'inbox',
-    peopleOnly: true,
-    method: 'PATCH',
-    path: '/api/v1/projects/{id}/email-addresses/{addressId}',
-    idempotent: true,
-    request: ({ project_id, address_id, ...body }) => ({ params: { id: project_id, addressId: address_id }, body }),
-  }),
-  routeTool({
-    name: 'remove_project_email_address',
-    lead: "Remove a project's email address.",
-    progressLabel: 'Removing project email address',
-    detail: `Conversations it filed keep their project. ${PROJECT_WRITE}`,
-    input: z.object({ project_id: projectId, address_id: id('address_id') }).strict(),
-    permission: ['contacts.manage', 'inbound_email.triage'],
-    module: 'inbox',
-    peopleOnly: true,
-    method: 'DELETE',
-    path: '/api/v1/projects/{id}/email-addresses/{addressId}',
-    destructive: true,
-    request: ({ project_id, address_id }) => ({ params: { id: project_id, addressId: address_id } }),
-  }),
   routeTool({
     name: 'list_project_email_domains',
     lead: "List the sender domains that map to a project.",

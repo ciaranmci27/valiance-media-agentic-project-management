@@ -116,6 +116,9 @@ const LINKS: Record<string, { before: string; after: string }> = {
     after: "v_link := '/tasks/' || r.task_id;",
   },
 };
+/** The newest body of a function in any migration: the one schema.sql must end with. */
+const newest = (name: string) => readdirSync(MIGRATIONS).filter((file) => file.endsWith('.sql')).sort()
+  .map((file) => bodyOf(readFileSync(join(MIGRATIONS, file), 'utf8'), name)).filter((body): body is string => !!body).pop()!;
 for (const [name, link] of Object.entries(LINKS)) {
   const previous = earlier.map((sql) => bodyOf(sql, name)).filter((body): body is string => !!body).pop();
   const now = bodyOf(mine, name);
@@ -125,7 +128,7 @@ for (const [name, link] of Object.entries(LINKS)) {
     .filter((change): change is { before: string; after: string } => !!change);
   check(`${name}: the newest previous body with only the link line changed`, !!previous && !!now && before.length === after.length
     && changed.length === 1 && changed[0].before.trim() === link.before && changed[0].after.trim() === link.after, changed);
-  check(`${name}: schema.sql ends with the same definition`, bodyOf(schema, name) === now);
+  check(`${name}: schema.sql ends with the newest definition, which still links /tasks/<id>`, bodyOf(schema, name) === newest(name) && newest(name).includes(link.after));
 }
 const banner = '-- ============================================================\n-- TASK LINKS (20261206600000_task_links.sql)\n-- ============================================================\n';
 // Found by its banner: later migrations add their own sections after it.

@@ -365,7 +365,7 @@ async function transitions(db: SupabaseClient, subject: Subject, row: Row, perio
     await notify(db, audience, {
       title: subject.kind === 'person' ? 'About 80% of this month\'s AI budget is used' : `About 80% of ${own} is used`,
       message: `${about(used, limit)} used this month. It starts again on ${nextMonthDay(period.end)}.`,
-      link: assistantOf || subject.kind === 'person' ? '/ai' : `/ai/agents/${subject.member.id}?tab=rules`,
+      link: assistantOf || subject.kind === 'person' ? '/ai' : `/ai/agents/${subject.member.id}?tab=limits`,
       subjectId: subject.member.id,
       category,
     });

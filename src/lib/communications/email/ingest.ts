@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { trustedAuthservIds } from './auth-results';
 import { ATTACHED_HEAD_BYTES, fromRfc822Head, inlineForwardedSender, isAttachedMessage, type ForwardedSender } from './forwarded';
-import { threadProjectDecision } from '../mapping';
 import { mapAddresses } from '../map-addresses';
 import type { InboundEmail, InboundFile } from './normalized';
 import { prepareEmail, readableBody, type PreparedEmail } from './prepare';
@@ -10,7 +9,6 @@ import { canRepeatAlert, filterRepeatAlert, REPEAT_ALERT_HOURS, repeatAlertKey, 
 import { UNSUBSCRIBE_FOOTER_REASON } from './auto-mail';
 import { readRules, ruleAppliesTo } from '../sender-rules';
 import { chooseThread, referencedIds, THREAD_SUBJECT_WINDOW_DAYS, type SubjectThread } from './threading';
-import { trashedProjectIds } from '@/lib/supabase/trash';
 import { comms } from '@/lib/communications/db';
 import { INBOUND_EMAIL_BUCKET, MAX_OBJECT_BYTES } from './storage-limits';
 import { verifiedTeamSender, type TeamMemberRow } from './team-sender';
@@ -99,23 +97,16 @@ export async function recordInboxError(supabase: SupabaseClient, inboxId: string
   if (error) console.error('[inbound-email] could not record inbox error', error);
 }
 
-/** A project's own address: its mail goes to inbox_id, filed on project_id. */
-interface ProjectAddressRow {
+/** One of your addresses with a relay address of its own: its mail goes to inbox_id. */
+interface RoutedAddressRow {
   id: string;
-  project_id: string;
   inbox_id: string;
   routing_address: string;
-  public_address: string | null;
 }
 
-/**
- * One inbox the email goes to, the project address that sends it there, if
- * any, and every project address of that inbox it matched (the scope's
- * endpoint basis: mail to two project addresses may touch both projects).
- */
+/** One inbox the email goes to, and your addresses whose own relay address it came through. */
 interface InboxTarget {
   inbox: InboxRow;
-  projectAddress: ProjectAddressRow | null;
   viaAddressIds: string[];
 }
 
@@ -124,19 +115,16 @@ const INBOX_COLUMNS = 'id, address, routing_address, enabled, max_attachment_mb,
 /**
  * Where an email goes. Every address it was delivered to (the provider's to,
  * cc, bcc and received_for, then the To and Cc headers, in that order) is
- * looked up, case-insensitively, against inbox routing addresses and enabled
- * project addresses. A forwarded message usually names only the public
- * address in its headers; the routing address then arrives in received_for
- * (the `for` clause of the receiving server's Received header). Public
- * addresses never match: mail for an unknown routing address, a disabled
- * project address, or a disabled inbox is not stored.
+ * looked up, case-insensitively, against inbox routing addresses and the
+ * enabled addresses with a relay address of their own. A forwarded message
+ * usually names only the public address in its headers; the routing address
+ * then arrives in received_for (the `for` clause of the receiving server's
+ * Received header). Public addresses never match: mail for an unknown routing
+ * address, an address turned off, or a disabled inbox is not stored.
  *
- * Each matched inbox takes the email once. When project addresses match, the
- * one that comes first in that recipient order files the project on a new
- * conversation; every matched one is recorded on the message, so its scope
- * reaches each of their projects. An inbox's own routing address never
- * outranks a project address (it names no project). Project addresses on
- * different inboxes each deliver a copy with their own project.
+ * Each matched inbox takes the email once. An address says which inbox, never
+ * which project: endpoints.project_id is from before and is not read, so mail
+ * to an address that once named a project arrives with none from it.
  */
 async function matchInboxes(supabase: SupabaseClient, prepared: PreparedEmail): Promise<InboxTarget[]> {
   const headerAddresses = prepared.recipients.filter((r) => r.kind === 'to' || r.kind === 'cc').map((r) => r.address);
@@ -144,16 +132,16 @@ async function matchInboxes(supabase: SupabaseClient, prepared: PreparedEmail): 
   if (lookup.length === 0) return [];
   const [direct, addressed] = await Promise.all([
     comms(supabase).from('inboxes').select(INBOX_COLUMNS).in('routing_address', lookup),
-    comms(supabase).from('endpoints').select('id, project_id, inbox_id, routing_address, public_address')
+    comms(supabase).from('endpoints').select('id, inbox_id, routing_address')
       .in('routing_address', lookup).eq('enabled', true),
   ]);
   if (direct.error) throw direct.error;
   if (addressed.error) throw addressed.error;
   const rank = (address: string) => lookup.indexOf(address);
-  const projectAddresses = ((addressed.data ?? []) as ProjectAddressRow[]).sort((a, b) => rank(a.routing_address) - rank(b.routing_address));
+  const routed = (addressed.data ?? []) as RoutedAddressRow[];
 
   const inboxes = new Map(((direct.data ?? []) as InboxRow[]).map((inbox) => [inbox.id, inbox]));
-  const missing = [...new Set(projectAddresses.map((row) => row.inbox_id))].filter((id) => !inboxes.has(id));
+  const missing = [...new Set(routed.map((row) => row.inbox_id))].filter((id) => !inboxes.has(id));
   if (missing.length) {
     const { data, error } = await comms(supabase).from('inboxes').select(INBOX_COLUMNS).in('id', missing);
     if (error) throw error;
@@ -162,23 +150,14 @@ async function matchInboxes(supabase: SupabaseClient, prepared: PreparedEmail): 
 
   // Each inbox in the order its first matching address appears.
   const targets = new Map<string, { target: InboxTarget; position: number }>();
-  const reach = (inbox: InboxRow | undefined, position: number, projectAddress: ProjectAddressRow | null) => {
+  const reach = (inbox: InboxRow | undefined, position: number, addressId: string | null) => {
     if (!inbox?.enabled) return;
-    const existing = targets.get(inbox.id);
-    if (!existing) {
-      targets.set(inbox.id, { target: { inbox, projectAddress, viaAddressIds: projectAddress ? [projectAddress.id] : [] }, position });
-      return;
-    }
-    existing.position = Math.min(existing.position, position);
-    if (!existing.target.projectAddress && projectAddress) existing.target.projectAddress = projectAddress;
-    if (projectAddress && !existing.target.viaAddressIds.includes(projectAddress.id)) existing.target.viaAddressIds.push(projectAddress.id);
+    const entry = targets.get(inbox.id) ?? { target: { inbox, viaAddressIds: [] }, position };
+    entry.position = Math.min(entry.position, position);
+    if (addressId) entry.target.viaAddressIds.push(addressId);
+    targets.set(inbox.id, entry);
   };
-  // Mail to the address of a project in Trash still lands in the inbox (never
-  // lost), just not filed to that project.
-  const trashed = projectAddresses.length ? new Set(await trashedProjectIds(supabase)) : new Set<string>();
-  for (const row of projectAddresses) {
-    reach(inboxes.get(row.inbox_id), rank(row.routing_address), trashed.has(row.project_id) ? null : row);
-  }
+  for (const row of routed) reach(inboxes.get(row.inbox_id), rank(row.routing_address), row.id);
   for (const inbox of (direct.data ?? []) as InboxRow[]) reach(inbox, rank(inbox.routing_address), null);
   return [...targets.values()].sort((a, b) => a.position - b.position).map((entry) => entry.target);
 }
@@ -192,19 +171,19 @@ export async function ingestInbound(supabase: SupabaseClient, email: InboundEmai
   const targets = await matchInboxes(supabase, prepared);
   if (targets.length === 0) {
     // Logged only: there is no inbox to record it on, and nothing is stored.
-    console.warn(`[inbound-email] no enabled inbox or project address for ${prepared.deliveredTo.join(', ') || 'no recipients'}`);
+    console.warn(`[inbound-email] no enabled inbox or address for ${prepared.deliveredTo.join(', ') || 'no recipients'}`);
     return { kind: 'no_inbox', delivered_to: prepared.deliveredTo };
   }
   // The meeting script's email: a meeting in each inbox its teammate can read, an email elsewhere.
   const meeting = await meetingEmailOf(supabase, email, prepared);
   let meetingBytes: Promise<Buffer | null> | null = null;
   const outcomes: InboxOutcome[] = [];
-  for (const { inbox, projectAddress, viaAddressIds } of targets) {
+  for (const { inbox, viaAddressIds } of targets) {
     try {
       const asMeeting = meeting && await memberCanReadInbox(supabase, meeting.member.id, inbox.id)
         ? await ingestMeetingEmail(supabase, inbox, meeting, prepared, () => (meetingBytes ??= readMeetingFile(meeting)))
         : null;
-      outcomes.push(asMeeting ?? await ingestIntoInbox(supabase, inbox, projectAddress, viaAddressIds, email, prepared));
+      outcomes.push(asMeeting ?? await ingestIntoInbox(supabase, inbox, viaAddressIds, email, prepared));
     } catch (error) {
       await recordInboxError(supabase, inbox.id, `Could not take in ${email.provider} email ${email.provider_email_id}: ${(error as Error).message}`);
       throw error;
@@ -401,7 +380,6 @@ async function storeFiles(supabase: SupabaseClient, inbox: InboxRow, email: Inbo
 async function ingestIntoInbox(
   supabase: SupabaseClient,
   inbox: InboxRow,
-  projectAddress: ProjectAddressRow | null,
   viaAddressIds: string[],
   email: InboundEmail,
   prepared: PreparedEmail,
@@ -434,9 +412,9 @@ async function ingestIntoInbox(
     const now = new Date().toISOString();
     const { error: verifyError } = await comms(supabase).from('inboxes').update({ verified_at: now, last_received_at: now }).eq('id', inbox.id);
     if (verifyError) throw verifyError;
-    if (projectAddress) {
-      // It came through a project address, which is connected too.
-      const { error: addressError } = await comms(supabase).from('endpoints').update({ last_received_at: now }).eq('id', projectAddress.id);
+    if (viaAddressIds.length) {
+      // It came through an address with its own relay address, which is connected too.
+      const { error: addressError } = await comms(supabase).from('endpoints').update({ last_received_at: now }).in('id', viaAddressIds);
       if (addressError) throw addressError;
     }
     // Its own files only: a shared copy may be another email's too, and is
@@ -453,7 +431,7 @@ async function ingestIntoInbox(
   }
 
   await storeFiles(supabase, inbox, email, started);
-  return finalize(supabase, inbox, projectAddress, viaAddressIds, messageId, prepared, email);
+  return finalize(supabase, inbox, viaAddressIds, messageId, prepared, email);
 }
 
 /** A response body's first `limit` bytes; the rest is never read. */
@@ -510,13 +488,12 @@ type RoutingBasis = 'sender' | 'forwarded_original' | 'team_recipients';
 async function finalize(
   supabase: SupabaseClient,
   inbox: InboxRow,
-  projectAddress: ProjectAddressRow | null,
   viaAddressIds: string[],
   messageId: string,
   prepared: PreparedEmail,
   email: InboundEmail,
 ): Promise<InboxOutcome> {
-  const [{ data: message, error: messageError }, inboxRows, projectAddressRows, memberRows, ruleRows, domainRows] = await Promise.all([
+  const [{ data: message, error: messageError }, inboxRows, addressRows, memberRows, ruleRows, domainRows] = await Promise.all([
     comms(supabase).from('messages')
       .select('id, subject_normalized, in_reply_to, reference_ids, received_at, auto_mail_reason')
       .eq('id', messageId)
@@ -530,13 +507,13 @@ async function finalize(
   ]);
   if (messageError) throw messageError;
   if (inboxRows.error) throw inboxRows.error;
-  if (projectAddressRows.error) throw projectAddressRows.error;
+  if (addressRows.error) throw addressRows.error;
   if (memberRows.error) throw memberRows.error;
   if (ruleRows.error) throw ruleRows.error;
   if (domainRows.error) throw domainRows.error;
 
   // Ours, never clients: every inbox's addresses, and every one of your addresses.
-  const yourAddresses = (projectAddressRows.data ?? []) as { id: string; routing_address: string | null; public_address: string | null; owner_member_id: string | null }[];
+  const yourAddresses = (addressRows.data ?? []) as { id: string; routing_address: string | null; public_address: string | null; owner_member_id: string | null }[];
   const inboxAddresses = new Set([
     inbox.address,
     inbox.routing_address,
@@ -557,9 +534,10 @@ async function finalize(
   const isClient = (address: string) => !isOurs(address) && !teamAddresses.has(address);
   // A person's own addresses are theirs as a sender, like their team email.
   const ownerOf = (address: string) => yourAddresses.find((row) => row.public_address === address)?.owner_member_id ?? null;
-  // An address with no relay of its own arrives through the inbox: its last email is mail written to it.
+  // Its last email: mail through its own relay address, or, with none (it arrives through the inbox), mail written to it.
   const writtenTo = new Set(prepared.recipients.filter((row) => row.kind === 'to' || row.kind === 'cc').map((row) => row.address));
-  const reached = yourAddresses.filter((row) => !row.routing_address && row.public_address && writtenTo.has(row.public_address)).map((row) => row.id);
+  const reached = yourAddresses.filter((row) => viaAddressIds.includes(row.id)
+    || (!row.routing_address && row.public_address && writtenTo.has(row.public_address))).map((row) => row.id);
   if (reached.length) {
     const { error: reachedError } = await comms(supabase).from('endpoints').update({ last_received_at: new Date().toISOString() }).in('id', reached);
     if (reachedError) throw reachedError;
@@ -713,9 +691,9 @@ async function finalize(
     p_decision: {
       status,
       thread_id: choice.kind === 'existing' ? choice.thread_id : null,
-      ...threadProjectDecision(joinedThread, mapping, projectAddress),
-      received_via_address_id: projectAddress?.id ?? null,
-      received_via_address_ids: viaAddressIds,
+      // Only the sender's mapping files it; the addresses it came through are not
+      // recorded on it, or its scope (pm.scope_source) would read their old project.
+      project_id: joinedThread?.project_id ? null : mapping.project_id,
       routing_basis: basis,
       forwarded_by_member_id: teamSender?.id ?? null,
       original_from_address: original?.address ?? null,

@@ -398,9 +398,9 @@ check('an unknown tab opens Needs you', agentsTabFrom('reports') === 'needs-you'
   const builder = team.find((m) => m.id === BUILDER)!;
   const auditor = team.find((m) => m.id === AUDITOR)!;
   check('an agent nobody configured reads the defaults', agentRulesInWords(builder, team).join(' | ')
-    === 'Picks up unassigned work | Closes its own tasks | New tasks go live | Escalates to its owners', agentRulesInWords(builder, team));
+    === 'Picks up unassigned work | Closes its own tasks | Adds tasks right away | Escalates to its owners', agentRulesInWords(builder, team));
   check('set rules read in plain words, naming who it escalates to', agentRulesInWords(auditor, team).join(' | ')
-    === 'Works only when assigned | Sends finished work to review | New tasks need approval | Escalates to Aleisha Mate', agentRulesInWords(auditor, team));
+    === 'Works only when assigned | Sends finished work to review | Asks before adding tasks | Escalates to Aleisha Mate', agentRulesInWords(auditor, team));
   check('an escalation target who left reads as its owners', agentRulesInWords({ ...auditor, agent_escalate_to: '00000000-0000-4000-8000-00000000dead' }, team)[3] === 'Escalates to its owners');
 
   const now = Date.parse('2026-11-24T12:00:00Z');

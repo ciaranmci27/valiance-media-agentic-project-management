@@ -382,7 +382,7 @@ async function main() {
     const anaNotice = (await thread(s.keys.ana, s.paused)).body?.data?.messages?.filter((m: Loose) => m.from === 'app') ?? [];
     const benNotice = (await thread(s.keys.ben, s.paused)).body?.data?.messages?.filter((m: Loose) => m.from === 'app') ?? [];
     check('on hold: Ana and Ben each get the on-hold line in their own conversation', anaPaused.status === 201 && benPaused.status === 201
-      && anaNotice.length === 1 && benNotice.length === 1 && String(benNotice[0]?.text).includes('on hold'), { anaPaused: anaPaused.body, benPaused: benPaused.body, anaNotice, benNotice });
+      && anaNotice.length === 1 && benNotice.length === 1 && String(benNotice[0]?.text).includes('paused'), { anaPaused: anaPaused.body, benPaused: benPaused.body, anaNotice, benNotice });
     const found = await call(searchRoute.GET, 'GET', '/api/v1/chat/app/search?q=reminder', s.keys.ana);
     check('search: finds her messages and answers across channels', found.status === 200 && found.body.data.results.length === 1 && found.body.data.results[0].message.provider === 'telegram', found.body);
     const benThread = await thread(s.keys.ben, s.nova);

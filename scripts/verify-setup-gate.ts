@@ -56,7 +56,7 @@ const all = wizardSteps(MODULE_IDS);
 check('steps: Billing details with Client invoicing on', JSON.stringify(all) === JSON.stringify(['account', 'workspace', 'usage', 'billing', 'email', 'team', 'projects', 'done']), all);
 check('steps: AI setup never asks for an extra goal', wizardSteps(['agents']).join() === wizardSteps([]).join());
 const finish = { role: 'owner', pathname: WELCOME_PATH, setupCompleted: true, demo: false, openAi: true };
-check('AI can open only after the Owner finishes setup', setupRedirect(finish) === '/ai?tab=setup'
+check('AI can open only after the Owner finishes setup', setupRedirect(finish) === '/setup/ai'
   && setupRedirect({ ...finish, setupCompleted: false }) === null
   && setupRedirect({ ...finish, preview: true }) === null
   && setupRedirect({ ...finish, role: 'member' }) === AFTER_SETUP_PATH

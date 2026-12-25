@@ -22,7 +22,7 @@ export const routineOutcomeSchema = z.object({
   && Date.parse(row.finished_at) <= Date.now() + 60_000, 'Check the start and finish times.');
 export type RoutineOutcome = z.infer<typeof routineOutcomeSchema>;
 
-const changed = () => conflict('Your routines changed. Refresh before saving.');
+const changed = () => conflict('Your routines changed somewhere else. Load them again, then save.', { reason: 'routines_changed' });
 const unavailable = () => forbidden('This routine is unavailable. Check your assistant settings.');
 const pending = () => new ApiError(503, 'SERVICE_UNAVAILABLE', 'Routine settings need the latest database update.', { reason: 'migration_pending' });
 

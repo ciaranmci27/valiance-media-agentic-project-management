@@ -26,7 +26,7 @@ export function ProjectLayoutPreview({ defaults }: { defaults: WorkspaceDefaults
           { key: 'desktop', label: 'Desktop' }, { key: 'phone', label: 'Phone' },
         ]} />
       </div>
-      <Select size="sm" ariaLabel="Sample access" value={viewer} onChange={setViewer} options={[
+      <Select ariaLabel="Sample access" value={viewer} onChange={setViewer} options={[
         { value: 'member', label: 'Team member' },
         { value: 'restricted', label: 'Restricted to assigned tasks' },
         { value: 'empty', label: 'No matching tasks' },

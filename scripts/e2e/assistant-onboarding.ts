@@ -34,15 +34,14 @@ async function demo(page: Page, width: number, theme: 'light' | 'dark') {
   await page.emulateMedia({ colorScheme: theme });
   await gotoReady(page, '/ai?tab=setup');
   await page.getByText('Sample assistants: changes are off in the demo.', { exact: true }).first().waitFor();
-  await page.getByRole('button', { name: 'Try your assistant', exact: true }).click();
-  const pilot = page.locator('#assistant-pilot');
-  await pilot.getByText(/The demo cannot verify a reply/).waitFor();
-  assert.equal(await pilot.getByText('Verified', { exact: true }).count(), 0);
+  const server = page.locator('#ai-server');
+  await server.getByRole('heading', { name: 'AI server', exact: true }).waitFor();
+  assert.equal(await server.getByRole('link', { name: /^(Set up your AI|Continue setup|Fix it|Manage)$/ }).count(), 0, 'The demo has no server to connect');
   await page.locator('#assistant-setups').getByText('Who gets an assistant', { exact: true }).waitFor();
   await screen(page, 'setup', width, theme);
 
   const advanced = page.locator('#ai-server-options-toggle');
-  const keys = page.locator('#ai-server').getByRole('link', { name: 'Manage keys' });
+  const keys = server.getByRole('link', { name: 'Manage keys' });
   assert(!await keys.isVisible(), 'Key management starts collapsed');
   await advanced.click();
   await keys.waitFor();
@@ -50,16 +49,34 @@ async function demo(page: Page, width: number, theme: 'light' | 'dark') {
   await keys.waitFor({ state: 'hidden' });
   const choices = page.getByRole('group', { name: 'What would you like to set up?' });
   assert.equal(await choices.count(), 0);
-  await page.getByRole('link', { name: 'View agents' }).click();
+  await page.locator('#assistant-status').getByRole('link', { name: /^(View them|See which)$/ }).click();
   await page.getByRole('tablist', { name: 'AI', exact: true }).getByRole('tab', { name: 'Agents', exact: true, selected: true }).waitFor();
 
+  // A direct link to the server setup says why it is not here, and never claims a reply worked.
+  await gotoReady(page, '/setup/ai');
+  await page.getByRole('heading', { name: 'Not in the sample workspace', exact: true }).waitFor();
+  assert.equal(await page.getByRole('heading', { name: /^(Your AI is running|It works|Your server is connected)$/ }).count(), 0);
+  await screen(page, 'setup-ai', width, theme);
+  await page.getByRole('button', { name: 'Back to AI Agents', exact: true }).click();
+  await page.waitForURL(url => url.pathname === '/ai');
+
   await gotoReady(page, '/ai?tab=assistant');
-  const views = page.getByRole('tablist', { name: 'Assistant views' });
+  const views = page.getByRole('tablist', { name: 'Assistant sections' });
   await views.getByRole('tab', { name: 'Overview', selected: true }).waitFor();
   await screen(page, 'home', width, theme);
-  await views.getByRole('tab', { name: 'Settings' }).click();
-  await page.getByRole('heading', { name: 'What it does for you' }).waitFor();
-  await screen(page, 'personal-settings', width, theme);
+  await views.getByRole('tab', { name: 'Abilities' }).click();
+  await page.getByRole('heading', { name: 'When it asks first' }).waitFor();
+  await screen(page, 'abilities', width, theme);
+
+  // Setting it up, full screen. The sample assistant is set up already, so the demo looks through it.
+  await gotoReady(page, '/setup/assistant');
+  await page.getByRole('heading', { name: 'Sage is set up' }).waitFor();
+  await page.getByRole('button', { name: 'Look through setup' }).click();
+  await page.getByRole('heading', { name: 'Name your assistant' }).waitFor();
+  await screen(page, 'setup-name', width, theme);
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await page.getByRole('heading', { name: 'What should Sage help with?' }).waitFor();
+  await screen(page, 'setup-help', width, theme);
   console.log(`Passed assistant onboarding, ${width}px ${theme}`);
 }
 

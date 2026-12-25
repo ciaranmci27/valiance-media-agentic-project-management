@@ -1,5 +1,5 @@
 import { aiHomeHref } from '@/lib/ai-home';
-import { AGENT_LABELS, assistantSection } from '@/lib/agent-sections';
+import { assistantSection } from '@/lib/agent-sections';
 import type { Project } from '@/lib/types';
 import type { AgentDetail } from '@/lib/agent-workspace';
 import { profileTabOf, type ProfileTab } from '@/lib/agent-profile';
@@ -7,18 +7,13 @@ import { splitOwnerPicker } from '@/lib/agents-ui';
 import { unavailableWords } from '@/components/chat/chat-ui';
 import type { AppChatAgent } from '@/lib/chat/app-chat';
 
-export const TAB_LABELS: Record<ProfileTab, string> = {
-  ...AGENT_LABELS, rules: AGENT_LABELS.settings,
-};
 export const TAB_SUBTITLES: Record<ProfileTab, string> = {
-  overview: 'See what this agent does and who it works for.',
-  profile: 'Review the instructions that shape how this agent works.',
+  overview: 'See what this agent does and how its work is going.',
   activity: 'Review this agent’s actions and see how each run ended.',
-  projects: 'See which projects this agent works on and how.',
-  rules: 'Review how this agent picks up work and asks for help.',
-  connections: 'See where you can chat with this agent.',
-  access: 'Manage agent permissions, keys and server settings.',
-  billing: 'Review how this agent’s work is billed.',
+  rules: 'Choose what this agent may do and when it asks first.',
+  profile: 'Review how this agent works and what it should remember.',
+  projects: 'Choose who can use this agent and what it works with.',
+  limits: 'Set how much this agent may run and spend, and where it runs.',
 };
 
 export function profileSubtitles(tabs: ProfileTab[]) {
@@ -28,15 +23,15 @@ export function profileSubtitles(tabs: ProfileTab[]) {
 // Resolve legacy anchors and permission fallbacks before mounting a view or starting its reads.
 export function profileDestination(requested: string | null, hash: string, tabs: ProfileTab[]) {
   const { tab, anchor } = profileTabOf(requested, hash);
-  if (!tabs.includes(tab)) return { active: 'overview', view: 'overview', anchor: null } as const;
-  const view = tab === 'activity' && requested === 'runs' && !anchor ? 'runs' : tab;
-  return { active: tab, view, anchor } as const;
+  // Activity is the end of Overview, so its links open there and scroll down to it.
+  if (!tabs.includes(tab)) return { active: 'overview', anchor: tab === 'activity' ? anchor : null } as const;
+  return { active: tab, anchor } as const;
 }
 
 export function personalProfileHref(tab: string | null, hash: string, task: string | null) {
   const target = profileTabOf(tab, hash);
-  const view = tab === 'runs' && !target.anchor ? 'agent-runs' : assistantSection(target.tab);
-  const anchor = target.anchor === 'rp-identity' ? 'assistant-profile' : target.anchor;
+  const view = target.anchor === 'profile-runs' ? 'agent-runs' : target.anchor === 'rp-notes' ? 'memory' : assistantSection(target.tab);
+  const anchor = target.anchor === 'rp-identity' ? 'assistant-profile' : target.tab === 'activity' || target.anchor === 'rp-notes' ? null : target.anchor;
   return aiHomeHref('assistant', { view: view === 'overview' ? null : view, task }, anchor ?? undefined);
 }
 

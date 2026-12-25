@@ -20,6 +20,7 @@ import { invalidateTables, useRead, setReadData } from '@/lib/query-cache';
 import { allGroupsRead, assistantSetupsReadFor, assistantSetupsRead } from '@/lib/reads';
 import { skippedSetupWords, type AssistantSetupView, type ProvisionPreview } from '@/lib/assistant';
 import { demoBlocked } from './demo';
+import { GiveAssistantDialog } from './GiveAssistantDialog';
 
 const ROLE_WORDS: Record<string, string> = { owner: 'Owners', admin: 'Admins', member: 'Members', guest: 'Guests' };
 
@@ -68,6 +69,7 @@ export function AssistantSetupsSection() {
   const [shown, setShown] = useState(SHOW_MORE_STEP);
   const people = useMemo(() => recipients(preview?.agents ?? []), [preview]);
   const [result, setResult] = useState<string | null>(null);
+  const [giving, setGiving] = useState(false);
 
   const taken = useMemo(() => new Set(setups.map((setup) => setup.match_role ? `role:${setup.match_role}` : `group:${setup.match_group_id}`)), [setups]);
   const options = [
@@ -161,7 +163,8 @@ export function AssistantSetupsSection() {
         icon={UsersRound}
         headingId="assistant-setups-heading"
         title="Who gets an assistant"
-        description="New members of enabled roles and groups get an assistant automatically. Preview current members before assigning theirs. Removing a rule leaves existing assistants in place."
+        description="People who join these roles and groups get one automatically. Assistants already given stay when you remove a rule."
+        action={<Button size="sm" onClick={() => { if (!demoBlocked(isDemoMode)) setGiving(true); }}>Give someone an assistant</Button>}
       />
 
       {setups.length > 0 && (
@@ -251,11 +254,12 @@ export function AssistantSetupsSection() {
             </div>
           </div>
         ) : (
-          <Button icon={<ICONS.ai size={14} aria-hidden="true" />} disabled={enabledCount === 0 || !!busy} onClick={() => void showPreview()}>
+          <Button variant="secondary" icon={<ICONS.ai size={14} aria-hidden="true" />} disabled={enabledCount === 0 || !!busy} onClick={() => void showPreview()}>
             {busy === 'preview' ? 'Checking recipients' : busy === 'give' ? 'Assigning' : 'Preview recipients'}
           </Button>
         )}
       </div>}
+      <GiveAssistantDialog isOpen={giving} onClose={() => setGiving(false)} />
     </section>
   );
 }

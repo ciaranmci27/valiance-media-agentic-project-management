@@ -539,7 +539,6 @@ function PeoplePicker({ read, data, locked, setLocked, onError }: {
                 <Select
                   disabled={locked}
                   ariaLabel={`Who ${person.name} is here`}
-                  size="sm"
                   searchable={options.length > 8}
                   value={valueOf(person)}
                   onChange={(value) => void choose(person, value)}

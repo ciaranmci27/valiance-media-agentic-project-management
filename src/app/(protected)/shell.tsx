@@ -28,7 +28,7 @@ import { SkeletonRows } from '@/components/ui/Skeleton';
 import { BrandLoader } from '@/components/ui/BrandLoader';
 import { Button } from '@/components/ui/Button';
 import { useSetupGate } from '@/components/welcome/use-setup-gate';
-import { isWelcomePath } from '@/lib/setup/gate';
+import { isGuidedPath } from '@/lib/setup/gate';
 
 /**
  * Booting the shell has two real phases, the session check and the first data
@@ -88,8 +88,9 @@ function BootScreen() {
   // Up until the page can show: an Owner's first-run state is known, and any
   // move to or from the setup wizard has happened.
   if (!authPending && storeState === 'ready' && !gate.pending && !gate.redirect) return null;
+  // Pinned to what is visible: a phone's 100vh runs on under its address bar, so it would scroll.
   return (
-    <div className="min-h-screen flex items-center justify-center px-6">
+    <div className="fixed inset-0 flex items-center justify-center overflow-hidden px-6">
       <BrandLoader steps={BOOT_STEPS} step={authPending ? 0 : 1} announcement="Loading your workspace" />
     </div>
   );
@@ -112,7 +113,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 
   if (!access) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-6">
+      <div className="min-h-dvh flex items-center justify-center p-6">
         <div className="glass-card w-full max-w-md rounded-xl p-5 text-center">
           <h1 className="text-lg font-semibold text-white">Workspace access unavailable</h1>
           <p className="mt-2 text-sm text-zinc-400">{accessError || 'Your account is signed in but its team access could not be loaded.'}</p>
@@ -161,10 +162,10 @@ function StoreGate({ children }: { children: React.ReactNode }) {
       <ThemeSync />
       <TimeZoneSync />
       <ToastContainer />
-      {/* First-run setup: the wizard has the whole screen, no sidebar. */}
-      {ready && isWelcomePath(pathname) && <main className="app-main min-h-dvh">{children}</main>}
+      {/* Guided setup has the whole screen, no sidebar. */}
+      {ready && isGuidedPath(pathname) && <main className="app-main min-h-dvh">{children}</main>}
       {/* The sidebar and the page mount together, once, so nothing shifts. */}
-      {ready && !isWelcomePath(pathname) && (
+      {ready && !isGuidedPath(pathname) && (
         <>
           <Sidebar />
           {/* On AI Agents the roster measures the remaining height. Let this

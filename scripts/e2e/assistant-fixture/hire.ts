@@ -182,7 +182,7 @@ async function exerciseServerCheck(page: Page, next: () => Promise<void>, screen
     await page.reload();
     const access = page.getByRole('link', { name: 'Open agent access' });
     await access.waitFor();
-    assert.equal(await access.getAttribute('href'), '/ai/agents/' + createdId + '?tab=access');
+    assert.equal(await access.getAttribute('href'), '/ai/agents/' + createdId + '?tab=people');
     assert.equal(await page.getByRole('button', { name: 'Create agent', exact: true }).count(), 0);
     assert.equal(created, 1);
   } finally {

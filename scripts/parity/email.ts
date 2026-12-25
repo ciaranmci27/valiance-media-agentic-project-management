@@ -23,7 +23,6 @@ export async function emailArea(h: Harness) {
   const myInbox = await import('../../src/app/api/v1/me/inboxes/[id]/route');
   const projectDomains = await import('../../src/app/api/v1/projects/[id]/email-domains/route');
   const projectSenders = await import('../../src/app/api/v1/projects/[id]/email-senders/route');
-  const projectAddresses = await import('../../src/app/api/v1/projects/[id]/email-addresses/route');
 
   const one = async <T = { id: string }>(sql: string, params: unknown[] = []) => (await q<T>(sql, params))[0];
   const P = (await one("INSERT INTO pm.projects (name) VALUES ('Parity Email Co') RETURNING id")).id;
@@ -146,15 +145,18 @@ export async function emailArea(h: Harness) {
       && policyMcp.listed && policyMcp.result.ok === true && policyAfter === policyBefore, { policyAdmin: policyAdmin.json, policyAgent: policyAgent.json, policyMcp: policyMcp.result });
 
     // ── Your addresses and domains ─────────────────────────────────────
-    const addedOver = await tool(ownerKey, 'add_email_address', { address: 'hello@parity.example', project_id: P, owner_member_id: null, inbox_id: inboxId });
+    const addedOver = await tool(ownerKey, 'add_email_address', { address: 'hello@parity.example', owner_member_id: null, inbox_id: inboxId });
     const addressId = addedOver.result.data?.id as string;
-    check('email setup mcp: add_email_address adds an address on the project', addedOver.result.ok === true && !!addressId, addedOver.result);
+    check('email setup mcp: add_email_address adds an address', addedOver.result.ok === true && !!addressId, addedOver.result);
     const addressList = await call(addresses.GET, ownerKey, 'GET', '/api/v1/inbox/addresses');
-    check('email setup: the address is listed with its project', addressList.status === 200
-      && (addressList.json.data?.addresses ?? []).some((row: { id: string; project_id?: string }) => row.id === addressId), addressList.json);
+    check('email setup: the address is listed, naming no project', addressList.status === 200
+      && (addressList.json.data?.addresses ?? []).some((row: { id: string }) => row.id === addressId && !('project_id' in row)), addressList.json);
+    const withProject = await call(addresses.POST, ownerKey, 'POST', '/api/v1/inbox/addresses', {}, { address: 'files@parity.example', project_id: P, owner_member_id: null });
+    check('email setup: an address takes no project (422)', withProject.status === 422
+      && !(await q("SELECT 1 FROM pm.endpoints WHERE public_address = 'files@parity.example'")).length, withProject.json);
     const offOver = await tool(ownerKey, 'update_email_address', { address_id: addressId, enabled: false });
     check('email setup mcp: update_email_address turns it off', offOver.result.ok === true && offOver.result.data?.enabled === false, offOver.result);
-    const agentAdd = await call(addresses.POST, agentKey, 'POST', '/api/v1/inbox/addresses', {}, { address: 'sneaky@parity.example', project_id: null, owner_member_id: null });
+    const agentAdd = await call(addresses.POST, agentKey, 'POST', '/api/v1/inbox/addresses', {}, { address: 'sneaky@parity.example', owner_member_id: null });
     check('email setup: an agent cannot add an address (403)', agentAdd.status === 403, agentAdd.json);
     const removedOver = await tool(ownerKey, 'remove_email_address', { address_id: addressId });
     check('email setup mcp: remove_email_address removes it', removedOver.result.ok === true
@@ -213,8 +215,8 @@ export async function emailArea(h: Harness) {
     const senderId = (senders.json.data?.addresses ?? []).find((row: { address: string }) => row.address === 'dana@parity-other.example')?.id;
     const senderGone = await tool(ownerKey, 'remove_project_email_sender', { project_id: P, sender_id: senderId });
     check('project email mcp: remove_project_email_sender removes it', !!senderId && senderGone.result.ok === true, { senders: senders.json, senderGone: senderGone.result });
-    const projectAddress = await call(projectAddresses.POST, ownerKey, 'POST', `/api/v1/projects/${P}/email-addresses`, { id: P }, { inbox_id: inboxId, routing_local_part: 'parity-email-co', public_address: null, enabled: true });
-    check('project email: an Owner gives the project its own address', projectAddress.status === 201 && !!projectAddress.json.data?.id, projectAddress.json);
+    const everyTool = [...await toolNames(ownerKey), ...agentTools];
+    check('project email mcp: no tool reads or changes a project email address', !everyTool.some((n) => /project_email_address/.test(n)), everyTool.filter((n) => /project_email/.test(n)));
     check('project email mcp: agents do not see the people-only project email writes', !agentTools.includes('add_project_email_domain') && agentTools.includes('list_project_email_domains'),
       agentTools.filter((n) => /project_email/.test(n)));
 

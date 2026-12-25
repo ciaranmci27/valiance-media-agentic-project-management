@@ -278,18 +278,18 @@ export function AgentRoster({ onHire }: { onHire?: () => void }) {
       {moreOpen && (
             <div id="roster-more-filters" className="animate-slideDown grid gap-3 rounded-2xl bg-white/[0.03] p-4 ring-1 ring-inset ring-white/[0.06] sm:grid-cols-2 lg:grid-cols-3">
               {roleFacets.length > 0 && (
-                <Select label="Role" size="sm" searchable value={filters.role ?? ''} onChange={(v) => update({ role: v || null })}
+                <Select label="Role" searchable value={filters.role ?? ''} onChange={(v) => update({ role: v || null })}
                   options={[{ value: '', label: 'Any role' }, ...roleFacets.map((f) => ({ value: f.value, label: `${roleLabel(f.value)} (${f.count})` }))]} />
               )}
-              <Select label="Project" size="sm" searchable value={filters.projectId ?? ''} onChange={(v) => update({ projectId: v || null })}
+              <Select label="Project" searchable value={filters.projectId ?? ''} onChange={(v) => update({ projectId: v || null })}
                 options={[{ value: '', label: 'Any project' }, ...projectFacets.map((f) => ({ value: f.value, label: `${projectNames.get(f.value) ?? 'Project'} (${f.count})` }))]} />
-              <Select label="Owner" size="sm" searchable value={filters.owner ?? ''} onChange={(v) => update({ owner: v || null })}
+              <Select label="Owner" searchable value={filters.owner ?? ''} onChange={(v) => update({ owner: v || null })}
                 options={[{ value: '', label: 'Anyone' }, ...(teamMemberId ? [{ value: 'me', label: 'Me' }] : []), ...ownerFacets.map((f) => ({ value: f.value, label: `${ownerNames.get(f.value) ?? 'Someone'} (${f.count})` }))]} />
-              <Select label="Template" size="sm" value={filters.templateKey ?? ''} onChange={(v) => update({ templateKey: v || null })}
+              <Select label="Template" value={filters.templateKey ?? ''} onChange={(v) => update({ templateKey: v || null })}
                 options={[{ value: '', label: 'Any template' }, ...templateFacets.map((f) => ({ value: f.value, label: `${templateNames.get(f.value) ?? f.value} (${f.count})` }))]} />
-                <Select label="Sort" size="sm" value={sort} onChange={(v) => setSort(v as RosterSort)}
+                <Select label="Sort" value={sort} onChange={(v) => setSort(v as RosterSort)}
                   options={[{ value: 'status', label: 'Status' }, { value: 'recent', label: 'Last active' }, { value: 'name', label: 'Name' }]} />
-                <Select label="Group" size="sm" value={group} onChange={(v) => { setGroup(v as RosterGroup); setPages(1); }}
+                <Select label="Group" value={group} onChange={(v) => { setGroup(v as RosterGroup); setPages(1); }}
                   options={[{ value: 'none', label: 'None' }, { value: 'role', label: 'Role' }, { value: 'status', label: 'Status' }, { value: 'owner', label: 'Owner' }, { value: 'template', label: 'Template' }]} />
             </div>
       )}

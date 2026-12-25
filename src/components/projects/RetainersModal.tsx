@@ -604,7 +604,6 @@ export default function RetainersModal({
                     onChange={(value) => updateSplitRow(index, { member_id: value })}
                     options={payableMembers.map((member) => ({ value: member.id, label: member.name }))}
                     placeholder="Choose a member"
-                    size="sm"
                     className="flex-1"
                   />
                   <NumberInput
@@ -615,7 +614,6 @@ export default function RetainersModal({
                     min={0}
                     max={100}
                     suffix="%"
-                    size="sm"
                     className="w-28"
                   />
                   <button
@@ -631,7 +629,6 @@ export default function RetainersModal({
             </div>
             <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
               <Button
-                size="sm"
                 variant="secondary"
                 disabled={payableMembers.length === 0}
                 onClick={() => { setSplitDirty(true); setSplitRows((rows) => [...rows, { member_id: '', percent: 50 }]); }}
@@ -640,7 +637,7 @@ export default function RetainersModal({
                 Add member
               </Button>
               {editing && splitDirty ? (
-                <DateInput label="Applies from" value={splitFrom} onChange={setSplitFrom} size="sm" />
+                <DateInput label="Applies from" value={splitFrom} onChange={setSplitFrom} />
               ) : null}
             </div>
             {!splitValid ? (
@@ -709,9 +706,9 @@ export default function RetainersModal({
                 <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-4">
                   <p className="text-[11px] font-semibold text-zinc-400">Amount history</p>
                   <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
-                    <DateInput label="Effective date" value={newAmountDate} onChange={setNewAmountDate} size="sm" className="flex-1" />
-                    <NumberInput label="Monthly amount" value={newAmount} onChange={setNewAmount} min={0} step={50} {...moneyAdornment(editing?.currency)} size="sm" className="flex-1" />
-                    <Button size="sm" onClick={() => void scheduleAmount()} disabled={busy || newAmount === ''} icon={<Plus size={14} />}>
+                    <DateInput label="Effective date" value={newAmountDate} onChange={setNewAmountDate} className="flex-1" />
+                    <NumberInput label="Monthly amount" value={newAmount} onChange={setNewAmount} min={0} step={50} {...moneyAdornment(editing?.currency)} className="flex-1" />
+                    <Button onClick={() => void scheduleAmount()} disabled={busy || newAmount === ''} icon={<Plus size={14} />}>
                       Schedule
                     </Button>
                   </div>

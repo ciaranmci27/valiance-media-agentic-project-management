@@ -109,6 +109,9 @@ const MUST_PASS: [RuleId, string, string?][] = [
   ['sparkle-icon', "import { ICONS } from '@/lib/icons';\n<ICONS.ai size={14} aria-hidden=\"true\" />"],
   ['sparkle-icon', "import { Bot, Star, Wallet } from 'lucide-react';"],
   ['sparkle-icon', '// AI used to be drawn with Sparkles; now it is the robot'],
+  ['field-height', '<TextInput inputClassName="font-mono" value={q} onChange={setQ} />'],
+  ['field-height', '<input type="checkbox" checked />'],
+  ['field-height', '<input type="text" />', UI],
   ['z-scale', '<div className="fixed inset-0 z-(--z-panel)">x</div>'],
   ['z-scale', '<thead className="sticky top-0 z-[1]">x</thead>'],
   ['z-scale', '<div className="sticky top-0 z-20">x</div>'],
@@ -116,6 +119,11 @@ const MUST_PASS: [RuleId, string, string?][] = [
   ['z-scale', '// was z-50 before the z scale'],
 ];
 for (const [rule, source, file] of MUST_PASS) check(`passes: ${rule} on ${JSON.stringify(source.slice(0, 60))}`, !has(source, rule, file), rulesIn(source, file));
+
+// Rule 25: one field height.
+check('fails: field-height on a raw text input', has('<input type="text" value={q} className="px-3 py-1" />', 'field-height') && has('<input value={q} />', 'field-height'));
+check('fails: field-height on a small field', has('<TextInput size="sm" value={q} onChange={setQ} />', 'field-height') && has('<Select size="sm" value={v} onChange={setV} options={o} />', 'field-height') && !has('<Toggle size="sm" checked={on} onChange={setOn} />', 'field-height'));
+check('fails: field-height on a field given its own height', has('<DateInput inputClassName="h-7 !py-0" value={d} onChange={setD} />', 'field-height') && has('<TextInput inputClassName="!py-0" />', 'field-height'));
 
 // Rule 17: card padding and the page body's section gap.
 const PAGE = 'src/app/(protected)/example/page.tsx';

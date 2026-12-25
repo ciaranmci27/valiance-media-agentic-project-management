@@ -97,7 +97,7 @@ export default function BillingCalendarPage() {
                   </FilterButton>
                 )}
                 <div className="min-w-0 flex-1 sm:w-40 sm:flex-none">
-                  <Select size="sm" ariaLabel="Range" value={months} onChange={setMonths} options={RANGES} />
+                  <Select ariaLabel="Range" value={months} onChange={setMonths} options={RANGES} />
                 </div>
               </>
             )}

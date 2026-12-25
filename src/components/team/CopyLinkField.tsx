@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { TextInput } from '@/components/ui/inputs/TextInput';
 
 /**
  * An invite link to pass on by hand: the link in a read-only field (click
@@ -29,20 +30,20 @@ export function CopyLinkField({ link, label = 'Invite link', className = '' }: {
 
   return (
     <div className={`flex items-center gap-1.5 ${className}`}>
-      <input
+      <TextInput
         ref={input}
         readOnly
         value={link}
         aria-label={label}
-        onFocus={(event) => event.currentTarget.select()}
-        className="min-w-0 flex-1 rounded-[var(--radius-input-sm)] bg-white/[0.04] px-2.5 py-1.5 font-mono text-[11px] text-zinc-300 ring-1 ring-inset ring-white/[0.08] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+        onFocus={() => input.current?.select()}
+        className="min-w-0 flex-1"
+        inputClassName="font-mono"
       />
       <Button
         type="button"
-        size="sm"
         variant="secondary"
         onClick={() => { void copy(); }}
-        icon={copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+        icon={copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
       >
         <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
       </Button>

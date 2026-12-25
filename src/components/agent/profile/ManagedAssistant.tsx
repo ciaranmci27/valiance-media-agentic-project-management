@@ -20,8 +20,7 @@ export default function ManagedAssistant({ agentId, view, visible, checkingAssig
   const { access, teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
   const allowed = !!teamMemberId && access?.status === 'active' && access.role !== 'guest'
-    && isModuleEnabled(access, 'agents') && hasPermission(access, 'agents.manage')
-    && (view !== 'billing' || (isModuleEnabled(access, 'billing') && hasPermission(access, 'billing.manage')));
+    && isModuleEnabled(access, 'agents') && hasPermission(access, 'agents.manage');
   const detail = useRead(allowed ? agentDetailRead(agentId, isDemoMode) : null);
   const identity = [teamMemberId, access?.role, hasPermission(access, 'api_keys.manage_all'), isDemoMode, agentId].join('/');
   const last = useFormSnapshot(identity, allowed ? detail.data : null);

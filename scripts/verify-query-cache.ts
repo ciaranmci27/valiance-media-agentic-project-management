@@ -160,6 +160,10 @@ async function routeLoading() {
     && entry('/notifications', '?view=done')[0].startsWith('notifications:done:team'));
   check('My Tasks skips agent data without agents', entry('/my-tasks').length === 2);
   check('no global route warm-up', !entry('/dashboard').length && !entry('/settings').length);
+  const agents = { ...person, modules: ['agents'] } as AccessContext;
+  check('each setup wizard is read while the workspace starts', entry('/setup/assistant', '', agents).join() === 'my-assistant'
+    && entry('/setup/ai', '', { ...agents, role: 'owner' }).join() === 'ai-server,assistant-settings');
+  check('setup reads nothing for whoever cannot use it', !entry('/setup/assistant').length && !entry('/setup/assistant', '', { ...agents, role: 'guest' }).length && !entry('/setup/ai', '', agents).length);
   const calendar = billingCalendarRead('2026-08-31', 6);
   check('forecast keys include the actual first and last day of this range', calendar.key.includes('2026-08-31:2027-02-28'));
   check('leap February keeps its last day', billingCalendarRead('2023-08-31', 6).key.endsWith('2024-02-29'));

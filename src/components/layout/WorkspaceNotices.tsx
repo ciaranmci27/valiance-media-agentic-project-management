@@ -20,12 +20,12 @@ export function WorkspaceNotices() {
   const watch = canWatchAiServer(access, teamMemberId, isDemoMode);
   const server = useRead(watch ? aiServerRead : null);
   const [dismissed, setDismissed] = useState<{ member: string; since: string } | null>(null);
-  const issue = agentSetupNotice(server.data?.heartbeat?.down_since, pathname, tab,
+  const issue = agentSetupNotice(server.data?.heartbeat, pathname, tab,
     dismissed && dismissed.member === teamMemberId ? dismissed.since : null);
 
   if (!teamMemberId || !issue) return update;
   return (
-    <AnnouncementBar tone="warning" href={issue.href} action="Check setup" dismissLabel="Dismiss this outage"
+    <AnnouncementBar tone="warning" href={issue.href} action={issue.action} external={issue.external} dismissLabel="Dismiss this outage"
       onDismiss={() => setDismissed({ member: teamMemberId, since: issue.since })}>
       {issue.message}
     </AnnouncementBar>

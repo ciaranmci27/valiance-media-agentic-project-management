@@ -210,12 +210,11 @@ export function PortalSettingsPanel({ projectId }: PortalSettingsPanelProps) {
               <div className="space-y-1.5">
                 <p className="text-xs text-zinc-500 truncate">{origin}/portal/</p>
                 <div className="flex items-center gap-1">
-                  <input
+                  <TextInput
                     ref={slugInputRef}
-                    type="text"
                     aria-label="Portal link ending"
                     value={localSlug}
-                    onChange={(e) => setLocalSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+                    onChange={(value) => setLocalSlug(value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleSlugSave();
                       if (e.key === 'Escape') {
@@ -223,7 +222,7 @@ export function PortalSettingsPanel({ projectId }: PortalSettingsPanelProps) {
                         setEditingSlug(false);
                       }
                     }}
-                    className="flex-1 min-w-0 px-3 py-2 bg-surface-raised border border-brand-500/30 ring-2 ring-brand-500/30 rounded-lg text-sm text-zinc-100 outline-none placeholder:text-zinc-600"
+                    className="flex-1 min-w-0"
                     placeholder="project-slug"
                     autoFocus
                   />
@@ -236,7 +235,7 @@ export function PortalSettingsPanel({ projectId }: PortalSettingsPanelProps) {
               </div>
             ) : (
               <div className="flex items-center gap-1">
-                <div className="flex-1 min-w-0 flex items-center gap-2 px-3 py-2 bg-white/[0.03] border border-white/[0.08] rounded-lg text-sm text-zinc-300">
+                <div className="flex-1 min-w-0 flex items-center gap-2 px-3 py-[7px] bg-white/[0.03] border border-white/[0.08] rounded-input text-sm text-zinc-300">
                   <Link2 size={14} className="text-zinc-500 flex-shrink-0" aria-hidden="true" />
                   <span className="truncate" title={portalUrl}>{portalUrl.replace(/^https?:\/\//, '')}</span>
                 </div>
@@ -429,7 +428,6 @@ export function PortalSettingsPanel({ projectId }: PortalSettingsPanelProps) {
           }}
           placeholder="Welcome to your project portal! Here you can track progress and download shared files."
           rows={4}
-          size="sm"
         />
       </RailCard>
 

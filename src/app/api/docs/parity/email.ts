@@ -121,7 +121,7 @@ export const EMAIL_ENDPOINTS: EndpointDoc[] = [
   // ─── Your addresses and domains ─────────────────────────────────────
   {
     method: 'GET', path: '/api/v1/inbox/addresses', group: GROUP, scopes: MANAGE_READ,
-    description: 'Settings > Email > Your addresses: addresses (each with project_id, owner_member_id, inbox and enabled), domains (yours: mail to any address on one reads as written to you), the inboxes an address may deliver to, relay_domain, and with review=true the addresses recent mail arrived on that nobody listed (unlisted). MCP: list_email_addresses.',
+    description: 'Settings > Email > Your addresses: addresses (each with owner_member_id, routing_address when it has a relay address of its own, inbox_id, enabled and last_received_at), domains (yours: mail to any address on one reads as written to you), the inboxes an address may deliver to, relay_domain, and with review=true the addresses recent mail arrived on that nobody listed (unlisted). MCP: list_email_addresses.',
     queryParams: [{ name: 'review', type: 'boolean', description: 'true also scans recent mail for unlisted addresses' }],
   },
   {
@@ -129,7 +129,6 @@ export const EMAIL_ENDPOINTS: EndpointDoc[] = [
     description: 'Adds an address people write to. 409 when it is already listed or is an inbox\'s own address. 201 with the address. MCP: add_email_address.',
     body: [
       { name: 'address', type: 'string', required: true, description: 'In full, like hello@yourdomain.com' },
-      { name: 'project_id', type: 'uuid | null', required: true, description: 'Its mail is filed on this project, or null' },
       { name: 'owner_member_id', type: 'uuid | null', required: true, description: "A person's, or null for the company" },
       { name: 'inbox_id', type: 'uuid', required: false, description: 'The inbox it delivers to (default the first one on)' },
     ],
@@ -139,7 +138,6 @@ export const EMAIL_ENDPOINTS: EndpointDoc[] = [
     description: 'Changes one of your addresses; send only what changes. MCP: update_email_address.',
     params: [{ name: 'id', type: 'uuid', required: true, description: 'The address' }],
     body: [
-      { name: 'project_id', type: 'uuid | null', required: false, description: 'Its project' },
       { name: 'owner_member_id', type: 'uuid | null', required: false, description: 'Whose it is (null: the company)' },
       { name: 'enabled', type: 'boolean', required: false, description: 'On or off' },
       { name: 'inbox_id', type: 'uuid', required: false, description: 'The inbox it delivers to' },
@@ -190,32 +188,6 @@ export const EMAIL_ENDPOINTS: EndpointDoc[] = [
   },
 
   // ─── A project's email ──────────────────────────────────────────────
-  {
-    method: 'GET', path: '/api/v1/projects/:id/email-addresses', group: GROUP, scopes: PROJECT_READ,
-    description: `A project's own email addresses: mail to one lands in its inbox, filed on this project. ${OFF} MCP: list_project_email_addresses.`,
-    params: [{ name: 'id', type: 'uuid', required: true, description: 'The project' }],
-  },
-  {
-    method: 'POST', path: '/api/v1/projects/:id/email-addresses', group: GROUP, scopes: PROJECT_WRITE,
-    description: `Gives the project an address of its own, with a relay address of its own. ${OFF} 201 with the address. MCP: add_project_email_address.`,
-    params: [{ name: 'id', type: 'uuid', required: true, description: 'The project' }],
-    body: [
-      { name: 'inbox_id', type: 'uuid', required: true, description: 'The inbox its mail lands in' },
-      { name: 'routing_local_part', type: 'string', required: true, description: "Empty takes public_address's local part" },
-      { name: 'public_address', type: 'string | null', required: true, description: 'What people write to' },
-      { name: 'enabled', type: 'boolean', required: true, description: 'On or off' },
-    ],
-  },
-  {
-    method: 'PATCH', path: '/api/v1/projects/:id/email-addresses/:addressId', group: GROUP, scopes: PROJECT_WRITE,
-    description: `Changes a project's address in place (a new routing address retires the old one) or turns it on or off; send only what changes. ${OFF} MCP: update_project_email_address.`,
-    params: [{ name: 'id', type: 'uuid', required: true, description: 'The project' }, { name: 'addressId', type: 'uuid', required: true, description: 'The address' }],
-  },
-  {
-    method: 'DELETE', path: '/api/v1/projects/:id/email-addresses/:addressId', group: GROUP, scopes: PROJECT_WRITE,
-    description: `Removes a project's address; conversations it filed keep their project. ${OFF} MCP: remove_project_email_address.`,
-    params: [{ name: 'id', type: 'uuid', required: true, description: 'The project' }, { name: 'addressId', type: 'uuid', required: true, description: 'The address' }],
-  },
   {
     method: 'GET', path: '/api/v1/projects/:id/email-domains', group: GROUP, scopes: PROJECT_READ,
     description: `Sender domains: mail from any address at one maps to this project. ${OFF} MCP: list_project_email_domains.`,

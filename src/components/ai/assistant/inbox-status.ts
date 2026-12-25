@@ -43,7 +43,7 @@ export function personalSorting({ connected, enabled, state, inboxes }: Facts): 
     return { accessReady: false, action: 'repair', summary: 'Inbox needs repair', message: 'An inbox is missing access or a handler. Repair restores access and assignments.' };
   }
   if (state !== 'working') {
-    const reason = { paused: 'paused by you', on_hold: 'on hold', broken: 'unavailable', getting_ready: 'still getting ready' };
+    const reason = { paused: 'paused by you', on_hold: 'paused', broken: 'unavailable', getting_ready: 'still starting' };
     return { accessReady: false, action: null, summary: 'Inbox sorting paused', message: `Sorting waits while your assistant is ${reason[state]}.` };
   }
   if (inboxes.includes('unavailable')) {

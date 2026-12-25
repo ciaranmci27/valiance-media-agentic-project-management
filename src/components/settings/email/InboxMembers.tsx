@@ -169,7 +169,7 @@ export function InboxMembers({ inboxId, sortingAgents, onChange }: {
               </div>
               <div className="ml-auto flex items-center gap-1">
                 <div className="w-32">
-                  <Select size="sm" ariaLabel={`Role of ${member.name}`} value={roles.value(member.id, member.role)} options={rolesFor(member)} disabled={busy}
+                  <Select ariaLabel={`Role of ${member.name}`} value={roles.value(member.id, member.role)} options={rolesFor(member)} disabled={busy}
                     onChange={(value) => { if (value !== roles.value(member.id, member.role)) void setRole(member, value as InboxMemberRole); }} />
                 </div>
                 <IconButton icon={<X />} label={`Remove ${member.name}`} size="sm" tone="danger" disabled={busy} onClick={() => void remove(member)} />
@@ -183,15 +183,15 @@ export function InboxMembers({ inboxId, sortingAgents, onChange }: {
 
       <div className="flex flex-wrap items-end gap-3">
         <div className="min-w-[200px] flex-1">
-          <Select size="sm" label="Add people or groups" visibleLabel="Add people or groups" searchable value={pick} onChange={setPick} options={options}
+          <Select label="Add people or groups" visibleLabel="Add people or groups" searchable value={pick} onChange={setPick} options={options}
             placeholder={options.length ? 'Choose someone' : 'Everyone is in it'} disabled={busy || options.length === 0} />
         </div>
         <div className="w-32">
-          <Select size="sm" label="As" value={pickRole} onChange={(value) => setPickRole(value as InboxMemberRole)} options={ROLE_OPTIONS} disabled={busy} />
+          <Select label="As" value={pickRole} onChange={(value) => setPickRole(value as InboxMemberRole)} options={ROLE_OPTIONS} disabled={busy} />
         </div>
-        <Button size="sm" variant="secondary" icon={<Plus size={14} aria-hidden="true" />} onClick={() => void add()} disabled={busy || !pick || !!issue}>Add</Button>
+        <Button variant="secondary" icon={<Plus size={14} aria-hidden="true" />} onClick={() => void add()} disabled={busy || !pick || !!issue}>Add</Button>
         {isOwner && myId && !meIn && (
-          <Button size="sm" variant="ghost" icon={<UserPlus size={14} aria-hidden="true" />} disabled={busy}
+          <Button variant="ghost" icon={<UserPlus size={14} aria-hidden="true" />} disabled={busy}
             onClick={() => void run(() => client.addMe(inboxId, myId), 'You are in it now')}>Add me</Button>
         )}
       </div>

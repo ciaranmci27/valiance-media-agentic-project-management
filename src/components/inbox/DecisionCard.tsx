@@ -137,7 +137,6 @@ export function DecisionCard({ triage, agentName, canDraft, onSend, onNothing, s
                     value={other[index]}
                     onChange={(value) => setOther((values) => values.map((v, i) => (i === index ? value : v)))}
                     onKeyDown={onKeyDown}
-                    size="sm"
                     rows={2}
                     autoResize
                     maxHeight={140}
@@ -157,7 +156,6 @@ export function DecisionCard({ triage, agentName, canDraft, onSend, onNothing, s
             value={note}
             onChange={setNote}
             onKeyDown={onKeyDown}
-            size="sm"
             rows={1}
             autoResize
             maxHeight={140}
@@ -173,7 +171,6 @@ export function DecisionCard({ triage, agentName, canDraft, onSend, onNothing, s
             value={draftText}
             onChange={setDraftText}
             onKeyDown={onKeyDown}
-            size="sm"
             rows={2}
             autoResize
             maxHeight={160}

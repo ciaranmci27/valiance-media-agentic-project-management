@@ -1,43 +1,55 @@
 import { z } from 'zod';
+import { hasPermission, isModuleEnabled, type AccessContext } from '@/lib/access-control';
 import type { BriefSectionKey } from '@/lib/project-brief';
 import type { AssistantSwitch, MyAssistantView } from '@/lib/assistant';
 
 /**
- * Setting up your own assistant, in plain words: the steps of the
- * wizard on AI > Your assistant, where each person's progress is kept
- * (assistant_preferences.setup, so it resumes on any device), what it does
- * and does not do, the example requests to try, asking an Owner for one, and
- * what it remembers about you. Client-safe: no server code here.
+ * Setting up your own assistant, in plain words: the steps of the full-screen
+ * wizard at /setup/assistant, where each person's progress is kept
+ * (assistant_preferences.setup, so it resumes on any device), the example
+ * requests to try, asking an Owner for one, and what it remembers about you.
+ * Client-safe: no server code here.
  *
  * The steps, one thing per screen (DESIGN.md Rule 18):
- * - meet: choose a useful first request, without leaving PM;
- * - inbox: verify forwarding and choose which mail to share. It comes before
- *   may_do, so Sort my inbox can be turned on there;
- * - may_do: what it may do for you (eligible switches, plain words);
- * - chat: where you talk to it: the app always, and a chat app if linked;
- * - try: example requests that open the chat with the words filled in.
+ * - name: its name and picture;
+ * - help: what it helps with, each choice really turned on;
+ * - email: connect and share an inbox, only when they want help with email;
+ * - hello: a real message and its real reply. Optional: skipping it finishes setup too.
  */
 
+/**
+ * The stored step keys, also the API's (PATCH /api/workspace/assistant, v1
+ * and MCP). They are older than the wizard's own steps, so they stay as they
+ * are: chat (linking a chat account) is still accepted but is no step now.
+ */
 export const SETUP_STEPS = ['meet', 'inbox', 'may_do', 'chat', 'try'] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
 export type SetupStepState = 'done' | 'skipped';
 
-export const SETUP_STEP_LABELS: Record<SetupStep, string> = {
-  meet: 'Your goal',
-  may_do: 'What it may do',
-  inbox: 'Your inbox',
-  chat: 'Where you talk',
-  try: 'Review',
+/** The wizard's steps, in order. */
+export const WIZARD_STEPS = ['name', 'help', 'email', 'hello'] as const;
+export type WizardStep = (typeof WIZARD_STEPS)[number];
+
+export const WIZARD_STEP_LABELS: Record<WizardStep, string> = {
+  name: 'Name it',
+  help: 'What it does',
+  email: 'Your email',
+  hello: 'Say hello',
 };
 
-/** Which steps a step may be skipped from: only the optional ones. */
-export const SKIPPABLE_STEPS: readonly SetupStep[] = ['inbox', 'chat'];
+/** The stored key each wizard step is kept under. */
+export const STORED_STEP: Record<WizardStep, SetupStep> = { name: 'meet', help: 'may_do', email: 'inbox', hello: 'try' };
+
+/** Which stored steps may be skipped: only the optional ones. */
+export const SKIPPABLE_STEPS: readonly SetupStep[] = ['inbox', 'chat', 'try'];
 
 /** What is stored: each step's state, and when the person finished. */
 export interface AssistantSetupStored {
   steps: Partial<Record<SetupStep, SetupStepState>>;
   finished_at: string | null;
   deferred?: boolean;
+  /** Whether they want help with email. Missing: they have not said. */
+  email?: boolean;
 }
 
 export const EMPTY_SETUP: AssistantSetupStored = { steps: {}, finished_at: null };
@@ -52,7 +64,11 @@ export function readSetup(stored: unknown): AssistantSetupStored {
     if (state === 'done' || (state === 'skipped' && SKIPPABLE_STEPS.includes(step))) steps[step] = state;
   }
   const finished = typeof value.finished_at === 'string' && !Number.isNaN(Date.parse(value.finished_at)) ? value.finished_at : null;
-  return { steps, finished_at: finished, ...(value.deferred === true && !finished ? { deferred: true } : {}) };
+  return {
+    steps, finished_at: finished,
+    ...(value.deferred === true && !finished ? { deferred: true } : {}),
+    ...(typeof value.email === 'boolean' ? { email: value.email } : {}),
+  };
 }
 
 /** PATCH /api/workspace/assistant's setup: one step marked done or skipped (null clears it), or the whole setup started again. */
@@ -61,69 +77,98 @@ export const setupChangeSchema = z.union([
     step: z.enum(SETUP_STEPS),
     state: z.enum(['done', 'skipped']).nullable(),
   }).strict().refine((change) => change.state !== 'skipped' || SKIPPABLE_STEPS.includes(change.step), {
-    message: `Only ${SKIPPABLE_STEPS.join(' and ')} can be skipped`,
+    message: `Only ${SKIPPABLE_STEPS.join(', ')} can be skipped`,
     path: ['state'],
   }),
   z.object({ reset: z.literal(true) }).strict(),
   z.object({ deferred: z.boolean() }).strict(),
+  z.object({ email: z.boolean() }).strict(),
 ]);
 export type SetupChange = z.infer<typeof setupChangeSchema>;
 
-/** A change applied to what is stored; finishing the last open step stamps finished_at (at `now`). */
-export function applySetupChange(current: AssistantSetupStored, change: SetupChange, now = new Date().toISOString()): AssistantSetupStored {
+/**
+ * A change applied to what is stored. Saying hello or skipping it (try) finishes setup and
+ * stamps finished_at (at `now`), but only once the assistant's abilities have
+ * loaded (`ready`): before that nobody could have chosen any.
+ */
+export function applySetupChange(current: AssistantSetupStored, change: SetupChange, now = new Date().toISOString(), ready = true): AssistantSetupStored {
   if ('reset' in change) return { steps: {}, finished_at: null };
   if ('deferred' in change) return { ...current, deferred: change.deferred };
+  const kept: AssistantSetupStored = { steps: current.steps, finished_at: current.finished_at, ...(current.email === undefined ? {} : { email: current.email }) };
   const steps = { ...current.steps };
-  if (change.state === null) delete steps[change.step];
-  else steps[change.step] = change.state;
-  const finished = change.step === 'try' && change.state === 'done' ? current.finished_at ?? now : change.step === 'try' && change.state === null ? null : current.finished_at;
-  return { steps, finished_at: finished };
+  if ('email' in change) {
+    // Wanting email again opens a step they skipped before.
+    if (change.email && steps.inbox === 'skipped') delete steps.inbox;
+    return { ...kept, steps, email: change.email };
+  }
+  const { step, state } = change;
+  if (state === null) delete steps[step];
+  else steps[step] = state;
+  if (step !== 'try') return { ...kept, steps };
+  if (state === null) return { ...kept, steps, finished_at: null };
+  if (!ready && !current.finished_at) {
+    delete steps.try;
+    return { ...kept, steps };
+  }
+  return { ...kept, steps, finished_at: current.finished_at ?? now };
 }
 
-/** What the wizard knows about the person beyond what they stored. */
-export interface SetupFacts {
-  /** The person has an address. This alone never verifies forwarding. */
-  hasInbox: boolean;
-  /** Connected or eligible to connect, according to the assistant policy. */
-  inboxAvailable: boolean;
-  hasControls?: boolean;
-  /** They linked a chat account the assistant answers on. */
-  chatLinked: boolean;
-  chatAvailable?: boolean;
+type SetupView = Pick<MyAssistantView, 'assistant' | 'capabilities'>;
+
+/**
+ * Whether the server has said what this assistant can do. Until its key is
+ * collected the lists come back empty, which means "not known yet", never
+ * "it can do nothing".
+ */
+export function abilitiesLoaded({ assistant, capabilities }: SetupView): boolean {
+  if (!assistant || !capabilities) return false;
+  return capabilities.configurable.length > 0 || capabilities.inboxSetup || assistant.state === 'working';
 }
 
-export interface SetupProgress {
-  /** The steps this person goes through, in order (inbox left out when the workspace has no Inbox). */
-  steps: { key: SetupStep; label: string; state: SetupStepState | null }[];
-  /** Steps done or skipped. */
-  handled: number;
-  total: number;
-  /** The first step still open, or null when every one is done or skipped. */
-  next: SetupStep | null;
+export interface AssistantSetupStatus {
+  /** They finished once, saying hello or skipping it. It stays finished whatever is offered later. */
   finished: boolean;
+  /** Something only they can choose is still open. Saying hello never counts: it is optional. */
+  needed: boolean;
+  /** They chose Finish later. */
+  deferred: boolean;
+  /** The assistant's abilities have loaded: without them setup cannot be finished. */
+  ready: boolean;
+  /** The steps this person goes through, in order. */
+  steps: { key: WizardStep; label: string; state: SetupStepState | null }[];
+  /** The steps still open; empty once finished. */
+  left: { key: WizardStep; label: string }[];
+  /** Where the wizard opens: the first open step, or null once finished. */
+  next: WizardStep | null;
+}
+
+/** Whether this person may connect an inbox of their own here at all. */
+export function emailInWorkspace(access: AccessContext | null | undefined): boolean {
+  return isModuleEnabled(access, 'inbox') && hasPermission(access, 'inbound_email.personal');
+}
+
+/** Whether they want help with email: what they said, else what they already use. */
+export function wantsEmail({ assistant }: SetupView): boolean {
+  if (!assistant) return false;
+  return assistant.setup?.email ?? (assistant.setup?.steps.inbox === 'done' || assistant.preferences.switches.sort_inbox);
 }
 
 /**
- * Where the person stands: a step is done when they said so, or when the app
- * already sees it done (a chat account they linked).
- * Setup is finished once every step is done or skipped.
+ * Where a person stands with setting up their assistant, or null while they
+ * have none. Only their own choice adds or removes a step (email); what the
+ * assistant can do right now never does, so nothing vanishes while it starts.
  */
-export function setupProgress(stored: AssistantSetupStored, facts: SetupFacts): SetupProgress {
-  // Newly available options belong in Settings once setup is complete.
-  const keys = SETUP_STEPS.filter((step) => {
-    if (step === 'inbox') return facts.inboxAvailable && (!stored.finished_at || !!stored.steps.inbox);
-    if (step === 'chat') return facts.chatAvailable !== false && (!stored.finished_at || !!stored.steps.chat || facts.chatLinked);
-    if (step === 'may_do') return facts.hasControls !== false && (!stored.finished_at || !!stored.steps.may_do);
-    return true;
-  });
-  const steps = keys.map((key) => {
-    let state: SetupStepState | null = stored.steps[key] ?? null;
-    if (key === 'chat' && facts.chatLinked) state = 'done';
-    return { key, label: SETUP_STEP_LABELS[key], state };
-  });
-  const handled = steps.filter((step) => step.state !== null).length;
-  const next = steps.find((step) => step.state === null)?.key ?? null;
-  return { steps, handled, total: steps.length, next, finished: next === null };
+export function assistantSetupStatus(view: SetupView | null | undefined, access: AccessContext | null | undefined): AssistantSetupStatus | null {
+  if (!view?.assistant) return null;
+  const stored = view.assistant.setup ?? EMPTY_SETUP;
+  const finished = !!stored.finished_at;
+  const email = emailInWorkspace(access) && wantsEmail(view);
+  const steps = WIZARD_STEPS.filter((key) => key !== 'email' || email)
+    .map((key) => ({ key, label: WIZARD_STEP_LABELS[key], state: stored.steps[STORED_STEP[key]] ?? null }));
+  // Without finished_at the last step is still open, whatever an older app stored.
+  const left = finished ? [] : steps.filter(({ key, state }) => key === 'hello' || state === null).map(({ key, label }) => ({ key, label }));
+  const needed = left.some(({ key }) => key !== 'hello');
+  return { finished, needed, deferred: !finished && !!stored.deferred, ready: abilitiesLoaded(view), steps, left, next: left[0]?.key ?? null };
 }
 
 // ── What it is, does and does not ─────────────────────────────────────────

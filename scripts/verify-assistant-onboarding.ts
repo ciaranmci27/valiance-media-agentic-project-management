@@ -1,23 +1,15 @@
 /** Welcome choices never imply consent, an assignment or a successful test. */
 import assert from 'node:assert/strict';
-import { availableAssistantView, connectionBlock, finalSetupStep } from '../src/components/ai/assistant/assistant-view';
+import { availableAssistantView, connectionBlock } from '../src/components/ai/assistant/assistant-view';
 import type { AccessContext } from '../src/lib/access-control';
-import type { AssistantCapabilities } from '../src/lib/assistant';
+import { DEFAULT_PREFERENCES, DEFAULT_SWITCHES, type AssistantCapabilities, type AssistantState, type MyAssistantView } from '../src/lib/assistant';
 import type { FeatureOption, PersonalOptions } from '../src/lib/assistant-management';
-import { personalGoals } from '../src/lib/setup/personal-goals';
+import { helpItems, type HelpItem } from '../src/lib/setup/personal-goals';
+import { awayWords } from '../src/components/setup/assistant/AssistantAway';
+import { EMPTY_SETUP } from '../src/lib/assistant-setup';
+import { DEMO_MY_ASSISTANT } from '../src/lib/assistant-demo';
 import { accessImpact, opensAccess } from '../src/lib/setup/delegation-preview';
-import { assistantSetupState, recipients, sameAssignments } from '../src/lib/setup/assistant-onboarding';
-
-
-assert.equal(assistantSetupState(false, 1, 1), 'off');
-assert.equal(assistantSetupState(true, undefined, undefined), 'checking');
-assert.equal(assistantSetupState(true, 0, undefined), 'checking');
-assert.equal(assistantSetupState(true, undefined, 0), 'checking');
-assert.equal(assistantSetupState(true, 0, 0), 'first');
-assert.equal(assistantSetupState(true, 1, undefined), 'existing');
-assert.equal(assistantSetupState(true, undefined, 1), 'existing');
-assert.equal(assistantSetupState(true, 0, 1), 'existing');
-console.log('Workspace setup: existing rules or assignments take precedence. First use waits for both reads.');
+import { recipients, sameAssignments } from '../src/lib/setup/assistant-onboarding';
 
 const one = { person: { id: '1', name: 'Avery' }, setup_id: 'a', template_key: 'personal-assistant', agent_id: null };
 const two = { ...one, person: { id: '2', name: 'Avery' } };
@@ -45,52 +37,65 @@ console.log('Delegation: wider limits prompt and related access appears once.');
 const person: AccessContext = {
   role: 'member', member_id: 'me', status: 'active', project_ids: [], app_permissions: ['*'], api_permissions: ['*'],
 };
-const narrow: AssistantCapabilities = { configurable: [], enabled: [], actions: [], inboxSetup: false, revocable: ['read_reports'] };
-const request: FeatureOption = { setting: 'read_work', actions: ['projects.read'], includes: [], action: 'request', reason: 'request' };
-const offers: PersonalOptions = {
-  agent_id: 'mine', version: 'one', adoption: false, adopted: false,
-  options: [
-    request,
-    { ...request, setting: 'read_clients', actions: ['contacts.read'], action: 'enable', reason: 'choice' },
-    { ...request, setting: 'read_reports', actions: ['reports.read'] },
-    { ...request, setting: 'draft_invoices', actions: ['invoices.draft'] },
-    { ...request, setting: 'sort_inbox', actions: ['inbox.triage'], action: 'connect', reason: 'mailbox' },
-  ],
-};
-const goals = (access = person, options: PersonalOptions | undefined = offers) => personalGoals(access, 'mine', narrow, options);
-assert.deepEqual(personalGoals(person, 'mine', narrow, undefined), []);
-assert.deepEqual(goals(person, { ...offers, agent_id: 'old' }), []);
-assert.deepEqual(goals({ ...person, role: 'guest' }), []);
-assert.deepEqual(goals({ ...person, status: 'suspended' }), []);
-assert.deepEqual(goals({ ...person, modules: ['agents', 'billing'] }).map(g => g.value), ['projects.read']);
-assert.deepEqual(goals({ ...person, modules: [] }), []);
-assert.deepEqual(goals({ ...person, app_permissions: ['projects.read'], api_permissions: [] }), []);
-assert.deepEqual(goals({ ...person, app_permissions: ['invoices.read'], api_permissions: ['invoices.read'] }).map(g => g.value), ['reports.read']);
-assert.deepEqual(goals({ ...person, app_permissions: ['inbound_email.personal'], api_permissions: [] }).map(g => g.value), ['inbox.triage']);
-const available = goals();
-assert.equal(available.length, 5);
-assert.equal(available.find(g => g.value === 'projects.read')?.href, '/ai?tab=assistant&view=settings&action=projects.read');
-assert.equal(available.find(g => g.value === 'projects.read')?.action, 'request');
-assert.equal(available.find(g => g.value === 'contacts.read')?.action, 'enable');
-assert.ok(!available.some(g => g.value === 'tasks.read'));
-assert.deepEqual(goals(person, { ...offers, options: [
-  { ...request, action: 'repair', reason: 'restricted' }, { ...request, action: 'pending', reason: 'waiting' },
-  { ...request, action: 'connect', reason: 'manual' }, { ...request, actions: ['tasks.create'] },
-] }), []);
-const controls = personalGoals(person, 'mine', { ...narrow, configurable: ['create_tasks', 'remind_me', 'read_work'] }, undefined);
-assert.ok(controls.some(g => g.href.endsWith('#assistant-switch-create_tasks')));
-assert.ok(controls.some(g => g.href.endsWith('#assistant-switch-remind_me')));
-assert.ok(!controls.some(g => g.value === 'projects.read' || g.value === 'tasks.read'));
-const taskRead = { ...narrow, configurable: ['read_work'], enabled: ['read_work'], actions: ['tasks.read'] } satisfies AssistantCapabilities;
-const mixed = personalGoals(person, 'mine', taskRead, { ...offers, options: [{ ...request, actions: ['tasks.read', 'projects.read'] }] });
-assert.deepEqual(mixed.map(g => [g.value, g.action]), [['tasks.read', 'review'], ['projects.read', 'request']]);
-const directory = personalGoals(person, 'mine', taskRead, { ...offers, options: [
-  { ...request, setting: 'read_team', actions: ['team.read'] },
-] });
-assert.deepEqual(directory.map(g => [g.value, g.action]), [['tasks.read', 'review'], ['team.read', 'request']]);
-assert.equal(personalGoals(person, 'mine', { ...narrow, inboxSetup: true })[0]?.href, '/ai?tab=assistant&view=settings#sort-inbox');
-assert.deepEqual(personalGoals({ ...person, modules: ['agents'] }, 'mine', { ...narrow, inboxSetup: true }), []);
-console.log('Personal goals: direct controls and exact requests only, including when no chat prompts are enabled.');
+const none: AssistantCapabilities = { configurable: [], enabled: [], actions: [], inboxSetup: false, revocable: ['read_reports'] };
+const viewOf = (capabilities: AssistantCapabilities, change: Partial<NonNullable<MyAssistantView['assistant']>> = {}) => ({
+  capabilities, assistant: { ...DEMO_MY_ASSISTANT.assistant!, id: 'mine', setup: EMPTY_SETUP, preferences: DEFAULT_PREFERENCES, ...change },
+});
+const offer: FeatureOption = { setting: 'read_work', actions: ['projects.read'], includes: [], action: 'request', reason: 'request' };
+const offered = (...options: FeatureOption[]): PersonalOptions => ({ agent_id: 'mine', version: 'one', adoption: false, adopted: false, options });
+const states = (items: HelpItem[]) => items.map(item => item.key + ':' + item.state).join(' ');
+const some: AssistantCapabilities = { ...none, configurable: ['read_work', 'create_tasks', 'remember'], enabled: ['read_work', 'create_tasks'] };
+
+assert.equal(states(helpItems(person, viewOf(some))), 'read_work:on create_tasks:on remember:off', 'Real switches, as they are set. Nothing the server did not offer.');
+assert.equal(states(helpItems(person, viewOf(none))), '', 'A saved leftover is not something to turn on.');
+for (const access of [null, { ...person, role: 'guest' }, { ...person, status: 'suspended' }, { ...person, modules: [] }] as (AccessContext | null)[]) {
+  assert.deepEqual(helpItems(access, viewOf(some)), []);
+}
+
+// What an Owner must allow says so. What leads nowhere from here stays away.
+const offers = offered(
+  { ...offer, setting: 'track_time', actions: ['time.edit'], action: 'enable', reason: 'choice', includes: ['read_time'] },
+  { ...offer, setting: 'read_clients', actions: ['contacts.read'] },
+  { ...offer, setting: 'draft_invoices', actions: ['invoices.draft'], action: 'pending', reason: 'waiting' },
+  { ...offer, setting: 'remind_me', actions: ['reminders.create'], action: 'repair', reason: 'restricted' },
+);
+assert.equal(states(helpItems(person, viewOf(some), offers)), 'read_work:on create_tasks:on remember:off track_time:grant read_clients:ask draft_invoices:waiting');
+assert.equal(helpItems(person, viewOf(some), offered({ ...offer, setting: 'read_clients', reason: 'declined' })).at(-1)?.declined, true);
+assert.equal(states(helpItems(person, viewOf(some), { ...offers, agent_id: 'old' })), states(helpItems(person, viewOf(some))), 'Another assistant\'s offers never show.');
+assert.equal(states(helpItems({ ...person, modules: ['agents', 'time', 'billing'] }, viewOf(some), offers)), 'read_work:on create_tasks:on remember:off track_time:grant draft_invoices:waiting', 'No clients here, so nothing about clients.');
+assert.equal(states(helpItems({ ...person, app_permissions: ['tasks.read'], api_permissions: ['tasks.read'] }, viewOf(some), offers)), 'read_work:on remember:off');
+const billing = { ...some, configurable: [...some.configurable, 'read_billing' as const], enabled: ['read_billing' as const] };
+assert.equal(states(helpItems(person, viewOf(billing))).includes('read_billing:on'), true);
+assert.equal(states(helpItems(person, viewOf(billing), offers)).includes('read_billing'), false, 'One row about invoices, the fuller one first.');
+
+// Email is one row. It can be chosen before the assistant is ready, since the inbox is the person's own.
+const email = (capabilities: AssistantCapabilities, change = {}, options?: PersonalOptions, access = person) =>
+  helpItems(access, viewOf(capabilities, change), options).find(item => item.key === 'email')?.state;
+assert.equal(email(some), undefined);
+assert.equal(email({ ...some, inboxSetup: true }), 'off');
+assert.equal(email({ ...some, inboxSetup: true }, { setup: { ...EMPTY_SETUP, email: true } }), 'on');
+assert.equal(email({ ...some, configurable: ['sort_inbox'] }, { preferences: { ...DEFAULT_PREFERENCES, switches: { ...DEFAULT_SWITCHES, sort_inbox: true } } }), 'on');
+assert.equal(email({ ...some, inboxSetup: true }, {}, undefined, { ...person, modules: ['agents'] }), undefined);
+const sorting = { ...offer, setting: 'sort_inbox' as const, actions: ['inbox.triage'] };
+assert.equal(email(some, {}, offered(sorting)), 'ask');
+assert.equal(email(some, {}, offered({ ...sorting, action: 'enable', reason: 'choice' })), 'grant');
+assert.equal(email(some, {}, offered({ ...sorting, action: 'connect', reason: 'mailbox' })), 'off');
+
+// Still starting: the server lists nothing yet, which must not read as "it can do nothing".
+const starting = helpItems(person, viewOf(none, { state: 'getting_ready' }));
+assert.ok(starting.length > 5 && starting.every(item => item.state === (item.key === 'email' ? 'off' : 'later')), states(starting));
+assert.ok(!helpItems({ ...person, modules: ['agents'] }, viewOf(none, { state: 'getting_ready' })).some(item => ['email', 'read_clients', 'draft_invoices', 'read_billing', 'track_time'].includes(item.key)));
+console.log('What it helps with: real switches and exact requests only, fitted to the workspace, also while it starts.');
+
+const away = (state: AssistantState, change: Partial<Parameters<typeof awayWords>[0]> = {}, owner = false) => awayWords({ name: 'Sage', state, reason: null, fixer: 'admin', ...change }, owner);
+assert.match(away('getting_ready'), /moves on by itself/);
+assert.match(away('paused'), /Resume/);
+assert.match(away('broken', { reason: 'offline' }), /admin has been told/);
+assert.match(away('broken', { reason: 'no_key', fixer: 'settings' }), /Ask an Owner/);
+assert.doesNotMatch(away('broken', { reason: 'no_key', fixer: 'settings' }, true), /Ask an Owner|told/);
+assert.match(away('on_hold', { reason: 'budget_used_up' }), /budget is used up/);
+assert.match(away('on_hold', { reason: 'paused_by_admin', host_down: true }), /admin paused.*not responding.*told/);
+console.log('Why it cannot answer: each state says what is happening and who can fix it.');
 
 // The header, tabs and content must agree even on an inaccessible bookmark.
 const noAssignment = { access: { assistantContent: true }, assistant: { assistant: null } };
@@ -102,7 +107,7 @@ assert.equal(availableAssistantView('profile', assigned, false), 'profile');
 assert.equal(availableAssistantView('profile', assigned, true), 'overview');
 assert.equal(availableAssistantView('profile', { ...noAssignment, assistant: null }, true, { pending: true }), 'overview');
 assert.equal(availableAssistantView('settings', assigned, true), 'settings');
-assert.equal(availableAssistantView('memory', assigned, false), 'overview');
+assert.equal(availableAssistantView('memory', assigned, false), 'profile');
 const remembering = { ...assigned, assistant: { ...assigned.assistant, capabilities: { configurable: ['remember'] } } };
 assert.equal(availableAssistantView('memory', remembering, false), 'memory');
 assert.equal(availableAssistantView('memory', { ...remembering, access: { assistantContent: false } }, false), 'overview');
@@ -113,12 +118,4 @@ assert.equal(connectionBlock({ ...tools, ready: false }), 'not_ready');
 assert.equal(connectionBlock({ ...tools, enabled: false }), 'off');
 assert.equal(connectionBlock({ ...tools, api_enabled: false }), 'api_off');
 assert.equal(connectionBlock({ ...tools, scopes: [] }), 'no_access');
-for (const state of ['paused', 'on_hold', 'broken', 'getting_ready'] as const) {
-  assert.notEqual(finalSetupStep(state).title, 'Ask in PM');
-  assert.match(finalSetupStep(state).description, /Chat/);
-}
-assert.equal(finalSetupStep('working').title, 'Ask in PM');
-assert.match(finalSetupStep('working').description, /Profile/);
-assert.doesNotMatch(finalSetupStep('working', true).description, /Profile/);
-assert.match(finalSetupStep('working', true).description, /Settings/);
 console.log('Personal setup, bookmarked views and guest connection checks passed.');

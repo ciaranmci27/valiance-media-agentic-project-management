@@ -3,7 +3,6 @@ import { finishEmailSetupRequests } from './email-setup-request';
 import { inboxSortingReport } from './inbox-sorting-status';
 import { comms } from '@/lib/communications/db';
 import { promises as dns } from 'node:dns';
-import { randomBytes } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { accessAllows } from '@/lib/api/access';
 import { configuredRelay, EXAMPLE_RELAY_ERROR, isExampleDomain, RELAY_REQUIRED } from './email/relay';
@@ -17,10 +16,10 @@ import { DEFAULT_COLUMNS, inboxDefaults, inboxHandlerRows, isMissingSchema, NO_D
 import { losingAccess, losingWords, makePersonalState, type InboxReaderLink, type MakePersonalState } from './make-personal';
 import { insertAuditRows } from '@/lib/api/audit';
 import { auditDoorFields, type AuditDoor } from '@/lib/api/audit-door';
-import type { InboxSettingsRequest, MyInboxRequest, UpdateMyInboxRequest, ProjectAddressPatch, ProjectAddressRequest, YourAddressPatch, YourAddressRequest } from './schemas';
+import type { InboxSettingsRequest, MyInboxRequest, UpdateMyInboxRequest, YourAddressPatch, YourAddressRequest } from './schemas';
 import type {
   AgentReadableType, ClientEmailDomain, ClientSenderAddress, ClientSenderAddressList, InboxHandler, InboxSettings, InboxSettingsList, MxStatus, MyInboxList, PersonalInboxHealth,
-  ProjectEmailAddress, ProjectEmailAddressList, OwnDomain, UnlistedAddress, UnlistedDomain, YourAddress, YourAddressList,
+  OwnDomain, UnlistedAddress, UnlistedDomain, YourAddress, YourAddressList,
 } from './inbox-types';
 
 /**
@@ -119,7 +118,7 @@ async function messageCount(service: SupabaseClient, inboxId: string): Promise<n
   return count ?? 0;
 }
 
-async function projectAddressCount(service: SupabaseClient, inboxId: string): Promise<number> {
+async function addressCount(service: SupabaseClient, inboxId: string): Promise<number> {
   const { count, error } = await comms(service).from('endpoints').select('id', { count: 'exact', head: true }).eq('inbox_id', inboxId);
   if (error) throw error;
   return count ?? 0;
@@ -159,7 +158,7 @@ async function inboxExtras(service: SupabaseClient, ids: string[]): Promise<Map<
   return out;
 }
 
-function present(row: Row, access: string[], messages: number, projectAddresses: number, extras: InboxExtras = NO_EXTRAS): InboxSettings {
+function present(row: Row, access: string[], messages: number, addresses: number, extras: InboxExtras = NO_EXTRAS): InboxSettings {
   return {
     id: row.id as string,
     name: row.name as string,
@@ -184,7 +183,7 @@ function present(row: Row, access: string[], messages: number, projectAddresses:
     last_error_at: (row.last_error_at as string | null) ?? null,
     access_member_ids: access,
     message_count: messages,
-    project_address_count: projectAddresses,
+    address_count: addresses,
     created_at: row.created_at as string,
     owner_member_id: (row.owner_member_id as string | null) ?? null,
     handlers: extras.handlers,
@@ -193,7 +192,7 @@ function present(row: Row, access: string[], messages: number, projectAddresses:
 }
 
 /** What managing inboxes sees of someone's personal inbox: that it exists and how it is doing. */
-function presentHealth(row: Row, ownerName: string | null, messages: number): PersonalInboxHealth {
+function presentHealth(row: Row, ownerName: string | null, messages: number, relay?: string): PersonalInboxHealth {
   const ownerId = row.owner_member_id as string;
   return {
     id: row.id as string,
@@ -201,6 +200,7 @@ function presentHealth(row: Row, ownerName: string | null, messages: number): Pe
     address: row.address as string,
     owner: { id: ownerId, name: ownerName ?? 'A former teammate' },
     needs_repair: isExampleDomain(row.routing_domain as string),
+    ...(relay ? { current_relay: row.routing_domain === relay } : {}),
     enabled: Boolean(row.enabled),
     verified_at: (row.verified_at as string | null) ?? null,
     last_received_at: (row.last_received_at as string | null) ?? null,
@@ -228,7 +228,7 @@ export async function listInboxSettings(ctx: InboxContext): Promise<InboxSetting
   const personal = ctx.access.role === 'owner' ? rows.filter((row) => row.owner_member_id) : [];
   const [counts, addressCounts, personalCounts, owners, extras, members, makePersonal] = await Promise.all([
     Promise.all(shared.map((inbox) => messageCount(ctx.service, inbox.id as string))),
-    Promise.all(shared.map((inbox) => projectAddressCount(ctx.service, inbox.id as string))),
+    Promise.all(shared.map((inbox) => addressCount(ctx.service, inbox.id as string))),
     Promise.all(personal.map((inbox) => messageCount(ctx.service, inbox.id as string))),
     personal.length
       ? many<{ id: string; name: string }>(ctx.service.from('team_members').select('id, name').in('id', [...new Set(personal.map((row) => row.owner_member_id as string))]))
@@ -249,7 +249,7 @@ export async function listInboxSettings(ctx: InboxContext): Promise<InboxSetting
       addressCounts[index],
       extras.get(inbox.id as string),
     ), makePersonal)),
-    personal: personal.map((inbox, index) => presentHealth(inbox, ownerName.get(inbox.owner_member_id as string) ?? null, personalCounts[index])),
+    personal: personal.map((inbox, index) => presentHealth(inbox, ownerName.get(inbox.owner_member_id as string) ?? null, personalCounts[index], relay?.domain)),
     owners_read_personal: ownersRead,
     members: Object.fromEntries(members),
     // Owners review who the update added; nobody else changes it alone.
@@ -413,10 +413,10 @@ function friendly(error: unknown): never {
     // email_routing_address_guard: the address belongs to the other table.
     if (value.message?.includes('EMAIL_ROUTING_ADDRESS_TAKEN')) {
       throw new InboxError(409, value.message.includes('project email address')
-        ? 'A project email address already uses that relay address.'
+        ? 'One of your addresses already uses that relay address.'
         : 'An inbox already uses that relay address.');
     }
-    if (value.message?.includes('email_project_addresses_routing_address_key')) throw new InboxError(409, 'Another project email address already uses that relay address.');
+    if (value.message?.includes('email_project_addresses_routing_address_key')) throw new InboxError(409, 'Another of your addresses already uses that relay address.');
     if (value.message?.includes('routing_address')) throw new InboxError(409, 'Another inbox already uses that relay address.');
     throw new InboxError(409, 'That value is already in use.');
   }
@@ -432,11 +432,11 @@ async function inboxById(ctx: InboxContext, id: string, owner: { shared: true } 
   // Someone else's personal inbox looks like no inbox at all.
   if (owner && 'memberId' in owner && ownerId !== owner.memberId) throw new InboxError(404, 'Inbox not found');
   const access = (await many<{ member_id: string }>(comms(ctx.service).from('inbox_access').select('member_id').eq('inbox_id', id))).map((row) => row.member_id);
-  const [messages, projectAddresses, extras, makePersonal] = await Promise.all([
-    messageCount(ctx.service, id), projectAddressCount(ctx.service, id), inboxExtras(ctx.service, [id]),
+  const [messages, addresses, extras, makePersonal] = await Promise.all([
+    messageCount(ctx.service, id), addressCount(ctx.service, id), inboxExtras(ctx.service, [id]),
     ownerId ? Promise.resolve(new Map<string, MakePersonalState>()) : makePersonalStates(ctx, [id]),
   ]);
-  return withMakePersonal(present(data as Row, access, messages, projectAddresses, extras.get(id)), makePersonal);
+  return withMakePersonal(present(data as Row, access, messages, addresses, extras.get(id)), makePersonal);
 }
 
 export async function createInbox(ctx: InboxContext, input: InboxSettingsRequest): Promise<InboxSettings> {
@@ -955,129 +955,13 @@ export async function removeClientSender(ctx: InboxContext, projectId: string, s
   if (removed.length === 0) throw new InboxError(404, 'Address not found');
 }
 
-// -- Project email addresses (on a project) ---------------------------------
-// The same people as client domains: whoever reads those reads these, and
-// whoever manages those manages these.
-
-const ADDRESS_COLUMNS = 'id, project_id, inbox_id, routing_local_part, routing_domain, routing_address, public_address, owner_member_id, enabled, last_received_at, created_at, updated_at';
-const NEEDS_ROUTING = 'Enter the relay address, such as acme, or a public address to take it from.';
-
-function presentAddress(row: Row): ProjectEmailAddress {
-  return {
-    id: row.id as string,
-    project_id: row.project_id as string,
-    inbox_id: row.inbox_id as string,
-    routing_local_part: row.routing_local_part as string,
-    routing_domain: row.routing_domain as string,
-    routing_address: row.routing_address as string,
-    public_address: (row.public_address as string | null) ?? null,
-    owner_member_id: (row.owner_member_id as string | null) ?? null,
-    enabled: Boolean(row.enabled),
-    last_received_at: (row.last_received_at as string | null) ?? null,
-    created_at: row.created_at as string,
-    updated_at: row.updated_at as string,
-  };
-}
-
-async function requireExistingProject(ctx: InboxContext, projectId: string): Promise<string> {
-  const id = requireProject(ctx, projectId);
-  const { data, error } = await ctx.service.from('projects').select('id').eq('id', id).is('deleted_at', null).maybeSingle();
-  if (error) throw error;
-  if (!data) throw new InboxError(404, 'Project not found');
-  return id;
-}
-
-/** The checked values of a create or an edit; fields left out stay as they are. */
-async function addressValues(ctx: InboxContext, input: ProjectAddressPatch): Promise<Row> {
-  const values: Row = {};
-  if (input.inbox_id !== undefined) {
-    // A personal inbox is its owner's: no project address delivers to it.
-    const inboxId = input.inbox_id;
-    const data = await ownerColumnRead<{ id: string } | null>(
-      () => comms(ctx.service).from('inboxes').select('id').eq('id', inboxId).is('owner_member_id', null).maybeSingle(),
-      () => comms(ctx.service).from('inboxes').select('id').eq('id', inboxId).maybeSingle(),
-    );
-    if (!data) throw new InboxError(422, 'Choose the inbox that receives this address.');
-    values.inbox_id = input.inbox_id;
-  }
-  if (input.public_address !== undefined) {
-    if (!input.public_address) values.public_address = null;
-    else {
-      const address = normalizeAddress(input.public_address);
-      if (!address) throw new InboxError(422, 'Enter the public address in full, such as acme@yourdomain.com.');
-      values.public_address = address;
-    }
-  }
-  if (input.routing_local_part !== undefined) values.routing_local_part = input.routing_local_part;
-  if (input.enabled !== undefined) values.enabled = input.enabled;
-  return values;
-}
-
-export async function listProjectAddresses(ctx: InboxContext, projectId: string): Promise<ProjectEmailAddressList> {
-  const id = requireProject(ctx, projectId);
-  if (!canReadDomains(ctx)) throw new InboxError(403, 'Forbidden');
-  const [relay, addresses, inboxes] = await Promise.all([
-    relayDomain(ctx.service),
-    many<Row>(comms(ctx.service).from('endpoints').select(ADDRESS_COLUMNS).eq('project_id', id).order('created_at')),
-    many<{ id: string; name: string; address: string; enabled: boolean }>(comms(ctx.service).from('inboxes').select('id, name, address, enabled').order('created_at')),
-  ]);
-  return { relay_domain: relay?.domain ?? '', addresses: addresses.map(presentAddress), inboxes };
-}
-
-export async function addProjectAddress(ctx: InboxContext, projectId: string, input: ProjectAddressRequest): Promise<ProjectEmailAddress> {
-  const id = requireProject(ctx, projectId);
-  if (!canManageDomains(ctx)) throw new InboxError(403, 'Forbidden');
-  await requireExistingProject(ctx, id);
-  const values = await addressValues(ctx, input);
-  if (!values.routing_local_part && !values.public_address) throw new InboxError(422, NEEDS_ROUTING);
-  const { data, error } = await comms(ctx.service).from('endpoints').insert({
-    ...values,
-    project_id: id,
-    routing_domain: await requireRelay(ctx.service),
-    created_by: ctx.memberId,
-  }).select(ADDRESS_COLUMNS).single();
-  if (error) friendly(error);
-  return presentAddress(data as Row);
-}
-
-/** Edits in place: a new routing address retires the old one at once. */
-export async function updateProjectAddress(ctx: InboxContext, projectId: string, addressId: string, input: ProjectAddressPatch): Promise<ProjectEmailAddress> {
-  const id = requireProject(ctx, projectId);
-  if (!canManageDomains(ctx)) throw new InboxError(403, 'Forbidden');
-  const target = assertId(addressId, 'address id');
-  const { data: current, error: currentError } = await comms(ctx.service).from('endpoints')
-    .select('public_address, routing_domain').eq('id', target).eq('project_id', id).maybeSingle();
-  if (currentError) throw currentError;
-  if (!current) throw new InboxError(404, 'Address not found');
-  const values = await addressValues(ctx, input);
-  // Editing the route can repair an old placeholder. Toggling the address never moves it.
-  if (input.routing_local_part !== undefined && isExampleDomain(current.routing_domain as string)) {
-    values.routing_domain = await requireRelay(ctx.service);
-  }
-  const publicAddress = values.public_address !== undefined ? values.public_address : current.public_address;
-  if (values.routing_local_part === '' && !publicAddress) throw new InboxError(422, NEEDS_ROUTING);
-  const { data, error } = await comms(ctx.service).from('endpoints').update(values)
-    .eq('id', target).eq('project_id', id).select(ADDRESS_COLUMNS);
-  if (error) friendly(error);
-  const row = ((data ?? []) as Row[])[0];
-  if (!row) throw new InboxError(404, 'Address not found');
-  return presentAddress(row);
-}
-
-/** Threads it filed keep their project; only their link to the address goes. */
-export async function removeProjectAddress(ctx: InboxContext, projectId: string, addressId: string): Promise<void> {
-  const id = requireProject(ctx, projectId);
-  if (!canManageDomains(ctx)) throw new InboxError(403, 'Forbidden');
-  const target = assertId(addressId, 'address id');
-  const removed = await many<{ id: string }>(comms(ctx.service).from('endpoints').delete().eq('id', target).eq('project_id', id).select('id'));
-  if (removed.length === 0) throw new InboxError(404, 'Address not found');
-}
-
 // -- Your addresses (Settings > Email) -----------------------------------------
-// Every address mail comes in on, with or without a project, whose it is and
-// which inbox it delivers to; your domains (a catch-all); and addresses that
-// are not yours. A project address here is the same row a project's
-// Communication tab shows.
+// Every address mail comes in on, whose it is and which inbox it delivers to;
+// your domains (a catch-all); and addresses that are not yours. Some older
+// addresses have a relay address of their own (they once named a project):
+// their forwarder points at it, so it stays. A new one forwards to its inbox.
+
+const ADDRESS_COLUMNS = 'id, inbox_id, routing_address, public_address, owner_member_id, enabled, last_received_at';
 
 /** How far back unlisted addresses are looked for, and how many messages are read. */
 const UNLISTED_DAYS = 60;
@@ -1088,7 +972,6 @@ function presentYourAddress(row: Row): YourAddress {
   return {
     id: row.id as string,
     address: ((row.public_address as string | null) ?? (row.routing_address as string | null)) ?? '',
-    project_id: (row.project_id as string | null) ?? null,
     owner_member_id: (row.owner_member_id as string | null) ?? null,
     routing_address: (row.routing_address as string | null) ?? null,
     inbox_id: row.inbox_id as string,
@@ -1110,9 +993,9 @@ async function inboxChoices(service: SupabaseClient): Promise<InboxChoice[]> {
 
 /**
  * Addresses mail was written to lately that nobody listed or dismissed, by
- * domain: on a domain of an address of yours with no project, or an inbox's.
- * Never a client's domain (owner@client.com sits there, its staff are not
- * yours), and nothing on a domain you already own (those are yours anyway).
+ * domain: on a domain of an address of yours, or an inbox's. Never a client's
+ * domain (its staff are not yours), nor one known only from an older address
+ * with its own relay address (owner@client.com sat on a client's), and nothing on a domain you already own (those are yours anyway).
  */
 async function unlistedAddresses(service: SupabaseClient, rows: Row[], inboxes: InboxChoice[], ownDomains: string[]): Promise<UnlistedDomain[]> {
   const [relay, clientDomains, ignored] = await Promise.all([
@@ -1121,7 +1004,7 @@ async function unlistedAddresses(service: SupabaseClient, rows: Row[], inboxes: 
     many<{ address: string }>(comms(service).from('ignored_addresses').select('address')),
   ]);
   const ownDomainAddresses = rows
-    .filter((row) => !row.project_id)
+    .filter((row) => !row.routing_address)
     .map((row) => row.public_address as string | null)
     .filter((value): value is string => !!value);
   const notOurs = new Set([relay?.domain ?? '', ...clientDomains.map((row) => row.domain), ...ownDomains]);
@@ -1181,17 +1064,9 @@ export async function listYourAddresses(ctx: InboxContext, { review = false }: {
   };
 }
 
-/** The project, person and inbox an address may name: a live project, an active member, an inbox that exists. */
-async function addressOwnership(ctx: InboxContext, input: { project_id?: string | null; owner_member_id?: string | null; inbox_id?: string }): Promise<Row> {
+/** The person and inbox an address may name: an active member, an inbox that exists. */
+async function addressOwnership(ctx: InboxContext, input: { owner_member_id?: string | null; inbox_id?: string }): Promise<Row> {
   const values: Row = {};
-  if (input.project_id !== undefined) {
-    if (input.project_id) {
-      const { data, error } = await ctx.service.from('projects').select('id').eq('id', input.project_id).is('deleted_at', null).maybeSingle();
-      if (error) throw error;
-      if (!data) throw new InboxError(422, 'Choose a project that exists.');
-    }
-    values.project_id = input.project_id;
-  }
   if (input.owner_member_id !== undefined) {
     if (input.owner_member_id) {
       const { data, error } = await ctx.service.from('team_members').select('id').eq('id', input.owner_member_id).eq('status', 'active').maybeSingle();
@@ -1212,32 +1087,6 @@ async function addressOwnership(ctx: InboxContext, input: { project_id?: string 
   return values;
 }
 
-/** A relay address taken by another address or an inbox: the database's 23505 from either side. */
-function routingTaken(error: unknown): boolean {
-  const value = error as { code?: string; message?: string };
-  return value?.code === '23505' && /routing_address|EMAIL_ROUTING_ADDRESS_TAKEN/.test(value.message ?? '');
-}
-
-/** The local part a project address takes from its public address, stepping around one that is taken. */
-function relayLocalPart(address: string, attempt: number): string {
-  const base = (address.split('@')[0] ?? '').replace(/[^a-z0-9._-]/g, '').replace(/^[._-]+|[._-]+$/g, '').slice(0, 58) || 'mail';
-  return attempt === 0 ? base : `${base}-${randomBytes(2).toString('hex')}`;
-}
-
-/**
- * Writes an address that is getting a project, giving it a relay address of
- * its own: hello@ and hello@ on two domains, or hello@client.com beside the
- * inbox's hello@, step around each other with a short suffix.
- */
-async function withRelayAddress(write: (localPart: string | undefined) => PromiseLike<{ data: unknown; error: unknown }>, address: string): Promise<unknown> {
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const { data, error } = await write(attempt === 0 ? undefined : relayLocalPart(address, attempt));
-    if (!error) return data;
-    if (!routingTaken(error)) friendly(error);
-  }
-  throw new InboxError(409, 'Could not find a free relay address for it. Try again.');
-}
-
 export async function addYourAddress(ctx: InboxContext, input: YourAddressRequest): Promise<YourAddress> {
   requireManage(ctx);
   const address = normalizeAddress(input.address);
@@ -1253,49 +1102,22 @@ export async function addYourAddress(ctx: InboxContext, input: YourAddressReques
   const inboxId = input.inbox_id ?? (inboxes.find((row) => row.enabled) ?? inboxes[0])?.id;
   if (!inboxId) throw new InboxError(422, 'Set up an inbox first.');
   const ownership = await addressOwnership(ctx, { ...input, inbox_id: inboxId });
-  const domain = input.project_id ? await requireRelay(ctx.service) : null;
-  const insert = (localPart: string | undefined) => comms(ctx.service).from('endpoints').insert({
-    ...ownership,
-    public_address: address,
-    // A project address takes the relay domain and its own local part
-    // (endpoints_before_write); one with no project keeps none.
-    routing_domain: domain,
-    ...(localPart ? { routing_local_part: localPart } : {}),
-    created_by: ctx.memberId,
-  }).select(ADDRESS_COLUMNS).single();
-  const data = input.project_id ? await withRelayAddress(insert, address) : await (async () => {
-    const { data: row, error } = await insert(undefined);
-    if (error) friendly(error);
-    return row;
-  })();
+  const { data, error } = await comms(ctx.service).from('endpoints')
+    .insert({ ...ownership, public_address: address, created_by: ctx.memberId }).select(ADDRESS_COLUMNS).single();
+  if (error) friendly(error);
   // Listed now, so no longer dismissed.
   await comms(ctx.service).from('ignored_addresses').delete().eq('address', address);
   return presentYourAddress(data as Row);
 }
 
-/**
- * Giving an address a project gives it a relay address of its own (its
- * forwarder must point there for mail to be filed). Taking the project away
- * keeps that relay address, so mail still arrives, unfiled.
- */
+/** Whose it is, its inbox, on or off. A relay address of its own stays: its forwarder points there. */
 export async function updateYourAddress(ctx: InboxContext, addressId: string, input: YourAddressPatch): Promise<YourAddress> {
   requireManage(ctx);
   const target = assertId(addressId, 'address id');
-  const { data: current, error: currentError } = await comms(ctx.service).from('endpoints')
-    .select('public_address, routing_address').eq('id', target).maybeSingle();
-  if (currentError) throw currentError;
-  if (!current) throw new InboxError(404, 'Address not found');
   const values = await addressOwnership(ctx, input);
   if (input.enabled !== undefined) values.enabled = input.enabled;
-  const update = (localPart: string | undefined) => comms(ctx.service).from('endpoints')
-    .update({ ...values, ...(localPart ? { routing_local_part: localPart } : {}) }).eq('id', target).select(ADDRESS_COLUMNS);
-  const gainsRelay = !!input.project_id && !current.routing_address;
-  if (gainsRelay) values.routing_domain = await requireRelay(ctx.service);
-  const data = gainsRelay ? await withRelayAddress(update, (current.public_address as string | null) ?? '') : await (async () => {
-    const { data: rows, error } = await update(undefined);
-    if (error) friendly(error);
-    return rows;
-  })();
+  const { data, error } = await comms(ctx.service).from('endpoints').update(values).eq('id', target).select(ADDRESS_COLUMNS);
+  if (error) friendly(error);
   const row = ((data ?? []) as Row[])[0];
   if (!row) throw new InboxError(404, 'Address not found');
   return presentYourAddress(row);

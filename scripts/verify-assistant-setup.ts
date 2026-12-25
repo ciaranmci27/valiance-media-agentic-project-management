@@ -23,20 +23,25 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NextRequest } from 'next/server';
-import { FROM_ASSISTANT_VALUE, GUIDES, guideBack } from '../src/components/guides/registry';
 import { assistantMemoryRead, changeAssistantMemory } from '../src/components/ai/assistant/assistant-setup-client';
 import { clearReads, peekRead, setReadData } from '../src/lib/query-cache';
 import { personalSorting } from '../src/components/ai/assistant/inbox-status';
-import { EMAIL_GUIDES } from '../src/components/settings/email/email-links';
 import { applyMigrationsFrom, createFullSchemaDatabase, schemaBeforeMigration } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import {
-  applySetupChange, assistantExamples, assistantRequestHint, readSetup, setupChangeSchema, setupProgress, EMPTY_SETUP,
+  abilitiesLoaded, applySetupChange, assistantExamples, assistantRequestHint, assistantSetupStatus, readSetup, setupChangeSchema, EMPTY_SETUP, SETUP_STEPS,
+  type AssistantSetupStatus, type AssistantSetupStored,
 } from '../src/lib/assistant-setup';
-import type { MyAssistantView } from '../src/lib/assistant';
+import type { AccessContext } from '../src/lib/access-control';
+import { DEFAULT_SWITCHES, type AssistantCapabilities, type AssistantState, type MyAssistantView } from '../src/lib/assistant';
+import { DEMO_MY_ASSISTANT } from '../src/lib/assistant-demo';
+import { helloState, RESUME_MS, SLOW_REPLY_MS } from '../src/components/setup/assistant/hello-state';
+import { isFailedReply } from '../src/lib/chat/failed-reply';
+import { ASSISTANT_SETUP_RETURN, receivingNext } from '../src/components/settings/email/email-links';
+import { ASSISTANT_SETUP_PATH } from '../src/lib/setup/gate';
 import { slashMatches } from '../src/lib/chat/compose';
 
 let passed = 0;
@@ -48,6 +53,7 @@ function check(label: string, ok: boolean, detail?: unknown) {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- answers are untyped JSON read field by field
 type Loose = any;
+const loose = (value: unknown) => value as Loose;
 type Answer = { status: number; body: Loose };
 
 const APP = 'https://pm.example.com';
@@ -99,41 +105,108 @@ function installAfter() {
   nextServer.after = (work) => { void Promise.resolve().then(work).catch(() => undefined); };
 }
 
+const NOW = '2026-12-04T10:00:00.000Z';
+const PERSON: AccessContext = { role: 'member', member_id: 'me', status: 'active', project_ids: [], app_permissions: ['*'], api_permissions: ['*'] };
+
+/** "It works" needs the assistant's own answer to the message they sent. */
+function sayingHello() {
+  const now = Date.parse(NOW);
+  const at = (ago: number) => new Date(now - ago).toISOString();
+  const row = (fields: Loose) => ({ id: 'q', from: 'me', text: 'Hi', at: at(5_000), provider: 'app', status: 'waiting', hold: null, reply_to: null, client_id: 'c', ...fields });
+  const state = (messages: Loose[], extra: Loose = {}) => helloState({ thread: { messages }, outbox: [], sentId: null, now, ...extra });
+  const answer = row({ id: 'a', from: 'agent', text: 'Hello', status: null, reply_to: 'q', client_id: null });
+  check('hello: nothing asked yet', state([]).kind === 'idle' && helloState({ thread: undefined, outbox: [], sentId: null, now }).kind === 'idle');
+  check('hello: its answer to this message is the only thing that counts', state([row({ status: 'answered' }), answer]).kind === 'replied'
+    && state([row({}), { ...answer, reply_to: 'other' }]).kind === 'waiting' && state([row({}), { ...answer, from: 'app' }]).kind === 'waiting'
+    && state([row({}), { ...answer, text: ' ' }]).kind === 'waiting' && state([answer]).kind === 'idle');
+  const broke = loose(state([row({ status: 'answered' }), { ...answer, text: "I couldn't finish that request. If you asked me to take an action, please check what changed before trying again." }]));
+  check('hello: a reply that says it could not finish never counts as working', broke.kind === 'broke' && broke.question === 'Hi', broke);
+  const runtime = join(__dirname, '..', '..', 'runtime', 'agent_runtime', 'chat.py');
+  if (existsSync(runtime)) {
+    const source = readFileSync(runtime, 'utf8');
+    for (const name of ['FAILED_REPLY', 'INTERRUPTED_REPLY', 'TOO_OLD_REPLY']) {
+      const value = new RegExp(`^${name} = \\(?((?:\\s*"[^"]*")+)`, 'm').exec(source)?.[1];
+      const text = [...(value ?? '').matchAll(/"([^"]*)"/g)].map(part => part[1]).join('');
+      check(`hello: the app knows the runtime's ${name}`, text.length > 20 && isFailedReply(text), text);
+    }
+  }
+  check('hello: an ordinary answer is not taken for a failure', !isFailedReply("Two tasks are due. I couldn't finish that request list yet.") && !isFailedReply(''));
+  check('hello: a long wait says so', loose(state([row({})])).slow === false && loose(state([row({ at: at(SLOW_REPLY_MS + 1) })])).slow === true);
+  check('hello: back after a refresh it picks up the question, but never an old chat', state([row({ at: at(RESUME_MS - 1) })]).kind === 'waiting'
+    && state([row({ at: at(RESUME_MS) }), answer]).kind === 'idle' && state([row({ provider: 'telegram' }), answer]).kind === 'idle');
+  check('hello: a new question never shows the last answer', state([row({}), answer], { sentId: 'new', outbox: [{ clientId: 'new', text: 'And?', state: 'sending' }] }).kind === 'sending');
+  const failed = loose(state([], { sentId: 'c', outbox: [{ clientId: 'c', text: 'Hi', state: 'failed', error: 'No connection' }] }));
+  check('hello: a message that did not go says why and can go again', failed.kind === 'failed' && failed.error === 'No connection' && failed.clientId === 'c');
+  const refused = loose(state([row({ status: 'not_sent' }), row({ id: 'n', from: 'app', text: 'It is off.', client_id: null })]));
+  check('hello: a refused message gives the app\'s reason', refused.kind === 'failed' && refused.error === 'It is off.' && refused.clientId === null, refused);
+  check('hello: held and unanswered are told apart', state([row({ hold: 'held' })]).kind === 'held' && state([row({ status: 'unanswered' })]).kind === 'unanswered');
+}
+
 function pureRules() {
-  const facts = { hasInbox: false, inboxAvailable: true, chatLinked: false };
-  const fresh = setupProgress(EMPTY_SETUP, facts);
-  check('rules: a fresh setup has five steps, none done, starting at Meet it', fresh.total === 5 && fresh.handled === 0 && fresh.next === 'meet' && !fresh.finished, fresh);
-  check('rules: a mailbox record alone does not verify forwarding or consent', setupProgress(EMPTY_SETUP, { ...facts, hasInbox: true }).handled === 0);
-  check('rules: the PM-only path skips chat account linking', setupProgress(EMPTY_SETUP, { ...facts, chatAvailable: false }).steps.every(step => step.key !== 'chat'));
-  const noInbox = setupProgress(EMPTY_SETUP, { ...facts, inboxAvailable: false });
-  check('rules: without the Inbox the inbox step is left out', noInbox.total === 4 && !noInbox.steps.some((step) => step.key === 'inbox'), noInbox);
+  const view = (setup: Partial<AssistantSetupStored> = {}, change: { sorting?: boolean; state?: AssistantState; capabilities?: Partial<AssistantCapabilities> } = {}): MyAssistantView => ({
+    ...DEMO_MY_ASSISTANT,
+    capabilities: { configurable: ['read_work', 'create_tasks'], enabled: ['read_work'], actions: ['tasks.read'], revocable: [], inboxSetup: true, ...change.capabilities },
+    assistant: {
+      ...DEMO_MY_ASSISTANT.assistant!, state: change.state ?? 'working', reason: null, has_personal_inbox: false,
+      preferences: { ...DEMO_MY_ASSISTANT.assistant!.preferences, switches: { ...DEFAULT_SWITCHES, sort_inbox: change.sorting ?? false } },
+      setup: { ...EMPTY_SETUP, ...setup },
+    },
+  });
+  const keys = (status: AssistantSetupStatus | null) => status?.steps.map((step) => step.key).join(',');
+  const fresh = assistantSetupStatus(view(), PERSON)!;
+  check('rules: a fresh setup is name, help, hello', keys(fresh) === 'name,help,hello' && fresh.next === 'name' && fresh.left.length === 3 && !fresh.finished && fresh.ready, fresh);
+  check('rules: no assistant, nothing to set up', assistantSetupStatus({ ...view(), assistant: null }, PERSON) === null);
+  check('rules: email is a step only for someone who wants help with it', keys(assistantSetupStatus(view({ email: true }), PERSON)) === 'name,help,email,hello'
+    && keys(assistantSetupStatus(view({}, { sorting: true }), PERSON)) === 'name,help,email,hello'
+    && keys(assistantSetupStatus(view({ email: false }, { sorting: true }), PERSON)) === 'name,help,hello');
+  check('rules: no email step without the Inbox or permission to connect one', keys(assistantSetupStatus(view({ email: true }), { ...PERSON, modules: ['agents'] })) === 'name,help,hello'
+    && keys(assistantSetupStatus(view({ email: true }), { ...PERSON, app_permissions: ['tasks.read'] })) === 'name,help,hello');
+
+  // The bug this replaces: before the AI server collected its key the server
+  // lists no abilities, and setup dropped the email and permission steps.
+  const empty = { configurable: [], enabled: [], actions: [], inboxSetup: false };
+  for (const state of ['getting_ready', 'broken', 'on_hold', 'paused'] as const) {
+    const starting = assistantSetupStatus(view({ email: true }, { state, capabilities: empty }), PERSON)!;
+    check(`rules: no step vanishes while its abilities have not loaded (${state})`, keys(starting) === 'name,help,email,hello' && !starting.ready, starting);
+  }
+  const early = applySetupChange(applySetupChange(EMPTY_SETUP, { step: 'meet', state: 'done' }), { step: 'try', state: 'done' }, NOW, false);
+  const unfinished = assistantSetupStatus(view(early, { state: 'getting_ready', capabilities: empty }), PERSON)!;
+  check('rules: setup cannot finish before its abilities load, and what they chose is kept', early.finished_at === null && early.steps.meet === 'done'
+    && !unfinished.finished && unfinished.left.map((step) => step.key).join(',') === 'help,hello', { early, unfinished });
+  check('rules: a step it could not offer yet is still there once it can', assistantSetupStatus(view(early), PERSON)!.next === 'help');
+  check('rules: an online assistant with nothing on offer has loaded', abilitiesLoaded(view({}, { capabilities: empty })) && !abilitiesLoaded({ ...view(), capabilities: undefined }));
+
   let stored = applySetupChange(EMPTY_SETUP, { step: 'meet', state: 'done' });
-  // The inbox is connected before the switches, so Sort my inbox can be turned on there.
-  const afterMeet = setupProgress(stored, facts);
-  check('rules: Your inbox comes right after Meet it, before What it may do', afterMeet.next === 'inbox'
-    && afterMeet.steps.map((step) => step.key).join(',') === 'meet,inbox,may_do,chat,try', afterMeet);
+  stored = applySetupChange(stored, { email: true });
   stored = applySetupChange(stored, { step: 'may_do', state: 'done' });
+  const half = assistantSetupStatus(view(readSetup(JSON.parse(JSON.stringify(stored)))), PERSON)!;
+  check('rules: another device resumes at the first open step, email choice included', half.next === 'email' && half.left.map((step) => step.key).join(',') === 'email,hello', half);
   stored = applySetupChange(stored, { step: 'inbox', state: 'skipped' });
   const deferred = readSetup(applySetupChange(stored, { deferred: true }));
-  check('rules: leaving setup preserves choices without marking completion', deferred.deferred === true && !deferred.finished_at &&
-    setupProgress(applySetupChange(deferred, { deferred: false }), facts).next === 'chat');
-  const half = setupProgress(readSetup(JSON.parse(JSON.stringify(stored))), facts);
-  check('rules: half done resumes at the first open step, skipped counts as handled', half.handled === 3 && half.next === 'chat' && !half.finished, half);
-  const linked = setupProgress(stored, { ...facts, chatLinked: true });
-  check('rules: a linked chat account marks Where you talk done on its own', linked.next === 'try' && linked.handled === 4, linked);
-  stored = applySetupChange(applySetupChange(stored, { step: 'chat', state: 'done' }), { step: 'try', state: 'done' }, '2026-12-04T10:00:00.000Z');
-  const done = setupProgress(stored, facts);
-  check('rules: every step handled finishes it, stamped once', done.finished && done.handled === 5 && done.next === null && stored.finished_at === '2026-12-04T10:00:00.000Z', { done, stored });
-  check('rules: a reset starts again', setupProgress(applySetupChange(stored, { reset: true }), facts).handled === 0);
-  check('rules: only inbox and chat can be skipped', !setupChangeSchema.safeParse({ step: 'meet', state: 'skipped' }).success
-    && setupChangeSchema.safeParse({ step: 'chat', state: 'skipped' }).success);
+  const later = assistantSetupStatus(view(deferred), PERSON)!;
+  check('rules: Finish later keeps every choice and is not finishing', later.deferred && !later.finished && later.next === 'hello' && deferred.email === true, later);
+  check('rules: going on with setup ends Finish later', !applySetupChange(deferred, { step: 'may_do', state: 'done' }).deferred);
+  check('rules: wanting email again opens the step they skipped', assistantSetupStatus(view(applySetupChange(applySetupChange(stored, { email: false }), { email: true })), PERSON)!.next === 'email');
+  stored = applySetupChange(stored, { step: 'try', state: 'done' }, NOW);
+  const done = assistantSetupStatus(view(stored), PERSON)!;
+  check('rules: saying hello finishes it, stamped once', done.finished && done.next === null && !done.left.length && stored.finished_at === NOW
+    && applySetupChange(stored, { step: 'try', state: 'done' }).finished_at === NOW, { done, stored });
+  const skipped = applySetupChange({ ...stored, steps: { ...stored.steps, try: undefined }, finished_at: null }, { step: 'try', state: 'skipped' }, NOW);
+  check('rules: hello is optional: nothing is needed once the rest is chosen, and skipping it finishes setup',
+    fresh.needed && half.needed && !later.needed && !done.needed && skipped.finished_at === NOW && readSetup(skipped).steps.try === 'skipped');
+  check('rules: a reset starts again', assistantSetupStatus(view(applySetupChange(stored, { reset: true })), PERSON)!.next === 'name');
+
+  // Progress stored by the old wizard, under the keys it used.
+  const before = (value: unknown) => assistantSetupStatus(view(readSetup(value)), PERSON)!;
+  check('rules: whoever finished the old setup stays finished, whatever is offered since', before({ steps: { meet: 'done', chat: 'done', try: 'done' }, finished_at: NOW }).finished
+    && assistantSetupStatus(view(readSetup({ steps: {}, finished_at: NOW }), { state: 'getting_ready', capabilities: empty }), PERSON)!.finished);
+  check('rules: old progress carries over and a linked chat account is no step', before({ steps: { meet: 'done', inbox: 'done', chat: 'skipped' }, finished_at: null }).next === 'help'
+    && before({ steps: { meet: 'done', may_do: 'done', inbox: 'skipped' }, finished_at: null }).next === 'hello');
+  check('rules: the API still takes the old step keys, and only inbox, chat and hello can be skipped', SETUP_STEPS.every((step) => setupChangeSchema.safeParse({ step, state: 'done' }).success)
+    && !setupChangeSchema.safeParse({ step: 'meet', state: 'skipped' }).success && setupChangeSchema.safeParse({ step: 'chat', state: 'skipped' }).success);
   check('rules: odd stored values read as not started', readSetup({ steps: { meet: 'maybe', may_do: 'skipped', try: 'done' }, finished_at: 'not a date' }).steps.try === 'done'
     && readSetup({ steps: { meet: 'maybe', may_do: 'skipped' } }).steps.meet === undefined && readSetup({ steps: { may_do: 'skipped' } }).steps.may_do === undefined
-    && readSetup('nonsense').finished_at === null);
-  const restricted = setupProgress(EMPTY_SETUP, { ...facts, hasInbox: true, inboxAvailable: false, hasControls: false });
-  check('rules: an old inbox cannot bring back a hidden step or empty controls', restricted.steps.map(s => s.key).join(',') === 'meet,chat,try', restricted);
-  const completed = readSetup({ ...stored, steps: { meet: 'done', chat: 'done', try: 'done' } });
-  check('rules: restored access never forces a completed setup to restart', setupProgress(completed, facts).finished);
+    && readSetup('nonsense').finished_at === null && !('email' in readSetup({ email: 'yes' })));
   const caps: NonNullable<MyAssistantView['capabilities']> = {
     configurable: ['create_tasks', 'remind_me', 'read_work', 'remember'], enabled: ['create_tasks', 'read_work', 'remind_me'],
     actions: ['tasks.create', 'tasks.read', 'reminders.create'], revocable: [], inboxSetup: false,
@@ -170,8 +243,8 @@ async function upgrade() {
     const old = (await q<{ id: string }>("INSERT INTO pm.team_members (name, email, role, delegate_of) VALUES ('Pat''s Assistant', 'pat.a@example.com', 'agent', $1) RETURNING id", [pat]))[0].id;
     await applyMigrationsFrom(db, '20261206300000_guest_privacy.sql');
     const before = (await q<{ setup: unknown }>('SELECT setup FROM pm.assistant_preferences WHERE agent_id = $1', [old]))[0]?.setup;
-    const progress = setupProgress(readSetup(before), { hasInbox: false, inboxAvailable: true, chatLinked: false });
-    check('upgrade: an assistant from before the wizard reads as set up', progress.finished, before);
+    const status = assistantSetupStatus({ assistant: { ...DEMO_MY_ASSISTANT.assistant!, setup: readSetup(before) } }, PERSON);
+    check('upgrade: an assistant from before the wizard reads as set up', status?.finished === true, before);
     const sam = (await q<{ id: string }>("INSERT INTO pm.team_members (name, email, role) VALUES ('Sam', 'sam@example.com', 'member') RETURNING id"))[0].id;
     const fresh = (await q<{ id: string }>("INSERT INTO pm.team_members (name, email, role, delegate_of) VALUES ('Sam''s Assistant', 'sam.a@example.com', 'agent', $1) RETURNING id", [sam]))[0].id;
     await q('INSERT INTO pm.assistant_preferences (agent_id) VALUES ($1)', [fresh]);
@@ -208,6 +281,7 @@ async function main() {
   await memoryRollback();
   await upgrade();
   pureRules();
+  sayingHello();
 
   const db = await createFullSchemaDatabase();
   await db.exec('RESET ROLE');
@@ -402,6 +476,23 @@ async function main() {
     check('setup: a step saves and reads back on the assistant', step.status === 200 && read.body?.data?.assistant?.setup?.steps?.meet === 'done', { step: step.body, read: read.body?.data?.assistant });
     const badSkip = await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', { setup: { step: 'meet', state: 'skipped' } });
     check('setup: Meet it cannot be skipped (422)', badSkip.status === 422, badSkip.body);
+    // It has no key yet, so its abilities have not loaded. Their choice still saves.
+    const wants = await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', { setup: { email: true } });
+    check('setup: wanting email is kept with the rest', wants.status === 200 && wants.body?.data?.assistant?.setup?.email === true
+      && wants.body.data.assistant.setup.steps.meet === 'done' && !abilitiesLoaded(wants.body.data)
+      && assistantSetupStatus(wants.body.data, PERSON)?.left.map((left) => left.key).join(',') === 'help,email,hello', wants.body);
+    // Finishing says so when it is too early, whether they said hello or skipped it. A step never ends quietly unfinished.
+    for (const state of ['done', 'skipped'] as const) {
+      const early = await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', { setup: { step: 'try', state } });
+      const still = await session(assistantRoute.GET, 'GET', '/api/workspace/assistant');
+      check(`setup: finishing before its abilities load is refused with a reason (${state})`, early.status === 409 && /not online yet/.test(JSON.stringify(early.body))
+        && !still.body?.data?.assistant?.setup?.finished_at && !still.body?.data?.assistant?.setup?.steps?.try, { early: early.body, still: still.body?.data?.assistant?.setup });
+    }
+    // Online with nothing on offer still finishes: the server uses the same rule as the page.
+    await key((await assistantOf(ana))!, ['tasks.read']);
+    const online = await session(assistantRoute.GET, 'GET', '/api/workspace/assistant');
+    const ended = await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', { setup: { step: 'try', state: 'done' } });
+    check('setup: once it is online the same finish is kept', online.body?.data?.assistant?.state === 'working' && ended.status === 200 && !!ended.body?.data?.assistant?.setup?.finished_at, { online: online.body?.data?.assistant?.state, ended: ended.body });
 
     // ── What it remembers ──
     const note = async (personId: string, content: string, section = 'overview', source = 'human') => (await q<{ id: string }>(
@@ -475,24 +566,14 @@ async function main() {
       && personalSorting({ ...sorting, inboxes: ['configured', 'missing_access'] }).summary === 'Inbox needs repair'
       && personalSorting({ ...sorting, inboxes: [] }).summary === 'Check inbox access');
 
-    // Setup leads the personal page until finished. Decisions stay in My Tasks.
-    const home = readFileSync(join(process.cwd(), 'src/components/ai/assistant/AssistantHome.tsx'), 'utf8');
-    const setupView = home.slice(home.indexOf('const setup = !progress.finished'), home.indexOf('const working = assistant.state'));
-    check('setup: the wizard leads the page until setup is finished', setupView.includes('<AssistantSetupWizard')
-      && !setupView.includes('updates') && setupView.includes('problemsOnly')
-      && home.includes('overview={setup ?? overview} settings={settings} connections={tools}')
-      && !/AssistantActivityBand|AssistantMemoryCard|AssistantSettingsCard|AssistantChatCard|HowToUseMe/.test(setupView), setupView.length);
-    const wizard = readFileSync(join(process.cwd(), 'src/components/ai/assistant/AssistantSetupWizard.tsx'), 'utf8');
-    check('setup: goals open an editable prompt, only Finish setup completes the last step',
-      wizard.includes('<ExamplePrompts') && !wizard.includes('onTry=') && wizard.match(/finishStep\('try'/g)?.length === 1
-      && wizard.includes('<AssistantInboxes') && wizard.includes('nextLabel="Finish setup"'));
-    check('setup: the inbox step\'s guide comes back to AI > Your assistant', wizard.includes('guideLink={EMAIL_GUIDES.myInboxFromAssistant}')
-      && guideBack(GUIDES.find((g) => g.slug === 'my-inbox')!, FROM_ASSISTANT_VALUE).href === '/ai?tab=assistant' && EMAIL_GUIDES.myInboxFromAssistant === '/guides/my-inbox?from=assistant');
-    check('setup: a broken connection is a calm note during setup, the amber alarm only after', home.includes('{broken && assistant.reason && problemsOnly && (')
-      && /can&apos;t start yet\..*You can still finish setting it up\./.test(home) && home.includes('{broken && assistant.reason && !problemsOnly && (')
-      && home.slice(home.indexOf('{broken && assistant.reason && problemsOnly'), home.indexOf('{broken && assistant.reason && !problemsOnly')).includes('bg-white/[0.04]'));
-    const tab = readFileSync(join(process.cwd(), 'src/components/ai/YourAssistantTab.tsx'), 'utf8');
-    check('assistant: no second decision queue during setup or in personal views', !/NeedsYouView|hub\.mine/.test(tab + home));
+    const source = (path: string) => readFileSync(join(process.cwd(), 'src/components', path), 'utf8');
+    const wizard = source('setup/assistant/AssistantSetup.tsx');
+    const hello = source('setup/assistant/HelloStep.tsx');
+    check('setup: only a real reply offers Finish, and only Finish completes it', wizard.match(/STORED_STEP\.hello, state: 'done'/g)?.length === 1
+      && hello.includes('primaryDisabled={hello.kind === \'idle\' ? checking || !text.trim() : open}') && /hello\.kind === 'replied' && \(\s*<p role="status"[^>]*>.*It works/.test(hello));
+    check('setup: turning on company email comes back to the wizard, and older links still work', receivingNext(ASSISTANT_SETUP_PATH) === ASSISTANT_SETUP_PATH
+      && receivingNext(ASSISTANT_SETUP_RETURN) === ASSISTANT_SETUP_RETURN && receivingNext('/setup/other') === null);
+    check('assistant: no second decision queue in personal views', !/NeedsYouView|hub\.mine/.test(source('ai/YourAssistantTab.tsx') + source('ai/assistant/AssistantHome.tsx')));
   } finally {
     await server.close();
     await db.close();

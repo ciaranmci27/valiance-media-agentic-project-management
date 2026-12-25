@@ -21,7 +21,7 @@ export const useAuth = () => ({ user: { id: 'fixture-' + teamMemberId }, teamMem
 export const useDemo = () => ({ isDemoMode: url.searchParams.has('demo') });
 const store = {
   rotateApiKey: async () => ({ secret: 'example-only' }),
-  team: [{ id: 'owner', name: 'Casey', role: 'owner', status: 'active' }],
+  team: [{ id: 'owner', name: 'Casey', role: 'owner', status: 'active', ...(url.pathname === '/setup/assistant' ? { email: 'casey@example.test' } : {}) }],
   apiKeys: member || !url.searchParams.has('directory') ? [] : [
     ...url.searchParams.has('manager') ? [{ id: 'mine', name: 'My automation', key_prefix: 'example_personal', created_by: 'owner',
       created_at: '2026-01-01T00:00:00Z', team_member_id: 'owner', scopes: ['projects.read'] }] : [],

@@ -42,6 +42,7 @@ export const RULES: Record<string, DesignRule> = {
   'dialog-title': { id: 'dialog-title', ref: 'Rule 15', hint: 'A dialog title is two to four words ("Edit contact", "Record payment"); the action button names the rest.' },
   eyebrow: { id: 'eyebrow', ref: 'Rule 2', hint: 'No uppercase eyebrow labels: sentence case (text-xs font-medium text-zinc-400), or <GroupLabel> for a group inside a list.' },
   'sparkle-icon': { id: 'sparkle-icon', ref: 'Rule 11', hint: "Use ICONS.ai (the robot) for AI: import { ICONS } from '@/lib/icons'. No sparkle icon or emoji anywhere." },
+  'field-height': { id: 'field-height', ref: 'Rule 25', hint: 'Every field is 36px: use the inputs bank (src/components/ui/inputs) as it is, never a raw text <input> or a height or vertical padding of its own.' },
   'z-scale': { id: 'z-scale', ref: 'Panels and layers', hint: 'Use the z scale: z-(--z-sticky), z-(--z-fab), z-(--z-nav), z-(--z-panel), z-(--z-dialog), z-(--z-sheet), z-(--z-toast), z-(--z-popover) or z-(--z-tooltip); a side panel is a TaskPanelShell in the panel stack.' },
 };
 
@@ -128,6 +129,13 @@ const isPageFile = (file: string) => file.startsWith('src/app/') && file.endsWit
 
 /** Interactive tags a native title= tooltip must not sit on. */
 const INTERACTIVE_TAGS = new Set(['button', 'a', 'Button', 'Link', 'ToolbarButton', 'IconButton', 'input', 'select', 'summary']);
+
+/** Native inputs that are not a box someone types in. */
+const NOT_A_FIELD = new Set(['checkbox', 'radio', 'file', 'hidden', 'range']);
+const FIELD_TAG = /^(?:Text|Number|Date|Time|Password|Tags)Input$/;
+/** The input bank keeps a small size for the Finance app, which shares these files byte for byte. Never used here. */
+const SIZED_FIELD = /^(?:(?:Text|Number|Date|Time|Password|Tags|Color)Input|Select|MultiSelect|Textarea)$/;
+const FIELD_OWN_HEIGHT = /(?:^|[\s:!])(?:min-h|max-h|h|py|pt|pb)-/;
 
 /** Words that keep their capital mid-title: product nouns, names and acronyms. */
 const PROPER = new Set([
@@ -250,6 +258,9 @@ export function scanSource(file: string, source: string): Finding[] {
 
   for (const tag of jsxTags(source)) {
     if (INTERACTIVE_TAGS.has(tag.name) && /(?:^|\s)title=/.test(tag.attrs)) add('native-title', tag.line, `<${tag.name} title=`);
+    if (!inUi && tag.name === 'input' && !NOT_A_FIELD.has(stringAttr(tag.attrs, 'type') ?? '')) add('field-height', tag.line, '<input>');
+    if (SIZED_FIELD.test(tag.name) && stringAttr(tag.attrs, 'size') === 'sm') add('field-height', tag.line, `<${tag.name} size="sm">`);
+    if (!inUi && FIELD_TAG.test(tag.name) && FIELD_OWN_HEIGHT.test(stringAttr(tag.attrs, 'inputClassName') ?? '')) add('field-height', tag.line, `<${tag.name} inputClassName=`);
     if (tag.name === 'ConfirmDialog' && /(?:^|\s)trash(?=[\s/=]|$)/.test(tag.attrs)) add('trash-confirm', tag.line, '<ConfirmDialog trash');
     if (tag.name === 'Modal' || tag.name === 'ConfirmDialog') {
       const title = stringAttr(tag.attrs, 'title');

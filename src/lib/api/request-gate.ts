@@ -88,7 +88,7 @@ export function pausedRefusal(gate: RequestGate, pathname: string, method: strin
     });
   }
   if (gate.assistantsOff) {
-    return new ApiError(423, 'ASSISTANTS_OFF', 'Assistants are switched off in this workspace, so every personal assistant is on hold. Reads, heartbeats and telemetry still work; nothing else does until an Owner turns assistants back on.', {
+    return new ApiError(423, 'ASSISTANTS_OFF', 'Assistants are switched off in this workspace, so every personal assistant is paused. Reads, heartbeats and telemetry still work; nothing else does until an Owner turns assistants back on.', {
       reason: 'assistants_off',
       hint: 'Stop starting new work. Keep reporting your heartbeat and usage, and check again later.',
     });

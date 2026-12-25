@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { hasPermission, isModuleEnabled, type AccessContext } from '@/lib/access-control';
 import { resolveMemberAccess } from '@/lib/api/access';
 import { upsertNotification } from '@/lib/api/notifications';
+import { ASSISTANT_SETUP_PATH } from '@/lib/setup/gate';
 import { readAll } from '@/lib/api/read-all';
 import { configuredRelay } from './email/relay';
 import { holdsEmailSetup, InboxError, type InboxContext } from './inbox-service';
@@ -96,7 +97,7 @@ export async function finishEmailSetupRequests(db: SupabaseClient, personId?: st
       await upsertNotification(db, {
         userId: id, title: 'Continue your inbox setup',
         message: 'The workspace receiving domain is saved. Set up forwarding and send a test email to check that it arrives.',
-        link: assistant ? '/ai?tab=assistant' : '/settings/email/inbox',
+        link: assistant ? ASSISTANT_SETUP_PATH : '/settings/email/inbox',
         entityType: 'member', entityId: entity(id), category: 'email_setup_ready_v1',
       });
     }

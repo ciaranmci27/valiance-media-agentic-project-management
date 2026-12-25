@@ -18,7 +18,7 @@ import { taskIsOverdue } from '@/lib/project-metrics';
 import { daysBetween } from '@/lib/schedules';
 import { hasPermission, canEditTask, canManageAllTasks, isModuleEnabled } from '@/lib/access-control';
 import { TASK_STATUS_LABELS, taskAsText, taskUrl, copyText } from '@/lib/task-copy';
-import { nextReminderFor, reminderGroup, whenLabel } from '@/lib/reminders';
+import { nextReminderFor, reminderGroup, reminderZone, whenLabel } from '@/lib/reminders';
 import { TaskLinkCountBadges, useTaskLinkCounts } from '@/components/inbox/TaskSourceEmails';
 import { useTaskFileCount } from './task-file-counts';
 import { TaskRepeatIcon } from '@/components/schedules/TaskRepeatIcon';
@@ -161,8 +161,9 @@ export function TaskCard({ task, showTags = true, showSection = true, onView, on
   const dueOverdue = taskIsOverdue(task);
   // The step the task is waiting on. A done task's reminders close with it.
   const next = task.status !== 'done' ? nextReminderFor(reminders, task.id) : null;
-  const nextOverdue = next ? reminderGroup(next.next) === 'overdue' : false;
-  const nextWhen = next ? whenLabel(next.next) : null;
+  const nextZone = next ? reminderZone(next.next, team) : undefined;
+  const nextOverdue = next ? reminderGroup(next.next, undefined, nextZone) === 'overdue' : false;
+  const nextWhen = next ? whenLabel(next.next, undefined, nextZone) : null;
   const hasPanel = subtasks.total > 0 || !!next || openBlockers.length > 0 || !!task.start_date || !!task.due_date || !!claim;
   // The footer always carries when anything last happened; created is on hover.
   const lastAt = lastActivityAt(task, subtaskList, getTaskUpdate(task.id));
@@ -464,7 +465,6 @@ export function TaskCard({ task, showTags = true, showSection = true, onView, on
                   onChange={setNewSubtask}
                   placeholder="Subtask title"
                   aria-label={`New subtask of ${task.title}`}
-                  size="sm"
                   autoFocus
                   onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setAdding(false); setNewSubtask(''); } }}
                   onBlur={() => { if (!newSubtask.trim()) setAdding(false); }}

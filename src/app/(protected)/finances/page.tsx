@@ -1314,7 +1314,6 @@ function CompanyOverview() {
                           label="Start date"
                           value={customStart}
                           onChange={setCustomStart}
-                          size="sm"
                           minDate={startMin}
                           maxDate={startMax}
                           clearable
@@ -1323,7 +1322,6 @@ function CompanyOverview() {
                           label="End date"
                           value={customEnd}
                           onChange={setCustomEnd}
-                          size="sm"
                           minDate={endMin}
                           maxDate={endMax}
                           clearable

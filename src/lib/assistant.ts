@@ -110,7 +110,7 @@ export const SWITCH_WORDS: Record<AssistantSwitch, { label: string; help: string
   create_tasks: { label: 'Create tasks for me', help: 'Turns what you ask for into tasks.' },
   draft_replies: { label: 'Draft replies', help: 'Drafts replies for you to review and send. With sorting off, it reads only the emails you request drafts for.' },
   remind_me: { label: 'Remind me', help: 'Sets reminders so nothing slips.' },
-  remember: { label: 'Remember things for me', help: 'Keeps notes about how you work. Review or delete them in Memory.' },
+  remember: { label: 'Remember things for me', help: 'Keeps notes about how you work. Review or delete them in Profile.' },
 };
 
 export const ASSISTANT_TONES = ['warm', 'brief', 'formal'] as const;
@@ -350,16 +350,8 @@ export const HOLD_WORDS: Record<HoldReason, { person: string; owner: string }> =
 };
 
 /** On hold, and its host stopped reporting too: the person's page and Settings > Assistants > Status say this. */
-export const HOST_DOWN_WORDS = 'On hold, and the service that runs it is not responding.';
+export const HOST_DOWN_WORDS = 'Paused, and the service that runs it is not responding.';
 
-/** The state in a word or two, for the person's own page. */
-export const PERSON_STATE_WORDS: Record<AssistantState, string> = {
-  working: 'Working for you',
-  paused: 'Paused by you',
-  on_hold: 'On hold',
-  getting_ready: 'Getting ready',
-  broken: 'Not working',
-};
 
 /**
  * Who fixes an assistant that is not working, as the person reads it:

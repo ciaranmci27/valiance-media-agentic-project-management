@@ -54,9 +54,9 @@ async function exerciseProfileTyping(page: Page) {
 export async function exerciseProfileCheck(page: Page, screenshot: (name: string) => Promise<void>) {
   await exerciseProfileTyping(page);
   await exerciseEmailAccess(page);
-  await exerciseProfileSections(page, screenshot);
+  const late = await exerciseProfileSections(page, screenshot);
   await exerciseProjectSetup(page);
-  await exerciseProfileResume(page);
+  const moved = await exerciseProfileResume(page);
   const path = '**/api/workspace/agents/test/profile';
   const check = () => page.evaluate(() => window.dispatchEvent(new Event('check-profile')));
   const name = page.getByRole('textbox', { name: 'Name', exact: true });
@@ -123,10 +123,14 @@ export async function exerciseProfileCheck(page: Page, screenshot: (name: string
     releaseSave();
     await page.unroute(path, endpoint);
   }
+  assert.deepEqual({ late, moved }, { late: [], moved: [] },
+    'A direct link starts its own section read before the agent detail returns, and nothing moves once access is confirmed');
 }
 
-/** Keep the real page, including its ownership gate, mounted across background checks. */
+/** Keep the real page, including its ownership gate, mounted across background checks.
+ * Answers what moved, so one jump does not hide the other checks. */
 async function exerciseProfileResume(page: Page) {
+  const moved: string[] = [];
   const sample = demoAgentDetail(DEMO_ATLAS)!;
   const detail = { ...sample, agent: { ...sample.agent, id: 'test' }, is_owner: true, can_manage: true };
   let includeKeys = true;
@@ -149,6 +153,8 @@ async function exerciseProfileResume(page: Page) {
     if (path === 'agents/test/profile') return reply(original);
     if (path === 'agents/test/autonomy') return reply(null);
     if (path === 'agents/tree') return reply(demoAgentTree());
+    if (path === 'agents/troubles') return reply({ agents: {} });
+    if (path === 'agents/test/billing') return reply({ may_bill: false, project_ids: [], projects: 'all', billing_multiplier: 1, hourly_rate: null });
     if (path === 'agents/test/access') return reply({ ...demoAgentAccess(DEMO_ATLAS), agent_id: 'test' });
     if (path === 'agents/test/powers') return reply({ ...demoAgentPowers(DEMO_ATLAS), agent_id: 'test' });
     return reply([]);
@@ -168,7 +174,7 @@ async function exerciseProfileResume(page: Page) {
     resolve();
     const failed = page.getByRole('alert').filter({ hasText: 'Could not load agent details' });
     await failed.waitFor();
-    assert(await page.getByRole('heading', { name: 'Recent runs' }).isVisible());
+    assert(await page.getByRole('heading', { name: /^Runs/ }).isVisible(), 'Its runs stay on the page');
     code = 200;
     await failed.getByRole('button', { name: 'Try again' }).click();
     await page.getByRole('heading', { name: 'How to use ' + detail.agent.name }).waitFor();
@@ -189,8 +195,9 @@ async function exerciseProfileResume(page: Page) {
     assert.equal(await page.locator('input').count(), 0);
     resolve();
     await name.waitFor();
-    assert(Math.abs((await page.getByRole('tabpanel').locator('section.glass-card').first().boundingBox())!.y - top) < 2,
-      'An owner without agents.manage keeps the Profile card in place');
+    // An owner without agents.manage keeps the Profile card in place.
+    const shift = (await page.getByRole('tabpanel').locator('section.glass-card').first().boundingBox())!.y - top;
+    if (Math.abs(shift) >= 2) moved.push(`Profile card by ${Math.round(shift)}px`);
     await name.fill('Still editing');
     pending = new Promise<void>(r => { resolve = r; });
     await resume();
@@ -235,6 +242,7 @@ async function exerciseProfileResume(page: Page) {
     await resume();
     await page.getByRole('link', { name: 'Open its Team profile' }).waitFor();
     assert.equal(await page.getByText('Key replaced', { exact: true }).count(), 0);
+    return moved;
   } finally {
     resolve?.();
     await page.unroute('**/api/workspace/**', endpoint);
@@ -256,6 +264,9 @@ async function exerciseProjectSetup(page: Page) {
     const path = new URL(route.request().url()).pathname.slice('/api/workspace/'.length);
     const reply = (data: unknown) => route.fulfill({ json: { success: true, data } });
     if (path === 'agents/test') return reply(detail);
+    if (path === 'agents/troubles') return reply({ agents: {} });
+    if (path === 'agents/tree') return reply(demoAgentTree());
+    if (path === 'agents/test/access') return reply({ ...demoAgentAccess(DEMO_ATLAS), agent_id: 'test' });
     if (path === 'agent-templates') {
       await pending;
       if (++tries === 1) return route.fulfill({ status: 400, json: { success: false, error: 'Offline' } });
@@ -295,19 +306,22 @@ async function exerciseProjectSetup(page: Page) {
   }
 }
 
-/** Hold the detail and the selected section separately. Direct links have no hover to warm them. */
+/** Hold the detail and the selected section separately. Direct links have no hover to warm them.
+ * Answers the tabs whose own read waited for the detail, so one slow tab does not hide the other checks. */
 async function exerciseProfileSections(page: Page, screenshot: (name: string) => Promise<void>) {
   const sample = demoAgentDetail(DEMO_ATLAS)!;
   const detail = { ...sample, agent: { ...sample.agent, id: 'test' }, is_owner: true, can_manage: true };
   const heading = (name: string) => page.getByRole('heading', { name, exact: true });
   const loading = (name: string) => page.getByRole('status', { name, exact: true });
   const routes = [
-    ['rules', 'How it works', 'autonomy'],
-    ['access', 'Works for', 'access'],
+    ['rules', 'When it asks first', 'autonomy'],
+    ['people', 'Works for', 'access'],
+    ['access', 'Agent keys', 'billing'],
     ['billing', 'Billing', 'billing'],
     ['projects', 'Project access', ''],
     ['overview', 'Try asking', ''],
   ] as const;
+  const late: string[] = [];
   for (const [tab, title, section] of routes) {
     let autonomy = demoAgentAutonomy('test');
     const levels: string[] = [];
@@ -337,8 +351,11 @@ async function exerciseProfileSections(page: Page, screenshot: (name: string) =>
       if (path === 'agents/test/access') return reply({ ...demoAgentAccess(DEMO_ATLAS), agent_id: 'test' });
       if (path === 'agents/test/powers') return reply({ ...demoAgentPowers(DEMO_ATLAS), agent_id: 'test' });
       if (path === 'agents/tree') return reply(demoAgentTree());
+      if (path === 'agents/troubles') return reply({ agents: {} });
       return reply([]);
     };
+    // The tab before this one can still be reading; its requests are not this one's.
+    await page.goto('about:blank');
     await page.route('**/api/workspace/**', endpoint);
     try {
       await page.goto('/ai/agents/test?tab=' + tab);
@@ -346,20 +363,21 @@ async function exerciseProfileSections(page: Page, screenshot: (name: string) =>
       assert(await heading(title).isVisible(), tab + ' should reserve its final heading on first paint');
       assert.equal(await page.getByRole('button', { name: 'Edit profile', exact: true }).count(), 0);
       assert.equal(await page.getByRole('button', { name: 'Pause', exact: true }).count(), 0);
-      if (section) assert(reads.includes('agents/test/' + section), section + ' starts before detail returns');
-      if (tab !== 'overview') {
-        assert(!reads.includes('agents-pause') && !reads.includes('app-chat/conversations'), tab + ' does not start overview reads');
-      }
+      if (section && !reads.includes('agents/test/' + section)) late.push(tab + ': ' + section);
+      // The header's status and Chat belong to every tab. The rest of Overview does not.
+      if (tab !== 'overview' && tab !== 'rules') assert(!reads.includes('agents/test/autonomy'), tab + ' does not start overview reads');
       if (tab === 'billing') {
         assert(!reads.includes('groups') && !reads.includes('agent-templates'));
         assert(await page.getByText('Bills time', { exact: true }).isVisible());
       }
       const panel = page.getByRole('tabpanel');
-      const top = (await panel.boundingBox())!.y;
+      // On the page, not the screen: a link to the keys scrolls down to them once they are there.
+      const place = () => panel.evaluate(el => el.getBoundingClientRect().top + scrollY);
+      const top = await place();
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), tab + ' fits while loading');
       releaseDetail();
       await loading('Loading actions').waitFor({ state: 'hidden' });
-      assert(Math.abs((await panel.boundingBox())!.y - top) < 2, tab + ' stays in place when the owner actions appear');
+      assert(Math.abs(await place() - top) < 2, tab + ' stays in place when the owner actions appear');
       if (tab === 'projects') {
         const projects = panel.getByRole('region', { name: 'Project access', exact: true });
         await projects.getByText('Access only', { exact: true }).waitFor();
@@ -370,29 +388,29 @@ async function exerciseProfileSections(page: Page, screenshot: (name: string) =>
         assert.equal(await projects.getByRole('listitem').count(), sample.project_access!.projects.length, 'Each project appears once');
       }
       if (tab === 'rules') {
-        await loading('Loading autonomy').waitFor();
-        assert(await heading('Limits').isVisible());
+        await loading('Loading approval choices').waitFor();
+        assert(await heading('How it works').isVisible());
       }
+      if (tab === 'people') assert(await heading('Who can use it').isVisible());
       if (tab === 'access') {
-        assert(await heading('Who can use it').isVisible());
-        assert(await heading('Agent keys').isVisible());
+        assert(await heading('Where it runs').isVisible());
         assert(await page.getByRole('button', { name: 'New key', exact: true }).isVisible());
       }
       releaseSection();
-      if (tab === 'access') await loading('Loading access').waitFor({ state: 'hidden' });
-      if (tab === 'billing') await loading('Loading billing').waitFor({ state: 'hidden' });
+      if (tab === 'people') await loading('Loading access').waitFor({ state: 'hidden' });
+      if (section === 'billing') await loading('Loading billing').waitFor({ state: 'hidden' });
       if (tab === 'rules') {
-        const failure = page.getByRole('alert').filter({ hasText: 'Could not load autonomy' });
+        const failure = page.getByRole('alert').filter({ hasText: 'Could not load approval choices' });
         await failure.waitFor();
-        assert(await page.getByRole('switch', { name: 'Stream replies' }).isEnabled(), 'Other Rules stay usable');
+        assert(await page.getByRole('switch', { name: 'Stream replies' }).isEnabled(), 'Its other abilities stay usable');
         await failure.getByRole('button', { name: 'Try again' }).click();
         await failure.waitFor({ state: 'hidden' });
-        await loading('Loading autonomy').waitFor({ state: 'hidden' });
+        await loading('Loading approval choices').waitFor({ state: 'hidden' });
         await page.evaluate(() => history.pushState(null, '', '?tab=projects'));
         await heading('Project access').waitFor();
         await page.evaluate(() => history.pushState(null, '', '?tab=rules'));
         await heading(title).waitFor();
-        assert.equal(reads.filter(path => path === 'agents/test/autonomy').length, 2, 'Warm Rules reuses the same answer');
+        assert.equal(reads.filter(path => path === 'agents/test/autonomy').length, 2, 'Warm Abilities reuses the same answer');
         const choose = async (name: string) => {
           await page.getByRole('combobox', { name: 'How much it asks' }).click();
           await page.getByRole('option', { name: new RegExp(name) }).click();
@@ -417,6 +435,7 @@ async function exerciseProfileSections(page: Page, screenshot: (name: string) =>
       await page.unroute('**/api/workspace/**', endpoint);
     }
   }
+  return late;
 }
 
 /** The profile may return before the independent read of personal email capabilities. */
@@ -434,6 +453,9 @@ async function exerciseEmailAccess(page: Page) {
       case 'assistant':
         if (failed) return route.fulfill({ status: 503, json: { success: false, error: 'Offline' } });
         return reply({ assistant: { id: 'test' }, capabilities: { configurable: email ? ['draft_replies'] : [] } });
+      case 'context/agent': return reply({ can_edit: true, sections: [] });
+      case 'agents-pause': return reply({ paused_at: null });
+      case 'app-chat/conversations': return reply({ chats: [] });
       default: return route.fallback();
     }
   };

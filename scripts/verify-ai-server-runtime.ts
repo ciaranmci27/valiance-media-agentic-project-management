@@ -612,7 +612,7 @@ async function main() {
     check('move: Undo lets the same server recollect its last scoped key', stop.status === 200 && stopped.status === 404
       && restart.status === 200 && restarted.status === 201 && restarted.body.data.key.scopes.join() === 'tasks.read');
 
-    const recoveryGuidance = (answer: Answer) => ['Advanced tab', 'scoped key', 'app', 'back on'].every(word => answer.body?.error?.message?.includes(word));
+    const recoveryGuidance = (answer: Answer) => ['Settings tab', 'scoped key', 'app', 'back on'].every(word => answer.body?.error?.message?.includes(word));
     check('collect: an unauthorized manual key includes Owner recovery steps', recoveryGuidance(unadopted));
     for (const ending of ['expired', 'revoked']) {
       const ended = await agentRow('Hand' + ending, {});

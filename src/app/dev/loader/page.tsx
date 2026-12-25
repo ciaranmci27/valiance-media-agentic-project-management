@@ -26,9 +26,9 @@ export default async function LoaderPreviewPage({
   const { steps, theme } = await searchParams;
   const sequence = SEQUENCES[steps ?? 'workspace'] ?? SEQUENCES.workspace;
   return (
-    <div className="min-h-screen bg-surface">
+    <div className="min-h-dvh bg-surface">
       <ThemeParam theme={theme === 'light' ? 'light' : 'dark'} />
-      <div className="min-h-screen flex items-center justify-center px-6">
+      <div className="fixed inset-0 flex items-center justify-center overflow-hidden px-6">
         <BrandLoader steps={sequence} announcement="Loading preview" />
       </div>
     </div>

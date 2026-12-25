@@ -98,7 +98,6 @@ export function ReminderComposer({ onAdd, placeholder = 'Add a reminder...', exp
           onChange={title => edit({ title })}
           placeholder={placeholder}
           aria-label="New reminder"
-          size="sm"
           className="flex-1 min-w-0"
           autoFocus={autoFocus}
           onKeyDown={(e) => {
@@ -143,13 +142,12 @@ export function ReminderComposer({ onAdd, placeholder = 'Add a reminder...', exp
             onChange={setDate}
             placeholder="Pick a date"
             ariaLabel="Reminder date"
-            size="sm"
             clearable
-            className="w-36"
+            className="w-44"
           />
           {date && (
             <div className="flex items-center gap-1">
-              <TimeInput value={time} onChange={time => edit({ time })} placeholder="Any time" size="sm" minuteStep={15} className="w-28" />
+              <TimeInput value={time} onChange={time => edit({ time })} placeholder="Any time" minuteStep={15} className="w-32" />
               {time && (
                 <button
                   type="button"

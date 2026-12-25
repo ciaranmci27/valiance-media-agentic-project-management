@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { nextRoutineAt, readRoutines, routineSettingSchema, type RoutineSetting } from '../src/lib/assistant-routines';
+import { saveRoutine, scheduleDraft } from '../src/components/ai/assistant/routine-schedule';
+import { WorkspaceApiError } from '../src/lib/agent-workspace';
 
 const sunday = { id: 'open-asks', time: '02:30', weekdays: [0], timezone: 'America/New_York', enabled: true } as const;
 const setting = { ...sunday, weekdays: [0] } satisfies RoutineSetting;
@@ -14,6 +16,14 @@ assert.ok(!routineSettingSchema.safeParse({ ...localPause, enabled: true }).succ
 for (const bad of [{ time: '24:15' }, { id: 'triage' }, { timezone: '+03:00' }, { timezone: 'No/Where' }, { prompt: 'text' }, { weekdays: [] }, { weekdays: [1,1] }]) {
   assert.ok(!routineSettingSchema.safeParse({ ...sunday, ...bad }).success);
 }
+
+
+// The schedule window opens ready to save, and a saved schedule opens as it is.
+const fresh = scheduleDraft(null, 'America/Phoenix');
+assert.deepEqual(fresh, { time: '08:00', timezone: 'America/Phoenix', weekdays: [1, 2, 3, 4, 5] });
+assert.ok(routineSettingSchema.safeParse({ id: 'email-summary', enabled: true, ...fresh }).success);
+assert.deepEqual(scheduleDraft(localPause, 'UTC').weekdays, [1, 2, 3, 4, 5]);
+assert.deepEqual(scheduleDraft(setting, 'UTC'), { time: '02:30', timezone: 'America/New_York', weekdays: [0] });
 
 async function verify() {
   const { createFullSchemaDatabase } = await import('./full-schema-db');
@@ -86,6 +96,23 @@ async function verify() {
     assert.ok(enabled.routines.find(row => row.id === 'open-asks')?.next_at);
     assert.ok(!enabled.routines.find(row => row.id === 'invoice-drafts')?.setting, 'no invented defaults');
     await assert.rejects(change(setting, start.version), { statusCode: 409 });
+    // The schedule window opened on the old version: the same typed schedule saves on the second press.
+    let reads = 0;
+    const api = async (_url: string, init?: { body?: unknown }) => {
+      if (!init) { reads++; return view(); }
+      const { setting: typed, version } = init.body as { setting: RoutineSetting; version: string | null };
+      return change(typed, version).catch((error) => { throw new WorkspaceApiError(error.message, error.statusCode, error.code, error.details); });
+    };
+    const typed = { ...setting, time: '11:45' };
+    const conflicted = await saveRoutine(api as never, agent, typed, start.version);
+    assert.ok(conflicted.conflict && reads === 1, 'a conflict loads the current routines');
+    assert.equal(conflicted.view.version, enabled.version);
+    const settled = await saveRoutine(api as never, agent, typed, conflicted.view.version);
+    assert.ok(!settled.conflict);
+    assert.equal((settled.view.routines.find(row => row.id === 'open-asks')?.setting as { time: string }).time, '11:45');
+    const refused = async () => { throw new WorkspaceApiError('Unavailable', 403); };
+    await assert.rejects(saveRoutine(refused, agent, typed, settled.view.version), { status: 403 }, 'only a conflict is recovered');
+    await change(setting, settled.view.version);
     const send = async (secret: string, outcome: object) => {
       const res = await PUT(new NextRequest('http://localhost/api/v1/agents/me/assistant-routines/open-asks/outcome', {
         method: 'PUT', headers: { 'x-api-key': secret, 'content-type': 'application/json' }, body: JSON.stringify(outcome),

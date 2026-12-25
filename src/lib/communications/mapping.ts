@@ -4,8 +4,7 @@
  * client sender addresses (communications.client_addresses, one exact address on a
  * project, no contact needed) all yield candidates. One distinct candidate maps the message; several
  * leave the project for the agent to choose among them; none leaves it to
- * the agent to infer. A project address the email came through outranks
- * them all. A thread that already has a project keeps it.
+ * the agent to infer. A thread that already has a project keeps it.
  */
 
 import type { ClientSenderAddress } from './inbox-types';
@@ -48,27 +47,6 @@ export function resolveMapping(input: {
     candidate_project_ids: distinct,
     project_id: distinct.length === 1 ? distinct[0] : null,
   };
-}
-
-export interface ThreadProjectDecision {
-  project_id: string | null;
-  project_source: 'mapped' | 'address';
-  project_address_id: string | null;
-}
-
-/**
- * What ingestion sets on the thread, only when it has no project: a project
- * address the email came through (a person's mapping, ahead of any contact,
- * domain or sender match, and whatever the project's status), else the mapping.
- */
-export function threadProjectDecision(
-  thread: { project_id: string | null } | null,
-  mapping: MappingResult,
-  projectAddress: { id: string; project_id: string } | null,
-): ThreadProjectDecision {
-  if (thread?.project_id) return { project_id: null, project_source: 'mapped', project_address_id: null };
-  if (projectAddress) return { project_id: projectAddress.project_id, project_source: 'address', project_address_id: projectAddress.id };
-  return { project_id: mapping.project_id, project_source: 'mapped', project_address_id: null };
 }
 
 /** An address of a contact on the project (contact_emails through project_contacts). */

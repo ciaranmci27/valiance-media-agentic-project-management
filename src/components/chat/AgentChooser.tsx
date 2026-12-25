@@ -82,7 +82,7 @@ export function AgentChooser({ chats, selected, context, onClearContext, onPick 
             </span>
           )}
           {(query || chats.length > 8) && (
-            <TextInput type="search" size="sm" value={query} onChange={setQuery} leftIcon={Search}
+            <TextInput type="search" value={query} onChange={setQuery} leftIcon={Search}
               placeholder="Find an agent" aria-label="Find an agent" inputClassName="max-sm:[&_input]:text-base" />
           )}
         </div>

@@ -98,7 +98,7 @@ export function WorkQueue({ onOpen }: { onOpen: (taskId: string) => void }) {
               ))}
             </FilterSection>
             <p className="text-xs text-zinc-400">Starting soon and due soon cover today and the next six days.</p>
-            {canSave && changed && <Button size="sm" disabled={!prefs.data || saving} onClick={() => void save()}>
+            {canSave && changed && <Button disabled={!prefs.data || saving} onClick={() => void save()}>
               {saving ? 'Saving…' : filters.length ? 'Save as my default' : 'Clear my default'}
             </Button>}
             <Select searchable visibleLabel="Project" options={[{ value: '', label: 'All active projects' }, ...choices.projects]} value={project}

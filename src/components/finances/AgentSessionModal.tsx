@@ -194,7 +194,6 @@ export function AgentSessionModal({ entry, member, projectName, submitting, onAp
                 min={1}
                 max={24 * 60}
                 step={1}
-                size="sm"
               />
             </div>
             {isBillingEnabled && (
@@ -213,7 +212,7 @@ export function AgentSessionModal({ entry, member, projectName, submitting, onAp
 
         {showReject ? (
           <div className="space-y-2">
-            <Textarea value={rejectReason} onChange={setRejectReason} placeholder="Why is this session being rejected (optional)" rows={2} size="sm" />
+            <Textarea value={rejectReason} onChange={setRejectReason} placeholder="Why is this session being rejected (optional)" rows={2} />
             <Button variant="ghost" size="sm" onClick={() => setShowReject(false)} disabled={submitting}>Back to approving</Button>
           </div>
         ) : (

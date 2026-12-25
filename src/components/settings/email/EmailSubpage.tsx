@@ -9,7 +9,7 @@ export function emailSubpageTitle(path: string, show: ReturnType<typeof useSetti
     [EMAIL_PAGES.mine]: show.myInbox && 'Your inbox',
     [EMAIL_PAGES.handler]: show.emailInboxes && 'Team inboxes',
     [EMAIL_PAGES.newShared]: show.emailInboxes && 'New team inbox',
-    [EMAIL_PAGES.addresses]: show.emailInboxes && 'Addresses and projects',
+    [EMAIL_PAGES.addresses]: show.emailInboxes && 'Your addresses',
     [EMAIL_PAGES.personal]: show.personalInboxes && 'Personal inboxes',
     [EMAIL_PAGES.receiving]: show.receiving && 'Receiving',
     [EMAIL_PAGES.rules]: show.mailRules && 'Mail rules',

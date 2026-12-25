@@ -6,7 +6,7 @@ import { DEMO_AI_BUDGETS } from '../../../src/lib/ai-budgets-demo';
 
 /** Read failures must not look like an empty workspace or a closed invitation. */
 export async function exerciseSetupRecovery(page: Page) {
-  await exerciseAssistantViews(page);
+  const jumps = await exerciseAssistantViews(page);
   let chats = 0;
   let invitations = 0;
   let searches = 0;
@@ -79,16 +79,27 @@ export async function exerciseSetupRecovery(page: Page) {
     await apps.getByRole('alert').waitFor();
     const loading = (name: string) => page.getByRole('status', { name, exact: true });
     await loading('Loading assistant settings').waitFor();
-    assert.equal(await page.getByRole('heading', { name: 'Ask IT to prepare the server' }).count(), 0);
+    const server = page.locator('#ai-server');
+    await loading('Checking the AI server').waitFor();
+    assert.equal(await server.getByText('Not connected yet').count(), 0, 'An unread server is not a missing one');
+    assert.equal(await server.getByRole('link', { name: 'Set up your AI' }).count(), 0);
     releaseSettings();
     await loading('Checking existing assignments').waitFor();
-    await page.locator('#ai-server').getByRole('button', { name: 'Check connection', exact: true }).waitFor();
-    assert(await loading('Checking the next step').isVisible());
-    assert.equal(await page.getByRole('link', { name: 'Try your assistant' }).count(), 0);
-    assert.equal(await page.getByRole('button', { name: 'Set up for my team' }).count(), 0);
+    await server.getByRole('link', { name: 'Manage', exact: true }).waitFor();
+    const setups = page.locator('#assistant-setups');
+    const review = setups.getByRole('button', { name: 'Preview recipients' });
+    // Until the rules are known, none can be added twice or handed out.
+    const undecided = async () => {
+      assert(await setups.getByRole('combobox', { name: 'Add a role or group' }).isDisabled());
+      assert.equal(await review.count(), 0);
+    };
+    await undecided();
     releaseAssignments();
-    await page.locator('#assistant-setups').getByRole('button', { name: 'Try again' }).click();
-    await page.getByRole('link', { name: 'Review recipients' }).waitFor();
+    const again = setups.getByRole('button', { name: 'Try again' });
+    await again.waitFor();
+    await undecided();
+    await again.click();
+    await review.waitFor();
     assert.equal(assignments, 2);
     assert.equal(await grid.count(), 0);
     assert.equal(await apps.getByText('Add chat app').count(), 0);
@@ -196,6 +207,7 @@ export async function exerciseSetupRecovery(page: Page) {
     await submit.click();
     await amount.waitFor({ state: 'hidden' });
     assert.equal(writes, 2);
+    assert.deepEqual(jumps, [], 'Nothing moves while an assistant page loads');
   } finally {
     releaseSettings();
     releaseAssignments();

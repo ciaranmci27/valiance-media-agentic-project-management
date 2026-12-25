@@ -8,12 +8,15 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { PGlite } from '@electric-sql/pglite';
-import { reminderOwnerChoices } from '../src/lib/reminders';
+import { compareReminders, reminderGroup, reminderOwnerChoices, whenLabel } from '../src/lib/reminders';
+import { setAppTimeZone } from '../src/lib/time-zone';
+import type { Reminder } from '../src/lib/types';
 import { emptyDatabase } from './lib/pglite';
 import { actAs, createFullSchemaDatabase } from './full-schema-db';
 
 const MIGRATION = join(__dirname, '..', 'supabase', 'migrations', '20261021215512_create_reminders.sql');
+const TASK_LINKS = join(__dirname, '..', 'supabase', 'migrations', '20261206600000_task_links.sql');
+const OWNER_ZONES = join(__dirname, '..', 'supabase', 'migrations', '20261224200000_agent_ux.sql');
 const OWNER_GUARD = join(__dirname, '..', 'supabase', 'migrations', '20261212200000_reminder_owner_guard.sql');
 
 const OWNER_USER = '00000000-0000-0000-0000-0000000000a1';
@@ -116,9 +119,68 @@ async function ownerGuardChecks() {
   }
 }
 
+/**
+ * A reminder is due by its owner's clock. The bell (20261224200000_agent_ux)
+ * and the screen agree: the owner's zone once they set one, else the
+ * workspace's (the first Owner's) for the bell.
+ */
+async function ownerZoneChecks() {
+  const at = (iso: string) => new Date(iso);
+  const reminder = (remind_on: string, remind_at: string | null) => ({ remind_on, remind_at, status: 'open', created_at: '' }) as Reminder;
+  const nine = reminder('2026-12-24', '09:00:00');
+  check('screen: 9 am has not passed at 8:59 in the owner\'s zone', reminderGroup(nine, at('2026-12-24T15:59:00Z'), 'America/Phoenix') === 'today');
+  check('screen: 9 am has passed at 9:01 there', reminderGroup(nine, at('2026-12-24T16:01:00Z'), 'America/Phoenix') === 'overdue');
+  check('screen: today is the owner\'s day', whenLabel(nine, at('2026-12-25T05:00:00Z'), 'America/Phoenix') === 'Today 9 am'
+    && whenLabel(nine, at('2026-12-23T16:00:00Z'), 'Asia/Tokyo') === 'Today 9 am', whenLabel(nine, at('2026-12-25T05:00:00Z'), 'America/Phoenix'));
+  setAppTimeZone('Asia/Tokyo');
+  check('screen: with no zone given it is the viewer\'s profile zone, not the browser\'s', reminderGroup(nine, at('2026-12-24T00:30:00Z')) === 'overdue'
+    && reminderGroup(nine, at('2026-12-23T23:30:00Z')) === 'today');
+  setAppTimeZone(null);
+  check('screen: one with no time sorts at 8 am', [reminder('2026-12-24', '08:30:00'), reminder('2026-12-24', null), reminder('2026-12-24', '07:00:00')]
+    .sort(compareReminders).map((r) => r.remind_at).join() === '07:00:00,,08:30:00');
+
+  const db = await createFullSchemaDatabase();
+  const q = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await db.query<T>(sql, params)).rows;
+  try {
+    const security = async () => (await q(`SELECT prosecdef, proconfig::text, proacl::text, provolatile FROM pg_proc WHERE oid = 'pm.send_due_reminders(timestamptz)'::regprocedure`))[0];
+    const source = async () => (await q<{ d: string }>("SELECT pg_get_functiondef('pm.send_due_reminders(timestamptz)'::regprocedure) d"))[0].d;
+    const [shipped, shippedSource] = [await security(), await source()];
+    await db.exec(readFileSync(TASK_LINKS, 'utf8'));
+    const before = await security();
+    await db.exec(readFileSync(OWNER_ZONES, 'utf8'));
+    await db.exec(readFileSync(OWNER_ZONES, 'utf8'));
+    check('migration: the bell keeps its grants, security mode and search_path', JSON.stringify(await security()) === JSON.stringify(before)
+      && JSON.stringify(shipped) === JSON.stringify(before), { before, shipped });
+    check('migration: schema.sql carries the same function', await source() === shippedSource);
+    await db.exec('DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users');
+    const person = async (name: string, role: string, zone: string | null) => {
+      const id = (await q<{ id: string }>('INSERT INTO pm.team_members (name, email, role) VALUES ($1, $2, $3) RETURNING id', [name, `${name.toLowerCase()}@zones.example`, role]))[0].id;
+      if (zone) await q('UPDATE pm.team_members SET timezone = $1 WHERE id = $2', [zone, id]);
+      return id;
+    };
+    const boss = await person('Boss', 'owner', 'America/New_York');
+    const people = { west: await person('West', 'member', 'America/Los_Angeles'), east: await person('East', 'member', 'Asia/Tokyo'),
+      unset: await person('Unset', 'member', null), odd: await person('Odd', 'member', 'No/Where') };
+    for (const id of [boss, ...Object.values(people)]) await q("INSERT INTO pm.reminders (title, owner_id, remind_on, remind_at) VALUES ('Call', $1, '2026-12-24', '09:00')", [id]);
+    const rung = async (iso: string) => {
+      const n = (await q<{ n: number }>('SELECT pm.send_due_reminders($1::timestamptz) n', [iso]))[0].n;
+      const names = (await q<{ name: string }>('SELECT m.name FROM pm.reminders r JOIN pm.team_members m ON m.id = r.owner_id WHERE r.notified_at = $1::timestamptz ORDER BY m.name', [iso])).map((row) => row.name).join();
+      return `${n}:${names}`;
+    };
+    check('bell: nobody is rung before their own 9 am', await rung('2026-12-23T23:59:00Z') === '0:');
+    check('bell: Tokyo rings at 9 am in Tokyo, a day ahead of the workspace', await rung('2026-12-24T00:00:00Z') === '1:East');
+    check('bell: the workspace zone rings its Owner, someone with no zone and one with an unknown zone', await rung('2026-12-24T14:00:00Z') === '3:Boss,Odd,Unset');
+    check('bell: Los Angeles waits for its own 9 am', await rung('2026-12-24T16:59:00Z') === '0:' && await rung('2026-12-24T17:00:00Z') === '1:West');
+    check('bell: nobody is rung twice', await rung('2026-12-25T17:00:00Z') === '0:');
+  } finally {
+    await db.close();
+  }
+}
+
 async function main() {
   ownerChoiceChecks();
   await ownerGuardChecks();
+  await ownerZoneChecks();
   const db = await emptyDatabase();
   await db.exec(`
     CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
@@ -202,8 +264,7 @@ async function main() {
     [OWNER, delivery])).rows[0];
   check('a task reminder takes its task\'s project', ask.project_id === P1, ask);
   check('the creator is stamped from the signed-in member', ask.created_by === OWNER, ask);
-  const projectNote = (await db.query<{ id: string }>(
-    "INSERT INTO public.reminders (title, owner_id, project_id) VALUES ('Check the November ad budget', $1, $2) RETURNING id", [OWNER, P2])).rows[0].id;
+  await db.query("INSERT INTO public.reminders (title, owner_id, project_id) VALUES ('Check the November ad budget', $1, $2)", [OWNER, P2]);
 
   check('the owner sees all three, title trimmed',
     JSON.stringify(await visible(OWNER_USER)) === JSON.stringify(['Ask Stephanie the 3 delivery questions', 'Check the November ad budget', 'Renew the domain']),

@@ -504,7 +504,6 @@ export function QuestionCard({ question, variant = 'panel', review = false, dens
           onChange={setText}
           placeholder={approval ? 'Add a note (optional)' : choices.length > 0 ? 'Or answer in your own words' : 'Write your answer'}
           aria-label={approval ? 'Note with your decision' : choices.length > 0 ? 'Answer in your own words' : 'Your answer'}
-          size="sm"
           rows={1}
           autoResize
           maxHeight={compact ? 96 : 160}

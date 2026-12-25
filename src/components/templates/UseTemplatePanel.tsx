@@ -423,9 +423,8 @@ function RunFlow({ template: t, currentSectionId, presetProject, header, onClose
                   </p>
                   {createProjectSection && (
                     <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                      <TextInput size="sm" label="Name" value={projectSectionName ?? shownPreview.initiative?.name ?? ''} onChange={setProjectSectionName} maxLength={120} />
+                      <TextInput label="Name" value={projectSectionName ?? shownPreview.initiative?.name ?? ''} onChange={setProjectSectionName} maxLength={120} />
                       <Select
-                        size="sm"
                         label="Owner"
                         visibleLabel="Owner"
                         value={owner}

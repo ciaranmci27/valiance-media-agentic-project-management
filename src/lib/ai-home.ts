@@ -1,5 +1,7 @@
-import { AGENT_LABELS, AGENT_SECTIONS, MANAGEMENT_VIEWS, type AssistantSection } from './agent-sections';
+import { AGENT_SECTIONS, MANAGEMENT_VIEWS, type AssistantSection } from './agent-sections';
 import type { AssistantReason, AssistantState } from '@/lib/assistant';
+import { AGENT_STATE, PRESENCE_STATE, type AgentState } from '@/lib/agent-state';
+import { stateWithTrouble, troubleShort, type AgentTrouble } from '@/lib/agent-trouble';
 import type { Presence } from '@/lib/agents-ui';
 import type { PillTone } from '@/components/ui/Pill';
 import { formatElapsed } from '@/lib/time-format';
@@ -343,17 +345,16 @@ export function legacyNeedsHref(tab: string | null, view: string | null, anchor:
 
 export const ASSISTANT_VIEWS = AGENT_SECTIONS;
 export type AssistantView = AssistantSection;
-export const ASSISTANT_VIEW_LABELS: Record<AssistantView, string> = {
-  ...AGENT_LABELS, history: 'Workspace activity', 'agent-runs': 'Runs', rules: 'Rules and limits',
-};
 
 /** Existing Inbox, Settings and guide links name the destination control by its anchor. */
 export function assistantViewFrom(view: string | null, anchor = ''): AssistantView {
   if (['connect-ai', 'chat-accounts', 'linked-accounts', 'my-keys'].includes(anchor)) return 'connections';
-  if (anchor === 'assistant-memory') return 'memory';
+  if (anchor === 'assistant-memory' || (view === 'memory' && !anchor)) return 'memory';
   if (anchor === 'assistant-profile') return 'profile';
-  if (['sort-inbox', 'draft-replies', 'assistant-routines'].includes(anchor)) return 'settings';
+  if (['sort-inbox', 'draft-replies', 'assistant-routines', 'my-inbox'].includes(anchor) || anchor.startsWith('assistant-switch-')) return 'settings';
+  if (anchor === 'rp-limits' || view === 'billing') return 'limits';
   if (view === 'advanced') return 'access';
+  if (view === 'abilities') return 'settings';
   return ASSISTANT_VIEWS.find((key) => key === view) ?? MANAGEMENT_VIEWS.find(key => key === view) ?? 'overview';
 }
 
@@ -484,7 +485,7 @@ export function waitedWords(since: string, now: number = Date.now()): string {
 
 // ── The org chart ───────────────────────────────────────────────────────
 
-/** What a quiet company agent reads while it shows no sign of running and no AI server runs company agents. */
+/** Why a quiet company agent is offline while it shows no sign of running and no AI server runs company agents. */
 export const NO_AI_SERVER_LABEL = 'Not running: no AI server';
 
 /**
@@ -498,21 +499,29 @@ export function runsOnItsOwn(signs: { lastSeenAt?: number | null; hasHealth?: bo
 }
 
 /**
- * How a node says what the agent is doing: "3 working now" when several runs
- * are going. While every agent is paused each reads Paused, as the banner
- * says. With no AI server for company agents, an idle agent that has never
- * shown it runs on its own (runsOnItsOwn) reads "Not running: no AI server"
- * rather than Idle. Offline is never replaced: it stays a problem.
+ * How a company agent is, for the org chart, the lists and its own page: one
+ * decision, so they never disagree. While every agent is paused each reads
+ * Paused, as the banner says. One waiting on a person needs you even while
+ * its other runs go on; how many run is the sentence beside it (detail).
+ * One whose AI account cannot be used is offline, whatever its host reports.
+ * With no AI server for company agents, one that has never shown it runs on
+ * its own (runsOnItsOwn) is offline, and noServer offers the fix.
  */
-export function orgPresence(presence: Presence, runningCount: number, context: { agentsPaused?: boolean; agentServerConnected?: boolean | null; runsOnItsOwn?: boolean } = {}): { label: string; tone: PillTone } {
-  if (presence === 'suspended') return { label: 'Suspended', tone: 'neutral' };
-  if (presence === 'paused' || context.agentsPaused) return { label: 'Paused', tone: 'neutral' };
-  if (runningCount > 1) return { label: `${runningCount} working now`, tone: 'good' };
-  if (runningCount === 1 || presence === 'working' || presence === 'reviewing') return { label: 'Working', tone: 'good' };
-  if (presence === 'blocked') return { label: 'Waiting on a person', tone: 'waiting' };
-  if (presence === 'offline') return { label: 'Offline', tone: 'problem' };
-  if (presence === 'idle' && context.agentServerConnected === false && context.runsOnItsOwn === false) return { label: NO_AI_SERVER_LABEL, tone: 'waiting' };
-  return { label: 'Idle', tone: 'neutral' };
+export function orgPresence(presence: Presence, runningCount: number, context: { agentsPaused?: boolean; agentServerConnected?: boolean | null; runsOnItsOwn?: boolean; trouble?: AgentTrouble | null } = {}):
+  { state: AgentState; label: string; tone: PillTone; detail: string | null; noServer: boolean } {
+  const noServer = presence === 'idle' && runningCount === 0 && !context.agentsPaused
+    && context.agentServerConnected === false && context.runsOnItsOwn === false;
+  const base = PRESENCE_STATE[presence];
+  const known: AgentState = base === 'paused' || context.agentsPaused ? 'paused'
+    : base === 'needs_you' ? 'needs_you'
+      : runningCount > 0 ? 'working'
+        : noServer ? 'offline' : base;
+  const state = stateWithTrouble(known, context.trouble);
+  const detail = presence === 'suspended' ? 'Suspended'
+    : noServer ? NO_AI_SERVER_LABEL
+      : context.trouble && state !== 'paused' ? troubleShort(context.trouble)
+      : state !== 'paused' && runningCount > 1 ? `${runningCount} running` : null;
+  return { state, label: AGENT_STATE[state].label, tone: AGENT_STATE[state].tone, detail, noServer };
 }
 
 /**

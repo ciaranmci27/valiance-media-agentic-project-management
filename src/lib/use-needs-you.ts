@@ -75,7 +75,7 @@ export function useNeedsYou(): NeedsYou {
     const all = computeNeedsYou({
       tasks, suggestions: taskSuggestions, projects, teamMemberId: me, includeSuggestions: false,
       oversight, agentActivity: agentsOn ? agentActivity : [], questions: questions.data, blockedRuns: runs.data,
-      blockedComments, placesLoaded, aiServer: { down_since: server.data?.heartbeat?.down_since ?? null }, manageBudgets, usedUpBudgets: budgets.data,
+      blockedComments, placesLoaded, aiServer: { down_since: server.data?.heartbeat?.down_since ?? null, account: server.data?.heartbeat?.account ?? null }, manageBudgets, usedUpBudgets: budgets.data,
       now: new Date(now),
     });
     const hidden = activeSnoozes(snoozes, now);

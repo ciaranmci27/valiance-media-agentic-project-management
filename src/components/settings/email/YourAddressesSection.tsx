@@ -24,14 +24,14 @@ import type {
 } from '@/lib/communications/inbox-types';
 
 /**
- * Settings > Email > Your addresses: every address mail comes in on, with its
- * project (or none), whose it is (a person, or the company) and, with several
- * inboxes, which one it delivers to. Above the list, one folded line offers
+ * Settings > Email > Your addresses: every address mail comes in on, whose
+ * it is (a person, or the company) and, with several inboxes, which one it
+ * delivers to. Above the list, one folded line offers
  * addresses that got mail but nobody listed; below it, your domains.
  *
  * Changes are per row: a row shows its new value while it saves, goes back
- * if the server refuses, and never touches another row. Changing a project
- * asks first, since it can change where the forwarder must point. While a
+ * if the server refuses, and never touches another row. Changing the inbox
+ * asks first when it changes where the forwarder must point. While a
  * row saves its controls keep focus but ignore input; when a row, a review
  * item or a form goes away, focus moves to the next sensible place.
  */
@@ -40,20 +40,18 @@ import type {
 const FILTER_AFTER = 10;
 
 type Confirm =
-  | { kind: 'project'; row: YourAddress; projectId: string | null }
   | { kind: 'inbox'; row: YourAddress; inboxId: string }
   | { kind: 'remove'; row: YourAddress };
 
 interface AddForm {
   address: string;
-  projectId: string;
   ownerId: string;
   inboxId: string;
 }
 
 export function YourAddressesSection() {
   const { isDemoMode } = useDemo();
-  const { team, projects, visibleProjects, emailsRefreshSignal } = useApp();
+  const { team, emailsRefreshSignal } = useApp();
   const { teamMemberId } = useAuth();
   const client = useMemo(() => inboxSettingsClient(isDemoMode), [isDemoMode]);
   const addressRef = useRef<HTMLInputElement>(null);
@@ -73,8 +71,6 @@ export function YourAddressesSection() {
   const [pending, setPending] = useState<Record<string, YourAddressPatchInput>>({});
   const pendingRef = useRef(new Set<string>());
   const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(new Set());
-  /** Rows that got a new relay address here, and when: they wait for mail through it. */
-  const [relaySince, setRelaySince] = useState<Record<string, string>>({});
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   /** The row the last question was about: focus returns to it if its control is gone. */
   const confirmRowId = useRef<string | null>(null);
@@ -151,20 +147,6 @@ export function YourAddressesSection() {
   };
 
   // ─── Names and options ──────────────────────────────────────────────────────
-
-  const projectName = useCallback(
-    (id: string | null) => (id ? projects.find((p) => p.id === id)?.name ?? 'an unknown project' : 'no project'),
-    [projects],
-  );
-
-  const projectOptions = useMemo<SelectOption[]>(() => {
-    const live = visibleProjects.filter((p) => p.status !== 'archived').sort((a, b) => a.name.localeCompare(b.name));
-    const listed = new Set(live.map((p) => p.id));
-    // A project an address already names stays choosable, even when archived.
-    const extra = [...new Set((data?.addresses ?? []).map((row) => row.project_id).filter((id): id is string => !!id && !listed.has(id)))]
-      .map((id) => ({ value: id, label: projects.find((p) => p.id === id)?.name ?? 'Unknown project' }));
-    return [{ value: NONE, label: 'No project' }, ...live.map((p) => ({ value: p.id, label: p.name })), ...extra];
-  }, [projects, visibleProjects, data]);
 
   const memberName = useCallback((id: string) => team.find((m) => m.id === id)?.name ?? 'Unknown member', [team]);
 
@@ -264,26 +246,6 @@ export function YourAddressesSection() {
     setConfirm(target);
   };
 
-  const changeProject = (row: YourAddress, value: string) => {
-    if (isSaving(row)) return;
-    const projectId = value || null;
-    if (projectId !== row.project_id) ask({ kind: 'project', row, projectId });
-  };
-
-  const saveProject = async (row: YourAddress, projectId: string | null) => {
-    const updated = await patchRow(row, { project_id: projectId }, (saved) => {
-      if (!saved.project_id) return `Mail to ${saved.address} is no longer filed on a project`;
-      const fresh = forwardingAddress(saved.routing_address) && saved.routing_address !== row.routing_address;
-      return fresh
-        ? `Mail to ${saved.address} goes to ${projectName(saved.project_id)}. Point its forwarder at ${saved.routing_address}.`
-        : `Mail to ${saved.address} now goes to ${projectName(saved.project_id)}`;
-    });
-    if (updated?.routing_address && updated.routing_address !== row.routing_address) {
-      const since = new Date().toISOString();
-      setRelaySince((current) => ({ ...current, [row.id]: since }));
-    }
-  };
-
   const changeOwner = (row: YourAddress, value: string) => {
     if (isSaving(row)) return;
     const ownerId = value || null;
@@ -360,7 +322,7 @@ export function YourAddressesSection() {
   };
 
   const openForm = () => {
-    setForm({ address: '', projectId: NONE, ownerId: NONE, inboxId: defaultInboxId });
+    setForm({ address: '', ownerId: NONE, inboxId: defaultInboxId });
     setAddressError(undefined);
     setFormError(null);
   };
@@ -387,7 +349,6 @@ export function YourAddressesSection() {
     setAdding(true);
     const result = await add({
       address,
-      project_id: form.projectId || null,
       owner_member_id: form.ownerId || null,
       ...(form.inboxId ? { inbox_id: form.inboxId } : {}),
     });
@@ -408,7 +369,6 @@ export function YourAddressesSection() {
     setBusy(item.address, true);
     const result = await add({
       address: item.address,
-      project_id: null,
       owner_member_id: null,
       ...(inboxById.has(item.inbox_id) ? { inbox_id: item.inbox_id } : {}),
     });
@@ -500,12 +460,11 @@ export function YourAddressesSection() {
       return [
         row.address,
         row.routing_address ?? '',
-        row.project_id ? projectName(row.project_id) : '',
         row.owner_member_id ? memberName(row.owner_member_id) : 'company',
         inbox?.name ?? '',
       ].some((value) => value.toLowerCase().includes(needle));
     });
-  }, [addresses, needle, inboxById, projectName, memberName]);
+  }, [addresses, needle, inboxById, memberName]);
 
   // ─── Confirm copy ───────────────────────────────────────────────────────────
 
@@ -517,7 +476,7 @@ export function YourAddressesSection() {
       if (forwardingAddress(row.routing_address)) {
         return {
           title: `Remove ${row.address}?`,
-          message: `Mail forwarded to ${row.routing_address} will be dropped once it is gone, so point its forwarder somewhere else first. Mail already filed keeps its project. To pause it instead, turn it off.`,
+          message: `Mail forwarded to ${row.routing_address} will be dropped once it is gone, so point its forwarder somewhere else first. Mail already here stays. To pause it instead, turn it off.`,
           label: 'Remove',
           danger: true,
         };
@@ -531,40 +490,12 @@ export function YourAddressesSection() {
         danger: true,
       };
     }
-    if (target.kind === 'inbox') {
-      const inbox = inboxById.get(target.inboxId);
-      const current = inboxById.get(row.inbox_id);
-      return {
-        title: `Deliver to ${inbox?.name ?? 'another inbox'}?`,
-        message: `Point the forwarder for ${row.address} at ${forwardingAddress(inbox?.routing_address) ?? 'its relay address after setup'} at your mail host. Until you do, its mail keeps reaching ${current?.name ?? 'the inbox it reaches now'}.`,
-        label: 'Change inbox',
-        danger: false,
-      };
-    }
-    const from = row.project_id;
-    const to = target.projectId;
-    if (!to) {
-      return {
-        title: `Take ${row.address} off ${projectName(from)}?`,
-        message: `Mail to it keeps arriving through its relay address, but is no longer filed on ${projectName(from)}. Mail already filed stays there.`,
-        label: 'Remove project',
-        danger: false,
-      };
-    }
-    if (!from && !row.routing_address) {
-      return {
-        title: `File its mail on ${projectName(to)}?`,
-        message: `${row.address} gets a relay address of its own. Point its forwarder there at your mail host; until you do, its mail arrives unfiled. The new address shows on the row once saved.`,
-        label: 'Give it a project',
-        danger: false,
-      };
-    }
+    const inbox = inboxById.get(target.inboxId);
+    const current = inboxById.get(row.inbox_id);
     return {
-      title: `File its mail on ${projectName(to)}?`,
-      message: from
-        ? `Mail to ${row.address} will be filed on ${projectName(to)} instead of ${projectName(from)}. Mail already filed stays on ${projectName(from)}. Its forwarder stays as it is.`
-        : `Mail to ${row.address} will be filed on ${projectName(to)} from now on. Its forwarder stays as it is.`,
-      label: 'Change project',
+      title: `Deliver to ${inbox?.name ?? 'another inbox'}?`,
+      message: `Point the forwarder for ${row.address} at ${forwardingAddress(inbox?.routing_address) ?? 'its relay address after setup'} at your mail host. Until you do, its mail keeps reaching ${current?.name ?? 'the inbox it reaches now'}.`,
+      label: 'Change inbox',
       danger: false,
     };
   };
@@ -573,8 +504,7 @@ export function YourAddressesSection() {
     const target = confirm;
     if (!target) return;
     if (target.kind === 'remove') void remove(target.row);
-    else if (target.kind === 'inbox') void saveInbox(target.row, target.inboxId);
-    else void saveProject(target.row, target.projectId);
+    else void saveInbox(target.row, target.inboxId);
   };
 
   const copy = confirm ? confirmCopy(confirm) : null;
@@ -587,10 +517,10 @@ export function YourAddressesSection() {
     <section id="email-addresses" aria-labelledby={headingId} className="glass-card rounded-xl p-4 lg:p-5 scroll-mt-6">
       <SettingsSectionHeader
         icon={AtSign}
-        title="Addresses and projects"
+        title="Your addresses"
         headingId={headingId}
         focusableHeading
-        description={`Mail sent to these reaches the app. Mail to one of yours reads as written to you: ${handler} treats it as a message addressed to you. Give one a project and its mail is filed there.`}
+        description={`Mail sent to these reaches the app. Mail to one of yours reads as written to you: ${handler} treats it as a message addressed to you.`}
         action={data && !form && canAdd ? (
           <Button id={addButtonId} size="sm" className="flex-shrink-0 whitespace-nowrap" onClick={openForm} icon={<Plus size={14} aria-hidden="true" />}>
             <span className="sm:hidden">Add</span>
@@ -667,16 +597,7 @@ export function YourAddressesSection() {
             autoFocus
             required
           />
-          <div className={`grid grid-cols-1 gap-4 @lg:grid-cols-2 ${showInbox ? '@3xl:grid-cols-3' : ''}`}>
-            <Select
-              label="Project"
-              visibleLabel="Project"
-              value={form.projectId}
-              onChange={(value) => updateForm('projectId', value)}
-              options={projectOptions}
-              searchable
-              description="Optional. With one, its mail is filed there and it gets a relay address of its own."
-            />
+          <div className={`grid grid-cols-1 gap-4 ${showInbox ? '@lg:grid-cols-2' : ''}`}>
             <Select
               label="Whose"
               visibleLabel="Whose"
@@ -713,9 +634,8 @@ export function YourAddressesSection() {
             type="search"
             value={query}
             onChange={setQuery}
-            placeholder="Address, project or person"
+            placeholder="Address or person"
             leftIcon={Search}
-            size="sm"
             clearable
             autoComplete="off"
             spellCheck={false}
@@ -741,12 +661,11 @@ export function YourAddressesSection() {
             aria-hidden="true"
           >
             <span>Address</span>
-            <span>Project</span>
             <span>Whose</span>
             {showInbox && <span>Delivers to</span>}
             <span />
           </div>
-            <ul className="divide-y divide-white/[0.06]" aria-label="Addresses and projects">
+            <ul className="divide-y divide-white/[0.06]" aria-label="Your addresses">
               {visible.map((row) => (
                 <AddressRow
                   key={row.id}
@@ -754,16 +673,13 @@ export function YourAddressesSection() {
                   inbox={inboxById.get(row.inbox_id)}
                   showInbox={showInbox}
                   busy={!!pending[row.id]}
-                  relaySince={relaySince[row.id] ?? null}
                   relayConfigured={!!configuredRelay(data?.relay_domain ?? '')}
-                  projectOptions={projectOptions}
                   ownerOptions={ownerOptionsFor(row.owner_member_id)}
                   inboxOptions={inboxOptions}
                   rowRef={(node) => {
                     if (node) rowRefs.current.set(row.id, node);
                     else rowRefs.current.delete(row.id);
                   }}
-                  onProject={(value) => changeProject(row, value)}
                   onOwner={(value) => changeOwner(row, value)}
                   onInbox={(value) => changeInbox(row, value)}
                   onToggle={() => toggle(row)}

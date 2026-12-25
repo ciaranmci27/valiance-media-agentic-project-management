@@ -3,6 +3,44 @@
   "success": true,
   "data": [
    {
+    "id": "<message:Planner/after-unlink@oldco.example>",
+    "inbox_id": "<ids.inboxA>",
+    "thread_id": "<thread:Planner/after-unlink@oldco.example>",
+    "conversation_id": "<thread:Planner/after-unlink@oldco.example>",
+    "channel": "email",
+    "status": "new",
+    "subject": "After the unlink",
+    "from": {
+     "address": "kim@oldco.example",
+     "name": "Kim"
+    },
+    "received_at": "<time>",
+    "sent_at": "<time>",
+    "is_forward": false,
+    "routing_basis": "sender",
+    "forwarded_by": null,
+    "original_sender": null,
+    "delivery": "direct",
+    "audience_size": 1,
+    "sender_member_id": null,
+    "sender_verified": true,
+    "trust": "trusted",
+    "standing": "verified",
+    "auto_mail_reason": null,
+    "sorting": {
+     "kind": "person",
+     "topic": null,
+     "action": "triage",
+     "reason": "From a person.",
+     "superseded_by": null
+    },
+    "project": null,
+    "projects": [],
+    "candidate_project_ids": [],
+    "attachment_count": 0,
+    "latest_triage": null
+   },
+   {
     "id": "<message:Planner/attach-8-again@acme-roofing.example>",
     "inbox_id": "<ids.inboxA>",
     "thread_id": "<thread:Planner/attach-8-again@acme-roofing.example>",
@@ -119,15 +157,13 @@
     "project": {
      "id": "<ids.birch>",
      "name": "Birch Partners",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<ids.birch>",
       "name": "Birch Partners",
-      "source": "person",
-      "address": null
+      "source": "person"
      }
     ],
     "candidate_project_ids": [
@@ -215,21 +251,18 @@
     "project": {
      "id": "<ids.acme>",
      "name": "Acme Roofing",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<ids.acme>",
       "name": "Acme Roofing",
-      "source": "person",
-      "address": null
+      "source": "person"
      },
      {
       "id": "<ids.acme2>",
       "name": "Acme Gutters LLC",
-      "source": "inferred",
-      "address": null
+      "source": "inferred"
      }
     ],
     "candidate_project_ids": [
@@ -280,15 +313,13 @@
     "project": {
      "id": "<ids.birch>",
      "name": "Birch Partners",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<ids.birch>",
       "name": "Birch Partners",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "candidate_project_ids": [
@@ -329,28 +360,8 @@
      "reason": "From a person.",
      "superseded_by": null
     },
-    "project": {
-     "id": "<project:Bob Desk>",
-     "name": "Bob Desk",
-     "source": "address",
-     "address": {
-      "id": "<endpoint:bob-desk@relay.example.test>",
-      "routing_address": "bob-desk@relay.example.test",
-      "public_address": null
-     }
-    },
-    "projects": [
-     {
-      "id": "<project:Bob Desk>",
-      "name": "Bob Desk",
-      "source": "address",
-      "address": {
-       "id": "<endpoint:bob-desk@relay.example.test>",
-       "routing_address": "bob-desk@relay.example.test",
-       "public_address": null
-      }
-     }
-    ],
+    "project": null,
+    "projects": [],
     "candidate_project_ids": [
      "<project:Bob Plumbing>",
      "<project:Bob Side Gig>"
@@ -393,15 +404,13 @@
     "project": {
      "id": "<project:Bob Plumbing>",
      "name": "Bob Plumbing",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Bob Plumbing>",
       "name": "Bob Plumbing",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "candidate_project_ids": [
@@ -445,15 +454,13 @@
     "project": {
      "id": "<project:Bob Plumbing>",
      "name": "Bob Plumbing",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<project:Bob Plumbing>",
       "name": "Bob Plumbing",
-      "source": "person",
-      "address": null
+      "source": "person"
      }
     ],
     "candidate_project_ids": [
@@ -580,21 +587,18 @@
     "project": {
      "id": "<ids.acme>",
      "name": "Acme Roofing",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<ids.acme>",
       "name": "Acme Roofing",
-      "source": "person",
-      "address": null
+      "source": "person"
      },
      {
       "id": "<ids.acme2>",
       "name": "Acme Gutters LLC",
-      "source": "inferred",
-      "address": null
+      "source": "inferred"
      }
     ],
     "candidate_project_ids": [
@@ -759,21 +763,18 @@
     "project": {
      "id": "<ids.acme>",
      "name": "Acme Roofing",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<ids.acme>",
       "name": "Acme Roofing",
-      "source": "person",
-      "address": null
+      "source": "person"
      },
      {
       "id": "<ids.acme2>",
       "name": "Acme Gutters LLC",
-      "source": "inferred",
-      "address": null
+      "source": "inferred"
      }
     ],
     "candidate_project_ids": [],
@@ -859,15 +860,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "candidate_project_ids": [
@@ -911,15 +910,13 @@
     "project": {
      "id": "<project:Cliff Builders>",
      "name": "Cliff Builders",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Cliff Builders>",
       "name": "Cliff Builders",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "candidate_project_ids": [
@@ -967,25 +964,15 @@
      "superseded_by": null
     },
     "project": {
-     "id": "<project:Forward Desk>",
-     "name": "Forward Desk",
-     "source": "address",
-     "address": {
-      "id": "<endpoint:fwd-desk@relay.example.test>",
-      "routing_address": "fwd-desk@relay.example.test",
-      "public_address": null
-     }
+     "id": "<project:Vera Studio>",
+     "name": "Vera Studio",
+     "source": "mapped"
     },
     "projects": [
      {
-      "id": "<project:Forward Desk>",
-      "name": "Forward Desk",
-      "source": "address",
-      "address": {
-       "id": "<endpoint:fwd-desk@relay.example.test>",
-       "routing_address": "fwd-desk@relay.example.test",
-       "public_address": null
-      }
+      "id": "<project:Vera Studio>",
+      "name": "Vera Studio",
+      "source": "mapped"
      }
     ],
     "candidate_project_ids": [
@@ -1035,15 +1022,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "candidate_project_ids": [
@@ -1090,15 +1075,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "candidate_project_ids": [
@@ -1148,15 +1131,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "candidate_project_ids": [
@@ -1212,15 +1193,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "candidate_project_ids": [
@@ -1270,15 +1249,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "candidate_project_ids": [
@@ -1416,15 +1393,13 @@
     "project": {
      "id": "<project:Cliff Builders>",
      "name": "Cliff Builders",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<project:Cliff Builders>",
       "name": "Cliff Builders",
-      "source": "person",
-      "address": null
+      "source": "person"
      }
     ],
     "candidate_project_ids": [],
@@ -1551,15 +1526,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "person",
-      "address": null
+      "source": "person"
      }
     ],
     "candidate_project_ids": [],
@@ -1609,8 +1582,7 @@
      {
       "id": "<ids.acme>",
       "name": "Acme Roofing",
-      "source": "person",
-      "address": null
+      "source": "person"
      }
     ],
     "candidate_project_ids": [],
@@ -1655,28 +1627,8 @@
      "reason": "Filtered: a promotion.",
      "superseded_by": null
     },
-    "project": {
-     "id": "<project:GLOBEX Rebrand>",
-     "name": "GLOBEX Rebrand",
-     "source": "address",
-     "address": {
-      "id": "<endpoint:globex@relay.example.test>",
-      "routing_address": "globex@relay.example.test",
-      "public_address": "globex@agency.example"
-     }
-    },
-    "projects": [
-     {
-      "id": "<project:GLOBEX Rebrand>",
-      "name": "GLOBEX Rebrand",
-      "source": "address",
-      "address": {
-       "id": "<endpoint:globex@relay.example.test>",
-       "routing_address": "globex@relay.example.test",
-       "public_address": "globex@agency.example"
-      }
-     }
-    ],
+    "project": null,
+    "projects": [],
     "candidate_project_ids": [],
     "attachment_count": 0,
     "latest_triage": null
@@ -1713,26 +1665,54 @@
      "reason": "FYI: a promotion.",
      "superseded_by": null
     },
+    "project": null,
+    "projects": [],
+    "candidate_project_ids": [],
+    "attachment_count": 0,
+    "latest_triage": null
+   },
+   {
+    "id": "<message:Planner/old-address@oldco.example>",
+    "inbox_id": "<ids.inboxA>",
+    "thread_id": "<thread:Planner/old-address@oldco.example>",
+    "conversation_id": "<thread:Planner/old-address@oldco.example>",
+    "channel": "email",
+    "status": "new",
+    "subject": "Kickoff for the rebrand",
+    "from": {
+     "address": "kim@oldco.example",
+     "name": "Kim"
+    },
+    "received_at": "<time>",
+    "sent_at": "<time>",
+    "is_forward": false,
+    "routing_basis": "sender",
+    "forwarded_by": null,
+    "original_sender": null,
+    "delivery": "direct",
+    "audience_size": 1,
+    "sender_member_id": null,
+    "sender_verified": true,
+    "trust": "trusted",
+    "standing": "verified",
+    "auto_mail_reason": null,
+    "sorting": {
+     "kind": "person",
+     "topic": null,
+     "action": "triage",
+     "reason": "From a person.",
+     "superseded_by": null
+    },
     "project": {
-     "id": "<project:GLOBEX Rebrand>",
-     "name": "GLOBEX Rebrand",
-     "source": "address",
-     "address": {
-      "id": "<endpoint:globex@relay.example.test>",
-      "routing_address": "globex@relay.example.test",
-      "public_address": "globex@agency.example"
-     }
+     "id": "<ids.birch>",
+     "name": "Birch Partners",
+     "source": "mapped"
     },
     "projects": [
      {
-      "id": "<project:GLOBEX Rebrand>",
-      "name": "GLOBEX Rebrand",
-      "source": "address",
-      "address": {
-       "id": "<endpoint:globex@relay.example.test>",
-       "routing_address": "globex@relay.example.test",
-       "public_address": "globex@agency.example"
-      }
+      "id": "<ids.birch>",
+      "name": "Birch Partners",
+      "source": "person"
      }
     ],
     "candidate_project_ids": [],
@@ -1778,6 +1758,152 @@
      "<ids.acme2>"
     ],
     "attachment_count": 5,
+    "latest_triage": null
+   },
+   {
+    "id": "<message:Planner/old-filed-2@oldco.example>",
+    "inbox_id": "<ids.inboxA>",
+    "thread_id": "<thread:Planner/old-filed-2@oldco.example>",
+    "conversation_id": "<thread:Planner/old-filed-2@oldco.example>",
+    "channel": "email",
+    "status": "new",
+    "subject": "Re: Filed back then",
+    "from": {
+     "address": "kim@oldco.example",
+     "name": "Kim"
+    },
+    "received_at": "<time>",
+    "sent_at": "<time>",
+    "is_forward": false,
+    "routing_basis": "sender",
+    "forwarded_by": null,
+    "original_sender": null,
+    "delivery": "direct",
+    "audience_size": 1,
+    "sender_member_id": null,
+    "sender_verified": true,
+    "trust": "trusted",
+    "standing": "verified",
+    "auto_mail_reason": null,
+    "sorting": {
+     "kind": "person",
+     "topic": null,
+     "action": "triage",
+     "reason": "From a person.",
+     "superseded_by": null
+    },
+    "project": {
+     "id": "<project:GLOBEX Rebrand>",
+     "name": "GLOBEX Rebrand",
+     "source": "address"
+    },
+    "projects": [
+     {
+      "id": "<project:GLOBEX Rebrand>",
+      "name": "GLOBEX Rebrand",
+      "source": "address"
+     }
+    ],
+    "candidate_project_ids": [],
+    "attachment_count": 0,
+    "latest_triage": null
+   },
+   {
+    "id": "<message:Planner/old-filed@oldco.example>",
+    "inbox_id": "<ids.inboxA>",
+    "thread_id": "<thread:Planner/old-filed-2@oldco.example>",
+    "conversation_id": "<thread:Planner/old-filed-2@oldco.example>",
+    "channel": "email",
+    "status": "new",
+    "subject": "Filed back then",
+    "from": {
+     "address": "kim@oldco.example",
+     "name": "Kim"
+    },
+    "received_at": "<time>",
+    "sent_at": "<time>",
+    "is_forward": false,
+    "routing_basis": "sender",
+    "forwarded_by": null,
+    "original_sender": null,
+    "delivery": "direct",
+    "audience_size": 1,
+    "sender_member_id": null,
+    "sender_verified": true,
+    "trust": "trusted",
+    "standing": "verified",
+    "auto_mail_reason": null,
+    "sorting": {
+     "kind": "person",
+     "topic": null,
+     "action": "triage",
+     "reason": "From a person.",
+     "superseded_by": null
+    },
+    "project": {
+     "id": "<project:GLOBEX Rebrand>",
+     "name": "GLOBEX Rebrand",
+     "source": "address"
+    },
+    "projects": [
+     {
+      "id": "<project:GLOBEX Rebrand>",
+      "name": "GLOBEX Rebrand",
+      "source": "address"
+     }
+    ],
+    "candidate_project_ids": [],
+    "attachment_count": 0,
+    "latest_triage": null
+   },
+   {
+    "id": "<message:Planner/old-mapped@birch-studio.example>",
+    "inbox_id": "<ids.inboxA>",
+    "thread_id": "<thread:Planner/old-mapped@birch-studio.example>",
+    "conversation_id": "<thread:Planner/old-mapped@birch-studio.example>",
+    "channel": "email",
+    "status": "new",
+    "subject": "Birch through the old address",
+    "from": {
+     "address": "pat@birch-studio.example",
+     "name": "Pat"
+    },
+    "received_at": "<time>",
+    "sent_at": "<time>",
+    "is_forward": false,
+    "routing_basis": "sender",
+    "forwarded_by": null,
+    "original_sender": null,
+    "delivery": "direct",
+    "audience_size": 1,
+    "sender_member_id": null,
+    "sender_verified": true,
+    "trust": "trusted",
+    "standing": "verified",
+    "auto_mail_reason": null,
+    "sorting": {
+     "kind": "person",
+     "topic": null,
+     "action": "triage",
+     "reason": "From a person.",
+     "superseded_by": null
+    },
+    "project": {
+     "id": "<ids.birch>",
+     "name": "Birch Partners",
+     "source": "mapped"
+    },
+    "projects": [
+     {
+      "id": "<ids.birch>",
+      "name": "Birch Partners",
+      "source": "mapped"
+     }
+    ],
+    "candidate_project_ids": [
+     "<ids.birch>"
+    ],
+    "attachment_count": 0,
     "latest_triage": null
    },
    {
@@ -1856,21 +1982,18 @@
     "project": {
      "id": "<ids.acme>",
      "name": "Acme Roofing",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<ids.acme>",
       "name": "Acme Roofing",
-      "source": "person",
-      "address": null
+      "source": "person"
      },
      {
       "id": "<ids.acme2>",
       "name": "Acme Gutters LLC",
-      "source": "inferred",
-      "address": null
+      "source": "inferred"
      }
     ],
     "candidate_project_ids": [],
@@ -1918,15 +2041,13 @@
     "project": {
      "id": "<ids.birch>",
      "name": "Birch Partners",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<ids.birch>",
       "name": "Birch Partners",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "candidate_project_ids": [
@@ -1970,15 +2091,13 @@
     "project": {
      "id": "<ids.birch>",
      "name": "Birch Partners",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<ids.birch>",
       "name": "Birch Partners",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "candidate_project_ids": [
@@ -2060,106 +2179,11 @@
      "reason": "From a person.",
      "superseded_by": null
     },
-    "project": {
-     "id": "<ids.birch>",
-     "name": "Birch Partners",
-     "source": "address",
-     "address": {
-      "id": "<endpoint:birch-web@relay.example.test>",
-      "routing_address": "birch-web@relay.example.test",
-      "public_address": "birch@agency.example"
-     }
-    },
-    "projects": [
-     {
-      "id": "<ids.birch>",
-      "name": "Birch Partners",
-      "source": "address",
-      "address": {
-       "id": "<endpoint:birch-web@relay.example.test>",
-       "routing_address": "birch-web@relay.example.test",
-       "public_address": "birch@agency.example"
-      }
-     }
-    ],
+    "project": null,
+    "projects": [],
     "candidate_project_ids": [],
     "attachment_count": 0,
     "latest_triage": null
-   },
-   {
-    "id": "<message:Planner/pa-new@acme-roofing.example>",
-    "inbox_id": "<ids.inboxA>",
-    "thread_id": "<thread:Planner/pa-new@acme-roofing.example>",
-    "conversation_id": "<thread:Planner/pa-new@acme-roofing.example>",
-    "channel": "email",
-    "status": "handled",
-    "subject": "Rebrand kickoff notes",
-    "from": {
-     "address": "dana@acme-roofing.example",
-     "name": "Dana Wu"
-    },
-    "received_at": "<time>",
-    "sent_at": "<time>",
-    "is_forward": false,
-    "routing_basis": "sender",
-    "forwarded_by": null,
-    "original_sender": null,
-    "delivery": "direct",
-    "audience_size": 1,
-    "sender_member_id": null,
-    "sender_verified": true,
-    "trust": "trusted",
-    "standing": "verified",
-    "auto_mail_reason": null,
-    "sorting": {
-     "kind": "person",
-     "topic": null,
-     "action": "triage",
-     "reason": "From a person.",
-     "superseded_by": null
-    },
-    "project": {
-     "id": "<ids.birch>",
-     "name": "Birch Partners",
-     "source": "mapped",
-     "address": null
-    },
-    "projects": [
-     {
-      "id": "<ids.acme>",
-      "name": "Acme Roofing",
-      "source": "inferred",
-      "address": null
-     },
-     {
-      "id": "<ids.birch>",
-      "name": "Birch Partners",
-      "source": "person",
-      "address": null
-     },
-     {
-      "id": "<project:GLOBEX Rebrand>",
-      "name": "GLOBEX Rebrand",
-      "source": "address",
-      "address": {
-       "id": "<endpoint:globex@relay.example.test>",
-       "routing_address": "globex@relay.example.test",
-       "public_address": "globex@agency.example"
-      }
-     }
-    ],
-    "candidate_project_ids": [
-     "<ids.acme>",
-     "<ids.acme2>"
-    ],
-    "attachment_count": 0,
-    "latest_triage": {
-     "id": "<triage:pa-new@acme-roofing.example/Kickoff notes#2>",
-     "outcome": "no_action",
-     "urgent": false,
-     "category": null,
-     "created_at": "<time>"
-    }
    },
    {
     "id": "<message:Planner/pa-news@acme-supplies.example>",
@@ -2193,28 +2217,8 @@
      "reason": "Filtered: a promotion.",
      "superseded_by": null
     },
-    "project": {
-     "id": "<project:GLOBEX Rebrand>",
-     "name": "GLOBEX Rebrand",
-     "source": "address",
-     "address": {
-      "id": "<endpoint:globex@relay.example.test>",
-      "routing_address": "globex@relay.example.test",
-      "public_address": "globex@agency.example"
-     }
-    },
-    "projects": [
-     {
-      "id": "<project:GLOBEX Rebrand>",
-      "name": "GLOBEX Rebrand",
-      "source": "address",
-      "address": {
-       "id": "<endpoint:globex@relay.example.test>",
-       "routing_address": "globex@relay.example.test",
-       "public_address": "globex@agency.example"
-      }
-     }
-    ],
+    "project": null,
+    "projects": [],
     "candidate_project_ids": [],
     "attachment_count": 0,
     "latest_triage": null
@@ -2254,21 +2258,18 @@
     "project": {
      "id": "<ids.acme>",
      "name": "Acme Roofing",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<ids.acme>",
       "name": "Acme Roofing",
-      "source": "person",
-      "address": null
+      "source": "person"
      },
      {
       "id": "<ids.acme2>",
       "name": "Acme Gutters LLC",
-      "source": "inferred",
-      "address": null
+      "source": "inferred"
      }
     ],
     "candidate_project_ids": [
@@ -2310,32 +2311,58 @@
      "reason": "From a person.",
      "superseded_by": null
     },
-    "project": {
-     "id": "<project:Old client>",
-     "name": "Old client",
-     "source": "address",
-     "address": null
-    },
-    "projects": [
-     {
-      "id": "<project:Old client>",
-      "name": "Old client",
-      "source": "address",
-      "address": null
-     }
-    ],
+    "project": null,
+    "projects": [],
     "candidate_project_ids": [],
     "attachment_count": 0,
     "latest_triage": null
    },
    {
-    "id": "<message:Planner/pa-two-a@oldco.example>",
+    "id": "<message:Planner/pa-trashed@oldco.example>",
     "inbox_id": "<ids.inboxA>",
-    "thread_id": "<thread:Planner/pa-two-a@oldco.example>",
-    "conversation_id": "<thread:Planner/pa-two-a@oldco.example>",
+    "thread_id": "<thread:Planner/pa-trashed@oldco.example>",
+    "conversation_id": "<thread:Planner/pa-trashed@oldco.example>",
     "channel": "email",
     "status": "new",
-    "subject": "Two addresses A",
+    "subject": "Hello again",
+    "from": {
+     "address": "kim@oldco.example",
+     "name": "Kim"
+    },
+    "received_at": "<time>",
+    "sent_at": "<time>",
+    "is_forward": false,
+    "routing_basis": "sender",
+    "forwarded_by": null,
+    "original_sender": null,
+    "delivery": "direct",
+    "audience_size": 1,
+    "sender_member_id": null,
+    "sender_verified": true,
+    "trust": "trusted",
+    "standing": "verified",
+    "auto_mail_reason": null,
+    "sorting": {
+     "kind": "person",
+     "topic": null,
+     "action": "triage",
+     "reason": "From a person.",
+     "superseded_by": null
+    },
+    "project": null,
+    "projects": [],
+    "candidate_project_ids": [],
+    "attachment_count": 0,
+    "latest_triage": null
+   },
+   {
+    "id": "<message:Planner/pa-two@oldco.example>",
+    "inbox_id": "<ids.inboxA>",
+    "thread_id": "<thread:Planner/pa-two@oldco.example>",
+    "conversation_id": "<thread:Planner/pa-two@oldco.example>",
+    "channel": "email",
+    "status": "new",
+    "subject": "Two addresses",
     "from": {
      "address": "kim@oldco.example",
      "name": "Kim"
@@ -2360,86 +2387,8 @@
      "reason": "From a person.",
      "superseded_by": null
     },
-    "project": {
-     "id": "<ids.birch>",
-     "name": "Birch Partners",
-     "source": "address",
-     "address": {
-      "id": "<endpoint:birch-web@relay.example.test>",
-      "routing_address": "birch-web@relay.example.test",
-      "public_address": "birch@agency.example"
-     }
-    },
-    "projects": [
-     {
-      "id": "<ids.birch>",
-      "name": "Birch Partners",
-      "source": "address",
-      "address": {
-       "id": "<endpoint:birch-web@relay.example.test>",
-       "routing_address": "birch-web@relay.example.test",
-       "public_address": "birch@agency.example"
-      }
-     }
-    ],
-    "candidate_project_ids": [],
-    "attachment_count": 0,
-    "latest_triage": null
-   },
-   {
-    "id": "<message:Planner/pa-two-b@oldco.example>",
-    "inbox_id": "<ids.inboxA>",
-    "thread_id": "<thread:Planner/pa-two-b@oldco.example>",
-    "conversation_id": "<thread:Planner/pa-two-b@oldco.example>",
-    "channel": "email",
-    "status": "new",
-    "subject": "Two addresses B",
-    "from": {
-     "address": "kim@oldco.example",
-     "name": "Kim"
-    },
-    "received_at": "<time>",
-    "sent_at": "<time>",
-    "is_forward": false,
-    "routing_basis": "sender",
-    "forwarded_by": null,
-    "original_sender": null,
-    "delivery": "bcc",
-    "audience_size": 1,
-    "sender_member_id": null,
-    "sender_verified": true,
-    "trust": "trusted",
-    "standing": "verified",
-    "auto_mail_reason": null,
-    "sorting": {
-     "kind": "person",
-     "topic": null,
-     "action": "triage",
-     "reason": "From a person.",
-     "superseded_by": null
-    },
-    "project": {
-     "id": "<project:GLOBEX Rebrand>",
-     "name": "GLOBEX Rebrand",
-     "source": "address",
-     "address": {
-      "id": "<endpoint:globex@relay.example.test>",
-      "routing_address": "globex@relay.example.test",
-      "public_address": "globex@agency.example"
-     }
-    },
-    "projects": [
-     {
-      "id": "<project:GLOBEX Rebrand>",
-      "name": "GLOBEX Rebrand",
-      "source": "address",
-      "address": {
-       "id": "<endpoint:globex@relay.example.test>",
-       "routing_address": "globex@relay.example.test",
-       "public_address": "globex@agency.example"
-      }
-     }
-    ],
+    "project": null,
+    "projects": [],
     "candidate_project_ids": [],
     "attachment_count": 0,
     "latest_triage": null
@@ -2658,15 +2607,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "guessed",
-     "address": null
+     "source": "guessed"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "guessed",
-      "address": null
+      "source": "guessed"
      }
     ],
     "candidate_project_ids": [],
@@ -2963,15 +2910,13 @@
     "project": {
      "id": "<project:Cliff Builders>",
      "name": "Cliff Builders",
-     "source": "inferred",
-     "address": null
+     "source": "inferred"
     },
     "projects": [
      {
       "id": "<project:Cliff Builders>",
       "name": "Cliff Builders",
-      "source": "inferred",
-      "address": null
+      "source": "inferred"
      }
     ],
     "candidate_project_ids": [
@@ -3025,15 +2970,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "candidate_project_ids": [
@@ -3080,15 +3023,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "candidate_project_ids": [
@@ -3135,15 +3076,13 @@
     "project": {
      "id": "<project:Cliff Builders>",
      "name": "Cliff Builders",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Cliff Builders>",
       "name": "Cliff Builders",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "candidate_project_ids": [
@@ -3187,15 +3126,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "candidate_project_ids": [
@@ -3239,21 +3176,18 @@
     "project": {
      "id": "<ids.acme>",
      "name": "Acme Roofing",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<ids.acme>",
       "name": "Acme Roofing",
-      "source": "person",
-      "address": null
+      "source": "person"
      },
      {
       "id": "<ids.acme2>",
       "name": "Acme Gutters LLC",
-      "source": "inferred",
-      "address": null
+      "source": "inferred"
      }
     ],
     "candidate_project_ids": [],
@@ -3336,21 +3270,18 @@
     "project": {
      "id": "<ids.acme>",
      "name": "Acme Roofing",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<ids.acme>",
       "name": "Acme Roofing",
-      "source": "person",
-      "address": null
+      "source": "person"
      },
      {
       "id": "<ids.acme2>",
       "name": "Acme Gutters LLC",
-      "source": "inferred",
-      "address": null
+      "source": "inferred"
      }
     ],
     "candidate_project_ids": [],
@@ -3560,11 +3491,188 @@
   "meta": {
    "page": 1,
    "limit": 100,
-   "total": 71,
+   "total": 75,
    "total_pages": 1
   }
  },
  "details": [
+  {
+   "success": true,
+   "data": {
+    "id": "<message:Planner/after-unlink@oldco.example>",
+    "status": "new",
+    "subject": "After the unlink",
+    "internet_message_id": "after-unlink@oldco.example",
+    "received_at": "<time>",
+    "sent_at": "<time>",
+    "from": {
+     "address": "kim@oldco.example",
+     "name": "Kim",
+     "contact_id": null
+    },
+    "to": [
+     {
+      "address": "globex@agency.example",
+      "name": "",
+      "contact_id": null
+     }
+    ],
+    "cc": [],
+    "reply_to": [],
+    "is_forward": false,
+    "routing_basis": "sender",
+    "forwarded_by": null,
+    "original_sender": null,
+    "delivery": "direct",
+    "audience_size": 1,
+    "sender_member_id": null,
+    "sender_verified": true,
+    "auth": {
+     "trust": "trusted",
+     "trusted": true,
+     "source": "provider",
+     "spf": "pass",
+     "dkim": "pass",
+     "dmarc": "pass",
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "oldco.example vouched for this email."
+      }
+     ],
+     "sender_check": null
+    },
+    "auto_mail_reason": null,
+    "sorting": {
+     "kind": "person",
+     "topic": null,
+     "action": "triage",
+     "reason": "From a person.",
+     "superseded_by": null
+    },
+    "latest_triage": null,
+    "answers": [],
+    "linked_tasks": [],
+    "attachments": [],
+    "payload_truncated": false,
+    "truncation_note": null,
+    "addressing": null,
+    "new_text": "Hello, a quick note about the project.",
+    "new_text_truncated": false,
+    "inbox": {
+     "id": "<ids.inboxA>",
+     "name": "Planner",
+     "address": "planner@agency.example",
+     "handled_by_me": true,
+     "primary_handler": {
+      "kind": "member",
+      "id": "<ids.planner>",
+      "member_id": "<ids.planner>",
+      "name": "Planner P."
+     },
+     "default_assignee": null,
+     "default_assignee_ids": [],
+     "default_project_id": null,
+     "decision_recipient": null,
+     "default_project_is_home": false
+    },
+    "thread_id": "<thread:Planner/after-unlink@oldco.example>",
+    "conversation_id": "<thread:Planner/after-unlink@oldco.example>",
+    "channel": "email",
+    "project": null,
+    "projects": [],
+    "project_scope": {
+     "bases": [],
+     "projects": [],
+     "any_project": false,
+     "any_source": null,
+     "home_project_id": null
+    },
+    "candidates": [],
+    "thread": {
+     "id": "<thread:Planner/after-unlink@oldco.example>",
+     "subject_normalized": "after the unlink",
+     "summary": null,
+     "last_message_at": "<time>",
+     "message_count": 1,
+     "trimmed_messages": 0,
+     "trimmed_message_ids": [],
+     "messages": [
+      {
+       "id": "<message:Planner/after-unlink@oldco.example>",
+       "status": "new",
+       "subject": "After the unlink",
+       "internet_message_id": "after-unlink@oldco.example",
+       "received_at": "<time>",
+       "sent_at": "<time>",
+       "from": {
+        "address": "kim@oldco.example",
+        "name": "Kim",
+        "contact_id": null
+       },
+       "to": [
+        {
+         "address": "globex@agency.example",
+         "name": "",
+         "contact_id": null
+        }
+       ],
+       "cc": [],
+       "reply_to": [],
+       "is_forward": false,
+       "routing_basis": "sender",
+       "forwarded_by": null,
+       "original_sender": null,
+       "delivery": "direct",
+       "audience_size": 1,
+       "sender_member_id": null,
+       "sender_verified": true,
+       "auth": {
+        "trust": "trusted",
+        "trusted": true,
+        "source": "provider",
+        "spf": "pass",
+        "dkim": "pass",
+        "dmarc": "pass",
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
+       },
+       "auto_mail_reason": null,
+       "sorting": {
+        "kind": "person",
+        "topic": null,
+        "action": "triage",
+        "reason": "From a person.",
+        "superseded_by": null
+       },
+       "latest_triage": null,
+       "answers": [],
+       "linked_tasks": [],
+       "attachments": [],
+       "is_current": true,
+       "new_text": null,
+       "new_text_truncated": false,
+       "text": null,
+       "text_truncated": false,
+       "text_omitted": true,
+       "html_text": null,
+       "html_text_truncated": false,
+       "html_text_omitted": true
+      }
+     ],
+     "reply_drafts": []
+    },
+    "text": "Hello, a quick note about the project.\n",
+    "text_truncated": false,
+    "html_text": null,
+    "html_text_truncated": false,
+    "next_text_offset": null,
+    "html_text_omitted": false
+   }
+  },
   {
    "success": true,
    "data": {
@@ -5317,15 +5425,13 @@
     "project": {
      "id": "<ids.birch>",
      "name": "Birch Partners",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<ids.birch>",
       "name": "Birch Partners",
-      "source": "person",
-      "address": null
+      "source": "person"
      }
     ],
     "project_scope": {
@@ -5817,21 +5923,18 @@
     "project": {
      "id": "<ids.acme>",
      "name": "Acme Roofing",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<ids.acme>",
       "name": "Acme Roofing",
-      "source": "person",
-      "address": null
+      "source": "person"
      },
      {
       "id": "<ids.acme2>",
       "name": "Acme Gutters LLC",
-      "source": "inferred",
-      "address": null
+      "source": "inferred"
      }
     ],
     "project_scope": {
@@ -6550,15 +6653,13 @@
     "project": {
      "id": "<ids.birch>",
      "name": "Birch Partners",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<ids.birch>",
       "name": "Birch Partners",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "project_scope": {
@@ -6755,41 +6856,13 @@
     "thread_id": "<thread:Planner/cs-desk@gmail.example>",
     "conversation_id": "<thread:Planner/cs-desk@gmail.example>",
     "channel": "email",
-    "project": {
-     "id": "<project:Bob Desk>",
-     "name": "Bob Desk",
-     "source": "address",
-     "address": {
-      "id": "<endpoint:bob-desk@relay.example.test>",
-      "routing_address": "bob-desk@relay.example.test",
-      "public_address": null
-     }
-    },
-    "projects": [
-     {
-      "id": "<project:Bob Desk>",
-      "name": "Bob Desk",
-      "source": "address",
-      "address": {
-       "id": "<endpoint:bob-desk@relay.example.test>",
-       "routing_address": "bob-desk@relay.example.test",
-       "public_address": null
-      }
-     }
-    ],
+    "project": null,
+    "projects": [],
     "project_scope": {
      "bases": [
-      "conversation",
-      "endpoint",
       "mapped"
      ],
      "projects": [
-      {
-       "project_id": "<project:Bob Desk>",
-       "name": "Bob Desk",
-       "source": "address",
-       "is_home": false
-      },
       {
        "project_id": "<project:Bob Plumbing>",
        "name": "Bob Plumbing",
@@ -6993,15 +7066,13 @@
     "project": {
      "id": "<project:Bob Plumbing>",
      "name": "Bob Plumbing",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Bob Plumbing>",
       "name": "Bob Plumbing",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "project_scope": {
@@ -7200,15 +7271,13 @@
     "project": {
      "id": "<project:Bob Plumbing>",
      "name": "Bob Plumbing",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<project:Bob Plumbing>",
       "name": "Bob Plumbing",
-      "source": "person",
-      "address": null
+      "source": "person"
      }
     ],
     "project_scope": {
@@ -9058,21 +9127,18 @@
     "project": {
      "id": "<ids.acme>",
      "name": "Acme Roofing",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<ids.acme>",
       "name": "Acme Roofing",
-      "source": "person",
-      "address": null
+      "source": "person"
      },
      {
       "id": "<ids.acme2>",
       "name": "Acme Gutters LLC",
-      "source": "inferred",
-      "address": null
+      "source": "inferred"
      }
     ],
     "project_scope": {
@@ -10700,21 +10766,18 @@
     "project": {
      "id": "<ids.acme>",
      "name": "Acme Roofing",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<ids.acme>",
       "name": "Acme Roofing",
-      "source": "person",
-      "address": null
+      "source": "person"
      },
      {
       "id": "<ids.acme2>",
       "name": "Acme Gutters LLC",
-      "source": "inferred",
-      "address": null
+      "source": "inferred"
      }
     ],
     "project_scope": {
@@ -11600,15 +11663,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "project_scope": {
@@ -11814,15 +11875,13 @@
     "project": {
      "id": "<project:Cliff Builders>",
      "name": "Cliff Builders",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Cliff Builders>",
       "name": "Cliff Builders",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "project_scope": {
@@ -12025,41 +12084,24 @@
     "conversation_id": "<thread:Planner/fw-desk@agency.example>",
     "channel": "email",
     "project": {
-     "id": "<project:Forward Desk>",
-     "name": "Forward Desk",
-     "source": "address",
-     "address": {
-      "id": "<endpoint:fwd-desk@relay.example.test>",
-      "routing_address": "fwd-desk@relay.example.test",
-      "public_address": null
-     }
+     "id": "<project:Vera Studio>",
+     "name": "Vera Studio",
+     "source": "mapped"
     },
     "projects": [
      {
-      "id": "<project:Forward Desk>",
-      "name": "Forward Desk",
-      "source": "address",
-      "address": {
-       "id": "<endpoint:fwd-desk@relay.example.test>",
-       "routing_address": "fwd-desk@relay.example.test",
-       "public_address": null
-      }
+      "id": "<project:Vera Studio>",
+      "name": "Vera Studio",
+      "source": "mapped"
      }
     ],
     "project_scope": {
      "bases": [
       "conversation",
-      "endpoint",
       "mapped",
       "team"
      ],
      "projects": [
-      {
-       "project_id": "<project:Forward Desk>",
-       "name": "Forward Desk",
-       "source": "address",
-       "is_home": false
-      },
       {
        "project_id": "<project:Vera Studio>",
        "name": "Vera Studio",
@@ -12276,15 +12318,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "project_scope": {
@@ -12513,15 +12553,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "project_scope": {
@@ -12750,15 +12788,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "project_scope": {
@@ -12984,15 +13020,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "project_scope": {
@@ -13204,15 +13238,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "project_scope": {
@@ -13896,15 +13928,13 @@
     "project": {
      "id": "<project:Cliff Builders>",
      "name": "Cliff Builders",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<project:Cliff Builders>",
       "name": "Cliff Builders",
-      "source": "person",
-      "address": null
+      "source": "person"
      }
     ],
     "project_scope": {
@@ -14502,15 +14532,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "person",
-      "address": null
+      "source": "person"
      }
     ],
     "project_scope": {
@@ -14736,8 +14764,7 @@
      {
       "id": "<ids.acme>",
       "name": "Acme Roofing",
-      "source": "person",
-      "address": null
+      "source": "person"
      }
     ],
     "project_scope": {
@@ -14938,40 +14965,11 @@
     "thread_id": "<thread:Planner/newsletter-6@acme-supplies.example>",
     "conversation_id": "<thread:Planner/newsletter-6@acme-supplies.example>",
     "channel": "email",
-    "project": {
-     "id": "<project:GLOBEX Rebrand>",
-     "name": "GLOBEX Rebrand",
-     "source": "address",
-     "address": {
-      "id": "<endpoint:globex@relay.example.test>",
-      "routing_address": "globex@relay.example.test",
-      "public_address": "globex@agency.example"
-     }
-    },
-    "projects": [
-     {
-      "id": "<project:GLOBEX Rebrand>",
-      "name": "GLOBEX Rebrand",
-      "source": "address",
-      "address": {
-       "id": "<endpoint:globex@relay.example.test>",
-       "routing_address": "globex@relay.example.test",
-       "public_address": "globex@agency.example"
-      }
-     }
-    ],
+    "project": null,
+    "projects": [],
     "project_scope": {
-     "bases": [
-      "conversation"
-     ],
-     "projects": [
-      {
-       "project_id": "<project:GLOBEX Rebrand>",
-       "name": "GLOBEX Rebrand",
-       "source": "address",
-       "is_home": false
-      }
-     ],
+     "bases": [],
+     "projects": [],
      "any_project": false,
      "any_source": null,
      "home_project_id": null
@@ -15268,40 +15266,11 @@
     "thread_id": "<thread:Planner/newsletter-6@acme-supplies.example>",
     "conversation_id": "<thread:Planner/newsletter-6@acme-supplies.example>",
     "channel": "email",
-    "project": {
-     "id": "<project:GLOBEX Rebrand>",
-     "name": "GLOBEX Rebrand",
-     "source": "address",
-     "address": {
-      "id": "<endpoint:globex@relay.example.test>",
-      "routing_address": "globex@relay.example.test",
-      "public_address": "globex@agency.example"
-     }
-    },
-    "projects": [
-     {
-      "id": "<project:GLOBEX Rebrand>",
-      "name": "GLOBEX Rebrand",
-      "source": "address",
-      "address": {
-       "id": "<endpoint:globex@relay.example.test>",
-       "routing_address": "globex@relay.example.test",
-       "public_address": "globex@agency.example"
-      }
-     }
-    ],
+    "project": null,
+    "projects": [],
     "project_scope": {
-     "bases": [
-      "conversation"
-     ],
-     "projects": [
-      {
-       "project_id": "<project:GLOBEX Rebrand>",
-       "name": "GLOBEX Rebrand",
-       "source": "address",
-       "is_home": false
-      }
-     ],
+     "bases": [],
+     "projects": [],
      "any_project": false,
      "any_source": null,
      "home_project_id": null
@@ -15506,6 +15475,202 @@
      "reply_drafts": []
     },
     "text": "Big savings on shingles this month.\n",
+    "text_truncated": false,
+    "html_text": null,
+    "html_text_truncated": false,
+    "next_text_offset": null,
+    "html_text_omitted": false
+   }
+  },
+  {
+   "success": true,
+   "data": {
+    "id": "<message:Planner/old-address@oldco.example>",
+    "status": "new",
+    "subject": "Kickoff for the rebrand",
+    "internet_message_id": "old-address@oldco.example",
+    "received_at": "<time>",
+    "sent_at": "<time>",
+    "from": {
+     "address": "kim@oldco.example",
+     "name": "Kim",
+     "contact_id": null
+    },
+    "to": [
+     {
+      "address": "globex@agency.example",
+      "name": "",
+      "contact_id": null
+     }
+    ],
+    "cc": [],
+    "reply_to": [],
+    "is_forward": false,
+    "routing_basis": "sender",
+    "forwarded_by": null,
+    "original_sender": null,
+    "delivery": "direct",
+    "audience_size": 1,
+    "sender_member_id": null,
+    "sender_verified": true,
+    "auth": {
+     "trust": "trusted",
+     "trusted": true,
+     "source": "provider",
+     "spf": "pass",
+     "dkim": "pass",
+     "dmarc": "pass",
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "oldco.example vouched for this email."
+      }
+     ],
+     "sender_check": null
+    },
+    "auto_mail_reason": null,
+    "sorting": {
+     "kind": "person",
+     "topic": null,
+     "action": "triage",
+     "reason": "From a person.",
+     "superseded_by": null
+    },
+    "latest_triage": null,
+    "answers": [],
+    "linked_tasks": [],
+    "attachments": [],
+    "payload_truncated": false,
+    "truncation_note": null,
+    "addressing": null,
+    "new_text": "Hello, a quick note about the project.",
+    "new_text_truncated": false,
+    "inbox": {
+     "id": "<ids.inboxA>",
+     "name": "Planner",
+     "address": "planner@agency.example",
+     "handled_by_me": true,
+     "primary_handler": {
+      "kind": "member",
+      "id": "<ids.planner>",
+      "member_id": "<ids.planner>",
+      "name": "Planner P."
+     },
+     "default_assignee": null,
+     "default_assignee_ids": [],
+     "default_project_id": null,
+     "decision_recipient": null,
+     "default_project_is_home": false
+    },
+    "thread_id": "<thread:Planner/old-address@oldco.example>",
+    "conversation_id": "<thread:Planner/old-address@oldco.example>",
+    "channel": "email",
+    "project": {
+     "id": "<ids.birch>",
+     "name": "Birch Partners",
+     "source": "mapped"
+    },
+    "projects": [
+     {
+      "id": "<ids.birch>",
+      "name": "Birch Partners",
+      "source": "person"
+     }
+    ],
+    "project_scope": {
+     "bases": [
+      "conversation"
+     ],
+     "projects": [
+      {
+       "project_id": "<ids.birch>",
+       "name": "Birch Partners",
+       "source": "person",
+       "is_home": false
+      }
+     ],
+     "any_project": false,
+     "any_source": null,
+     "home_project_id": null
+    },
+    "candidates": [],
+    "thread": {
+     "id": "<thread:Planner/old-address@oldco.example>",
+     "subject_normalized": "kickoff for the rebrand",
+     "summary": null,
+     "last_message_at": "<time>",
+     "message_count": 1,
+     "trimmed_messages": 0,
+     "trimmed_message_ids": [],
+     "messages": [
+      {
+       "id": "<message:Planner/old-address@oldco.example>",
+       "status": "new",
+       "subject": "Kickoff for the rebrand",
+       "internet_message_id": "old-address@oldco.example",
+       "received_at": "<time>",
+       "sent_at": "<time>",
+       "from": {
+        "address": "kim@oldco.example",
+        "name": "Kim",
+        "contact_id": null
+       },
+       "to": [
+        {
+         "address": "globex@agency.example",
+         "name": "",
+         "contact_id": null
+        }
+       ],
+       "cc": [],
+       "reply_to": [],
+       "is_forward": false,
+       "routing_basis": "sender",
+       "forwarded_by": null,
+       "original_sender": null,
+       "delivery": "direct",
+       "audience_size": 1,
+       "sender_member_id": null,
+       "sender_verified": true,
+       "auth": {
+        "trust": "trusted",
+        "trusted": true,
+        "source": "provider",
+        "spf": "pass",
+        "dkim": "pass",
+        "dmarc": "pass",
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
+       },
+       "auto_mail_reason": null,
+       "sorting": {
+        "kind": "person",
+        "topic": null,
+        "action": "triage",
+        "reason": "From a person.",
+        "superseded_by": null
+       },
+       "latest_triage": null,
+       "answers": [],
+       "linked_tasks": [],
+       "attachments": [],
+       "is_current": true,
+       "new_text": null,
+       "new_text_truncated": false,
+       "text": null,
+       "text_truncated": false,
+       "text_omitted": true,
+       "html_text": null,
+       "html_text_truncated": false,
+       "html_text_omitted": true
+      }
+     ],
+     "reply_drafts": []
+    },
+    "text": "Hello, a quick note about the project.\n",
     "text_truncated": false,
     "html_text": null,
     "html_text_truncated": false,
@@ -16341,6 +16506,727 @@
   {
    "success": true,
    "data": {
+    "id": "<message:Planner/old-filed-2@oldco.example>",
+    "status": "new",
+    "subject": "Re: Filed back then",
+    "internet_message_id": "old-filed-2@oldco.example",
+    "received_at": "<time>",
+    "sent_at": "<time>",
+    "from": {
+     "address": "kim@oldco.example",
+     "name": "Kim",
+     "contact_id": null
+    },
+    "to": [
+     {
+      "address": "globex@agency.example",
+      "name": "",
+      "contact_id": null
+     }
+    ],
+    "cc": [],
+    "reply_to": [],
+    "is_forward": false,
+    "routing_basis": "sender",
+    "forwarded_by": null,
+    "original_sender": null,
+    "delivery": "direct",
+    "audience_size": 1,
+    "sender_member_id": null,
+    "sender_verified": true,
+    "auth": {
+     "trust": "trusted",
+     "trusted": true,
+     "source": "provider",
+     "spf": "pass",
+     "dkim": "pass",
+     "dmarc": "pass",
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "oldco.example vouched for this email."
+      }
+     ],
+     "sender_check": null
+    },
+    "auto_mail_reason": null,
+    "sorting": {
+     "kind": "person",
+     "topic": null,
+     "action": "triage",
+     "reason": "From a person.",
+     "superseded_by": null
+    },
+    "latest_triage": null,
+    "answers": [],
+    "linked_tasks": [],
+    "attachments": [],
+    "payload_truncated": false,
+    "truncation_note": null,
+    "addressing": null,
+    "new_text": "Hello, a quick note about the project.",
+    "new_text_truncated": false,
+    "inbox": {
+     "id": "<ids.inboxA>",
+     "name": "Planner",
+     "address": "planner@agency.example",
+     "handled_by_me": true,
+     "primary_handler": {
+      "kind": "member",
+      "id": "<ids.planner>",
+      "member_id": "<ids.planner>",
+      "name": "Planner P."
+     },
+     "default_assignee": null,
+     "default_assignee_ids": [],
+     "default_project_id": null,
+     "decision_recipient": null,
+     "default_project_is_home": false
+    },
+    "thread_id": "<thread:Planner/old-filed-2@oldco.example>",
+    "conversation_id": "<thread:Planner/old-filed-2@oldco.example>",
+    "channel": "email",
+    "project": {
+     "id": "<project:GLOBEX Rebrand>",
+     "name": "GLOBEX Rebrand",
+     "source": "address"
+    },
+    "projects": [
+     {
+      "id": "<project:GLOBEX Rebrand>",
+      "name": "GLOBEX Rebrand",
+      "source": "address"
+     }
+    ],
+    "project_scope": {
+     "bases": [
+      "conversation"
+     ],
+     "projects": [
+      {
+       "project_id": "<project:GLOBEX Rebrand>",
+       "name": "GLOBEX Rebrand",
+       "source": "address",
+       "is_home": false
+      }
+     ],
+     "any_project": false,
+     "any_source": null,
+     "home_project_id": null
+    },
+    "candidates": [],
+    "thread": {
+     "id": "<thread:Planner/old-filed-2@oldco.example>",
+     "subject_normalized": "filed back then",
+     "summary": null,
+     "last_message_at": "<time>",
+     "message_count": 2,
+     "trimmed_messages": 0,
+     "trimmed_message_ids": [],
+     "messages": [
+      {
+       "id": "<message:Planner/old-filed-2@oldco.example>",
+       "status": "new",
+       "subject": "Re: Filed back then",
+       "internet_message_id": "old-filed-2@oldco.example",
+       "received_at": "<time>",
+       "sent_at": "<time>",
+       "from": {
+        "address": "kim@oldco.example",
+        "name": "Kim",
+        "contact_id": null
+       },
+       "to": [
+        {
+         "address": "globex@agency.example",
+         "name": "",
+         "contact_id": null
+        }
+       ],
+       "cc": [],
+       "reply_to": [],
+       "is_forward": false,
+       "routing_basis": "sender",
+       "forwarded_by": null,
+       "original_sender": null,
+       "delivery": "direct",
+       "audience_size": 1,
+       "sender_member_id": null,
+       "sender_verified": true,
+       "auth": {
+        "trust": "trusted",
+        "trusted": true,
+        "source": "provider",
+        "spf": "pass",
+        "dkim": "pass",
+        "dmarc": "pass",
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
+       },
+       "auto_mail_reason": null,
+       "sorting": {
+        "kind": "person",
+        "topic": null,
+        "action": "triage",
+        "reason": "From a person.",
+        "superseded_by": null
+       },
+       "latest_triage": null,
+       "answers": [],
+       "linked_tasks": [],
+       "attachments": [],
+       "is_current": true,
+       "new_text": null,
+       "new_text_truncated": false,
+       "text": null,
+       "text_truncated": false,
+       "text_omitted": true,
+       "html_text": null,
+       "html_text_truncated": false,
+       "html_text_omitted": true
+      },
+      {
+       "id": "<message:Planner/old-filed@oldco.example>",
+       "status": "new",
+       "subject": "Filed back then",
+       "internet_message_id": "old-filed@oldco.example",
+       "received_at": "<time>",
+       "sent_at": "<time>",
+       "from": {
+        "address": "kim@oldco.example",
+        "name": "Kim",
+        "contact_id": null
+       },
+       "to": [
+        {
+         "address": "globex@agency.example",
+         "name": "",
+         "contact_id": null
+        }
+       ],
+       "cc": [],
+       "reply_to": [],
+       "is_forward": false,
+       "routing_basis": "sender",
+       "forwarded_by": null,
+       "original_sender": null,
+       "delivery": "direct",
+       "audience_size": 1,
+       "sender_member_id": null,
+       "sender_verified": true,
+       "auth": {
+        "trust": "trusted",
+        "trusted": true,
+        "source": "provider",
+        "spf": "pass",
+        "dkim": "pass",
+        "dmarc": "pass",
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
+       },
+       "auto_mail_reason": null,
+       "sorting": {
+        "kind": "person",
+        "topic": null,
+        "action": "triage",
+        "reason": "From a person.",
+        "superseded_by": null
+       },
+       "latest_triage": null,
+       "answers": [],
+       "linked_tasks": [],
+       "attachments": [],
+       "is_current": false,
+       "new_text": "Hello, a quick note about the project.",
+       "new_text_truncated": false,
+       "text": null,
+       "text_truncated": false,
+       "text_omitted": true,
+       "html_text": null,
+       "html_text_truncated": false,
+       "html_text_omitted": true
+      }
+     ],
+     "reply_drafts": []
+    },
+    "text": "Hello, a quick note about the project.\n",
+    "text_truncated": false,
+    "html_text": null,
+    "html_text_truncated": false,
+    "next_text_offset": null,
+    "html_text_omitted": false
+   }
+  },
+  {
+   "success": true,
+   "data": {
+    "id": "<message:Planner/old-filed@oldco.example>",
+    "status": "new",
+    "subject": "Filed back then",
+    "internet_message_id": "old-filed@oldco.example",
+    "received_at": "<time>",
+    "sent_at": "<time>",
+    "from": {
+     "address": "kim@oldco.example",
+     "name": "Kim",
+     "contact_id": null
+    },
+    "to": [
+     {
+      "address": "globex@agency.example",
+      "name": "",
+      "contact_id": null
+     }
+    ],
+    "cc": [],
+    "reply_to": [],
+    "is_forward": false,
+    "routing_basis": "sender",
+    "forwarded_by": null,
+    "original_sender": null,
+    "delivery": "direct",
+    "audience_size": 1,
+    "sender_member_id": null,
+    "sender_verified": true,
+    "auth": {
+     "trust": "trusted",
+     "trusted": true,
+     "source": "provider",
+     "spf": "pass",
+     "dkim": "pass",
+     "dmarc": "pass",
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "oldco.example vouched for this email."
+      }
+     ],
+     "sender_check": null
+    },
+    "auto_mail_reason": null,
+    "sorting": {
+     "kind": "person",
+     "topic": null,
+     "action": "triage",
+     "reason": "From a person.",
+     "superseded_by": null
+    },
+    "latest_triage": null,
+    "answers": [],
+    "linked_tasks": [],
+    "attachments": [],
+    "payload_truncated": false,
+    "truncation_note": null,
+    "addressing": null,
+    "new_text": "Hello, a quick note about the project.",
+    "new_text_truncated": false,
+    "inbox": {
+     "id": "<ids.inboxA>",
+     "name": "Planner",
+     "address": "planner@agency.example",
+     "handled_by_me": true,
+     "primary_handler": {
+      "kind": "member",
+      "id": "<ids.planner>",
+      "member_id": "<ids.planner>",
+      "name": "Planner P."
+     },
+     "default_assignee": null,
+     "default_assignee_ids": [],
+     "default_project_id": null,
+     "decision_recipient": null,
+     "default_project_is_home": false
+    },
+    "thread_id": "<thread:Planner/old-filed-2@oldco.example>",
+    "conversation_id": "<thread:Planner/old-filed-2@oldco.example>",
+    "channel": "email",
+    "project": {
+     "id": "<project:GLOBEX Rebrand>",
+     "name": "GLOBEX Rebrand",
+     "source": "address"
+    },
+    "projects": [
+     {
+      "id": "<project:GLOBEX Rebrand>",
+      "name": "GLOBEX Rebrand",
+      "source": "address"
+     }
+    ],
+    "project_scope": {
+     "bases": [
+      "conversation"
+     ],
+     "projects": [
+      {
+       "project_id": "<project:GLOBEX Rebrand>",
+       "name": "GLOBEX Rebrand",
+       "source": "address",
+       "is_home": false
+      }
+     ],
+     "any_project": false,
+     "any_source": null,
+     "home_project_id": null
+    },
+    "candidates": [],
+    "thread": {
+     "id": "<thread:Planner/old-filed-2@oldco.example>",
+     "subject_normalized": "filed back then",
+     "summary": null,
+     "last_message_at": "<time>",
+     "message_count": 2,
+     "trimmed_messages": 0,
+     "trimmed_message_ids": [],
+     "messages": [
+      {
+       "id": "<message:Planner/old-filed-2@oldco.example>",
+       "status": "new",
+       "subject": "Re: Filed back then",
+       "internet_message_id": "old-filed-2@oldco.example",
+       "received_at": "<time>",
+       "sent_at": "<time>",
+       "from": {
+        "address": "kim@oldco.example",
+        "name": "Kim",
+        "contact_id": null
+       },
+       "to": [
+        {
+         "address": "globex@agency.example",
+         "name": "",
+         "contact_id": null
+        }
+       ],
+       "cc": [],
+       "reply_to": [],
+       "is_forward": false,
+       "routing_basis": "sender",
+       "forwarded_by": null,
+       "original_sender": null,
+       "delivery": "direct",
+       "audience_size": 1,
+       "sender_member_id": null,
+       "sender_verified": true,
+       "auth": {
+        "trust": "trusted",
+        "trusted": true,
+        "source": "provider",
+        "spf": "pass",
+        "dkim": "pass",
+        "dmarc": "pass",
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
+       },
+       "auto_mail_reason": null,
+       "sorting": {
+        "kind": "person",
+        "topic": null,
+        "action": "triage",
+        "reason": "From a person.",
+        "superseded_by": null
+       },
+       "latest_triage": null,
+       "answers": [],
+       "linked_tasks": [],
+       "attachments": [],
+       "is_current": false,
+       "new_text": "Hello, a quick note about the project.",
+       "new_text_truncated": false,
+       "text": null,
+       "text_truncated": false,
+       "text_omitted": true,
+       "html_text": null,
+       "html_text_truncated": false,
+       "html_text_omitted": true
+      },
+      {
+       "id": "<message:Planner/old-filed@oldco.example>",
+       "status": "new",
+       "subject": "Filed back then",
+       "internet_message_id": "old-filed@oldco.example",
+       "received_at": "<time>",
+       "sent_at": "<time>",
+       "from": {
+        "address": "kim@oldco.example",
+        "name": "Kim",
+        "contact_id": null
+       },
+       "to": [
+        {
+         "address": "globex@agency.example",
+         "name": "",
+         "contact_id": null
+        }
+       ],
+       "cc": [],
+       "reply_to": [],
+       "is_forward": false,
+       "routing_basis": "sender",
+       "forwarded_by": null,
+       "original_sender": null,
+       "delivery": "direct",
+       "audience_size": 1,
+       "sender_member_id": null,
+       "sender_verified": true,
+       "auth": {
+        "trust": "trusted",
+        "trusted": true,
+        "source": "provider",
+        "spf": "pass",
+        "dkim": "pass",
+        "dmarc": "pass",
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
+       },
+       "auto_mail_reason": null,
+       "sorting": {
+        "kind": "person",
+        "topic": null,
+        "action": "triage",
+        "reason": "From a person.",
+        "superseded_by": null
+       },
+       "latest_triage": null,
+       "answers": [],
+       "linked_tasks": [],
+       "attachments": [],
+       "is_current": true,
+       "new_text": null,
+       "new_text_truncated": false,
+       "text": null,
+       "text_truncated": false,
+       "text_omitted": true,
+       "html_text": null,
+       "html_text_truncated": false,
+       "html_text_omitted": true
+      }
+     ],
+     "reply_drafts": []
+    },
+    "text": "Hello, a quick note about the project.\n",
+    "text_truncated": false,
+    "html_text": null,
+    "html_text_truncated": false,
+    "next_text_offset": null,
+    "html_text_omitted": false
+   }
+  },
+  {
+   "success": true,
+   "data": {
+    "id": "<message:Planner/old-mapped@birch-studio.example>",
+    "status": "new",
+    "subject": "Birch through the old address",
+    "internet_message_id": "old-mapped@birch-studio.example",
+    "received_at": "<time>",
+    "sent_at": "<time>",
+    "from": {
+     "address": "pat@birch-studio.example",
+     "name": "Pat",
+     "contact_id": null
+    },
+    "to": [
+     {
+      "address": "globex@agency.example",
+      "name": "",
+      "contact_id": null
+     }
+    ],
+    "cc": [],
+    "reply_to": [],
+    "is_forward": false,
+    "routing_basis": "sender",
+    "forwarded_by": null,
+    "original_sender": null,
+    "delivery": "direct",
+    "audience_size": 1,
+    "sender_member_id": null,
+    "sender_verified": true,
+    "auth": {
+     "trust": "trusted",
+     "trusted": true,
+     "source": "provider",
+     "spf": "pass",
+     "dkim": "pass",
+     "dmarc": "pass",
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "birch-studio.example vouched for this email."
+      }
+     ],
+     "sender_check": null
+    },
+    "auto_mail_reason": null,
+    "sorting": {
+     "kind": "person",
+     "topic": null,
+     "action": "triage",
+     "reason": "From a person.",
+     "superseded_by": null
+    },
+    "latest_triage": null,
+    "answers": [],
+    "linked_tasks": [],
+    "attachments": [],
+    "payload_truncated": false,
+    "truncation_note": null,
+    "addressing": null,
+    "new_text": "Hello, a quick note about the project.",
+    "new_text_truncated": false,
+    "inbox": {
+     "id": "<ids.inboxA>",
+     "name": "Planner",
+     "address": "planner@agency.example",
+     "handled_by_me": true,
+     "primary_handler": {
+      "kind": "member",
+      "id": "<ids.planner>",
+      "member_id": "<ids.planner>",
+      "name": "Planner P."
+     },
+     "default_assignee": null,
+     "default_assignee_ids": [],
+     "default_project_id": null,
+     "decision_recipient": null,
+     "default_project_is_home": false
+    },
+    "thread_id": "<thread:Planner/old-mapped@birch-studio.example>",
+    "conversation_id": "<thread:Planner/old-mapped@birch-studio.example>",
+    "channel": "email",
+    "project": {
+     "id": "<ids.birch>",
+     "name": "Birch Partners",
+     "source": "mapped"
+    },
+    "projects": [
+     {
+      "id": "<ids.birch>",
+      "name": "Birch Partners",
+      "source": "mapped"
+     }
+    ],
+    "project_scope": {
+     "bases": [
+      "conversation",
+      "mapped"
+     ],
+     "projects": [
+      {
+       "project_id": "<ids.birch>",
+       "name": "Birch Partners",
+       "source": "mapped",
+       "is_home": false
+      }
+     ],
+     "any_project": false,
+     "any_source": null,
+     "home_project_id": null
+    },
+    "candidates": [
+     {
+      "project_id": "<ids.birch>",
+      "name": "Birch Partners",
+      "reasons": [
+       "domain"
+      ]
+     }
+    ],
+    "thread": {
+     "id": "<thread:Planner/old-mapped@birch-studio.example>",
+     "subject_normalized": "birch through the old address",
+     "summary": null,
+     "last_message_at": "<time>",
+     "message_count": 1,
+     "trimmed_messages": 0,
+     "trimmed_message_ids": [],
+     "messages": [
+      {
+       "id": "<message:Planner/old-mapped@birch-studio.example>",
+       "status": "new",
+       "subject": "Birch through the old address",
+       "internet_message_id": "old-mapped@birch-studio.example",
+       "received_at": "<time>",
+       "sent_at": "<time>",
+       "from": {
+        "address": "pat@birch-studio.example",
+        "name": "Pat",
+        "contact_id": null
+       },
+       "to": [
+        {
+         "address": "globex@agency.example",
+         "name": "",
+         "contact_id": null
+        }
+       ],
+       "cc": [],
+       "reply_to": [],
+       "is_forward": false,
+       "routing_basis": "sender",
+       "forwarded_by": null,
+       "original_sender": null,
+       "delivery": "direct",
+       "audience_size": 1,
+       "sender_member_id": null,
+       "sender_verified": true,
+       "auth": {
+        "trust": "trusted",
+        "trusted": true,
+        "source": "provider",
+        "spf": "pass",
+        "dkim": "pass",
+        "dmarc": "pass",
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
+       },
+       "auto_mail_reason": null,
+       "sorting": {
+        "kind": "person",
+        "topic": null,
+        "action": "triage",
+        "reason": "From a person.",
+        "superseded_by": null
+       },
+       "latest_triage": null,
+       "answers": [],
+       "linked_tasks": [],
+       "attachments": [],
+       "is_current": true,
+       "new_text": null,
+       "new_text_truncated": false,
+       "text": null,
+       "text_truncated": false,
+       "text_omitted": true,
+       "html_text": null,
+       "html_text_truncated": false,
+       "html_text_omitted": true
+      }
+     ],
+     "reply_drafts": []
+    },
+    "text": "Hello, a quick note about the project.\n",
+    "text_truncated": false,
+    "html_text": null,
+    "html_text_truncated": false,
+    "next_text_offset": null,
+    "html_text_omitted": false
+   }
+  },
+  {
+   "success": true,
+   "data": {
     "id": "<message:Planner/ooo-5@acme-roofing.example>",
     "status": "ignored",
     "subject": "Automatic reply: Homepage banner",
@@ -16653,21 +17539,18 @@
     "project": {
      "id": "<ids.acme>",
      "name": "Acme Roofing",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<ids.acme>",
       "name": "Acme Roofing",
-      "source": "person",
-      "address": null
+      "source": "person"
      },
      {
       "id": "<ids.acme2>",
       "name": "Acme Gutters LLC",
-      "source": "inferred",
-      "address": null
+      "source": "inferred"
      }
     ],
     "project_scope": {
@@ -17397,15 +18280,13 @@
     "project": {
      "id": "<ids.birch>",
      "name": "Birch Partners",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<ids.birch>",
       "name": "Birch Partners",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "project_scope": {
@@ -17748,15 +18629,13 @@
     "project": {
      "id": "<ids.birch>",
      "name": "Birch Partners",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<ids.birch>",
       "name": "Birch Partners",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "project_scope": {
@@ -18276,41 +19155,11 @@
     "thread_id": "<thread:Planner/pa-cross@oldco.example>",
     "conversation_id": "<thread:Planner/pa-cross@oldco.example>",
     "channel": "email",
-    "project": {
-     "id": "<ids.birch>",
-     "name": "Birch Partners",
-     "source": "address",
-     "address": {
-      "id": "<endpoint:birch-web@relay.example.test>",
-      "routing_address": "birch-web@relay.example.test",
-      "public_address": "birch@agency.example"
-     }
-    },
-    "projects": [
-     {
-      "id": "<ids.birch>",
-      "name": "Birch Partners",
-      "source": "address",
-      "address": {
-       "id": "<endpoint:birch-web@relay.example.test>",
-       "routing_address": "birch-web@relay.example.test",
-       "public_address": "birch@agency.example"
-      }
-     }
-    ],
+    "project": null,
+    "projects": [],
     "project_scope": {
-     "bases": [
-      "conversation",
-      "endpoint"
-     ],
-     "projects": [
-      {
-       "project_id": "<ids.birch>",
-       "name": "Birch Partners",
-       "source": "address",
-       "is_home": false
-      }
-     ],
+     "bases": [],
+     "projects": [],
      "any_project": false,
      "any_source": null,
      "home_project_id": null
@@ -18374,287 +19223,6 @@
         "superseded_by": null
        },
        "latest_triage": null,
-       "answers": [],
-       "linked_tasks": [],
-       "attachments": [],
-       "is_current": true,
-       "new_text": null,
-       "new_text_truncated": false,
-       "text": null,
-       "text_truncated": false,
-       "text_omitted": true,
-       "html_text": null,
-       "html_text_truncated": false,
-       "html_text_omitted": true
-      }
-     ],
-     "reply_drafts": []
-    },
-    "text": "Hello, a quick note about the project.\n",
-    "text_truncated": false,
-    "html_text": null,
-    "html_text_truncated": false,
-    "next_text_offset": null,
-    "html_text_omitted": false
-   }
-  },
-  {
-   "success": true,
-   "data": {
-    "id": "<message:Planner/pa-new@acme-roofing.example>",
-    "status": "handled",
-    "subject": "Rebrand kickoff notes",
-    "internet_message_id": "pa-new@acme-roofing.example",
-    "received_at": "<time>",
-    "sent_at": "<time>",
-    "from": {
-     "address": "dana@acme-roofing.example",
-     "name": "Dana Wu",
-     "contact_id": null
-    },
-    "to": [
-     {
-      "address": "globex@agency.example",
-      "name": "",
-      "contact_id": null
-     }
-    ],
-    "cc": [],
-    "reply_to": [],
-    "is_forward": false,
-    "routing_basis": "sender",
-    "forwarded_by": null,
-    "original_sender": null,
-    "delivery": "direct",
-    "audience_size": 1,
-    "sender_member_id": null,
-    "sender_verified": true,
-    "auth": {
-     "trust": "trusted",
-     "trusted": true,
-     "source": "provider",
-     "spf": "pass",
-     "dkim": "pass",
-     "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From",
-     "standing": "verified",
-     "signals": [
-      {
-       "code": "verified",
-       "text": "acme-roofing.example vouched for this email."
-      }
-     ],
-     "sender_check": null
-    },
-    "auto_mail_reason": null,
-    "sorting": {
-     "kind": "person",
-     "topic": null,
-     "action": "triage",
-     "reason": "From a person.",
-     "superseded_by": null
-    },
-    "latest_triage": {
-     "id": "<triage:pa-new@acme-roofing.example/Kickoff notes#2>",
-     "message_id": "<message:Planner/pa-new@acme-roofing.example>",
-     "member_id": "<ids.planner>",
-     "outcome": "no_action",
-     "urgent": false,
-     "category": null,
-     "summary": "Kickoff notes",
-     "question_for_human": null,
-     "suggested_reply": null,
-     "project_id": "<project:GLOBEX Rebrand>",
-     "project_ids": [
-      "<project:GLOBEX Rebrand>"
-     ],
-     "summarized_at": null,
-     "created_at": "<time>"
-    },
-    "answers": [],
-    "linked_tasks": [],
-    "attachments": [],
-    "payload_truncated": false,
-    "truncation_note": null,
-    "addressing": null,
-    "new_text": "Hello, a quick note about the project.",
-    "new_text_truncated": false,
-    "inbox": {
-     "id": "<ids.inboxA>",
-     "name": "Planner",
-     "address": "planner@agency.example",
-     "handled_by_me": true,
-     "primary_handler": {
-      "kind": "member",
-      "id": "<ids.planner>",
-      "member_id": "<ids.planner>",
-      "name": "Planner P."
-     },
-     "default_assignee": null,
-     "default_assignee_ids": [],
-     "default_project_id": null,
-     "decision_recipient": null,
-     "default_project_is_home": false
-    },
-    "thread_id": "<thread:Planner/pa-new@acme-roofing.example>",
-    "conversation_id": "<thread:Planner/pa-new@acme-roofing.example>",
-    "channel": "email",
-    "project": {
-     "id": "<ids.birch>",
-     "name": "Birch Partners",
-     "source": "mapped",
-     "address": null
-    },
-    "projects": [
-     {
-      "id": "<ids.acme>",
-      "name": "Acme Roofing",
-      "source": "inferred",
-      "address": null
-     },
-     {
-      "id": "<ids.birch>",
-      "name": "Birch Partners",
-      "source": "person",
-      "address": null
-     },
-     {
-      "id": "<project:GLOBEX Rebrand>",
-      "name": "GLOBEX Rebrand",
-      "source": "address",
-      "address": {
-       "id": "<endpoint:globex@relay.example.test>",
-       "routing_address": "globex@relay.example.test",
-       "public_address": "globex@agency.example"
-      }
-     }
-    ],
-    "project_scope": {
-     "bases": [
-      "conversation",
-      "endpoint",
-      "mapped"
-     ],
-     "projects": [
-      {
-       "project_id": "<ids.acme>",
-       "name": "Acme Roofing",
-       "source": "inferred",
-       "is_home": false
-      },
-      {
-       "project_id": "<ids.acme2>",
-       "name": "Acme Gutters LLC",
-       "source": "inferred",
-       "is_home": false
-      },
-      {
-       "project_id": "<ids.birch>",
-       "name": "Birch Partners",
-       "source": "person",
-       "is_home": false
-      },
-      {
-       "project_id": "<project:GLOBEX Rebrand>",
-       "name": "GLOBEX Rebrand",
-       "source": "address",
-       "is_home": false
-      }
-     ],
-     "any_project": false,
-     "any_source": null,
-     "home_project_id": null
-    },
-    "candidates": [
-     {
-      "project_id": "<ids.acme>",
-      "name": "Acme Roofing",
-      "reasons": [
-       "contact"
-      ]
-     },
-     {
-      "project_id": "<ids.acme2>",
-      "name": "Acme Gutters LLC",
-      "reasons": [
-       "contact"
-      ]
-     }
-    ],
-    "thread": {
-     "id": "<thread:Planner/pa-new@acme-roofing.example>",
-     "subject_normalized": "rebrand kickoff notes",
-     "summary": null,
-     "last_message_at": "<time>",
-     "message_count": 1,
-     "trimmed_messages": 0,
-     "trimmed_message_ids": [],
-     "messages": [
-      {
-       "id": "<message:Planner/pa-new@acme-roofing.example>",
-       "status": "handled",
-       "subject": "Rebrand kickoff notes",
-       "internet_message_id": "pa-new@acme-roofing.example",
-       "received_at": "<time>",
-       "sent_at": "<time>",
-       "from": {
-        "address": "dana@acme-roofing.example",
-        "name": "Dana Wu",
-        "contact_id": null
-       },
-       "to": [
-        {
-         "address": "globex@agency.example",
-         "name": "",
-         "contact_id": null
-        }
-       ],
-       "cc": [],
-       "reply_to": [],
-       "is_forward": false,
-       "routing_basis": "sender",
-       "forwarded_by": null,
-       "original_sender": null,
-       "delivery": "direct",
-       "audience_size": 1,
-       "sender_member_id": null,
-       "sender_verified": true,
-       "auth": {
-        "trust": "trusted",
-        "trusted": true,
-        "source": "provider",
-        "spf": "pass",
-        "dkim": "pass",
-        "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From",
-        "standing": "verified",
-        "sender_check": null
-       },
-       "auto_mail_reason": null,
-       "sorting": {
-        "kind": "person",
-        "topic": null,
-        "action": "triage",
-        "reason": "From a person.",
-        "superseded_by": null
-       },
-       "latest_triage": {
-        "id": "<triage:pa-new@acme-roofing.example/Kickoff notes#2>",
-        "message_id": "<message:Planner/pa-new@acme-roofing.example>",
-        "member_id": "<ids.planner>",
-        "outcome": "no_action",
-        "urgent": false,
-        "category": null,
-        "summary": "Kickoff notes",
-        "question_for_human": null,
-        "suggested_reply": null,
-        "project_id": "<project:GLOBEX Rebrand>",
-        "project_ids": [
-         "<project:GLOBEX Rebrand>"
-        ],
-        "summarized_at": null,
-        "created_at": "<time>"
-       },
        "answers": [],
        "linked_tasks": [],
        "attachments": [],
@@ -18764,41 +19332,11 @@
     "thread_id": "<thread:Planner/newsletter-6@acme-supplies.example>",
     "conversation_id": "<thread:Planner/newsletter-6@acme-supplies.example>",
     "channel": "email",
-    "project": {
-     "id": "<project:GLOBEX Rebrand>",
-     "name": "GLOBEX Rebrand",
-     "source": "address",
-     "address": {
-      "id": "<endpoint:globex@relay.example.test>",
-      "routing_address": "globex@relay.example.test",
-      "public_address": "globex@agency.example"
-     }
-    },
-    "projects": [
-     {
-      "id": "<project:GLOBEX Rebrand>",
-      "name": "GLOBEX Rebrand",
-      "source": "address",
-      "address": {
-       "id": "<endpoint:globex@relay.example.test>",
-       "routing_address": "globex@relay.example.test",
-       "public_address": "globex@agency.example"
-      }
-     }
-    ],
+    "project": null,
+    "projects": [],
     "project_scope": {
-     "bases": [
-      "conversation",
-      "endpoint"
-     ],
-     "projects": [
-      {
-       "project_id": "<project:GLOBEX Rebrand>",
-       "name": "GLOBEX Rebrand",
-       "source": "address",
-       "is_home": false
-      }
-     ],
+     "bases": [],
+     "projects": [],
      "any_project": false,
      "any_source": null,
      "home_project_id": null
@@ -19098,27 +19636,23 @@
     "project": {
      "id": "<ids.acme>",
      "name": "Acme Roofing",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<ids.acme>",
       "name": "Acme Roofing",
-      "source": "person",
-      "address": null
+      "source": "person"
      },
      {
       "id": "<ids.acme2>",
       "name": "Acme Gutters LLC",
-      "source": "inferred",
-      "address": null
+      "source": "inferred"
      }
     ],
     "project_scope": {
      "bases": [
       "conversation",
-      "endpoint",
       "mapped"
      ],
      "projects": [
@@ -19132,12 +19666,6 @@
        "project_id": "<ids.acme2>",
        "name": "Acme Gutters LLC",
        "source": "inferred",
-       "is_home": false
-      },
-      {
-       "project_id": "<project:GLOBEX Rebrand>",
-       "name": "GLOBEX Rebrand",
-       "source": "address",
        "is_home": false
       }
      ],
@@ -19835,32 +20363,11 @@
     "thread_id": "<thread:Planner/pa-shelved@oldco.example>",
     "conversation_id": "<thread:Planner/pa-shelved@oldco.example>",
     "channel": "email",
-    "project": {
-     "id": "<project:Old client>",
-     "name": "Old client",
-     "source": "address",
-     "address": null
-    },
-    "projects": [
-     {
-      "id": "<project:Old client>",
-      "name": "Old client",
-      "source": "address",
-      "address": null
-     }
-    ],
+    "project": null,
+    "projects": [],
     "project_scope": {
-     "bases": [
-      "conversation"
-     ],
-     "projects": [
-      {
-       "project_id": "<project:Old client>",
-       "name": "Old client",
-       "source": "address",
-       "is_home": false
-      }
-     ],
+     "bases": [],
+     "projects": [],
      "any_project": false,
      "any_source": null,
      "home_project_id": null
@@ -19951,10 +20458,10 @@
   {
    "success": true,
    "data": {
-    "id": "<message:Planner/pa-two-a@oldco.example>",
+    "id": "<message:Planner/pa-trashed@oldco.example>",
     "status": "new",
-    "subject": "Two addresses A",
-    "internet_message_id": "pa-two-a@oldco.example",
+    "subject": "Hello again",
+    "internet_message_id": "pa-trashed@oldco.example",
     "received_at": "<time>",
     "sent_at": "<time>",
     "from": {
@@ -19964,7 +20471,7 @@
     },
     "to": [
      {
-      "address": "x@agency.example",
+      "address": "oldco@relay.example.test",
       "name": "",
       "contact_id": null
      }
@@ -19975,7 +20482,7 @@
     "routing_basis": "sender",
     "forwarded_by": null,
     "original_sender": null,
-    "delivery": "bcc",
+    "delivery": "direct",
     "audience_size": 1,
     "sender_member_id": null,
     "sender_verified": true,
@@ -20030,58 +20537,22 @@
      "decision_recipient": null,
      "default_project_is_home": false
     },
-    "thread_id": "<thread:Planner/pa-two-a@oldco.example>",
-    "conversation_id": "<thread:Planner/pa-two-a@oldco.example>",
+    "thread_id": "<thread:Planner/pa-trashed@oldco.example>",
+    "conversation_id": "<thread:Planner/pa-trashed@oldco.example>",
     "channel": "email",
-    "project": {
-     "id": "<ids.birch>",
-     "name": "Birch Partners",
-     "source": "address",
-     "address": {
-      "id": "<endpoint:birch-web@relay.example.test>",
-      "routing_address": "birch-web@relay.example.test",
-      "public_address": "birch@agency.example"
-     }
-    },
-    "projects": [
-     {
-      "id": "<ids.birch>",
-      "name": "Birch Partners",
-      "source": "address",
-      "address": {
-       "id": "<endpoint:birch-web@relay.example.test>",
-       "routing_address": "birch-web@relay.example.test",
-       "public_address": "birch@agency.example"
-      }
-     }
-    ],
+    "project": null,
+    "projects": [],
     "project_scope": {
-     "bases": [
-      "conversation",
-      "endpoint"
-     ],
-     "projects": [
-      {
-       "project_id": "<ids.birch>",
-       "name": "Birch Partners",
-       "source": "address",
-       "is_home": false
-      },
-      {
-       "project_id": "<project:GLOBEX Rebrand>",
-       "name": "GLOBEX Rebrand",
-       "source": "address",
-       "is_home": false
-      }
-     ],
+     "bases": [],
+     "projects": [],
      "any_project": false,
      "any_source": null,
      "home_project_id": null
     },
     "candidates": [],
     "thread": {
-     "id": "<thread:Planner/pa-two-a@oldco.example>",
-     "subject_normalized": "two addresses a",
+     "id": "<thread:Planner/pa-trashed@oldco.example>",
+     "subject_normalized": "hello again",
      "summary": null,
      "last_message_at": "<time>",
      "message_count": 1,
@@ -20089,10 +20560,10 @@
      "trimmed_message_ids": [],
      "messages": [
       {
-       "id": "<message:Planner/pa-two-a@oldco.example>",
+       "id": "<message:Planner/pa-trashed@oldco.example>",
        "status": "new",
-       "subject": "Two addresses A",
-       "internet_message_id": "pa-two-a@oldco.example",
+       "subject": "Hello again",
+       "internet_message_id": "pa-trashed@oldco.example",
        "received_at": "<time>",
        "sent_at": "<time>",
        "from": {
@@ -20102,7 +20573,7 @@
        },
        "to": [
         {
-         "address": "x@agency.example",
+         "address": "oldco@relay.example.test",
          "name": "",
          "contact_id": null
         }
@@ -20113,7 +20584,7 @@
        "routing_basis": "sender",
        "forwarded_by": null,
        "original_sender": null,
-       "delivery": "bcc",
+       "delivery": "direct",
        "audience_size": 1,
        "sender_member_id": null,
        "sender_verified": true,
@@ -20164,10 +20635,10 @@
   {
    "success": true,
    "data": {
-    "id": "<message:Planner/pa-two-b@oldco.example>",
+    "id": "<message:Planner/pa-two@oldco.example>",
     "status": "new",
-    "subject": "Two addresses B",
-    "internet_message_id": "pa-two-b@oldco.example",
+    "subject": "Two addresses",
+    "internet_message_id": "pa-two@oldco.example",
     "received_at": "<time>",
     "sent_at": "<time>",
     "from": {
@@ -20243,58 +20714,22 @@
      "decision_recipient": null,
      "default_project_is_home": false
     },
-    "thread_id": "<thread:Planner/pa-two-b@oldco.example>",
-    "conversation_id": "<thread:Planner/pa-two-b@oldco.example>",
+    "thread_id": "<thread:Planner/pa-two@oldco.example>",
+    "conversation_id": "<thread:Planner/pa-two@oldco.example>",
     "channel": "email",
-    "project": {
-     "id": "<project:GLOBEX Rebrand>",
-     "name": "GLOBEX Rebrand",
-     "source": "address",
-     "address": {
-      "id": "<endpoint:globex@relay.example.test>",
-      "routing_address": "globex@relay.example.test",
-      "public_address": "globex@agency.example"
-     }
-    },
-    "projects": [
-     {
-      "id": "<project:GLOBEX Rebrand>",
-      "name": "GLOBEX Rebrand",
-      "source": "address",
-      "address": {
-       "id": "<endpoint:globex@relay.example.test>",
-       "routing_address": "globex@relay.example.test",
-       "public_address": "globex@agency.example"
-      }
-     }
-    ],
+    "project": null,
+    "projects": [],
     "project_scope": {
-     "bases": [
-      "conversation",
-      "endpoint"
-     ],
-     "projects": [
-      {
-       "project_id": "<ids.birch>",
-       "name": "Birch Partners",
-       "source": "address",
-       "is_home": false
-      },
-      {
-       "project_id": "<project:GLOBEX Rebrand>",
-       "name": "GLOBEX Rebrand",
-       "source": "address",
-       "is_home": false
-      }
-     ],
+     "bases": [],
+     "projects": [],
      "any_project": false,
      "any_source": null,
      "home_project_id": null
     },
     "candidates": [],
     "thread": {
-     "id": "<thread:Planner/pa-two-b@oldco.example>",
-     "subject_normalized": "two addresses b",
+     "id": "<thread:Planner/pa-two@oldco.example>",
+     "subject_normalized": "two addresses",
      "summary": null,
      "last_message_at": "<time>",
      "message_count": 1,
@@ -20302,10 +20737,10 @@
      "trimmed_message_ids": [],
      "messages": [
       {
-       "id": "<message:Planner/pa-two-b@oldco.example>",
+       "id": "<message:Planner/pa-two@oldco.example>",
        "status": "new",
-       "subject": "Two addresses B",
-       "internet_message_id": "pa-two-b@oldco.example",
+       "subject": "Two addresses",
+       "internet_message_id": "pa-two@oldco.example",
        "received_at": "<time>",
        "sent_at": "<time>",
        "from": {
@@ -21414,15 +21849,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "guessed",
-     "address": null
+     "source": "guessed"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "guessed",
-      "address": null
+      "source": "guessed"
      }
     ],
     "project_scope": {
@@ -23359,15 +23792,13 @@
     "project": {
      "id": "<project:Cliff Builders>",
      "name": "Cliff Builders",
-     "source": "inferred",
-     "address": null
+     "source": "inferred"
     },
     "projects": [
      {
       "id": "<project:Cliff Builders>",
       "name": "Cliff Builders",
-      "source": "inferred",
-      "address": null
+      "source": "inferred"
      }
     ],
     "project_scope": {
@@ -23624,15 +24055,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "project_scope": {
@@ -23855,15 +24284,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "project_scope": {
@@ -24149,15 +24576,13 @@
     "project": {
      "id": "<project:Cliff Builders>",
      "name": "Cliff Builders",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Cliff Builders>",
       "name": "Cliff Builders",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "project_scope": {
@@ -24372,15 +24797,13 @@
     "project": {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     },
     "projects": [
      {
       "id": "<project:Vera Studio>",
       "name": "Vera Studio",
-      "source": "mapped",
-      "address": null
+      "source": "mapped"
      }
     ],
     "project_scope": {
@@ -24662,21 +25085,18 @@
     "project": {
      "id": "<ids.acme>",
      "name": "Acme Roofing",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<ids.acme>",
       "name": "Acme Roofing",
-      "source": "person",
-      "address": null
+      "source": "person"
      },
      {
       "id": "<ids.acme2>",
       "name": "Acme Gutters LLC",
-      "source": "inferred",
-      "address": null
+      "source": "inferred"
      }
     ],
     "project_scope": {
@@ -25602,21 +26022,18 @@
     "project": {
      "id": "<ids.acme>",
      "name": "Acme Roofing",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     "projects": [
      {
       "id": "<ids.acme>",
       "name": "Acme Roofing",
-      "source": "person",
-      "address": null
+      "source": "person"
      },
      {
       "id": "<ids.acme2>",
       "name": "Acme Gutters LLC",
-      "source": "inferred",
-      "address": null
+      "source": "inferred"
      }
     ],
     "project_scope": {
@@ -27401,7 +27818,7 @@
  "signal": {
   "success": true,
   "data": {
-   "new_count": 41,
+   "new_count": 46,
    "newest_received_at": "<time>",
    "unsummarized_count": 4,
    "drafts_requested": 0,
@@ -27445,18 +27862,8 @@
     "channel": "email",
     "meeting": null,
     "subject": "Across inboxes",
-    "project": {
-     "id": "<project:GLOBEX Rebrand>",
-     "name": "GLOBEX Rebrand",
-     "source": "address"
-    },
-    "projects": [
-     {
-      "id": "<project:GLOBEX Rebrand>",
-      "name": "GLOBEX Rebrand",
-      "source": "address"
-     }
-    ],
+    "project": null,
+    "projects": [],
     "last_message_at": "<time>",
     "message_count": 1,
     "sender": {
@@ -27500,6 +27907,42 @@
      "address": "owner@agency.example"
     },
     "snippet": "Hi Dana, The new homepage banner is live on staging. Let me know what you think. Sam",
+    "state": "new",
+    "needs_you": false,
+    "needs_reply": false,
+    "has_new": true,
+    "urgent": false,
+    "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
+    "draft_ready": false,
+    "attachment_count": 0,
+    "summary": null,
+    "task_count": 0,
+    "reminder_count": 0,
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
+   },
+   {
+    "id": "<thread:Planner/after-unlink@oldco.example>",
+    "inbox_id": "<ids.inboxA>",
+    "inbox_name": "Planner",
+    "channel": "email",
+    "meeting": null,
+    "subject": "After the unlink",
+    "project": null,
+    "projects": [],
+    "last_message_at": "<time>",
+    "message_count": 1,
+    "sender": {
+     "name": "Kim",
+     "address": "kim@oldco.example"
+    },
+    "snippet": "Hello, a quick note about the project.",
     "state": "new",
     "needs_you": false,
     "needs_reply": false,
@@ -27709,18 +28152,8 @@
     "channel": "email",
     "meeting": null,
     "subject": "Through the desk",
-    "project": {
-     "id": "<project:Bob Desk>",
-     "name": "Bob Desk",
-     "source": "address"
-    },
-    "projects": [
-     {
-      "id": "<project:Bob Desk>",
-      "name": "Bob Desk",
-      "source": "address"
-     }
-    ],
+    "project": null,
+    "projects": [],
     "last_message_at": "<time>",
     "message_count": 1,
     "sender": {
@@ -27976,15 +28409,15 @@
     "meeting": null,
     "subject": "Fwd: Desk copy",
     "project": {
-     "id": "<project:Forward Desk>",
-     "name": "Forward Desk",
-     "source": "address"
+     "id": "<project:Vera Studio>",
+     "name": "Vera Studio",
+     "source": "mapped"
     },
     "projects": [
      {
-      "id": "<project:Forward Desk>",
-      "name": "Forward Desk",
-      "source": "address"
+      "id": "<project:Vera Studio>",
+      "name": "Vera Studio",
+      "source": "mapped"
      }
     ],
     "last_message_at": "<time>",
@@ -28526,6 +28959,144 @@
     "place": "all"
    },
    {
+    "id": "<thread:Planner/old-address@oldco.example>",
+    "inbox_id": "<ids.inboxA>",
+    "inbox_name": "Planner",
+    "channel": "email",
+    "meeting": null,
+    "subject": "Kickoff for the rebrand",
+    "project": {
+     "id": "<ids.birch>",
+     "name": "Birch Partners",
+     "source": "mapped"
+    },
+    "projects": [
+     {
+      "id": "<ids.birch>",
+      "name": "Birch Partners",
+      "source": "person"
+     }
+    ],
+    "last_message_at": "<time>",
+    "message_count": 1,
+    "sender": {
+     "name": "Kim",
+     "address": "kim@oldco.example"
+    },
+    "snippet": "Hello, a quick note about the project.",
+    "state": "new",
+    "needs_you": false,
+    "needs_reply": false,
+    "has_new": true,
+    "urgent": false,
+    "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
+    "draft_ready": false,
+    "attachment_count": 0,
+    "summary": null,
+    "task_count": 0,
+    "reminder_count": 0,
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
+   },
+   {
+    "id": "<thread:Planner/old-filed-2@oldco.example>",
+    "inbox_id": "<ids.inboxA>",
+    "inbox_name": "Planner",
+    "channel": "email",
+    "meeting": null,
+    "subject": "Re: Filed back then",
+    "project": {
+     "id": "<project:GLOBEX Rebrand>",
+     "name": "GLOBEX Rebrand",
+     "source": "address"
+    },
+    "projects": [
+     {
+      "id": "<project:GLOBEX Rebrand>",
+      "name": "GLOBEX Rebrand",
+      "source": "address"
+     }
+    ],
+    "last_message_at": "<time>",
+    "message_count": 2,
+    "sender": {
+     "name": "Kim",
+     "address": "kim@oldco.example"
+    },
+    "snippet": "Hello, a quick note about the project.",
+    "state": "new",
+    "needs_you": false,
+    "needs_reply": false,
+    "has_new": true,
+    "urgent": false,
+    "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
+    "draft_ready": false,
+    "attachment_count": 0,
+    "summary": null,
+    "task_count": 0,
+    "reminder_count": 0,
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
+   },
+   {
+    "id": "<thread:Planner/old-mapped@birch-studio.example>",
+    "inbox_id": "<ids.inboxA>",
+    "inbox_name": "Planner",
+    "channel": "email",
+    "meeting": null,
+    "subject": "Birch through the old address",
+    "project": {
+     "id": "<ids.birch>",
+     "name": "Birch Partners",
+     "source": "mapped"
+    },
+    "projects": [
+     {
+      "id": "<ids.birch>",
+      "name": "Birch Partners",
+      "source": "mapped"
+     }
+    ],
+    "last_message_at": "<time>",
+    "message_count": 1,
+    "sender": {
+     "name": "Pat",
+     "address": "pat@birch-studio.example"
+    },
+    "snippet": "Hello, a quick note about the project.",
+    "state": "new",
+    "needs_you": false,
+    "needs_reply": false,
+    "has_new": true,
+    "urgent": false,
+    "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
+    "draft_ready": false,
+    "attachment_count": 0,
+    "summary": null,
+    "task_count": 0,
+    "reminder_count": 0,
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
+   },
+   {
     "id": "<thread:Planner/oversized-10@birchpartners.example>",
     "inbox_id": "<ids.inboxA>",
     "inbox_name": "Planner",
@@ -28614,18 +29185,8 @@
     "channel": "email",
     "meeting": null,
     "subject": "Across inboxes",
-    "project": {
-     "id": "<ids.birch>",
-     "name": "Birch Partners",
-     "source": "address"
-    },
-    "projects": [
-     {
-      "id": "<ids.birch>",
-      "name": "Birch Partners",
-      "source": "address"
-     }
-    ],
+    "project": null,
+    "projects": [],
     "last_message_at": "<time>",
     "message_count": 1,
     "sender": {
@@ -28637,62 +29198,6 @@
     "needs_you": false,
     "needs_reply": false,
     "has_new": true,
-    "urgent": false,
-    "untrusted": false,
-    "standing": "verified",
-    "sender_warning": null,
-    "draft_ready": false,
-    "attachment_count": 0,
-    "summary": null,
-    "task_count": 0,
-    "reminder_count": 0,
-    "suggestion_count": 0,
-    "confirm_project": false,
-    "reviewed": false,
-    "can_triage": true,
-    "waits_on_you": false,
-    "place": "all"
-   },
-   {
-    "id": "<thread:Planner/pa-new@acme-roofing.example>",
-    "inbox_id": "<ids.inboxA>",
-    "inbox_name": "Planner",
-    "channel": "email",
-    "meeting": null,
-    "subject": "Rebrand kickoff notes",
-    "project": {
-     "id": "<ids.birch>",
-     "name": "Birch Partners",
-     "source": "mapped"
-    },
-    "projects": [
-     {
-      "id": "<ids.acme>",
-      "name": "Acme Roofing",
-      "source": "inferred"
-     },
-     {
-      "id": "<ids.birch>",
-      "name": "Birch Partners",
-      "source": "person"
-     },
-     {
-      "id": "<project:GLOBEX Rebrand>",
-      "name": "GLOBEX Rebrand",
-      "source": "address"
-     }
-    ],
-    "last_message_at": "<time>",
-    "message_count": 1,
-    "sender": {
-     "name": "Dana Wu",
-     "address": "dana@acme-roofing.example"
-    },
-    "snippet": "Hello, a quick note about the project.",
-    "state": "handled",
-    "needs_you": false,
-    "needs_reply": false,
-    "has_new": false,
     "urgent": false,
     "untrusted": false,
     "standing": "verified",
@@ -28716,18 +29221,8 @@
     "channel": "email",
     "meeting": null,
     "subject": "Are you still there?",
-    "project": {
-     "id": "<project:Old client>",
-     "name": "Old client",
-     "source": "address"
-    },
-    "projects": [
-     {
-      "id": "<project:Old client>",
-      "name": "Old client",
-      "source": "address"
-     }
-    ],
+    "project": null,
+    "projects": [],
     "last_message_at": "<time>",
     "message_count": 1,
     "sender": {
@@ -28756,24 +29251,14 @@
     "place": "all"
    },
    {
-    "id": "<thread:Planner/pa-two-a@oldco.example>",
+    "id": "<thread:Planner/pa-trashed@oldco.example>",
     "inbox_id": "<ids.inboxA>",
     "inbox_name": "Planner",
     "channel": "email",
     "meeting": null,
-    "subject": "Two addresses A",
-    "project": {
-     "id": "<ids.birch>",
-     "name": "Birch Partners",
-     "source": "address"
-    },
-    "projects": [
-     {
-      "id": "<ids.birch>",
-      "name": "Birch Partners",
-      "source": "address"
-     }
-    ],
+    "subject": "Hello again",
+    "project": null,
+    "projects": [],
     "last_message_at": "<time>",
     "message_count": 1,
     "sender": {
@@ -28802,24 +29287,14 @@
     "place": "all"
    },
    {
-    "id": "<thread:Planner/pa-two-b@oldco.example>",
+    "id": "<thread:Planner/pa-two@oldco.example>",
     "inbox_id": "<ids.inboxA>",
     "inbox_name": "Planner",
     "channel": "email",
     "meeting": null,
-    "subject": "Two addresses B",
-    "project": {
-     "id": "<project:GLOBEX Rebrand>",
-     "name": "GLOBEX Rebrand",
-     "source": "address"
-    },
-    "projects": [
-     {
-      "id": "<project:GLOBEX Rebrand>",
-      "name": "GLOBEX Rebrand",
-      "source": "address"
-     }
-    ],
+    "subject": "Two addresses",
+    "project": null,
+    "projects": [],
     "last_message_at": "<time>",
     "message_count": 1,
     "sender": {
@@ -29330,19 +29805,19 @@
     "place": "all"
    }
   ],
-  "total": 44,
+  "total": 47,
   "counts": {
-   "all": 44,
+   "all": 47,
    "fyi": 1,
    "updates": 4,
    "codes": 0,
    "ignored": 4,
-   "everything": 53,
+   "everything": 56,
    "needs_you": 1,
    "needs_reply": 0,
-   "new": 36,
-   "handled": 9,
-   "unassigned": 16
+   "new": 40,
+   "handled": 8,
+   "unassigned": 23
   },
   "latest_code": null,
   "owners_read_personal": false,
@@ -29367,20 +29842,8 @@
    "channel": "email",
    "meeting": null,
    "subject": "Across inboxes",
-   "project": {
-    "id": "<project:GLOBEX Rebrand>",
-    "name": "GLOBEX Rebrand",
-    "source": "address",
-    "address": "globex-billing@relay.example.test"
-   },
-   "projects": [
-    {
-     "id": "<project:GLOBEX Rebrand>",
-     "name": "GLOBEX Rebrand",
-     "source": "address",
-     "address": "globex-billing@relay.example.test"
-    }
-   ],
+   "project": null,
+   "projects": [],
    "state": "new",
    "urgent": false,
    "untrusted": false,
@@ -29566,6 +30029,111 @@
    ],
    "summary": null,
    "senders": []
+  },
+  {
+   "can_triage": true,
+   "mail_host": null,
+   "id": "<thread:Planner/after-unlink@oldco.example>",
+   "inbox": {
+    "id": "<ids.inboxA>",
+    "name": "Planner",
+    "address": "planner@agency.example",
+    "enabled": true,
+    "handler": {
+     "id": "<ids.planner>",
+     "name": "Planner P."
+    },
+    "owner": null
+   },
+   "channel": "email",
+   "meeting": null,
+   "subject": "After the unlink",
+   "project": null,
+   "projects": [],
+   "state": "new",
+   "urgent": false,
+   "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
+   "candidates": [],
+   "messages": [
+    {
+     "id": "<message:Planner/after-unlink@oldco.example>",
+     "channel": "email",
+     "meeting_package": null,
+     "status": "new",
+     "subject": "After the unlink",
+     "internet_message_id": "after-unlink@oldco.example",
+     "received_at": "<time>",
+     "sent_at": "<time>",
+     "from": {
+      "address": "kim@oldco.example",
+      "name": "Kim",
+      "contact_id": null
+     },
+     "to": [
+      {
+       "address": "globex@agency.example",
+       "name": "",
+       "contact_id": null
+      }
+     ],
+     "cc": [],
+     "is_forward": false,
+     "routing_basis": "sender",
+     "forwarded_by": null,
+     "original_sender": null,
+     "trust": {
+      "level": "trusted",
+      "reason": "provider: DKIM pass aligned with From",
+      "spf": "pass",
+      "dkim": "pass",
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "oldco.example vouched for this email."
+       }
+      ],
+      "check": null
+     },
+     "auto_mail_reason": null,
+     "sorting": {
+      "kind": "person",
+      "topic": null,
+      "action": "triage",
+      "reason": "From a person.",
+      "rule_id": null,
+      "superseded_by": null
+     },
+     "new_text": "Hello, a quick note about the project.",
+     "text_body": "Hello, a quick note about the project.\n",
+     "html_body": null,
+     "attachments": [],
+     "triage": null,
+     "answer": null,
+     "linked_tasks": [],
+     "reminders": [],
+     "plan": null,
+     "reply_points": [],
+     "reviewed_at": null,
+     "reviewed_by": null,
+     "repeat_pitch": false
+    }
+   ],
+   "summary": null,
+   "senders": [
+    {
+     "address": "kim@oldco.example",
+     "name": "Kim",
+     "domain": "oldco.example",
+     "domain_is_public": false,
+     "contact_ids": [],
+     "mapped_project_ids": [],
+     "domain_project_ids": []
+    }
+   ]
   },
   {
    "can_triage": true,
@@ -30251,15 +30819,13 @@
    "project": {
     "id": "<ids.birch>",
     "name": "Birch Partners",
-    "source": "person",
-    "address": null
+    "source": "person"
    },
    "projects": [
     {
      "id": "<ids.birch>",
      "name": "Birch Partners",
-     "source": "person",
-     "address": null
+     "source": "person"
     }
    ],
    "state": "needs_you",
@@ -30401,21 +30967,18 @@
    "project": {
     "id": "<ids.acme>",
     "name": "Acme Roofing",
-    "source": "person",
-    "address": null
+    "source": "person"
    },
    "projects": [
     {
      "id": "<ids.acme>",
      "name": "Acme Roofing",
-     "source": "person",
-     "address": null
+     "source": "person"
     },
     {
      "id": "<ids.acme2>",
      "name": "Acme Gutters LLC",
-     "source": "inferred",
-     "address": null
+     "source": "inferred"
     }
    ],
    "state": "handled",
@@ -31087,15 +31650,13 @@
    "project": {
     "id": "<ids.birch>",
     "name": "Birch Partners",
-    "source": "mapped",
-    "address": null
+    "source": "mapped"
    },
    "projects": [
     {
      "id": "<ids.birch>",
      "name": "Birch Partners",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     }
    ],
    "state": "new",
@@ -31217,20 +31778,8 @@
    "channel": "email",
    "meeting": null,
    "subject": "Through the desk",
-   "project": {
-    "id": "<project:Bob Desk>",
-    "name": "Bob Desk",
-    "source": "address",
-    "address": "bob-desk@relay.example.test"
-   },
-   "projects": [
-    {
-     "id": "<project:Bob Desk>",
-     "name": "Bob Desk",
-     "source": "address",
-     "address": "bob-desk@relay.example.test"
-    }
-   ],
+   "project": null,
+   "projects": [],
    "state": "new",
    "urgent": false,
    "untrusted": false,
@@ -31358,15 +31907,13 @@
    "project": {
     "id": "<project:Bob Plumbing>",
     "name": "Bob Plumbing",
-    "source": "mapped",
-    "address": null
+    "source": "mapped"
    },
    "projects": [
     {
      "id": "<project:Bob Plumbing>",
      "name": "Bob Plumbing",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     }
    ],
    "state": "new",
@@ -31489,15 +32036,13 @@
    "project": {
     "id": "<project:Bob Plumbing>",
     "name": "Bob Plumbing",
-    "source": "person",
-    "address": null
+    "source": "person"
    },
    "projects": [
     {
      "id": "<project:Bob Plumbing>",
      "name": "Bob Plumbing",
-     "source": "person",
-     "address": null
+     "source": "person"
     }
    ],
    "state": "new",
@@ -31732,15 +32277,13 @@
    "project": {
     "id": "<project:Vera Studio>",
     "name": "Vera Studio",
-    "source": "mapped",
-    "address": null
+    "source": "mapped"
    },
    "projects": [
     {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     }
    ],
    "state": "new",
@@ -31867,15 +32410,13 @@
    "project": {
     "id": "<project:Cliff Builders>",
     "name": "Cliff Builders",
-    "source": "mapped",
-    "address": null
+    "source": "mapped"
    },
    "projects": [
     {
      "id": "<project:Cliff Builders>",
      "name": "Cliff Builders",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     }
    ],
    "state": "new",
@@ -31994,17 +32535,15 @@
    "meeting": null,
    "subject": "Fwd: Desk copy",
    "project": {
-    "id": "<project:Forward Desk>",
-    "name": "Forward Desk",
-    "source": "address",
-    "address": "fwd-desk@relay.example.test"
+    "id": "<project:Vera Studio>",
+    "name": "Vera Studio",
+    "source": "mapped"
    },
    "projects": [
     {
-     "id": "<project:Forward Desk>",
-     "name": "Forward Desk",
-     "source": "address",
-     "address": "fwd-desk@relay.example.test"
+     "id": "<project:Vera Studio>",
+     "name": "Vera Studio",
+     "source": "mapped"
     }
    ],
    "state": "new",
@@ -32131,15 +32670,13 @@
    "project": {
     "id": "<project:Vera Studio>",
     "name": "Vera Studio",
-    "source": "mapped",
-    "address": null
+    "source": "mapped"
    },
    "projects": [
     {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     }
    ],
    "state": "new",
@@ -32279,15 +32816,13 @@
    "project": {
     "id": "<project:Vera Studio>",
     "name": "Vera Studio",
-    "source": "mapped",
-    "address": null
+    "source": "mapped"
    },
    "projects": [
     {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     }
    ],
    "state": "new",
@@ -32403,15 +32938,13 @@
    "project": {
     "id": "<project:Vera Studio>",
     "name": "Vera Studio",
-    "source": "mapped",
-    "address": null
+    "source": "mapped"
    },
    "projects": [
     {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     }
    ],
    "state": "handled",
@@ -32552,15 +33085,13 @@
    "project": {
     "id": "<project:Vera Studio>",
     "name": "Vera Studio",
-    "source": "mapped",
-    "address": null
+    "source": "mapped"
    },
    "projects": [
     {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     }
    ],
    "state": "new",
@@ -32687,15 +33218,13 @@
    "project": {
     "id": "<project:Vera Studio>",
     "name": "Vera Studio",
-    "source": "mapped",
-    "address": null
+    "source": "mapped"
    },
    "projects": [
     {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     }
    ],
    "state": "new",
@@ -33124,15 +33653,13 @@
    "project": {
     "id": "<project:Cliff Builders>",
     "name": "Cliff Builders",
-    "source": "person",
-    "address": null
+    "source": "person"
    },
    "projects": [
     {
      "id": "<project:Cliff Builders>",
      "name": "Cliff Builders",
-     "source": "person",
-     "address": null
+     "source": "person"
     }
    ],
    "state": "new",
@@ -33476,15 +34003,13 @@
    "project": {
     "id": "<project:Vera Studio>",
     "name": "Vera Studio",
-    "source": "person",
-    "address": null
+    "source": "person"
    },
    "projects": [
     {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "person",
-     "address": null
+     "source": "person"
     }
    ],
    "state": "handled",
@@ -33602,8 +34127,7 @@
     {
      "id": "<ids.acme>",
      "name": "Acme Roofing",
-     "source": "person",
-     "address": null
+     "source": "person"
     }
    ],
    "state": "new",
@@ -33713,6 +34237,425 @@
   {
    "can_triage": true,
    "mail_host": null,
+   "id": "<thread:Planner/old-address@oldco.example>",
+   "inbox": {
+    "id": "<ids.inboxA>",
+    "name": "Planner",
+    "address": "planner@agency.example",
+    "enabled": true,
+    "handler": {
+     "id": "<ids.planner>",
+     "name": "Planner P."
+    },
+    "owner": null
+   },
+   "channel": "email",
+   "meeting": null,
+   "subject": "Kickoff for the rebrand",
+   "project": {
+    "id": "<ids.birch>",
+    "name": "Birch Partners",
+    "source": "mapped"
+   },
+   "projects": [
+    {
+     "id": "<ids.birch>",
+     "name": "Birch Partners",
+     "source": "person"
+    }
+   ],
+   "state": "new",
+   "urgent": false,
+   "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
+   "candidates": [],
+   "messages": [
+    {
+     "id": "<message:Planner/old-address@oldco.example>",
+     "channel": "email",
+     "meeting_package": null,
+     "status": "new",
+     "subject": "Kickoff for the rebrand",
+     "internet_message_id": "old-address@oldco.example",
+     "received_at": "<time>",
+     "sent_at": "<time>",
+     "from": {
+      "address": "kim@oldco.example",
+      "name": "Kim",
+      "contact_id": null
+     },
+     "to": [
+      {
+       "address": "globex@agency.example",
+       "name": "",
+       "contact_id": null
+      }
+     ],
+     "cc": [],
+     "is_forward": false,
+     "routing_basis": "sender",
+     "forwarded_by": null,
+     "original_sender": null,
+     "trust": {
+      "level": "trusted",
+      "reason": "provider: DKIM pass aligned with From",
+      "spf": "pass",
+      "dkim": "pass",
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "oldco.example vouched for this email."
+       }
+      ],
+      "check": null
+     },
+     "auto_mail_reason": null,
+     "sorting": {
+      "kind": "person",
+      "topic": null,
+      "action": "triage",
+      "reason": "From a person.",
+      "rule_id": null,
+      "superseded_by": null
+     },
+     "new_text": "Hello, a quick note about the project.",
+     "text_body": "Hello, a quick note about the project.\n",
+     "html_body": null,
+     "attachments": [],
+     "triage": null,
+     "answer": null,
+     "linked_tasks": [],
+     "reminders": [],
+     "plan": null,
+     "reply_points": [],
+     "reviewed_at": null,
+     "reviewed_by": null,
+     "repeat_pitch": false
+    }
+   ],
+   "summary": null,
+   "senders": [
+    {
+     "address": "kim@oldco.example",
+     "name": "Kim",
+     "domain": "oldco.example",
+     "domain_is_public": false,
+     "contact_ids": [],
+     "mapped_project_ids": [],
+     "domain_project_ids": []
+    }
+   ]
+  },
+  {
+   "can_triage": true,
+   "mail_host": null,
+   "id": "<thread:Planner/old-filed-2@oldco.example>",
+   "inbox": {
+    "id": "<ids.inboxA>",
+    "name": "Planner",
+    "address": "planner@agency.example",
+    "enabled": true,
+    "handler": {
+     "id": "<ids.planner>",
+     "name": "Planner P."
+    },
+    "owner": null
+   },
+   "channel": "email",
+   "meeting": null,
+   "subject": "Re: Filed back then",
+   "project": {
+    "id": "<project:GLOBEX Rebrand>",
+    "name": "GLOBEX Rebrand",
+    "source": "address"
+   },
+   "projects": [
+    {
+     "id": "<project:GLOBEX Rebrand>",
+     "name": "GLOBEX Rebrand",
+     "source": "address"
+    }
+   ],
+   "state": "new",
+   "urgent": false,
+   "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
+   "candidates": [],
+   "messages": [
+    {
+     "id": "<message:Planner/old-filed-2@oldco.example>",
+     "channel": "email",
+     "meeting_package": null,
+     "status": "new",
+     "subject": "Re: Filed back then",
+     "internet_message_id": "old-filed-2@oldco.example",
+     "received_at": "<time>",
+     "sent_at": "<time>",
+     "from": {
+      "address": "kim@oldco.example",
+      "name": "Kim",
+      "contact_id": null
+     },
+     "to": [
+      {
+       "address": "globex@agency.example",
+       "name": "",
+       "contact_id": null
+      }
+     ],
+     "cc": [],
+     "is_forward": false,
+     "routing_basis": "sender",
+     "forwarded_by": null,
+     "original_sender": null,
+     "trust": {
+      "level": "trusted",
+      "reason": "provider: DKIM pass aligned with From",
+      "spf": "pass",
+      "dkim": "pass",
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "oldco.example vouched for this email."
+       }
+      ],
+      "check": null
+     },
+     "auto_mail_reason": null,
+     "sorting": {
+      "kind": "person",
+      "topic": null,
+      "action": "triage",
+      "reason": "From a person.",
+      "rule_id": null,
+      "superseded_by": null
+     },
+     "new_text": "Hello, a quick note about the project.",
+     "text_body": "Hello, a quick note about the project.\n",
+     "html_body": null,
+     "attachments": [],
+     "triage": null,
+     "answer": null,
+     "linked_tasks": [],
+     "reminders": [],
+     "plan": null,
+     "reply_points": [],
+     "reviewed_at": null,
+     "reviewed_by": null,
+     "repeat_pitch": false
+    },
+    {
+     "id": "<message:Planner/old-filed@oldco.example>",
+     "channel": "email",
+     "meeting_package": null,
+     "status": "new",
+     "subject": "Filed back then",
+     "internet_message_id": "old-filed@oldco.example",
+     "received_at": "<time>",
+     "sent_at": "<time>",
+     "from": {
+      "address": "kim@oldco.example",
+      "name": "Kim",
+      "contact_id": null
+     },
+     "to": [
+      {
+       "address": "globex@agency.example",
+       "name": "",
+       "contact_id": null
+      }
+     ],
+     "cc": [],
+     "is_forward": false,
+     "routing_basis": "sender",
+     "forwarded_by": null,
+     "original_sender": null,
+     "trust": {
+      "level": "trusted",
+      "reason": "provider: DKIM pass aligned with From",
+      "spf": "pass",
+      "dkim": "pass",
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "oldco.example vouched for this email."
+       }
+      ],
+      "check": null
+     },
+     "auto_mail_reason": null,
+     "sorting": {
+      "kind": "person",
+      "topic": null,
+      "action": "triage",
+      "reason": "From a person.",
+      "rule_id": null,
+      "superseded_by": null
+     },
+     "new_text": "Hello, a quick note about the project.",
+     "text_body": "Hello, a quick note about the project.\n",
+     "html_body": null,
+     "attachments": [],
+     "triage": null,
+     "answer": null,
+     "linked_tasks": [],
+     "reminders": [],
+     "plan": null,
+     "reply_points": [],
+     "reviewed_at": null,
+     "reviewed_by": null,
+     "repeat_pitch": false
+    }
+   ],
+   "summary": null,
+   "senders": [
+    {
+     "address": "kim@oldco.example",
+     "name": "Kim",
+     "domain": "oldco.example",
+     "domain_is_public": false,
+     "contact_ids": [],
+     "mapped_project_ids": [],
+     "domain_project_ids": []
+    }
+   ]
+  },
+  {
+   "can_triage": true,
+   "mail_host": null,
+   "id": "<thread:Planner/old-mapped@birch-studio.example>",
+   "inbox": {
+    "id": "<ids.inboxA>",
+    "name": "Planner",
+    "address": "planner@agency.example",
+    "enabled": true,
+    "handler": {
+     "id": "<ids.planner>",
+     "name": "Planner P."
+    },
+    "owner": null
+   },
+   "channel": "email",
+   "meeting": null,
+   "subject": "Birch through the old address",
+   "project": {
+    "id": "<ids.birch>",
+    "name": "Birch Partners",
+    "source": "mapped"
+   },
+   "projects": [
+    {
+     "id": "<ids.birch>",
+     "name": "Birch Partners",
+     "source": "mapped"
+    }
+   ],
+   "state": "new",
+   "urgent": false,
+   "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
+   "candidates": [
+    {
+     "project_id": "<ids.birch>",
+     "name": "Birch Partners",
+     "reasons": [
+      "domain"
+     ]
+    }
+   ],
+   "messages": [
+    {
+     "id": "<message:Planner/old-mapped@birch-studio.example>",
+     "channel": "email",
+     "meeting_package": null,
+     "status": "new",
+     "subject": "Birch through the old address",
+     "internet_message_id": "old-mapped@birch-studio.example",
+     "received_at": "<time>",
+     "sent_at": "<time>",
+     "from": {
+      "address": "pat@birch-studio.example",
+      "name": "Pat",
+      "contact_id": null
+     },
+     "to": [
+      {
+       "address": "globex@agency.example",
+       "name": "",
+       "contact_id": null
+      }
+     ],
+     "cc": [],
+     "is_forward": false,
+     "routing_basis": "sender",
+     "forwarded_by": null,
+     "original_sender": null,
+     "trust": {
+      "level": "trusted",
+      "reason": "provider: DKIM pass aligned with From",
+      "spf": "pass",
+      "dkim": "pass",
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "birch-studio.example vouched for this email."
+       }
+      ],
+      "check": null
+     },
+     "auto_mail_reason": null,
+     "sorting": {
+      "kind": "person",
+      "topic": null,
+      "action": "triage",
+      "reason": "From a person.",
+      "rule_id": null,
+      "superseded_by": null
+     },
+     "new_text": "Hello, a quick note about the project.",
+     "text_body": "Hello, a quick note about the project.\n",
+     "html_body": null,
+     "attachments": [],
+     "triage": null,
+     "answer": null,
+     "linked_tasks": [],
+     "reminders": [],
+     "plan": null,
+     "reply_points": [],
+     "reviewed_at": null,
+     "reviewed_by": null,
+     "repeat_pitch": false
+    }
+   ],
+   "summary": null,
+   "senders": [
+    {
+     "address": "pat@birch-studio.example",
+     "name": "Pat",
+     "domain": "birch-studio.example",
+     "domain_is_public": false,
+     "contact_ids": [],
+     "mapped_project_ids": [],
+     "domain_project_ids": [
+      "<ids.birch>"
+     ]
+    }
+   ]
+  },
+  {
+   "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/oversized-10@birchpartners.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -33731,15 +34674,13 @@
    "project": {
     "id": "<ids.birch>",
     "name": "Birch Partners",
-    "source": "mapped",
-    "address": null
+    "source": "mapped"
    },
    "projects": [
     {
      "id": "<ids.birch>",
      "name": "Birch Partners",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     }
    ],
    "state": "new",
@@ -34101,20 +35042,8 @@
    "channel": "email",
    "meeting": null,
    "subject": "Across inboxes",
-   "project": {
-    "id": "<ids.birch>",
-    "name": "Birch Partners",
-    "source": "address",
-    "address": "birch@agency.example"
-   },
-   "projects": [
-    {
-     "id": "<ids.birch>",
-     "name": "Birch Partners",
-     "source": "address",
-     "address": "birch@agency.example"
-    }
-   ],
+   "project": null,
+   "projects": [],
    "state": "new",
    "urgent": false,
    "untrusted": false,
@@ -34203,170 +35132,6 @@
   {
    "can_triage": true,
    "mail_host": null,
-   "id": "<thread:Planner/pa-new@acme-roofing.example>",
-   "inbox": {
-    "id": "<ids.inboxA>",
-    "name": "Planner",
-    "address": "planner@agency.example",
-    "enabled": true,
-    "handler": {
-     "id": "<ids.planner>",
-     "name": "Planner P."
-    },
-    "owner": null
-   },
-   "channel": "email",
-   "meeting": null,
-   "subject": "Rebrand kickoff notes",
-   "project": {
-    "id": "<ids.birch>",
-    "name": "Birch Partners",
-    "source": "mapped",
-    "address": null
-   },
-   "projects": [
-    {
-     "id": "<ids.acme>",
-     "name": "Acme Roofing",
-     "source": "inferred",
-     "address": null
-    },
-    {
-     "id": "<ids.birch>",
-     "name": "Birch Partners",
-     "source": "person",
-     "address": null
-    },
-    {
-     "id": "<project:GLOBEX Rebrand>",
-     "name": "GLOBEX Rebrand",
-     "source": "address",
-     "address": "globex@agency.example"
-    }
-   ],
-   "state": "handled",
-   "urgent": false,
-   "untrusted": false,
-   "standing": "verified",
-   "sender_warning": null,
-   "candidates": [
-    {
-     "project_id": "<ids.acme>",
-     "name": "Acme Roofing",
-     "reasons": [
-      "contact"
-     ]
-    },
-    {
-     "project_id": "<ids.acme2>",
-     "name": "Acme Gutters LLC",
-     "reasons": [
-      "contact"
-     ]
-    }
-   ],
-   "messages": [
-    {
-     "id": "<message:Planner/pa-new@acme-roofing.example>",
-     "channel": "email",
-     "meeting_package": null,
-     "status": "handled",
-     "subject": "Rebrand kickoff notes",
-     "internet_message_id": "pa-new@acme-roofing.example",
-     "received_at": "<time>",
-     "sent_at": "<time>",
-     "from": {
-      "address": "dana@acme-roofing.example",
-      "name": "Dana Wu",
-      "contact_id": null
-     },
-     "to": [
-      {
-       "address": "globex@agency.example",
-       "name": "",
-       "contact_id": null
-      }
-     ],
-     "cc": [],
-     "is_forward": false,
-     "routing_basis": "sender",
-     "forwarded_by": null,
-     "original_sender": null,
-     "trust": {
-      "level": "trusted",
-      "reason": "provider: DKIM pass aligned with From",
-      "spf": "pass",
-      "dkim": "pass",
-      "dmarc": "pass",
-      "standing": "verified",
-      "signals": [
-       {
-        "code": "verified",
-        "text": "acme-roofing.example vouched for this email."
-       }
-      ],
-      "check": null
-     },
-     "auto_mail_reason": null,
-     "sorting": {
-      "kind": "person",
-      "topic": null,
-      "action": "triage",
-      "reason": "From a person.",
-      "rule_id": null,
-      "superseded_by": null
-     },
-     "new_text": "Hello, a quick note about the project.",
-     "text_body": "Hello, a quick note about the project.\n",
-     "html_body": null,
-     "attachments": [],
-     "triage": {
-      "id": "<triage:pa-new@acme-roofing.example/Kickoff notes#2>",
-      "outcome": "no_action",
-      "urgent": false,
-      "summary": "Kickoff notes",
-      "question_for_human": null,
-      "questions": null,
-      "suggested_reply": null,
-      "category": null,
-      "member": {
-       "id": "<ids.planner>",
-       "name": "Planner P."
-      },
-      "created_at": "<time>"
-     },
-     "answer": null,
-     "linked_tasks": [],
-     "reminders": [],
-     "plan": null,
-     "reply_points": [],
-     "reviewed_at": null,
-     "reviewed_by": null,
-     "repeat_pitch": false
-    }
-   ],
-   "summary": null,
-   "senders": [
-    {
-     "address": "dana@acme-roofing.example",
-     "name": "Dana Wu",
-     "domain": "acme-roofing.example",
-     "domain_is_public": false,
-     "contact_ids": [
-      "<contact:Shared inbox>",
-      "<ids.dana>"
-     ],
-     "mapped_project_ids": [
-      "<ids.acme>",
-      "<ids.acme2>"
-     ],
-     "domain_project_ids": []
-    }
-   ]
-  },
-  {
-   "can_triage": true,
-   "mail_host": null,
    "id": "<thread:Planner/pa-shelved@oldco.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -34382,20 +35147,8 @@
    "channel": "email",
    "meeting": null,
    "subject": "Are you still there?",
-   "project": {
-    "id": "<project:Old client>",
-    "name": "Old client",
-    "source": "address",
-    "address": null
-   },
-   "projects": [
-    {
-     "id": "<project:Old client>",
-     "name": "Old client",
-     "source": "address",
-     "address": null
-    }
-   ],
+   "project": null,
+   "projects": [],
    "state": "new",
    "urgent": false,
    "untrusted": false,
@@ -34484,7 +35237,7 @@
   {
    "can_triage": true,
    "mail_host": null,
-   "id": "<thread:Planner/pa-two-a@oldco.example>",
+   "id": "<thread:Planner/pa-trashed@oldco.example>",
    "inbox": {
     "id": "<ids.inboxA>",
     "name": "Planner",
@@ -34498,21 +35251,9 @@
    },
    "channel": "email",
    "meeting": null,
-   "subject": "Two addresses A",
-   "project": {
-    "id": "<ids.birch>",
-    "name": "Birch Partners",
-    "source": "address",
-    "address": "birch@agency.example"
-   },
-   "projects": [
-    {
-     "id": "<ids.birch>",
-     "name": "Birch Partners",
-     "source": "address",
-     "address": "birch@agency.example"
-    }
-   ],
+   "subject": "Hello again",
+   "project": null,
+   "projects": [],
    "state": "new",
    "urgent": false,
    "untrusted": false,
@@ -34521,12 +35262,12 @@
    "candidates": [],
    "messages": [
     {
-     "id": "<message:Planner/pa-two-a@oldco.example>",
+     "id": "<message:Planner/pa-trashed@oldco.example>",
      "channel": "email",
      "meeting_package": null,
      "status": "new",
-     "subject": "Two addresses A",
-     "internet_message_id": "pa-two-a@oldco.example",
+     "subject": "Hello again",
+     "internet_message_id": "pa-trashed@oldco.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -34536,7 +35277,7 @@
      },
      "to": [
       {
-       "address": "x@agency.example",
+       "address": "oldco@relay.example.test",
        "name": "",
        "contact_id": null
       }
@@ -34601,7 +35342,7 @@
   {
    "can_triage": true,
    "mail_host": null,
-   "id": "<thread:Planner/pa-two-b@oldco.example>",
+   "id": "<thread:Planner/pa-two@oldco.example>",
    "inbox": {
     "id": "<ids.inboxA>",
     "name": "Planner",
@@ -34615,21 +35356,9 @@
    },
    "channel": "email",
    "meeting": null,
-   "subject": "Two addresses B",
-   "project": {
-    "id": "<project:GLOBEX Rebrand>",
-    "name": "GLOBEX Rebrand",
-    "source": "address",
-    "address": "globex@agency.example"
-   },
-   "projects": [
-    {
-     "id": "<project:GLOBEX Rebrand>",
-     "name": "GLOBEX Rebrand",
-     "source": "address",
-     "address": "globex@agency.example"
-    }
-   ],
+   "subject": "Two addresses",
+   "project": null,
+   "projects": [],
    "state": "new",
    "urgent": false,
    "untrusted": false,
@@ -34638,12 +35367,12 @@
    "candidates": [],
    "messages": [
     {
-     "id": "<message:Planner/pa-two-b@oldco.example>",
+     "id": "<message:Planner/pa-two@oldco.example>",
      "channel": "email",
      "meeting_package": null,
      "status": "new",
-     "subject": "Two addresses B",
-     "internet_message_id": "pa-two-b@oldco.example",
+     "subject": "Two addresses",
+     "internet_message_id": "pa-two@oldco.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -34998,15 +35727,13 @@
    "project": {
     "id": "<project:Vera Studio>",
     "name": "Vera Studio",
-    "source": "guessed",
-    "address": null
+    "source": "guessed"
    },
    "projects": [
     {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "guessed",
-     "address": null
+     "source": "guessed"
     }
    ],
    "state": "handled",
@@ -35440,15 +36167,13 @@
    "project": {
     "id": "<project:Cliff Builders>",
     "name": "Cliff Builders",
-    "source": "inferred",
-    "address": null
+    "source": "inferred"
    },
    "projects": [
     {
      "id": "<project:Cliff Builders>",
      "name": "Cliff Builders",
-     "source": "inferred",
-     "address": null
+     "source": "inferred"
     }
    ],
    "state": "handled",
@@ -35590,15 +36315,13 @@
    "project": {
     "id": "<project:Vera Studio>",
     "name": "Vera Studio",
-    "source": "mapped",
-    "address": null
+    "source": "mapped"
    },
    "projects": [
     {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     }
    ],
    "state": "new",
@@ -35719,15 +36442,13 @@
    "project": {
     "id": "<project:Vera Studio>",
     "name": "Vera Studio",
-    "source": "mapped",
-    "address": null
+    "source": "mapped"
    },
    "projects": [
     {
      "id": "<project:Vera Studio>",
      "name": "Vera Studio",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     }
    ],
    "state": "new",
@@ -35927,15 +36648,13 @@
    "project": {
     "id": "<project:Cliff Builders>",
     "name": "Cliff Builders",
-    "source": "mapped",
-    "address": null
+    "source": "mapped"
    },
    "projects": [
     {
      "id": "<project:Cliff Builders>",
      "name": "Cliff Builders",
-     "source": "mapped",
-     "address": null
+     "source": "mapped"
     }
    ],
    "state": "new",

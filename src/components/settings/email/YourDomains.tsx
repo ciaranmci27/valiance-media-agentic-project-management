@@ -73,7 +73,7 @@ export function YourDomains({
         <div className="min-w-0 flex-1 basis-64">
           <h3 className="text-sm font-medium text-white">Your domains</h3>
           <p className="mt-0.5 text-xs text-zinc-400">
-            Any address on these domains reads as written to you, listed or not. Listed addresses still set the project and whose.
+            Any address on these domains reads as written to you, listed or not. Listed addresses still set whose they are.
           </p>
         </div>
         {!adding && (
@@ -98,15 +98,14 @@ export function YourDomains({
               }}
               placeholder="yourdomain.com"
               error={error}
-              size="sm"
               autoFocus
               autoComplete="off"
               spellCheck={false}
             />
           </div>
           <div className="flex gap-2 sm:pt-6">
-            <Button type="submit" size="sm" disabled={saving}>{saving ? 'Adding...' : 'Add'}</Button>
-            <Button type="button" size="sm" variant="secondary" onClick={close}>Cancel</Button>
+            <Button type="submit" disabled={saving}>{saving ? 'Adding...' : 'Add'}</Button>
+            <Button type="button" variant="secondary" onClick={close}>Cancel</Button>
           </div>
         </form>
       )}
@@ -151,7 +150,7 @@ export function YourDomains({
         }}
         returnFocus={() => document.getElementById(addButtonId)}
         title={`Remove ${removeTarget?.domain ?? 'domain'}?`}
-        message={`Addresses on ${removeTarget?.domain ?? 'it'} that aren't listed will stop reading as written to you, and may be suggested again for review. Listed addresses keep their project and whose.`}
+        message={`Addresses on ${removeTarget?.domain ?? 'it'} that aren't listed will stop reading as written to you, and may be suggested again for review. Listed addresses keep whose they are.`}
         confirmLabel="Remove"
         variant="danger"
       />

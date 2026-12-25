@@ -1,7 +1,8 @@
 'use client';
 
+import { COMPANY_AI_SETUP_PATH } from '@/lib/setup/gate';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { aiServerHealth } from '@/components/ai/AiServerSetup';
+import { aiServerHealth } from '@/lib/ai-server';
 import { InboxPowersNote } from '@/components/agent/InboxPowersNote';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -232,7 +233,7 @@ export function HireFlow() {
   if (!hired && created && /^[a-f0-9-]{36}$/i.test(created)) {
     return <EmptyState framed icon={<Network />} title="Check the existing agent"
       description="Review who can use it before connecting it. If you lost a key, ask an Owner to revoke and replace it."
-      action={<Button href={`/ai/agents/${created}?tab=access`}>Open agent access</Button>} />;
+      action={<Button href={`/ai/agents/${created}?tab=people`}>Open agent access</Button>} />;
   }
 
   if (mode === 'ai') {
@@ -331,7 +332,7 @@ export function HireFlow() {
   };
 
   // Only the initial submit may write. A retry checks for a lost response or a
-  // manual correction in Advanced without replaying over another person's change.
+  // manual correction in Settings without replaying over another person's change.
   const confirmAccess = async (pending: NonNullable<typeof pendingAccess>, write: typeof plan.write = null) => {
     const { agentId, orchestratorId, audience } = pending;
     setCheckedAccess(null);
@@ -585,7 +586,7 @@ export function HireFlow() {
               <p className="text-xs text-zinc-400">
                 {orchestratorName
                   ? `No skipping levels: work reaches ${name} through ${orchestratorName}, and ${name} hands work only to agents directly under it.`
-                  : (tree.data?.agents.length ?? 0) === 0 ? 'It is your first company agent, so it starts at the top.' : `${name} starts at the top. You can put it under an orchestrator any time on its Advanced tab.`}
+                  : (tree.data?.agents.length ?? 0) === 0 ? 'It is your first company agent, so it starts at the top.' : `${name} starts at the top. You can put it under an orchestrator any time on its Connections tab.`}
               </p>
             </div>
           )}
@@ -637,7 +638,7 @@ export function HireFlow() {
 
       {step === 'powers' && (
         <StepPanel key="powers" stepKey="powers" title="What may it do?" description={!isOwner ? 'Choose how the agent works with people. An Owner can set limits and connect it later.'
-          : plan.write ? 'The agent will start disconnected. Check who can use it in Advanced before choosing its powers.'
+          : plan.write ? 'The agent will start disconnected. Check who can use it in Connections before choosing its powers.'
           : 'Choose the powers on its key and how it works with people.'}>
           <div className="space-y-8">
             {isOwner && !plan.write && <section aria-labelledby="powers-key">
@@ -695,8 +696,8 @@ export function HireFlow() {
               <div className="space-y-3 text-center">
                 <p className="text-sm text-zinc-300"><strong>Reviewed</strong> · {pendingAccess.reviewed}</p>
                 {savedAccess}
-                <p className="text-sm text-zinc-400">Correct any differences in Advanced, then try again here. This only checks what’s saved.</p>
-                <Button href={`/ai/agents/${pendingAccess.agentId}?tab=access`} target="_blank" rel="noopener noreferrer" variant="secondary">Open agent access</Button>
+                <p className="text-sm text-zinc-400">Correct any differences on its page, then try again here. This only checks what’s saved.</p>
+                <Button href={`/ai/agents/${pendingAccess.agentId}?tab=people`} target="_blank" rel="noopener noreferrer" variant="secondary">Open agent access</Button>
               </div>
             </>
           )}
@@ -741,7 +742,7 @@ export function HireFlow() {
             </section>}
             {!isDemoMode && plan.write && (
               <p className="mt-4 rounded-xl bg-amber-500/[0.10] px-4 py-3 text-sm text-amber-300">
-                The agent is created before these access changes are saved. More people may be able to use it until then. No key or hosting will start. Check its Advanced tab before connecting it.
+                The agent is created before these access changes are saved. More people may be able to use it until then. No key or hosting will start. Check its Connections tab before connecting it.
               </p>
             )}
           </div>
@@ -767,10 +768,10 @@ export function HireFlow() {
               <Server size={18} className="flex-shrink-0 text-zinc-400" aria-hidden="true" />
               <p className="min-w-0 flex-1 text-sm text-zinc-300">
                 {serverStatus === 'connected' ? 'It shows as Idle once the AI server has it. People answer its questions in My Tasks.'
-                  : serverStatus === 'missing' ? 'The AI server setup takes about ten minutes, with one file to download.'
+                  : serverStatus === 'missing' ? 'The AI server setup takes about ten minutes.'
                   : 'Your AI server is not ready yet. Check its connection before assigning work.'}
               </p>
-              {serverStatus !== 'connected' && <Button variant="secondary" size="sm" href="/ai?tab=setup#ai-server">
+              {serverStatus !== 'connected' && <Button variant="secondary" size="sm" href={COMPANY_AI_SETUP_PATH}>
                 {serverStatus === 'missing' ? 'Set up AI server' : 'Check AI server'}
               </Button>}
             </div>
@@ -783,8 +784,8 @@ export function HireFlow() {
       {step === 'connect' && hired && !hired.runtime_hosted && !secret && (
         <StepPanel key="connect" stepKey="connect" title={isDemoMode ? 'Demo complete' : `${hired.agent.name} was created`}
           description={isDemoMode ? 'No agent was saved.' : hired.key
-            ? 'The key did not arrive. Revoke it in Advanced before making another.'
-            : 'No key or hosting was set up. An Owner can review who can use this agent and connect it in Advanced.'}>
+            ? 'The key did not arrive. Revoke it in Settings before making another.'
+            : 'No key or hosting was set up. An Owner can review who can use this agent and connect it from its Settings.'}>
           <div className="space-y-3">
             {savedAccess}
             {isOwner && !hired.key && draft.scopes.length > 0 && (
@@ -795,7 +796,7 @@ export function HireFlow() {
               </div>
             )}
             {isDemoMode ? <Button href={AGENTS_HREF}>Back to agents</Button> : (
-              <Button href={`/ai/agents/${hired.agent.id}?tab=access`} target="_blank" rel="noopener noreferrer" icon={<ExternalLink size={14} />}>Open agent access</Button>
+              <Button href={`/ai/agents/${hired.agent.id}?tab=${hired.key ? 'access' : 'people'}`} target="_blank" rel="noopener noreferrer" icon={<ExternalLink size={14} />}>Open agent access</Button>
             )}
           </div>
         </StepPanel>
@@ -850,7 +851,7 @@ export function HireFlow() {
         onConfirm={leave}
         title={awaitingAccess ? 'Leave before confirming access?' : keyAtRisk ? 'Leave without the key?' : 'Discard this draft?'}
         message={awaitingAccess
-          ? `The agent already exists and access may be broader than you chose. Check its Advanced tab before using it.${keyAtRisk ? ' Its key cannot be shown again.' : ''}`
+          ? `The agent already exists and access may be broader than you chose. Check its Connections tab before using it.${keyAtRisk ? ' Its key cannot be shown again.' : ''}`
           : keyAtRisk
           ? 'The key is not shown again. If you leave now, make a new key from its profile and revoke this one.'
           : 'What you filled in is not saved. Discarding it cannot be undone.'}
@@ -1163,7 +1164,7 @@ function ReviewStep({ draft, template, pictureUrl, ownerNames, groupNames, proje
     ...(outside ? [] : [
       draft.rules.agent_self_assign ? 'Picks up unassigned work' : 'Works only what it is given',
       draft.rules.agent_close_policy === 'review' ? 'Sends finished work to review' : 'Closes its own tasks',
-      draft.rules.agent_create_policy === 'approval' ? 'New tasks need approval' : 'Makes live tasks',
+      draft.rules.agent_create_policy === 'approval' ? 'Asks before adding tasks' : 'Adds tasks right away',
     ]),
     `Asks ${escalateTo.replace(/^Its /, 'its ')}`,
   ];
@@ -1192,7 +1193,7 @@ function ReviewStep({ draft, template, pictureUrl, ownerNames, groupNames, proje
                 <span className="mt-1 block text-amber-300">Given to this agent beyond what agents have by default: {listOf(beyondRole.map(scopeLabel))}.</span>
               )}
             </>
-          ) : 'No key or hosting. An Owner can connect the agent later in Advanced.'}
+          ) : 'No key or hosting. An Owner can connect the agent later in Settings.'}
         </ReviewRow>
         <ReviewRow label="Rules" onEdit={() => onEdit('powers')}>{rules.join(' · ')}</ReviewRow>
         {limits && <ReviewRow label="Limits" onEdit={() => onEdit('powers')}>{limits}</ReviewRow>}

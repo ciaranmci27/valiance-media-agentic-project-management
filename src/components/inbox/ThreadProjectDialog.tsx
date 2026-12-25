@@ -182,7 +182,7 @@ export function ThreadProjectDialog({ isOpen, onClose, detail, onSaved }: Thread
         ) : rememberable.length === 0 ? (
           <p className="rounded-lg bg-white/[0.03] px-3 py-2.5 text-xs text-zinc-400">
             {detail.senders[0].name || detail.senders[0].address} sends automatic mail for every client, so it is never remembered for one project.
-            {detail.projects.some((p) => p.source === 'address') ? ' This thread is filed by the address it was sent to.' : ' The project is added for this thread only.'}
+            The project is added for this thread only.
           </p>
         ) : (
           <div className="space-y-4 rounded-lg border border-white/[0.08] bg-white/[0.02] p-4">
@@ -217,7 +217,7 @@ export function ThreadProjectDialog({ isOpen, onClose, detail, onSaved }: Thread
                   )}
                   {rememberSender && (
                     <div className="pl-7">
-                      <MultiSelect label="Projects for this sender" options={projectOptions} value={senderProjects} onChange={setSenderProjects} searchable size="sm" />
+                      <MultiSelect label="Projects for this sender" options={projectOptions} value={senderProjects} onChange={setSenderProjects} searchable />
                     </div>
                   )}
                 </div>
@@ -241,7 +241,7 @@ export function ThreadProjectDialog({ isOpen, onClose, detail, onSaved }: Thread
                   )}
                   {rememberDomain && !sender.domain_is_public && (
                     <div className="pl-7">
-                      <MultiSelect label="Projects for this domain" options={projectOptions} value={domainProjects} onChange={setDomainProjects} searchable size="sm" />
+                      <MultiSelect label="Projects for this domain" options={projectOptions} value={domainProjects} onChange={setDomainProjects} searchable />
                     </div>
                   )}
                 </div>

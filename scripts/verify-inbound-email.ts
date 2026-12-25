@@ -11,8 +11,8 @@
  *   ai_ready through the task PATCH route, suggestion approval, linking and
  *   the database), and the needs_spec backfill;
  * - contact_emails syncing with contacts.email, inbox routing settings;
- * - project email addresses (routing, the 'address' source, uniqueness
- *   against inbox routing addresses, permissions, the agent API);
+ * - addresses with their own relay address, which once named a project: their
+ *   mail arrives with no project from them, before and after the unlink;
  * - client email addresses (reason 'sender', public webmail allowed, the
  *   merged list with contact addresses, permissions and RLS like domains);
  * - forwards and copies from the team (routing_basis: a verified teammate's
@@ -93,6 +93,9 @@ async function seed(db: PGlite) {
 
 async function main() {
   const db = await createEmailDatabase();
+  // Every request asks for the member's groups. PGlite loses a little stack on
+  // each failed statement, and hundreds of misses here would use it all up.
+  await db.exec('CREATE TABLE pm.group_members (group_id uuid NOT NULL, member_id uuid NOT NULL, PRIMARY KEY (group_id, member_id)); GRANT ALL ON pm.group_members TO service_role;');
   await seed(db);
   const storage = new FakeStorage();
   // Runs before a request reaches the fake database or Storage, to delete a
@@ -1087,7 +1090,9 @@ async function main() {
     check('domains: removed, and removing again is 404', (await inboxSettings.listClientDomains(manage, ids.acme)).every((d) => d.id !== added.id)
       && (await failsWith(() => inboxSettings.removeClientDomain(manage, ids.acme, added.id))) === 404);
 
-    // ---- Project email addresses ------------------------------------------
+    // ---- Addresses that used to name a project ------------------------------
+    // Nobody makes these any more; rows written before still carry a project
+    // and their own relay address. Mail to one arrives, with no project from it.
     const globex = randomUUID();
     const shelved = randomUUID();
     await db.query("INSERT INTO projects(id, name) VALUES ($1,'GLOBEX Rebrand')", [globex]);
@@ -1115,88 +1120,56 @@ async function main() {
       const [row] = await rows(db, 'SELECT * FROM pm.conversations WHERE id=$1', [message.thread_id]);
       return { message, thread: row };
     };
+    /** A row as the app used to write it: a project and a relay address of its own. */
+    const oldProjectAddress = async (projectId: string, inboxId: string, local: string, publicAddress: string | null = null, enabled = true) =>
+      (await rows(db, `INSERT INTO pm.endpoints(project_id, inbox_id, routing_local_part, routing_domain, public_address, enabled)
+        VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, routing_address, public_address`, [projectId, inboxId, local, RELAY, publicAddress, enabled]))[0];
 
-    // Settings: create, normalize, uniqueness both ways, case-insensitively.
-    await db.query("UPDATE pm.business_settings SET inbound_email_domain = 'relay.example.com'");
-    check('project address: no new placeholder routes', await failsWith(() => inboxSettings.addProjectAddress(manage, globex, {
-      inbox_id: ids.inboxA, routing_local_part: 'sample', public_address: null, enabled: true,
-    })) === 422);
     await inboxSettings.setRelayDomain(manage, RELAY);
-    const address = await inboxSettings.addProjectAddress(manage, globex, { inbox_id: ids.inboxA, routing_local_part: 'GLOBEX', public_address: 'GLOBEX@Agency.example', enabled: true });
-    await db.query("UPDATE pm.endpoints SET routing_domain = 'relay.example.com' WHERE id = $1", [address.id]);
-    const fixed = await inboxSettings.updateProjectAddress(manage, globex, address.id, { routing_local_part: 'globex' });
-    check('project address: saving routing details repairs a placeholder', fixed.routing_address === address.routing_address);
-    check('project address: created on the relay domain, lowercased, with its public address', address.routing_address === `globex@${RELAY}`
-      && address.public_address === 'globex@agency.example' && address.enabled && address.inbox_id === ids.inboxA, address);
-    const fromPublic = await inboxSettings.addProjectAddress(manage, globex, { inbox_id: ids.inboxA, routing_local_part: '', public_address: 'globex.team@agency.example', enabled: false });
-    check('project address: an empty routing local part takes the public address\'s', fromPublic.routing_address === `globex.team@${RELAY}` && !fromPublic.enabled, fromPublic);
-    check('project address: neither a routing nor a public address is 422',
-      (await failsWith(() => inboxSettings.addProjectAddress(manage, globex, { inbox_id: ids.inboxA, routing_local_part: '', public_address: null, enabled: true }))) === 422);
-    const takenByInbox = await statusOfFailure(() => inboxSettings.addProjectAddress(manage, globex, { inbox_id: ids.inboxA, routing_local_part: 'Planner', public_address: null, enabled: true }));
-    check('uniqueness: an inbox\'s routing address cannot become a project address (409)', takenByInbox.status === 409 && /inbox already uses/.test(takenByInbox.message), takenByInbox);
+    const address = await oldProjectAddress(globex, ids.inboxA, 'globex', 'globex@agency.example');
+    const billing = await oldProjectAddress(globex, ids.inboxB, 'globex-billing');
+    const [oldRow] = await rows(db, 'SELECT project_id FROM pm.endpoints WHERE id = $1', [address.id]);
+    check('old project address: these rows still carry their project (no migration has run)', oldRow.project_id === globex, oldRow);
+
+    // The relay names stay taken, both ways, whatever the case.
     const takenByAddress = await statusOfFailure(() => inboxSettings.createInbox(manage, { ...baseInput, address: 'rebrand@agency.example', routing_local_part: 'GLOBEX' }));
-    check('uniqueness: a project address cannot become an inbox\'s routing address (409)', takenByAddress.status === 409 && /project email address already uses/.test(takenByAddress.message), takenByAddress);
-    const twice = await statusOfFailure(() => inboxSettings.addProjectAddress(manage, ids.birch, { inbox_id: ids.inboxB, routing_local_part: 'globex', public_address: null, enabled: true }));
-    check('uniqueness: two project addresses cannot share a routing address (409)', twice.status === 409, twice);
+    check('uniqueness: an address\'s relay address cannot become an inbox\'s (409)', takenByAddress.status === 409 && /One of your addresses already uses/.test(takenByAddress.message), takenByAddress);
     const upperInsert = await refusedBy("INSERT INTO pm.endpoints(project_id, inbox_id, routing_local_part, routing_domain) VALUES ($1,$2,'GLOBEX','')", [ids.birch, ids.inboxB]);
     const inboxMove = await refusedBy("UPDATE pm.inboxes SET routing_local_part = 'GLOBEX' WHERE id = $1", [ids.inboxB]);
     const addressMove = await refusedBy("UPDATE pm.endpoints SET routing_local_part = 'billing' WHERE id = $1", [address.id]);
     check('uniqueness: the database refuses either direction, whatever the case', /duplicate key/.test(upperInsert)
       && /EMAIL_ROUTING_ADDRESS_TAKEN/.test(inboxMove) && /EMAIL_ROUTING_ADDRESS_TAKEN/.test(addressMove), [upperInsert, inboxMove, addressMove]);
     const [stepped] = await rows(db, "INSERT INTO pm.inboxes(name, address) VALUES ('Rebrand','globex@elsewhere.example') RETURNING id, routing_local_part");
-    check('uniqueness: an inbox\'s generated local part steps around project addresses', /^globex-[0-9a-f]{4}$/.test(stepped.routing_local_part), stepped);
+    check('uniqueness: an inbox\'s generated local part steps around them', /^globex-[0-9a-f]{4}$/.test(stepped.routing_local_part), stepped);
     await db.query('DELETE FROM pm.inboxes WHERE id=$1', [stepped.id]);
-    check('project address: editing in place to an inbox\'s address is 409',
-      (await failsWith(() => inboxSettings.updateProjectAddress(manage, globex, address.id, { routing_local_part: 'billing' }))) === 409);
-    check('project address: a bad local part is 422 at the route', (await failsWith(async () => {
-      const { readBody } = await import('../src/lib/communications/inbox-route');
-      const { projectAddressSchema } = await import('../src/lib/communications/schemas');
-      await readBody(new Request('http://localhost/x', { method: 'POST', body: JSON.stringify({ inbox_id: ids.inboxA, routing_local_part: 'globex!', public_address: null, enabled: true }) }), projectAddressSchema);
-    })) === 422);
-
-    // Permissions: the same people as client email domains.
-    const projectReader = person(readerId, 'member', ['inbound_email.read', 'projects.read'], [ids.acme, globex]);
-    const contactsManager = person(readerId, 'member', ['contacts.manage', 'projects.read'], [globex]);
-    check('permissions: a reader lists but cannot add, edit or delete',
-      (await inboxSettings.listProjectAddresses(projectReader, globex)).addresses.length === 2
-      && (await failsWith(() => inboxSettings.addProjectAddress(projectReader, globex, { inbox_id: ids.inboxA, routing_local_part: 'x-reader', public_address: null, enabled: true }))) === 403
-      && (await failsWith(() => inboxSettings.updateProjectAddress(projectReader, globex, address.id, { enabled: false }))) === 403
-      && (await failsWith(() => inboxSettings.removeProjectAddress(projectReader, globex, address.id))) === 403);
-    check('permissions: no contacts or inbox permission is 403; a project outside reach is 403',
-      (await failsWith(() => inboxSettings.listProjectAddresses(outsider, globex))) === 403
-      && (await failsWith(() => inboxSettings.listProjectAddresses(reader, globex))) === 403
-      && (await failsWith(() => inboxSettings.addProjectAddress(contactsManager, ids.birch, { inbox_id: ids.inboxA, routing_local_part: 'x-birch', public_address: null, enabled: true }))) === 403);
-    check('permissions: an agent never manages them', (await failsWith(() => inboxSettings.addProjectAddress(person(ids.planner, 'agent', ['*']), globex,
-      { inbox_id: ids.inboxA, routing_local_part: 'x-agent', public_address: null, enabled: true }))) === 403);
-    const byContacts = await inboxSettings.addProjectAddress(contactsManager, globex, { inbox_id: ids.inboxB, routing_local_part: 'globex-billing', public_address: null, enabled: true });
-    check('permissions: contacts.manage on the project manages them; an address on another project is 404',
-      byContacts.inbox_id === ids.inboxB && (await failsWith(() => inboxSettings.updateProjectAddress(manage, ids.birch, address.id, { enabled: false }))) === 404, byContacts);
-    const listedAddresses = await inboxSettings.listProjectAddresses(manage, globex);
-    check('project address: the list carries the relay domain and the inboxes to choose from', listedAddresses.relay_domain === RELAY
-      && listedAddresses.addresses.length === 3 && listedAddresses.inboxes.some((i) => i.id === ids.inboxB), listedAddresses);
     const countedSettings = await inboxSettings.listInboxSettings(manage);
-    check('settings: each inbox counts the project addresses that route to it', countedSettings.inboxes.find((i) => i.id === ids.inboxA)?.project_address_count === 2
-      && countedSettings.inboxes.find((i) => i.id === ids.inboxB)?.project_address_count === 1);
+    check('settings: each inbox counts the addresses that deliver to it', countedSettings.inboxes.find((i) => i.id === ids.inboxA)?.address_count === 1
+      && countedSettings.inboxes.find((i) => i.id === ids.inboxB)?.address_count === 1);
+    const projectReader = person(readerId, 'member', ['inbound_email.read', 'projects.read'], [ids.acme, globex]);
 
-    // Your addresses: one list, with or without a project, and whose it is.
-    const companyAddress = await inboxSettings.addYourAddress(manage, { address: 'Hello@Agency.example', project_id: null, owner_member_id: null });
-    check('your addresses: one with no project keeps no relay address and belongs to the company',
-      companyAddress.address === 'hello@agency.example' && companyAddress.project_id === null && companyAddress.routing_address === null
+    // Your addresses: one list, whose each one is and the inbox it delivers to.
+    const companyAddress = await inboxSettings.addYourAddress(manage, { address: 'Hello@Agency.example', owner_member_id: null });
+    check('your addresses: a new one has no relay address of its own and belongs to the company',
+      companyAddress.address === 'hello@agency.example' && !('project_id' in companyAddress) && companyAddress.routing_address === null
       && companyAddress.owner_member_id === null, companyAddress);
-    const ownerAddress = await inboxSettings.addYourAddress(manage, { address: 'morgan@agency.example', project_id: null, owner_member_id: ids.owner });
+    const ownerAddress = await inboxSettings.addYourAddress(manage, { address: 'morgan@agency.example', owner_member_id: ids.owner });
     check('your addresses: an address can be a person\'s', ownerAddress.owner_member_id === ids.owner, ownerAddress);
     check('your addresses: the same address twice, or the inbox\'s own, is 409',
-      (await failsWith(() => inboxSettings.addYourAddress(manage, { address: 'hello@agency.example', project_id: null, owner_member_id: null }))) === 409
-      && (await failsWith(() => inboxSettings.addYourAddress(manage, { address: 'planner@agency.example', project_id: null, owner_member_id: null }))) === 409);
+      (await failsWith(() => inboxSettings.addYourAddress(manage, { address: 'hello@agency.example', owner_member_id: null }))) === 409
+      && (await failsWith(() => inboxSettings.addYourAddress(manage, { address: 'planner@agency.example', owner_member_id: null }))) === 409);
     check('your addresses: only inbox managers see or change the list',
       (await failsWith(() => inboxSettings.listYourAddresses(projectReader))) === 403
-      && (await failsWith(() => inboxSettings.addYourAddress(projectReader, { address: 'x@agency.example', project_id: null, owner_member_id: null }))) === 403);
+      && (await failsWith(() => inboxSettings.addYourAddress(projectReader, { address: 'x@agency.example', owner_member_id: null }))) === 403);
     const yourList = await inboxSettings.listYourAddresses(manage);
-    check('your addresses: the list holds project addresses and the rest, and says where the rest forward',
-      yourList.addresses.some((a) => a.id === address.id && a.project_id === globex) && yourList.addresses.some((a) => a.id === companyAddress.id)
+    check('your addresses: an old project address is one of them, with its relay address and no word of a project; the rest forward to the inbox',
+      yourList.addresses.some((a) => a.id === address.id && a.routing_address === `globex@${RELAY}` && !('project_id' in a)) && yourList.addresses.some((a) => a.id === companyAddress.id)
       && yourList.inboxes.some((i) => i.id === ids.inboxA && i.routing_address === `planner@${RELAY}`) && yourList.unlisted.length === 0, yourList);
-    const givenProject = await inboxSettings.updateYourAddress(manage, companyAddress.id, { project_id: ids.birch });
-    check('your addresses: giving one a project gives it a relay address of its own', givenProject.routing_address === `hello@${RELAY}` && givenProject.project_id === ids.birch, givenProject);
+    const { yourAddressSchema, yourAddressPatchSchema } = await import('../src/lib/communications/schemas');
+    check('your addresses: the API takes no project for one, new or existing',
+      !yourAddressSchema.safeParse({ address: 'x@agency.example', project_id: ids.birch, owner_member_id: null }).success
+      && !yourAddressPatchSchema.safeParse({ project_id: ids.birch }).success && !yourAddressPatchSchema.safeParse({ project_id: null }).success);
+    const movedAddress = await inboxSettings.updateYourAddress(manage, companyAddress.id, { owner_member_id: ids.owner, inbox_id: ids.inboxB });
+    check('your addresses: whose it is and its inbox can change', movedAddress.owner_member_id === ids.owner && movedAddress.inbox_id === ids.inboxB && movedAddress.routing_address === null, movedAddress);
     await inboxSettings.removeYourAddress(manage, companyAddress.id);
     check('your addresses: removed', !(await inboxSettings.listYourAddresses(manage)).addresses.some((a) => a.id === companyAddress.id));
     // Mail written to one of your addresses, arriving through the inbox, reads as written to you.
@@ -1221,12 +1194,12 @@ async function main() {
     const [stamped] = await rows(db, 'SELECT last_received_at FROM pm.endpoints WHERE id = $1', [ownerAddress.id]);
     check('your addresses: one with no relay of its own knows its last email', !!stamped?.last_received_at, stamped);
     // Unlisted: an address on your own domain is suggested; a client's staff never are, even
-    // when one of your project addresses sits on the client's domain.
-    const clientMailbox = await inboxSettings.addYourAddress(manage, { address: 'morgan@acme-roofing.example', project_id: ids.birch, owner_member_id: ids.owner });
+    // when an old project address of yours sits on the client's domain.
+    const clientMailbox = await oldProjectAddress(ids.birch, ids.inboxA, 'morgan', 'morgan@acme-roofing.example');
     await sendRaw('re_unlisted', { from: 'Dana Wu <dana@acme-roofing.example>', to: 'accounts@agency.example, ops@acme-roofing.example', subject: 'Invoice question', id: 'unlisted@acme-roofing.example' },
       ['accounts@agency.example'], [`planner@${RELAY}`]);
     const reviewed = async () => (await inboxSettings.listYourAddresses(manage, { review: true })).unlisted.flatMap((row) => row.addresses.map((a) => a.address));
-    const onGmail = await inboxSettings.addYourAddress(manage, { address: 'morgan.personal@gmail.com', project_id: null, owner_member_id: ids.owner });
+    const onGmail = await inboxSettings.addYourAddress(manage, { address: 'morgan.personal@gmail.com', owner_member_id: ids.owner });
     await sendRaw('re_public_domain', { from: 'Dana Wu <dana@acme-roofing.example>', to: 'morgan.personal@gmail.com, someone.else@gmail.com', subject: 'Personal', id: 'public-domain@acme-roofing.example' },
       ['morgan.personal@gmail.com'], [`planner@${RELAY}`]);
     const suggested = await reviewed();
@@ -1252,128 +1225,123 @@ async function main() {
       && (await failsWith(() => inboxSettings.addOwnDomain(manage, 'gmail.com'))) === 422
       && (await failsWith(() => inboxSettings.addOwnDomain(manage, 'birchpartners.example'))) === 409);
     await inboxSettings.removeOwnDomain(manage, ownDomain.id);
-    // Two addresses with the same local part can both have a project: the second relay steps aside.
-    const helloOne = await inboxSettings.addYourAddress(manage, { address: 'hello@agency.example', project_id: ids.birch, owner_member_id: null });
-    const helloTwo = await inboxSettings.addYourAddress(manage, { address: 'hello@birchpartners.example', project_id: ids.birch, owner_member_id: null, inbox_id: ids.inboxB });
-    check('your addresses: a taken relay name gets a short suffix; an address can deliver to another inbox',
-      helloOne.routing_address === `hello@${RELAY}` && /^hello-[0-9a-f]{4}@/.test(helloTwo.routing_address ?? '') && helloTwo.inbox_id === ids.inboxB, [helloOne, helloTwo]);
-    const unfiled = await inboxSettings.updateYourAddress(manage, helloOne.id, { project_id: null });
-    check('your addresses: taking the project away keeps its relay address, so mail still arrives', unfiled.routing_address === `hello@${RELAY}` && unfiled.project_id === null, unfiled);
-    await inboxSettings.removeYourAddress(manage, helloOne.id);
-    await inboxSettings.removeYourAddress(manage, helloTwo.id);
-
-    // Ingestion: a new thread is filed on the project, ahead of the mapping.
-    const viaForwarder = await sendRaw('re_pa_new', { from: 'Dana Wu <dana@acme-roofing.example>', to: 'globex@agency.example', subject: 'Rebrand kickoff notes', id: 'pa-new@acme-roofing.example' },
+    // The regression: delivered, filed by nothing.
+    const viaOld = await sendRaw('re_old_address', { from: 'Kim <kim@oldco.example>', to: 'globex@agency.example', subject: 'Kickoff for the rebrand', id: 'old-address@oldco.example' },
       ['globex@agency.example'], [`GLOBEX@${RELAY.toUpperCase()}`]);
-    const filed = await threadOf('pa-new@acme-roofing.example');
-    const filedCandidates = await rows(db, 'SELECT project_id FROM pm.message_candidates WHERE message_id=$1', [filed.message.id]);
-    check('ingest: a forwarded email to a project address lands in its inbox, the new thread filed as address',
-      viaForwarder.status === 200 && filed.message.inbox_id === ids.inboxA && filed.thread.project_id === globex
-      && filed.thread.project_source === 'address' && filed.thread.project_address_id === address.id && filed.message.status === 'new', [viaForwarder.body, filed.thread]);
-    check('ingest: the contact mapping still records its candidates but does not override the address', filedCandidates.length === 2, filedCandidates);
-    const filedRecipients = await rows(db, "SELECT address FROM pm.participants WHERE message_id=$1 AND kind='to'", [filed.message.id]);
-    check('ingest: the project\'s public address is ours, never offered as a sender to remember',
-      filedRecipients.some((r) => r.address === 'globex@agency.example') && !(await inbox.threadDetail(owner, filed.thread.id)).senders.some((x) => x.address === 'globex@agency.example'));
-    const filedDetail = await inbox.threadDetail(owner, filed.thread.id);
-    check('inbox ui: the thread shows the address source and the address it came through',
-      filedDetail.project?.source === 'address' && filedDetail.project.address === 'globex@agency.example' && filedDetail.project.id === globex, filedDetail.project);
+    const unfiled = await threadOf('old-address@oldco.example');
+    check('old project address: mail to it still arrives in its inbox, with no project', viaOld.status === 200 && unfiled.message.inbox_id === ids.inboxA
+      && unfiled.message.status === 'new' && unfiled.thread.project_id === null && unfiled.thread.project_source === null && unfiled.thread.project_address_id === null,
+      [viaOld.body, unfiled.thread]);
+    const [oldScope] = await rows(db, 'SELECT pm.message_scope($1) AS scope', [unfiled.message.id]);
+    check('old project address: the message is not in the project\'s scope either, so triage cannot file it there by the address',
+      !(oldScope.scope.projects as Payload[]).some((p) => p.project_id === globex) && !(oldScope.scope.bases as string[]).includes('endpoint'), oldScope.scope);
     const [heard] = await rows(db, 'SELECT last_received_at, updated_at FROM pm.endpoints WHERE id=$1', [address.id]);
-    const listedHeard = (await inboxSettings.listProjectAddresses(manage, globex)).addresses.find((row) => row.id === address.id);
-    check('project address: mail through it stamps last_received_at (not updated_at); the list returns it',
-      !!heard.last_received_at && heard.updated_at < heard.last_received_at && !!listedHeard?.last_received_at, [heard, listedHeard]);
-    check('project address: an address nothing came through has none', (await inboxSettings.listProjectAddresses(manage, globex)).addresses.find((row) => row.id === fromPublic.id)?.last_received_at === null);
+    check('old project address: mail through it stamps last_received_at (not updated_at); one nothing came through has none',
+      !!heard.last_received_at && heard.updated_at < heard.last_received_at
+      && (await rows(db, 'SELECT last_received_at FROM pm.endpoints WHERE id=$1', [billing.id]))[0].last_received_at === null, heard);
+    const unfiledDetail = await inbox.threadDetail(owner, unfiled.thread.id);
+    check('inbox ui: the thread shows no project, and the address is ours, never offered as a sender to remember',
+      unfiledDetail.project === null && unfiledDetail.projects.length === 0 && !unfiledDetail.senders.some((x) => x.address === 'globex@agency.example'), unfiledDetail.project);
+
+    // What still files mail does: the sender's mapping, now with nothing above it.
+    await db.query("INSERT INTO pm.client_domains(domain, project_id) VALUES ('birch-studio.example',$1)", [ids.birch]);
+    await sendRaw('re_old_mapped', { from: 'Pat <pat@birch-studio.example>', to: 'globex@agency.example', subject: 'Birch through the old address', id: 'old-mapped@birch-studio.example' },
+      ['globex@agency.example'], [`globex@${RELAY}`]);
+    const byDomain = await threadOf('old-mapped@birch-studio.example');
+    check('old project address: the sender\'s own mapping files it, as mapped', byDomain.thread.project_id === ids.birch && byDomain.thread.project_source === 'mapped'
+      && byDomain.thread.project_address_id === null, byDomain.thread);
 
     // A reply on a thread with a project keeps it.
     await db.query('UPDATE pm.endpoints SET last_received_at = NULL WHERE id=$1', [address.id]);
     await sendRaw('re_pa_reply', { from: 'Dana Wu <dana@acme-roofing.example>', to: 'globex@agency.example', subject: 'Re: Homepage banner', id: 'pa-reply@acme-roofing.example', inReplyTo: 'orig-1@agency.example' },
       [`globex@${RELAY}`]);
     const replied = await threadOf('pa-reply@acme-roofing.example');
-    check('ingest: a reply through a project address keeps the thread\'s project', replied.thread.id === orig.thread_id
+    check('ingest: a reply through an old project address keeps the thread\'s project', replied.thread.id === orig.thread_id
       && replied.thread.project_id === ids.acme && replied.thread.project_source === 'inferred' && replied.thread.project_address_id === null, replied.thread);
-    check('project address: a reply that came through it stamps it too, though it set no project',
+    check('old project address: a reply that came through it stamps it too',
       !!(await rows(db, 'SELECT last_received_at FROM pm.endpoints WHERE id=$1', [address.id]))[0].last_received_at);
 
-    // Archived or completed projects still take their address's mail.
-    const oldAddress = await inboxSettings.addProjectAddress(manage, shelved, { inbox_id: ids.inboxA, routing_local_part: 'oldco', public_address: null, enabled: true });
+    // Its project archived, or in Trash: the mail still arrives.
+    await oldProjectAddress(shelved, ids.inboxA, 'oldco');
     await sendRaw('re_pa_shelved', { from: 'Kim <kim@oldco.example>', to: `oldco@${RELAY}`, subject: 'Are you still there?', id: 'pa-shelved@oldco.example' }, [`oldco@${RELAY}`]);
     const shelvedThread = await threadOf('pa-shelved@oldco.example');
-    check('ingest: a completed, archived project is still filed through its address', shelvedThread.thread.project_id === shelved && shelvedThread.thread.project_source === 'address', shelvedThread.thread);
+    await db.query('UPDATE projects SET deleted_at = now() WHERE id = $1', [shelved]);
+    await sendRaw('re_pa_trashed', { from: 'Kim <kim@oldco.example>', to: `oldco@${RELAY}`, subject: 'Hello again', id: 'pa-trashed@oldco.example' }, [`oldco@${RELAY}`]);
+    const trashedThread = await threadOf('pa-trashed@oldco.example');
+    check('old project address: a finished or deleted project changes nothing, its mail arrives with none', shelvedThread.thread.project_id === null
+      && trashedThread.thread.project_id === null && trashedThread.message.inbox_id === ids.inboxA, [shelvedThread.thread, trashedThread.thread]);
 
     // Off, or its inbox off: unknown, nothing stored.
-    await inboxSettings.updateProjectAddress(manage, globex, address.id, { enabled: false });
+    await inboxSettings.updateYourAddress(manage, address.id, { enabled: false });
     const offMail = await sendRaw('re_pa_off', { from: 'Kim <kim@oldco.example>', to: 'globex@agency.example', subject: 'Off address', id: 'pa-off@oldco.example' }, ['globex@agency.example'], [`globex@${RELAY}`]);
-    check('ingest: a disabled project address is unknown: dropped, nothing stored', offMail.body.reason === 'no_inbox' && (await messageBy('pa-off@oldco.example')).length === 0, offMail.body);
-    await inboxSettings.updateProjectAddress(manage, globex, address.id, { enabled: true });
+    check('ingest: an address turned off is unknown: dropped, nothing stored', offMail.body.reason === 'no_inbox' && (await messageBy('pa-off@oldco.example')).length === 0, offMail.body);
+    const backOn = await inboxSettings.updateYourAddress(manage, address.id, { enabled: true });
+    check('your addresses: turning one off and on keeps its relay address', backOn.enabled && backOn.routing_address === `globex@${RELAY}`, backOn);
     await db.query('UPDATE pm.inboxes SET enabled = false WHERE id=$1', [ids.inboxB]);
     const inboxOff = await sendRaw('re_pa_inbox_off', { from: 'Kim <kim@oldco.example>', to: `globex-billing@${RELAY}`, subject: 'Inbox off', id: 'pa-inbox-off@oldco.example' }, [`globex-billing@${RELAY}`]);
     check('ingest: an address whose inbox is disabled is unknown too', inboxOff.body.reason === 'no_inbox' && (await messageBy('pa-inbox-off@oldco.example')).length === 0, inboxOff.body);
     await db.query('UPDATE pm.inboxes SET enabled = true WHERE id=$1', [ids.inboxB]);
 
-    // Several addresses: the first in recipient order decides each inbox's project.
-    const birchWeb = await inboxSettings.addProjectAddress(manage, ids.birch, { inbox_id: ids.inboxA, routing_local_part: 'birch-web', public_address: null, enabled: true });
-    await sendRaw('re_pa_two_a', { from: 'Kim <kim@oldco.example>', to: 'x@agency.example', subject: 'Two addresses A', id: 'pa-two-a@oldco.example' },
+    // Several addresses: one copy per inbox, no project from any of them.
+    const birchWeb = await oldProjectAddress(ids.birch, ids.inboxA, 'birch-web');
+    await sendRaw('re_pa_two', { from: 'Kim <kim@oldco.example>', to: 'x@agency.example', subject: 'Two addresses', id: 'pa-two@oldco.example' },
       [`planner@${RELAY}`, `birch-web@${RELAY}`, `globex@${RELAY}`]);
-    await sendRaw('re_pa_two_b', { from: 'Kim <kim@oldco.example>', to: 'x@agency.example', subject: 'Two addresses B', id: 'pa-two-b@oldco.example' },
-      [`globex@${RELAY}`, `birch-web@${RELAY}`]);
-    const twoA = await messageBy('pa-two-a@oldco.example');
-    const twoB = await messageBy('pa-two-b@oldco.example');
-    const projectOfThread = async (threadId: string) => (await rows(db, 'SELECT project_id, project_address_id FROM pm.conversations WHERE id=$1', [threadId]))[0];
-    const twoAThread = twoA[0] ? await projectOfThread(twoA[0].thread_id) : null;
-    const twoBThread = twoB[0] ? await projectOfThread(twoB[0].thread_id) : null;
-    check('routing: two project addresses on one inbox: one copy, the first in recipient order sets the project; the inbox address never outranks one',
-      twoA.length === 1 && twoAThread?.project_id === ids.birch && twoAThread.project_address_id === birchWeb.id
-      && twoB.length === 1 && twoBThread?.project_id === globex && twoBThread.project_address_id === address.id, [twoAThread, twoBThread]);
     await sendRaw('re_pa_cross', { from: 'Kim <kim@oldco.example>', to: 'x@agency.example', subject: 'Across inboxes', id: 'pa-cross@oldco.example' },
       [`birch-web@${RELAY}`, `globex-billing@${RELAY}`]);
+    const twoOnOne = await messageBy('pa-two@oldco.example');
     const cross = await messageBy('pa-cross@oldco.example');
-    const crossProjects = await Promise.all(cross.map(async (m) => [m.inbox_id, (await projectOfThread(m.thread_id)).project_id]));
-    check('routing: project addresses on two inboxes deliver a copy to each, each with its own project', cross.length === 2
-      && crossProjects.some(([inboxId, projectId]) => inboxId === ids.inboxA && projectId === ids.birch)
-      && crossProjects.some(([inboxId, projectId]) => inboxId === ids.inboxB && projectId === globex), crossProjects);
+    const projectsOfBoth = await rows(db, 'SELECT project_id FROM pm.conversations WHERE id = ANY($1)', [[...twoOnOne, ...cross].map((m) => m.thread_id)]);
+    check('routing: two addresses on one inbox deliver one copy, on two inboxes one each, none with a project', twoOnOne.length === 1 && cross.length === 2
+      && new Set(cross.map((m) => m.inbox_id)).size === 2 && projectsOfBoth.every((row) => row.project_id === null), [twoOnOne.length, cross.length, projectsOfBoth]);
+    check('routing: every address it came through is stamped',
+      (await rows(db, 'SELECT id FROM pm.endpoints WHERE id = ANY($1) AND last_received_at IS NOT NULL', [[birchWeb.id, billing.id]])).length === 2);
 
     // Every inbox rule still applies: the verification code, auto-mail.
     await db.query('UPDATE pm.inboxes SET verified_at = NULL WHERE id=$1', [ids.inboxA]);
     const verifiedVia = await sendRaw('re_pa_verify', { from: 'Sam Owner <owner@agency.example>', to: 'globex@agency.example', subject: 'Check VM-7K2Q', id: 'pa-verify@agency.example' }, [`globex@${RELAY}`]);
     await db.query('UPDATE pm.endpoints SET public_address = $2 WHERE id=$1', [birchWeb.id, 'birch@agency.example']);
-    check('project address: a new public or routing address waits for its first email again',
+    check('addresses: a new public or routing address waits for its first email again',
       (await rows(db, 'SELECT last_received_at FROM pm.endpoints WHERE id=$1', [birchWeb.id]))[0].last_received_at === null);
-    check('rules: the inbox verification code through a project address verifies and stores nothing', verifiedVia.body.inboxes?.[0]?.outcome === 'verified'
+    check('rules: the inbox verification code through an address verifies and stores nothing', verifiedVia.body.inboxes?.[0]?.outcome === 'verified'
       && !!(await rows(db, 'SELECT verified_at FROM pm.inboxes WHERE id=$1', [ids.inboxA]))[0].verified_at && (await messageBy('pa-verify@agency.example')).length === 0, verifiedVia.body);
     await add('newsletter.eml', 're_pa_news', { deliveredTo: [`globex@${RELAY}`], messageId: '<pa-news@acme-supplies.example>' });
     await deliver('re_pa_news');
     const [paNews] = await messageBy('pa-news@acme-supplies.example');
-    check('rules: auto-mail through a project address is still ignored', paNews?.status === 'ignored', paNews);
+    check('rules: auto-mail through an address is still ignored', paNews?.status === 'ignored', paNews);
 
-    // The agent sees the source and the address; inference cannot override it.
-    const paDetail = await api(detail.GET, 'GET', `/api/v1/inbound-emails/${filed.message.id}`, keys.planner, { id: filed.message.id });
-    check('agent api: detail shows source address and the address it came through', paDetail.status === 200 && paDetail.body.data.project?.id === globex
-      && paDetail.body.data.project.source === 'address' && paDetail.body.data.project.address?.routing_address === `globex@${RELAY}`
-      && paDetail.body.data.project.address.public_address === 'globex@agency.example', paDetail.body.data?.project);
+    // Mail filed by its address before keeps its project, and nothing names the address.
+    await sendRaw('re_old_filed', { from: 'Kim <kim@oldco.example>', to: 'globex@agency.example', subject: 'Filed back then', id: 'old-filed@oldco.example' }, [`globex@${RELAY}`]);
+    const history = await threadOf('old-filed@oldco.example');
+    await db.query("INSERT INTO pm.conversation_projects(conversation_id, project_id, source, endpoint_id, message_id) VALUES ($1,$2,'address',$3,$4)",
+      [history.thread.id, globex, address.id, history.message.id]);
+    await sendRaw('re_old_filed_reply', { from: 'Kim <kim@oldco.example>', to: 'globex@agency.example', subject: 'Re: Filed back then', id: 'old-filed-2@oldco.example', inReplyTo: 'old-filed@oldco.example' }, [`globex@${RELAY}`]);
+    const historyReply = await threadOf('old-filed-2@oldco.example');
+    check('history: a conversation filed by its address keeps its project, and so does a reply on it', historyReply.thread.id === history.thread.id
+      && historyReply.thread.project_id === globex && historyReply.thread.project_source === 'address', historyReply.thread);
+    const historyDetail = await inbox.threadDetail(owner, history.thread.id);
+    check('inbox ui: it shows its project, without the address', historyDetail.project?.id === globex && historyDetail.project.source === 'address'
+      && historyDetail.projects.every((p) => !('address' in p)), historyDetail.projects);
+    const paDetail = await api(detail.GET, 'GET', `/api/v1/inbound-emails/${history.message.id}`, keys.planner, { id: history.message.id });
     const paList = await api(list.GET, 'GET', `/api/v1/inbound-emails?project_id=${globex}`, keys.planner);
-    const paRow = paList.body.data.find((m: Payload) => m.id === filed.message.id);
-    check('agent api: the list shows the same project, source and address', paRow?.project?.source === 'address' && paRow.project.address?.id === address.id
-      && paList.body.data.every((m: Payload) => m.project?.id === globex), paRow);
-    const orderList = await api(list.GET, 'GET', `/api/v1/inbound-emails?project_id=${ids.acme}`, keys.planner);
-    check('agent api: other sources carry address null', orderList.body.data.length > 0 && orderList.body.data.every((m: Payload) => m.project.address === null), orderList.body.data.map((m: Payload) => m.project));
-    const inferOver = await triageOf(filed.message.id, { outcome: 'task', urgent: false, summary: 'Kickoff notes', project_id: ids.acme });
-    check('triage: a candidate project joins an address thread, and the address project stays its strongest', inferOver.status === 201
-      && inferOver.body.data.thread.project_id === globex && inferOver.body.data.thread.project_source === 'address'
-      && inferOver.body.data.thread.projects.length === 2, inferOver.body);
-    const sameProject = await triageOf(filed.message.id, { outcome: 'no_action', urgent: false, summary: 'Kickoff notes', project_id: globex });
-    const [afterTriage] = await rows(db, 'SELECT project_id, project_source, project_address_id FROM pm.conversations WHERE id=$1', [filed.thread.id]);
-    check('triage: naming the address project is accepted and leaves the source as address', sameProject.status === 201
-      && sameProject.body.data.thread.project_source === 'address' && afterTriage.project_source === 'address' && afterTriage.project_address_id === address.id, [sameProject.body, afterTriage]);
+    check('agent api: detail and list show the project and its source, without the address', paDetail.status === 200 && paDetail.body.data.project?.id === globex
+      && paDetail.body.data.project.source === 'address' && !('address' in paDetail.body.data.project) && paDetail.body.data.projects.every((p: Payload) => !('address' in p))
+      && paList.body.data.length > 0 && paList.body.data.every((m: Payload) => m.project?.id === globex && !('address' in m.project)), [paDetail.body.data?.project, paList.body.data?.length]);
 
-    // Deleting an address keeps what it filed; a person can still move a thread.
-    await inboxSettings.removeProjectAddress(manage, globex, fromPublic.id);
-    check('project address: deleted, and deleting again is 404', (await failsWith(() => inboxSettings.removeProjectAddress(manage, globex, fromPublic.id))) === 404);
-    await inboxSettings.removeProjectAddress(manage, shelved, oldAddress.id);
-    const [keptShelved] = await rows(db, 'SELECT project_id, project_source, project_address_id FROM pm.conversations WHERE id=$1', [shelvedThread.thread.id]);
-    check('project address: a deleted address leaves its threads on the project, without the address', keptShelved.project_id === shelved
-      && keptShelved.project_source === 'address' && keptShelved.project_address_id === null, keptShelved);
+    // Unlinked (project_id NULL, routing kept): the same delivery. The statement the release's migration runs.
+    await db.query('UPDATE pm.endpoints SET project_id = NULL WHERE project_id IS NOT NULL');
+    const [unlinked] = await rows(db, 'SELECT project_id, routing_address, public_address, last_received_at FROM pm.endpoints WHERE id=$1', [address.id]);
+    await sendRaw('re_after_unlink', { from: 'Kim <kim@oldco.example>', to: 'globex@agency.example', subject: 'After the unlink', id: 'after-unlink@oldco.example' }, [`globex@${RELAY}`]);
+    const afterUnlink = await threadOf('after-unlink@oldco.example');
+    const [keptHistory] = await rows(db, 'SELECT project_id, project_source FROM pm.conversations WHERE id=$1', [history.thread.id]);
+    check('unlink: the row keeps its relay address and last email, its mail still arrives, and filed mail keeps its project', unlinked.project_id === null
+      && unlinked.routing_address === `globex@${RELAY}` && unlinked.public_address === 'globex@agency.example' && !!unlinked.last_received_at
+      && afterUnlink.message.inbox_id === ids.inboxA && afterUnlink.thread.project_id === null && keptHistory.project_id === globex, [unlinked, afterUnlink.thread, keptHistory]);
+
+    // A person files it by hand.
+    const filed = unfiled;
     await inbox.setThreadProject(owner, filed.thread.id, { project_id: ids.birch });
     const [movedByPerson] = await rows(db, 'SELECT project_id, project_source, project_address_id FROM pm.conversations WHERE id=$1', [filed.thread.id]);
-    check('inbox ui: a person moving the thread sets person and drops the address', movedByPerson.project_id === ids.birch && movedByPerson.project_source === 'person' && movedByPerson.project_address_id === null, movedByPerson);
+    check('inbox ui: a person files the thread', movedByPerson.project_id === ids.birch && movedByPerson.project_source === 'person' && movedByPerson.project_address_id === null, movedByPerson);
     let pairRefused = '';
     try { await db.query("UPDATE pm.conversations SET project_address_id = $1, project_source = 'mapped' WHERE id = $2", [address.id, filed.thread.id]); } catch (error) { pairRefused = (error as Error).message; }
     const [stillClear] = await rows(db, 'SELECT project_address_id FROM pm.conversations WHERE id=$1', [filed.thread.id]);
@@ -1533,12 +1501,12 @@ async function main() {
         && twoCandidates.length === 2 && twoCandidates.every((c) => c.reason === 'sender') && new Set(twoCandidates.map((c) => c.project_id)).size === 2,
         [two.thread, twoCandidates]);
 
-      // A project address still outranks the sender match.
-      const desk = await inboxSettings.addProjectAddress(manage, bobC, { inbox_id: ids.inboxA, routing_local_part: 'bob-desk', public_address: null, enabled: true });
+      // An old project address never outranks the sender match.
+      await oldProjectAddress(bobC, ids.inboxA, 'bob-desk');
       await sendRaw('re_cs_desk', { from: 'bob.smith@gmail.com', to: `bob-desk@${RELAY}`, subject: 'Through the desk', id: 'cs-desk@gmail.example' }, [`bob-desk@${RELAY}`]);
       const viaDesk = await threadOf('cs-desk@gmail.example');
-      check('senders ingest: a project address outranks a sender match', viaDesk.thread.project_id === bobC && viaDesk.thread.project_source === 'address'
-        && viaDesk.thread.project_address_id === desk.id, viaDesk.thread);
+      check('senders ingest: an old project address adds nothing to the sender match', viaDesk.thread.project_id === null
+        && viaDesk.thread.project_address_id === null, viaDesk.thread);
 
       // The list: contact addresses (named, tagged, not removable) and manual rows, merged.
       await db.query("INSERT INTO contacts(id, name, email) VALUES ($1,'Carol Ng','carol@carol.example'),($2,'Ann Lee','ann@lee.example')", [carol, cora]);
@@ -1706,12 +1674,12 @@ async function main() {
       check('team forward: a forward marker far down the body does not make it a forward', far.message.routing_basis === 'team_recipients'
         && far.message.original_from_address === null && far.thread.project_id === fwdA, [far.message.routing_basis, far.message.original_from_address]);
 
-      // A project address still outranks a team forward's mapping.
-      await inboxSettings.addProjectAddress(manage, fwdDesk, { inbox_id: ids.inboxA, routing_local_part: 'fwd-desk', public_address: null, enabled: true });
+      // An old project address never outranks a team forward's mapping.
+      await oldProjectAddress(fwdDesk, ids.inboxA, 'fwd-desk');
       await sendMail('re_fw_desk', { from: 'owner@agency.example', to: `fwd-desk@${RELAY}`, subject: 'Fwd: Desk copy', id: 'fw-desk@agency.example',
         body: gmailBody('Vera Lane <vera@verastudio.example>') }, { deliveredTo: [`fwd-desk@${RELAY}`] });
       const desk = await routed('fw-desk@agency.example');
-      check('team forward: a project address still outranks the original sender\'s mapping', desk.thread.project_id === fwdDesk && desk.thread.project_source === 'address'
+      check('team forward: through an old project address, the original sender\'s mapping files it', desk.thread.project_id === fwdA && desk.thread.project_source === 'mapped'
         && desk.message.routing_basis === 'forwarded_original' && desk.candidates.some((c) => c.project_id === fwdA), [desk.thread, desk.candidates]);
 
       // Threading: team and inbox addresses are never shared participants.

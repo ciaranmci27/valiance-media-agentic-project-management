@@ -36,6 +36,9 @@ import { PROJECT_AGENT_COLUMNS } from './project-agents';
 import type { AgentOwner, SettingsValues } from '@/lib/project-agents';
 import { badRequest, forbidden, notFound } from './errors';
 import { listWebhookEndpoints } from './webhook-endpoints';
+import { workspaceZone } from './schedules';
+import { isValidTimeZone } from '@/lib/member-profile';
+import { dayKeyIn } from '@/lib/time-zone';
 
 /**
  * An agent's context pack: what it needs to know about itself, generated on
@@ -127,6 +130,12 @@ export interface ContextPack {
   };
   /** The people responsible for it; [] reads as the workspace Owners. */
   owners: AgentOwner[] | null;
+  /**
+   * The time zone to read and write times in (a personal agent's person's,
+   * else its own, else the workspace's), the date and time there when the
+   * pack was made (YYYY-MM-DDTHH:MM:SS), and both in words.
+   */
+  clock: { timezone: string; local_time: string; says: string };
   /**
    * For a personal agent: the person it works for, and what that means for
    * it, in plain words, with the settings that person chose on My Assistant
@@ -351,7 +360,7 @@ function rulesInWords(rules: AgentRules, escalateName: string | null): string[] 
       ? 'Setting a task to done sends it to In Review for a person to check (sent_to_review: true is expected, not an error).'
       : 'Setting a task to done finishes it.',
     rules.agent_create_policy === 'approval'
-      ? 'New tasks you create wait in Suggestions until someone approves them (needs_approval: true).'
+      ? 'New tasks you create wait in Suggestions until someone approves them (needs_approval: true). A task in an email plan follows its inbox instead: applied, or waiting on the email.'
       : 'New tasks you create go live at once.',
     escalateName
       ? `When you are stuck, ask_human goes to ${escalateName} unless you name someone else.`
@@ -508,6 +517,24 @@ export async function packKeyFor(service: SupabaseClient, viewer: Granter, agent
   return { key: { id: null, name: null, scopes: access ? apiScopesFor(access) : [], readOnly: false, source: 'held_scopes' }, omitted: [] };
 }
 
+/** The zone a member set, or null: before timezone_set existed, the default UTC counts as not set. */
+const chosenZone = (member: Row | null) => (member && isValidTimeZone(member.timezone) && (member.timezone_set ?? member.timezone !== 'UTC') ? member.timezone : null);
+
+/** The pack's clock for a member: `person` is who a personal agent works for. */
+async function clockFor(service: SupabaseClient, member: Row, person: Row | null): Promise<ContextPack['clock']> {
+  const chosen = chosenZone(person ?? member);
+  const timezone = chosen ?? await workspaceZone(service);
+  const now = new Date();
+  const time = now.toLocaleTimeString('en-GB', { timeZone: timezone, hourCycle: 'h23' });
+  const lead = chosen ? `${person ? `${person.name}'s` : 'Your'} time zone is ${timezone}.`
+    : person ? `${person.name} has not set a time zone, so use the workspace's, ${timezone}.` : `Your time zone is the workspace's, ${timezone}.`;
+  const words = now.toLocaleString('en-US', { timeZone: timezone, dateStyle: 'full', timeStyle: 'short' });
+  return {
+    timezone, local_time: `${dayKeyIn(now, timezone)}T${time}`,
+    says: `${lead} Use it for every date and time unless asked for another. It was ${words} there when this was generated.`,
+  };
+}
+
 /**
  * Builds a member's context pack, live, as `viewer` may see it. mode self is
  * a key reading its own; mode setup is someone reading an agent's.
@@ -621,9 +648,11 @@ export async function buildContextPack(
   let worksFor: ContextPack['works_for'];
   let writing: ContextPack['profile'];
   let description = row.description ?? null;
-  const identity = { name: row.name, title: row.title, timezone: row.timezone, description: row.description };
+  const { data: person } = isAgent && typeof row.delegate_of === 'string'
+    ? await service.from('team_members').select('*').eq('id', row.delegate_of).maybeSingle() : { data: null };
+  const clock = await clockFor(service, row, person as Row | null);
+  const identity = { name: row.name, title: row.title, timezone: clock.timezone, description: row.description };
   if (isAgent && typeof row.delegate_of === 'string') {
-    const { data: person } = await service.from('team_members').select('id, name, timezone').eq('id', row.delegate_of).maybeSingle();
     const name = (person as { name?: string } | null)?.name ?? 'your person';
     // A person's preferences for their assistant are theirs: the assistant
     // itself, its person and an Owner read them; anyone else setting it up
@@ -634,8 +663,7 @@ export async function buildContextPack(
     // default. Legacy tone and notes already travel in preferences_say.
     if (!settings || settings.style) description = null;
     if (settings?.style) {
-      const draft = profileDraftOf({ ...identity, timezone: person?.timezone ?? 'UTC' },
-        { ...settings.preferences, writing_style: settings.style }, true);
+      const draft = profileDraftOf(identity, { ...settings.preferences, writing_style: settings.style }, true);
       writing = { says: profileLines(draft, allowed('inbox.drafts')) };
     }
     if (!seesPreferences) omitted.push({ part: 'preferences', needs: `${name} or an Owner` });
@@ -664,6 +692,7 @@ export async function buildContextPack(
     },
     ...(writing ? { profile: writing } : {}),
     owners,
+    clock,
     ...(worksFor ? { works_for: worksFor } : {}),
     key: key
       ? {
@@ -755,6 +784,7 @@ export function renderContextPack(pack: ContextPack, as: 'agents' | 'skill' = 'a
   }
   if (pack.key?.name) you.push(`Your key: ${pack.key.name}${pack.key.read_only ? ' (read-only: it refuses every write)' : ''}.`);
   if (pack.key?.note) you.push(pack.key.note);
+  you.push(pack.clock.says);
   parts.push(`## Who you are\n\n${bullet(you)}`);
 
   if (pack.profile?.says.length) parts.push(`## Communication preferences\n\n${bullet(pack.profile.says)}`);

@@ -25,6 +25,7 @@ export interface InboxHealthFields {
   id: string;
   enabled: boolean;
   routing_address?: string;
+  current_relay?: boolean;
   verified_at?: string | null;
   last_received_at: string | null;
   last_error?: string | null;
@@ -75,6 +76,8 @@ export interface EmailHomeInput {
   memberships: Loaded<InboxHealthFields[]>;
   /** Every team inbox, for whoever manages them. */
   teamInboxes: Loaded<InboxHealthFields[]>;
+  /** Teammates' own inboxes, for an Owner: they only show whether mail arrives. */
+  personalInboxes?: InboxHealthFields[];
   /** Sending: whether a sending account is ready. */
   sending: Loaded<{ ready: boolean }>;
 }
@@ -105,6 +108,8 @@ export interface EmailHomeState {
   team: 'hidden' | 'manage' | 'read';
   /** How many team inboxes that card lists. */
   teamCount: number;
+  /** When mail last arrived at an inbox that is receiving: proof that delivery works. null: none seen. */
+  lastMailAt: string | null;
   /** Sets up receiving, mail rules or sending. */
   canSetup: boolean;
   /** The health line: hidden, at the bottom, or at the top when receiving needs attention. */
@@ -167,11 +172,16 @@ export function emailHomeState(input: EmailHomeInput): EmailHomeState {
   if (viewer.manageInboxes && input.teamInboxes) {
     for (const inbox of input.teamInboxes) if (mailState(inbox, input.demo) === 'problem') problems.push({ key: 'team_inbox', kind: 'problem', inboxId: inbox.id });
   }
+  // Only mail through the domain saved now counts: an inbox still on an old one says nothing about this one.
+  const relay = typeof input.relayDomain === 'string' ? configuredRelay(input.relayDomain) : null;
+  const lastMailAt = [...(mine ?? []), ...(input.teamInboxes ?? []), ...(input.personalInboxes ?? [])]
+    .filter((item) => !!relay && mailState(item, input.demo) === 'receiving' && (item.current_relay ?? configuredRelay(item.routing_address?.split('@')[1] ?? '') === relay)).map((item) => item.last_received_at ?? item.verified_at ?? '')
+    .reduce((latest, at) => (at > latest ? at : latest), '') || null;
   const health: EmailHomeState['health'] = !canSetup ? 'hidden'
     : problems.some((p) => p.key === 'receiving') ? 'top'
       : 'bottom';
 
-  return { loading, failed, receivingSetUp, actions, yourInbox, myInbox, team, teamCount, canSetup, health, problems };
+  return { loading, failed, receivingSetUp, actions, yourInbox, myInbox, team, teamCount, lastMailAt, canSetup, health, problems };
 }
 
 const SEVERITY: Record<MailState, number> = { problem: 3, waiting: 2, off: 1, receiving: 0 };
