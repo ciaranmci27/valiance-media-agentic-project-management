@@ -1,6 +1,8 @@
-import type { TeamMember, Contact, ContactEmail, Project, ProjectContact, Task, Lead, LeadInteraction, LeadProposal, LeadField, LeadContact, TeamActivity, PortalSettings, PortalUpdate, PortalUpdateAttachment, EntityFile, TimeEntry, Notification, ProjectGoal, TaskSuggestion, AgentActivity, ProjectInvoice, ClientCommunication, PortalAnalyticsResponse, PortalSessionSummary, EmployeeEarningsData, Reminder } from './types';
+import type { TeamMember, Contact, ContactEmail, Project, ProjectContact, Task, Lead, LeadInteraction, LeadProposal, LeadField, LeadContact, TeamActivity, PortalSettings, PortalUpdate, PortalUpdateAttachment, EntityFile, TimeEntry, Notification, ProjectGoal, TaskSuggestion, AgentActivity, ProjectInvoice, ClientCommunication, PortalAnalyticsResponse, PortalSessionSummary, EmployeeEarningsData, InvoiceLineItem, InvoiceStatus, Reminder } from './types';
 import { DEFAULT_SECTION_ORDER } from './types';
 import { DEFAULT_ITEM_COLOR } from '@/lib/brand';
+import { dominantInvoiceType } from '@/lib/invoice-utils';
+import { getWorkedHours } from '@/lib/time-entry-utils';
 import { assignTemplateKeys, planRun, type TaskTemplateRunView, type TaskTemplateView } from '@/lib/task-templates';
 import type { TemplateDraftView } from '@/lib/api/template-drafts';
 import type { RunTaskLink } from '@/lib/template-ui';
@@ -94,12 +96,12 @@ const memberMap: Record<string, string[]> = {
 };
 
 export const demoProjects: Project[] = [
-  { id: 'c3c3c3c3-0001-4000-8000-000000000001', name: 'Crest Financial Rebrand',        description: 'Full brand identity refresh - logo, guidelines, collateral, and website.',   color: DEFAULT_ITEM_COLOR, status: 'active',    start_date: '2026-01-15', due_date: '2026-04-30', hourly_tracking: true,  hourly_rate: 150, budget_type: 'hours',  budget_value: 80,    autonomous_enabled: true,  auto_merge_enabled: false, integration_branch: 'dev', production_branch: 'main', suggestions_per_cycle: 3, suggestion_queue_cap: 10, audit_interval_hours: 4, repo_path: null, member_ids: memberMap['c3c3c3c3-0001-4000-8000-000000000001'], created_at: daysAgo(35), updated_at: daysAgo(1) },
-  { id: 'c3c3c3c3-0002-4000-8000-000000000002', name: 'Bloomwell Health App',           description: 'Patient portal mobile app - React Native, auth, appointments, messaging.',  color: '#EC4899', status: 'active',    start_date: '2026-02-01', due_date: '2026-06-15', hourly_tracking: true,  hourly_rate: 175, budget_type: null,     budget_value: null,  autonomous_enabled: true,  auto_merge_enabled: false, integration_branch: 'dev', production_branch: 'main', suggestions_per_cycle: 3, suggestion_queue_cap: 10, audit_interval_hours: 4, repo_path: null, member_ids: memberMap['c3c3c3c3-0002-4000-8000-000000000002'], created_at: daysAgo(18), updated_at: daysAgo(1) },
-  { id: 'c3c3c3c3-0003-4000-8000-000000000003', name: 'NeoForge Website',               description: 'Marketing site for Series B push - Next.js, animations, CMS integration.',  color: '#8B5CF6', status: 'active',    start_date: '2026-01-20', due_date: '2026-03-31', hourly_tracking: false, hourly_rate: null, budget_type: 'amount', budget_value: 18000, autonomous_enabled: false, auto_merge_enabled: false, integration_branch: 'dev', production_branch: 'main', suggestions_per_cycle: 3, suggestion_queue_cap: 10, audit_interval_hours: 4, repo_path: null, member_ids: memberMap['c3c3c3c3-0003-4000-8000-000000000003'], created_at: daysAgo(30), updated_at: daysAgo(2) },
-  { id: 'c3c3c3c3-0004-4000-8000-000000000004', name: 'Solstice Realty Platform',       description: 'Property search with IDX, lead capture, and agent profiles.',                color: '#F59E0B', status: 'active',    start_date: '2026-02-10', due_date: '2026-05-20', hourly_tracking: true,  hourly_rate: 165, budget_type: 'amount', budget_value: 25000, autonomous_enabled: false, auto_merge_enabled: false, integration_branch: 'dev', production_branch: 'main', suggestions_per_cycle: 3, suggestion_queue_cap: 10, audit_interval_hours: 4, repo_path: null, member_ids: memberMap['c3c3c3c3-0004-4000-8000-000000000004'], created_at: daysAgo(9),  updated_at: daysAgo(1) },
-  { id: 'c3c3c3c3-0005-4000-8000-000000000005', name: 'Peak Outdoor Shopify Migration', description: 'Migrate from legacy WooCommerce to Shopify Plus with custom theme.',         color: '#10B981', status: 'completed', start_date: '2025-10-01', due_date: '2026-01-15', hourly_tracking: false, hourly_rate: null, budget_type: 'amount', budget_value: 24000, autonomous_enabled: false, auto_merge_enabled: false, integration_branch: 'dev', production_branch: 'main', suggestions_per_cycle: 3, suggestion_queue_cap: 10, audit_interval_hours: 4, repo_path: null, member_ids: memberMap['c3c3c3c3-0005-4000-8000-000000000005'], created_at: daysAgo(140), updated_at: daysAgo(35) },
-  { id: 'c3c3c3c3-0006-4000-8000-000000000006', name: 'UrbanPulse Brand Package',       description: 'Logo, color system, typography, and podcast microsite.',                     color: '#EF4444', status: 'archived',  start_date: '2025-08-15', due_date: '2025-11-30', hourly_tracking: false, hourly_rate: null, budget_type: 'amount', budget_value: 8500,  autonomous_enabled: false, auto_merge_enabled: false, integration_branch: 'dev', production_branch: 'main', suggestions_per_cycle: 3, suggestion_queue_cap: 10, audit_interval_hours: 4, repo_path: null, member_ids: memberMap['c3c3c3c3-0006-4000-8000-000000000006'], created_at: daysAgo(190), updated_at: daysAgo(80) },
+  { id: 'c3c3c3c3-0001-4000-8000-000000000001', name: 'Crest Financial Rebrand',        description: 'Full brand identity refresh - logo, guidelines, collateral, and website.',   color: DEFAULT_ITEM_COLOR, status: 'active',    start_date: '2026-01-15', due_date: '2026-04-30', hourly_tracking: true,  hourly_rate: 150, bills_client: true, client_time_billing: 'hourly', fixed_price: null, budget_type: 'hours',  budget_value: 80,    autonomous_enabled: true,  auto_merge_enabled: false, integration_branch: 'dev', production_branch: 'main', suggestions_per_cycle: 3, suggestion_queue_cap: 10, audit_interval_hours: 4, repo_path: null, member_ids: memberMap['c3c3c3c3-0001-4000-8000-000000000001'], created_at: daysAgo(70), updated_at: daysAgo(1) },
+  { id: 'c3c3c3c3-0002-4000-8000-000000000002', name: 'Bloomwell Health App',           description: 'Patient portal mobile app - React Native, auth, appointments, messaging.',  color: '#EC4899', status: 'active',    start_date: '2026-02-01', due_date: '2026-06-15', hourly_tracking: true,  hourly_rate: 175, bills_client: true, client_time_billing: 'hourly', fixed_price: null, budget_type: null,     budget_value: null,  autonomous_enabled: true,  auto_merge_enabled: false, integration_branch: 'dev', production_branch: 'main', suggestions_per_cycle: 3, suggestion_queue_cap: 10, audit_interval_hours: 4, repo_path: null, member_ids: memberMap['c3c3c3c3-0002-4000-8000-000000000002'], created_at: daysAgo(70), updated_at: daysAgo(1) },
+  { id: 'c3c3c3c3-0003-4000-8000-000000000003', name: 'NeoForge Website',               description: 'Marketing site for Series B push - Next.js, animations, CMS integration.',  color: '#8B5CF6', status: 'active',    start_date: '2026-01-20', due_date: '2026-03-31', hourly_tracking: false, hourly_rate: null, bills_client: true, client_time_billing: 'included', fixed_price: 18000, budget_type: 'amount', budget_value: 18000, autonomous_enabled: false, auto_merge_enabled: false, integration_branch: 'dev', production_branch: 'main', suggestions_per_cycle: 3, suggestion_queue_cap: 10, audit_interval_hours: 4, repo_path: null, member_ids: memberMap['c3c3c3c3-0003-4000-8000-000000000003'], created_at: daysAgo(65), updated_at: daysAgo(2) },
+  { id: 'c3c3c3c3-0004-4000-8000-000000000004', name: 'Solstice Realty Platform',       description: 'Property search with IDX, lead capture, and agent profiles.',                color: '#F59E0B', status: 'active',    start_date: '2026-02-10', due_date: '2026-05-20', hourly_tracking: true,  hourly_rate: null, bills_client: true, client_time_billing: 'included', fixed_price: null, budget_type: 'amount', budget_value: 18000, autonomous_enabled: false, auto_merge_enabled: false, integration_branch: 'dev', production_branch: 'main', suggestions_per_cycle: 3, suggestion_queue_cap: 10, audit_interval_hours: 4, repo_path: null, member_ids: memberMap['c3c3c3c3-0004-4000-8000-000000000004'], created_at: daysAgo(48),  updated_at: daysAgo(1) },
+  { id: 'c3c3c3c3-0005-4000-8000-000000000005', name: 'Peak Outdoor Shopify Migration', description: 'Migrate from legacy WooCommerce to Shopify Plus with custom theme.',         color: '#10B981', status: 'completed', start_date: '2025-10-01', due_date: '2026-01-15', hourly_tracking: false, hourly_rate: null, bills_client: true, client_time_billing: 'included', fixed_price: 24000, budget_type: 'amount', budget_value: 24000, autonomous_enabled: false, auto_merge_enabled: false, integration_branch: 'dev', production_branch: 'main', suggestions_per_cycle: 3, suggestion_queue_cap: 10, audit_interval_hours: 4, repo_path: null, member_ids: memberMap['c3c3c3c3-0005-4000-8000-000000000005'], created_at: daysAgo(140), updated_at: daysAgo(35) },
+  { id: 'c3c3c3c3-0006-4000-8000-000000000006', name: 'UrbanPulse Brand Package',       description: 'Logo, color system, typography, and podcast microsite.',                     color: '#EF4444', status: 'archived',  start_date: '2025-08-15', due_date: '2025-11-30', hourly_tracking: false, hourly_rate: null, bills_client: false, client_time_billing: 'included', fixed_price: null, budget_type: null,     budget_value: null,  autonomous_enabled: false, auto_merge_enabled: false, integration_branch: 'dev', production_branch: 'main', suggestions_per_cycle: 3, suggestion_queue_cap: 10, audit_interval_hours: 4, repo_path: null, member_ids: memberMap['c3c3c3c3-0006-4000-8000-000000000006'], created_at: daysAgo(190), updated_at: daysAgo(80) },
 ];
 
 // ---------------------------------------------------------------------------
@@ -513,7 +515,7 @@ export const demoActivities: TeamActivity[] = [
   teamActivity(11, 'comment.added', 'comment', 'aabbccdd-0013-4000-8000-000000000013', P_SOLSTICE, TM1, 'Commented on "IDX/MLS integration research"', { ...task(19, 'IDX/MLS integration research'), preview: 'Spark API looks like the cleanest fit.' }, hoursAgo(6)),
   teamActivity(12, 'task.completed', 'task', taskId(24), P_PEAK, TM4, 'Completed task "Shopify Plus theme development"', task(24, 'Shopify Plus theme development'), daysAgo(50)),
   teamActivity(13, 'time.logged', 'time_entry', 'f7f7f7f7-0001-4000-8000-000000000001', P_CREST, TM3, 'Logged 2h 30m', { member_id: TM3, hours: 2.5, note: 'Typography pairing options', project_name: 'Crest Financial Rebrand' }, hoursAgo(20)),
-  teamActivity(14, 'invoice.sent', 'invoice', 'f8f8f8f8-0002-4000-8000-000000000002', P_CREST, TM1, 'Sent invoice INV-002', { invoice_number: 'INV-002' }, daysAgo(6)),
+  teamActivity(14, 'invoice.sent', 'invoice', 'f8f8f8f8-0002-4000-8000-000000000002', P_CREST, TM1, 'Sent invoice INV-008', { invoice_number: 'INV-008' }, daysAgo(20)),
   teamActivity(15, 'task.assigned', 'task', taskId(3), P_CREST, TM1, 'Assigned Emily Rodriguez to task "Brand guidelines document"', { ...task(3, 'Brand guidelines document'), member_id: TM3 }, daysAgo(9)),
   teamActivity(16, 'subtask.completed', 'subtask', 'abab0003-0002-4000-8000-000000000002', P_CREST, TM3, 'Checked off "Select brand typefaces (heading + body)" on "Brand guidelines document"', task(3, 'Brand guidelines document'), daysAgo(2)),
   teamActivity(17, 'comment.added', 'comment', 'aabbccdd-0003-4000-8000-000000000003', P_CREST, TM1, 'Commented on "Brand guidelines document"', { ...task(3, 'Brand guidelines document'), preview: 'Love the Fraunces pairing.' }, daysAgo(1)),
@@ -1133,7 +1135,60 @@ function oneSegment(start: string, end: string) {
   return [{ start, end }];
 }
 
-export const demoTimeEntries: TimeEntry[] = [
+/** Pay per hour. The owner and the AI agent have no rate. */
+const DEMO_RATE_BY_MEMBER: Record<string, number> = {
+  'a1a1a1a1-0002-4000-8000-000000000002': 45,
+  'a1a1a1a1-0003-4000-8000-000000000003': 50,
+  'a1a1a1a1-0004-4000-8000-000000000004': 40,
+};
+
+const DEMO_CREST = 'c3c3c3c3-0001-4000-8000-000000000001';
+const DEMO_BLOOMWELL = 'c3c3c3c3-0002-4000-8000-000000000002';
+const DEMO_NEOFORGE = 'c3c3c3c3-0003-4000-8000-000000000003';
+const DEMO_SOLSTICE = 'c3c3c3c3-0004-4000-8000-000000000004';
+const DEMO_PEAK = 'c3c3c3c3-0005-4000-8000-000000000005';
+
+/** One finished session by the owner, starting at 9 am. */
+function ownerSession(n: number, projectId: string, daysBack: number, hours: number, description: string, rest: Partial<TimeEntry> = {}): TimeEntry {
+  const start = dayAtTime(daysBack, 9);
+  const end = dayAtTime(daysBack, 9 + hours);
+  return {
+    id: `te-01${String(n).padStart(2, '0')}-4000-8000-0000000001${String(n).padStart(2, '0')}`,
+    project_id: projectId, member_id: DEMO_ADMIN_TEAM_MEMBER_ID, start_time: start, end_time: end,
+    segments: oneSegment(start, end), description, work_type: 'client', created_at: end, updated_at: end, ...rest,
+  };
+}
+
+/** The sessions each hourly demo invoice bills. */
+const demoBilledSessions = {
+  crestStrategy: [
+    ownerSession(1, DEMO_CREST, 62, 6, 'Kickoff and stakeholder interviews', { hourly_rate: 150 }),
+    ownerSession(2, DEMO_CREST, 60, 6, 'Competitive audit', { hourly_rate: 150 }),
+    ownerSession(3, DEMO_CREST, 57, 6, 'Positioning workshop', { hourly_rate: 150 }),
+    ownerSession(4, DEMO_CREST, 54, 6, 'Audience research', { hourly_rate: 150 }),
+    ownerSession(5, DEMO_CREST, 50, 6, 'Brand strategy deck', { hourly_rate: 150 }),
+  ],
+  crestIdentity: [
+    ownerSession(6, DEMO_CREST, 34, 6, 'Logo directions', { hourly_rate: 150 }),
+    ownerSession(7, DEMO_CREST, 30, 6, 'Logo refinement', { hourly_rate: 150 }),
+    ownerSession(8, DEMO_CREST, 26, 6, 'Color and type exploration', { hourly_rate: 150 }),
+    ownerSession(9, DEMO_CREST, 22, 6, 'Identity presentation', { hourly_rate: 150 }),
+  ],
+  bloomwellSprint1: [
+    ownerSession(10, DEMO_BLOOMWELL, 66, 8, 'Project setup and data model', { hourly_rate: 175 }),
+    ownerSession(11, DEMO_BLOOMWELL, 64, 8, 'Sign-in and roles', { hourly_rate: 175 }),
+    ownerSession(12, DEMO_BLOOMWELL, 61, 8, 'Patient profile', { hourly_rate: 175 }),
+    ownerSession(13, DEMO_BLOOMWELL, 58, 8, 'Appointments data', { hourly_rate: 175 }),
+    ownerSession(14, DEMO_BLOOMWELL, 55, 8, 'Sprint 1 testing and handover', { hourly_rate: 175 }),
+  ],
+  bloomwellSprint2: [
+    ownerSession(15, DEMO_BLOOMWELL, 36, 8, 'Patient dashboard', { hourly_rate: 175 }),
+    ownerSession(16, DEMO_BLOOMWELL, 33, 8, 'Appointment booking', { hourly_rate: 175 }),
+    ownerSession(17, DEMO_BLOOMWELL, 30, 8, 'Messaging', { hourly_rate: 175 }),
+  ],
+};
+
+const demoTimeRows: TimeEntry[] = [
   // Crest Financial Rebrand
   { id: 'te-0001-4000-8000-000000000001', project_id: 'c3c3c3c3-0001-4000-8000-000000000001', member_id: 'a1a1a1a1-0001-4000-8000-000000000001', start_time: dayAtTime(2, 9, 0),  end_time: dayAtTime(2, 12, 30), segments: oneSegment(dayAtTime(2, 9, 0),  dayAtTime(2, 12, 30)), description: 'Brand strategy workshop',        created_at: daysAgo(2), updated_at: daysAgo(2) },
   { id: 'te-0002-4000-8000-000000000002', project_id: 'c3c3c3c3-0001-4000-8000-000000000001', member_id: 'a1a1a1a1-0002-4000-8000-000000000002', start_time: dayAtTime(3, 10, 0), end_time: dayAtTime(3, 15, 0),  segments: oneSegment(dayAtTime(3, 10, 0), dayAtTime(3, 15, 0)),  description: 'Logo concept exploration',       created_at: daysAgo(3), updated_at: daysAgo(3) },
@@ -1157,23 +1212,23 @@ export const demoTimeEntries: TimeEntry[] = [
     description: 'Implemented CSV export for reports with tests', approval_status: 'pending', submitted_at: dayAtTime(1, 10, 42), billing_multiplier: 1.5, created_at: daysAgo(1), updated_at: daysAgo(1) },
   // Recently rejected: recoverable from the review modal in one click.
   { id: 'te-0011-4000-8000-000000000011', project_id: 'c3c3c3c3-0002-4000-8000-000000000002', member_id: 'a1a1a1a1-0004-4000-8000-000000000004', start_time: dayAtTime(3, 9, 0), end_time: dayAtTime(3, 11, 0), segments: oneSegment(dayAtTime(3, 9, 0), dayAtTime(3, 11, 0)), description: 'Component library audit', approval_status: 'rejected', rejection_reason: 'Logged against the wrong project', submitted_at: dayAtTime(3, 11, 2), compensation_rate: 40, created_at: daysAgo(3), updated_at: daysAgo(3) },
+  // Already on an invoice, or on a project that does not bill by the hour.
+  ...Object.values(demoBilledSessions).flat(),
+  ownerSession(18, DEMO_CREST, 8, 1, 'Internal planning', { work_type: 'internal' }),
+  ownerSession(19, DEMO_NEOFORGE, 9, 4, 'CMS integration'),
+  ownerSession(20, DEMO_SOLSTICE, 5, 3, 'Listing feed upkeep'),
 ];
+
+/** Everything not waiting for review is approved, at its member's pay rate. */
+export const demoTimeEntries: TimeEntry[] = demoTimeRows.map((entry) => entry.approval_status ? entry : {
+  ...entry, approval_status: 'approved', approved_at: entry.updated_at, compensation_rate: DEMO_RATE_BY_MEMBER[entry.member_id],
+});
 
 // ---------------------------------------------------------------------------
 // PAYROLL / COMPENSATION LEDGER (Team compensation panel in demo mode)
 // ---------------------------------------------------------------------------
-const DEMO_RATE_BY_MEMBER: Record<string, number> = {
-  'a1a1a1a1-0002-4000-8000-000000000002': 45,
-  'a1a1a1a1-0003-4000-8000-000000000003': 50,
-  'a1a1a1a1-0004-4000-8000-000000000004': 40,
-};
-
 export const demoPayrollData: EmployeeEarningsData = {
-  // Historical entries read as approved with their member's rate snapshotted;
-  // the two pending rows above stay pending for the review queue.
-  entries: demoTimeEntries.map((entry) => entry.approval_status
-    ? entry
-    : { ...entry, approval_status: 'approved' as const, approved_at: entry.updated_at, compensation_rate: DEMO_RATE_BY_MEMBER[entry.member_id] }),
+  entries: demoTimeEntries,
   rates: [
     { id: 'rate-0001-4000-8000-000000000001', member_id: 'a1a1a1a1-0002-4000-8000-000000000002', hourly_rate: 45, effective_at: daysAgo(90), created_by: DEMO_ADMIN_TEAM_MEMBER_ID, created_at: daysAgo(90), updated_at: daysAgo(90) },
     { id: 'rate-0002-4000-8000-000000000002', member_id: 'a1a1a1a1-0003-4000-8000-000000000003', hourly_rate: 50, effective_at: daysAgo(90), created_by: DEMO_ADMIN_TEAM_MEMBER_ID, created_at: daysAgo(90), updated_at: daysAgo(90) },
@@ -1193,117 +1248,88 @@ export const demoPayrollData: EmployeeEarningsData = {
 // ---------------------------------------------------------------------------
 // PROJECT INVOICES
 // ---------------------------------------------------------------------------
+type DemoInvoiceLine = Omit<InvoiceLineItem, 'id' | 'position' | 'recurrence_frequency'> & { sessions?: TimeEntry[] };
+
+const day = (daysBack: number) => daysAgo(daysBack).slice(0, 10);
+
+/** An invoice that adds up: its amount is its lines, and its hours are the sessions it bills. */
+function demoInvoice(n: number, projectId: string, status: InvoiceStatus, dates: { issued: number; due: number; paid?: number }, description: string, lines: DemoInvoiceLine[], partPaid?: { amount: number; daysBack: number }): ProjectInvoice {
+  const suffix = String(n).padStart(4, '0');
+  const id = `inv-${suffix}-4000-8000-00000000${suffix}`;
+  const amount = lines.reduce((sum, line) => sum + line.amount, 0);
+  const received = dates.paid != null ? { amount, daysBack: dates.paid } : partPaid;
+  const line_items = lines.map((line, position): InvoiceLineItem => ({
+    id: `li-${suffix}-${position}`, position, item_type: line.item_type, amount: line.amount, description: line.description,
+    service_start_date: line.service_start_date, service_end_date: line.service_end_date,
+    recurrence_frequency: line.item_type === 'recurring' ? 'monthly' : null,
+  }));
+  return {
+    id, project_id: projectId, invoice_number: `INV-${String(n).padStart(3, '0')}`, amount, status,
+    invoice_type: dominantInvoiceType(line_items), line_items,
+    time_allocations: lines.flatMap((line, position) => (line.sessions ?? []).map((entry) => {
+      const hours = getWorkedHours(entry);
+      return {
+        line_item_id: `li-${suffix}-${position}`, time_entry_id: entry.id, start_offset_hours: 0,
+        allocated_hours: hours, allocated_amount: Math.round(hours * (entry.hourly_rate ?? 0) * 100) / 100,
+      };
+    })),
+    payments: received ? [{
+      id: `pmt-${suffix}-4000-8000-00000000${suffix}`, invoice_id: id, amount: received.amount, paid_date: day(received.daysBack),
+      method: 'ach', reference: null, external_id: null, recorded_via: 'app', api_key_id: null,
+      created_by: DEMO_ADMIN_TEAM_MEMBER_ID, created_at: daysAgo(received.daysBack), updated_at: daysAgo(received.daysBack),
+    }] : [],
+    date: day(dates.issued), due_date: day(dates.due), paid_date: dates.paid != null ? day(dates.paid) : null, description,
+    file_url: null, file_name: null, file_size: null, mime_type: null,
+    auto_generated: status === 'draft', created_by: DEMO_ADMIN_TEAM_MEMBER_ID,
+    created_at: daysAgo(dates.issued), updated_at: daysAgo(received?.daysBack ?? dates.issued),
+  };
+}
+
+const hoursLine = (sessions: TimeEntry[], description: string): DemoInvoiceLine => ({
+  item_type: 'hourly', description, sessions,
+  amount: sessions.reduce((sum, entry) => sum + getWorkedHours(entry) * (entry.hourly_rate ?? 0), 0),
+  service_start_date: sessions[0].start_time.slice(0, 10), service_end_date: sessions[sessions.length - 1].start_time.slice(0, 10),
+});
+
+const line = (item_type: InvoiceLineItem['item_type'], amount: number, description: string, from?: number, to?: number): DemoInvoiceLine => ({
+  item_type, amount, description, service_start_date: from == null ? null : day(from), service_end_date: to == null ? null : day(to),
+});
+
+/** Days are counted back from today, so a negative one is still to come. */
 export const demoProjectInvoices: ProjectInvoice[] = [
-  // -----------------------------------------------------------------------
-  // Crest Financial Rebrand — hourly project (hourly earnings come from
-  // time entries). Older invoices use legacy `line_items: []` to exercise
-  // the lazy-synth path in ensureLineItems. A newer recurring retainer
-  // accrues daily across the default 30-day chart window.
-  // -----------------------------------------------------------------------
-  { id: 'inv-0001-4000-8000-000000000001', project_id: 'c3c3c3c3-0001-4000-8000-000000000001', invoice_number: 'INV-001', amount: 4500.00,  status: 'paid',    invoice_type: 'hourly', line_items: [], date: '2026-01-20', due_date: '2026-02-20', paid_date: '2026-02-10', description: 'Brand strategy phase - discovery workshops and competitive audit.',    file_url: null, file_name: null, file_size: null, mime_type: null, created_by: 'a1a1a1a1-0001-4000-8000-000000000001', created_at: daysAgo(84), updated_at: daysAgo(63) },
-  { id: 'inv-0002-4000-8000-000000000002', project_id: 'c3c3c3c3-0001-4000-8000-000000000001', invoice_number: 'INV-002', amount: 6750.00,  status: 'sent',    invoice_type: 'hourly', line_items: [], date: '2026-02-15', due_date: '2026-03-15', paid_date: null,         description: 'Visual identity exploration - logo concepts, typography, and color system.', file_url: null, file_name: null, file_size: null, mime_type: null, created_by: 'a1a1a1a1-0001-4000-8000-000000000001', created_at: daysAgo(58), updated_at: daysAgo(30) },
-  { id: 'inv-0003-4000-8000-000000000003', project_id: 'c3c3c3c3-0001-4000-8000-000000000001', invoice_number: 'INV-003', amount: 3200.00,  status: 'draft',   invoice_type: 'hourly', line_items: [], date: '2026-02-25', due_date: '2026-03-25', paid_date: null,         description: 'Collateral design - business cards, letterhead, presentation template.', file_url: null, file_name: null, file_size: null, mime_type: null, created_by: 'a1a1a1a1-0001-4000-8000-000000000001', created_at: daysAgo(48), updated_at: daysAgo(48) },
-  // Crest — monthly retainer that amortizes $2500/mo into ~$80/day accrual.
-  {
-    id: 'inv-0010-4000-8000-000000000010', project_id: 'c3c3c3c3-0001-4000-8000-000000000001',
-    invoice_number: 'INV-004', amount: 2500.00, status: 'sent', invoice_type: 'recurring',
-    line_items: [
-      { id: 'li-0010-a', position: 0, item_type: 'recurring', amount: 2500, description: 'Marketing retainer — strategy calls, creative oversight, social templates', service_start_date: '2026-03-15', service_end_date: '2026-04-14', recurrence_frequency: 'monthly' },
-    ],
-    date: '2026-03-15', due_date: '2026-04-14', paid_date: null,
-    description: 'Monthly marketing retainer (Mar 15 - Apr 14).',
-    file_url: null, file_name: null, file_size: null, mime_type: null,
-    created_by: 'a1a1a1a1-0001-4000-8000-000000000001', created_at: daysAgo(30), updated_at: daysAgo(30),
-  },
+  // Crest: by the hour. One paid, one part paid, and this month's hours still to invoice.
+  demoInvoice(4, DEMO_CREST, 'paid', { issued: 47, due: 32, paid: 34 }, 'Brand strategy phase: discovery workshops and competitive audit.',
+    [hoursLine(demoBilledSessions.crestStrategy, 'Brand strategy, 30 hours')]),
+  demoInvoice(8, DEMO_CREST, 'sent', { issued: 20, due: -10 }, 'Visual identity: logo directions, color and type.',
+    [hoursLine(demoBilledSessions.crestIdentity, 'Visual identity, 24 hours')], { amount: 1600, daysBack: 6 }),
 
-  // -----------------------------------------------------------------------
-  // Bloomwell Health App — hourly project with a multi-line invoice that
-  // combines billable hours and a monthly maintenance retainer.
-  // -----------------------------------------------------------------------
-  { id: 'inv-0004-4000-8000-000000000004', project_id: 'c3c3c3c3-0002-4000-8000-000000000002', invoice_number: 'INV-001', amount: 8750.00,  status: 'paid',    invoice_type: 'hourly', line_items: [], date: '2026-02-01', due_date: '2026-03-01', paid_date: '2026-02-18', description: 'Sprint 1 - project setup, auth flow, and database schema.',             file_url: null, file_name: null, file_size: null, mime_type: null, created_by: 'a1a1a1a1-0001-4000-8000-000000000001', created_at: daysAgo(72), updated_at: daysAgo(55) },
-  { id: 'inv-0005-4000-8000-000000000005', project_id: 'c3c3c3c3-0002-4000-8000-000000000002', invoice_number: 'INV-002', amount: 10500.00, status: 'overdue', invoice_type: 'hourly', line_items: [], date: '2026-02-15', due_date: '2026-02-25', paid_date: null,         description: 'Sprint 2 - patient dashboard, appointment booking, messaging.',          file_url: null, file_name: null, file_size: null, mime_type: null, created_by: 'a1a1a1a1-0001-4000-8000-000000000001', created_at: daysAgo(58), updated_at: daysAgo(48) },
-  // Bloomwell multi-line: billable hours, monthly retainer, and reimbursed travel.
-  {
-    id: 'inv-0008-4000-8000-000000000008', project_id: 'c3c3c3c3-0002-4000-8000-000000000002',
-    invoice_number: 'INV-003', amount: 5450.00, status: 'sent', invoice_type: 'hourly',
-    line_items: [
-      { id: 'li-0008-a', position: 0, item_type: 'hourly',    amount: 2000, description: 'Billable hours (Mar 15 - Apr 12)', service_start_date: null,        service_end_date: null,        recurrence_frequency: null },
-      { id: 'li-0008-b', position: 1, item_type: 'recurring', amount: 3000, description: 'Monthly maintenance retainer',      service_start_date: '2026-03-15', service_end_date: '2026-04-14', recurrence_frequency: 'monthly' },
-      { id: 'li-0008-c', position: 2, item_type: 'reimbursement', amount: 450, description: 'Client-approved travel reimbursement', service_start_date: null, service_end_date: null, recurrence_frequency: null },
-    ],
-    date: '2026-03-15', due_date: '2026-04-15', paid_date: null,
-    description: 'Combined billable hours, monthly retainer, and reimbursed travel.',
-    file_url: null, file_name: null, file_size: null, mime_type: null,
-    created_by: 'a1a1a1a1-0001-4000-8000-000000000001', created_at: daysAgo(30), updated_at: daysAgo(30),
-  },
+  // Bloomwell: by the hour plus a monthly fee. One invoice is overdue.
+  demoInvoice(3, DEMO_BLOOMWELL, 'paid', { issued: 52, due: 37, paid: 38 }, 'Sprint 1: project setup, sign-in and patient profile.',
+    [hoursLine(demoBilledSessions.bloomwellSprint1, 'Sprint 1, 40 hours')]),
+  demoInvoice(7, DEMO_BLOOMWELL, 'overdue', { issued: 25, due: 10 }, 'Sprint 2: patient dashboard, appointment booking and messaging.',
+    [hoursLine(demoBilledSessions.bloomwellSprint2, 'Sprint 2, 24 hours')]),
+  demoInvoice(10, DEMO_BLOOMWELL, 'sent', { issued: 8, due: -7 }, 'Monthly maintenance and travel.', [
+    line('recurring', 3000, 'Monthly maintenance', 8, -21),
+    line('reimbursement', 450, 'Travel, approved by the client'),
+  ]),
 
-  // -----------------------------------------------------------------------
-  // NeoForge Website — fixed-price project, split into three milestones so
-  // two of the three accrue across the default chart window (development
-  // sprint partially visible, launch phase fully visible).
-  // -----------------------------------------------------------------------
-  {
-    id: 'inv-0006-4000-8000-000000000006', project_id: 'c3c3c3c3-0003-4000-8000-000000000003',
-    invoice_number: 'INV-001', amount: 6000.00, status: 'paid', invoice_type: 'fixed',
-    line_items: [
-      { id: 'li-0006-a', position: 0, item_type: 'fixed', amount: 6000, description: '', service_start_date: '2026-01-25', service_end_date: '2026-02-15', recurrence_frequency: null },
-    ],
-    date: '2026-01-25', due_date: '2026-02-15', paid_date: '2026-02-10',
-    description: 'Kickoff deposit — discovery, sitemap, and wireframes.',
-    file_url: null, file_name: null, file_size: null, mime_type: null,
-    created_by: 'a1a1a1a1-0002-4000-8000-000000000002', created_at: daysAgo(79), updated_at: daysAgo(63),
-  },
-  {
-    id: 'inv-0007-4000-8000-000000000007', project_id: 'c3c3c3c3-0003-4000-8000-000000000003',
-    invoice_number: 'INV-002', amount: 6000.00, status: 'sent', invoice_type: 'fixed',
-    line_items: [
-      { id: 'li-0007-a', position: 0, item_type: 'fixed', amount: 6000, description: '', service_start_date: '2026-02-20', service_end_date: '2026-03-31', recurrence_frequency: null },
-    ],
-    date: '2026-02-20', due_date: '2026-03-31', paid_date: null,
-    description: 'Development sprint — page builds, CMS integration, and animation pass.',
-    file_url: null, file_name: null, file_size: null, mime_type: null,
-    created_by: 'a1a1a1a1-0002-4000-8000-000000000002', created_at: daysAgo(53), updated_at: daysAgo(53),
-  },
-  {
-    id: 'inv-0009-4000-8000-000000000009', project_id: 'c3c3c3c3-0003-4000-8000-000000000003',
-    invoice_number: 'INV-003', amount: 6000.00, status: 'sent', invoice_type: 'fixed',
-    line_items: [
-      { id: 'li-0009-a', position: 0, item_type: 'fixed', amount: 6000, description: '', service_start_date: '2026-04-01', service_end_date: '2026-04-30', recurrence_frequency: null },
-    ],
-    date: '2026-04-01', due_date: '2026-05-01', paid_date: null,
-    description: 'Launch phase — QA, content migration, deploy, and handover.',
-    file_url: null, file_name: null, file_size: null, mime_type: null,
-    created_by: 'a1a1a1a1-0002-4000-8000-000000000002', created_at: daysAgo(13), updated_at: daysAgo(13),
-  },
+  // NeoForge: a fixed price of $18,000, two thirds invoiced.
+  demoInvoice(2, DEMO_NEOFORGE, 'paid', { issued: 60, due: 45, paid: 47 }, 'Deposit: discovery, sitemap and wireframes.',
+    [line('fixed', 6000, 'Website, deposit', 60, 40)]),
+  demoInvoice(9, DEMO_NEOFORGE, 'sent', { issued: 12, due: -18 }, 'Development: page builds, CMS and animation.',
+    [line('fixed', 6000, 'Website, development', 39, 12)]),
 
-  // -----------------------------------------------------------------------
-  // Solstice Realty Platform — hourly project with a paid multi-line
-  // invoice (billable hours + IDX hosting retainer) and a forward-looking
-  // recurring-only invoice for the following month.
-  // -----------------------------------------------------------------------
-  {
-    id: 'inv-0011-4000-8000-000000000011', project_id: 'c3c3c3c3-0004-4000-8000-000000000004',
-    invoice_number: 'INV-001', amount: 3800.00, status: 'paid', invoice_type: 'hourly',
-    line_items: [
-      { id: 'li-0011-a', position: 0, item_type: 'hourly',    amount: 3300, description: 'Billable hours — IDX integration scaffolding', service_start_date: null,        service_end_date: null,        recurrence_frequency: null },
-      { id: 'li-0011-b', position: 1, item_type: 'recurring', amount: 500,  description: 'IDX feed hosting & maintenance',                service_start_date: '2026-03-01', service_end_date: '2026-03-31', recurrence_frequency: 'monthly' },
-    ],
-    date: '2026-03-05', due_date: '2026-04-05', paid_date: '2026-03-28',
-    description: 'March billing — sprint hours + IDX hosting retainer.',
-    file_url: null, file_name: null, file_size: null, mime_type: null,
-    created_by: 'a1a1a1a1-0001-4000-8000-000000000001', created_at: daysAgo(40), updated_at: daysAgo(17),
-  },
-  {
-    id: 'inv-0012-4000-8000-000000000012', project_id: 'c3c3c3c3-0004-4000-8000-000000000004',
-    invoice_number: 'INV-002', amount: 500.00, status: 'sent', invoice_type: 'recurring',
-    line_items: [
-      { id: 'li-0012-a', position: 0, item_type: 'recurring', amount: 500, description: 'IDX feed hosting & maintenance', service_start_date: '2026-04-01', service_end_date: '2026-04-30', recurrence_frequency: 'monthly' },
-    ],
-    date: '2026-04-01', due_date: '2026-05-01', paid_date: null,
-    description: 'April IDX hosting retainer.',
-    file_url: null, file_name: null, file_size: null, mime_type: null,
-    created_by: 'a1a1a1a1-0001-4000-8000-000000000001', created_at: daysAgo(13), updated_at: daysAgo(13),
-  },
+  // Solstice: a monthly fee. Last month is paid, this month is a draft.
+  demoInvoice(6, DEMO_SOLSTICE, 'paid', { issued: 31, due: 16, paid: 18 }, 'Monthly listing feed and support.',
+    [line('recurring', 1500, 'Listing feed and support', 31, 2)]),
+  demoInvoice(11, DEMO_SOLSTICE, 'draft', { issued: 1, due: -14 }, 'Monthly listing feed and support.',
+    [line('recurring', 1500, 'Listing feed and support', 1, -28)]),
+
+  // Peak: a fixed price of $24,000, finished and paid in full.
+  demoInvoice(1, DEMO_PEAK, 'paid', { issued: 110, due: 95, paid: 97 }, 'Store migration, first half.',
+    [line('fixed', 12000, 'Shopify migration, first half', 130, 80)]),
+  demoInvoice(5, DEMO_PEAK, 'paid', { issued: 45, due: 30, paid: 36 }, 'Store migration, second half.',
+    [line('fixed', 12000, 'Shopify migration, second half', 79, 36)]),
 ];
 
 // ---------------------------------------------------------------------------
@@ -2141,10 +2167,10 @@ export function buildDemoPortalAnalytics(
       { file_id: 'demo-file-design-mocks', name: 'Homepage Mockups.zip',     mime_type: 'application/zip', previews: 3, downloads: 1 },
       { file_id: 'demo-file-final-assets', name: 'Final Logo Assets.zip',    mime_type: 'application/zip', previews: 1, downloads: 1 },
     ],
-    top_invoices: [
-      { invoice_id: `${projectId}-inv-001`, invoice_number: 'INV-001', amount: 4500, views: 3, pdf_downloads: 2 },
-      { invoice_id: `${projectId}-inv-002`, invoice_number: 'INV-002', amount: 2800, views: 2, pdf_downloads: 0 },
-    ],
+    top_invoices: demoProjectInvoices
+      .filter((invoice) => invoice.project_id === projectId && invoice.status !== 'draft')
+      .slice(0, 2)
+      .map((invoice, i) => ({ invoice_id: invoice.id, invoice_number: invoice.invoice_number, amount: invoice.amount, views: 3 - i, pdf_downloads: 2 - i * 2 })),
     pin_failures: sessions
       .filter(s => s.had_failed_pin)
       .map(s => ({

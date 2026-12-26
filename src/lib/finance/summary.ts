@@ -6,10 +6,11 @@
 // days into bars, axis labels, drilldown), never the money rules.
 
 import type { Project, ProjectInvoice, TimeEntry, TeamMember, EmployeeEarningsData, InvoiceLineItem } from '@/lib/types';
-import { getWorkedHours, getWorkedHoursByDay, isApprovedTime } from '@/lib/time-entry-utils';
-import { ensureLineItems, spreadLineItem, invoicedTotalsByItemType, totalBillableAmount } from '@/lib/invoice-utils';
+import { getWorkedHours, getWorkedHoursByDay } from '@/lib/time-entry-utils';
+import { ensureLineItems, spreadLineItem } from '@/lib/invoice-utils';
 import { dayVestingRatio } from '@/lib/finance/vesting';
-import { invoiceAmountPaid, invoiceAmountReceived } from '@/lib/invoice-payments';
+import { invoiceAmountReceived, invoiceTaxRate } from '@/lib/invoice-payments';
+import { billsHourly, projectBillingTotals, type ProjectBillingTotals } from '@/lib/project-billing';
 import { activeRegion } from '@/lib/region';
 
 export interface DateRange { startKey: string; endKey: string }
@@ -121,7 +122,10 @@ export interface ProjectFinanceRow {
   invoiced: number;
   earned: number;
   received: number;
-  outstanding: number;
+  /** Balances as of now, whatever the range (projectBillingTotals). */
+  unpaid: number;
+  overdue: number;
+  notInvoiced: number;
   hours: number;
 }
 
@@ -132,15 +136,17 @@ export interface FinanceData {
   earned: number;
   received: number;
   invoiced: number;
-  outstanding: number;
-  overdue: number;
   hours: number;
-  /** Billable value of worked time still awaiting approval. Not in `earned`. */
+  // Balances as of now, whatever the range: the sum of the projects' own.
+  unpaid: number;
+  overdue: number;
+  notInvoiced: number;
+  /** Client value of worked time still awaiting approval. Not in `earned`. */
   pendingEarned: number;
   activeInvoicesCount: number;
   /** Open or in-range invoices in another currency, left out of every total. */
   excludedInvoices: number;
-  // Per-project rows (range-scoped earned/received/invoiced; all-time outstanding)
+  // Per-project rows (range-scoped earned/received/invoiced; balances as of now)
   projectBreakdown: ProjectFinanceRow[];
   /** Every invoice dated in the range, in any currency, for listing. */
   invoicesInRange: ProjectInvoice[];
@@ -179,6 +185,60 @@ export function projectTimeEntryForBilling(entry: TimeEntry, now: number): TimeE
   };
 }
 
+/** What decides whether a project's hours are worth money, and how much. */
+export type BillableProject = Pick<Project, 'id' | 'hourly_rate' | 'bills_client' | 'client_time_billing' | 'fixed_price' | 'is_home'>;
+
+/**
+ * What an hour of client time is worth: the rate it was logged at, whatever
+ * its project bills by now, so changing how a project bills never rewrites
+ * what past hours earned. An entry with no rate follows its project, and is
+ * worth nothing unless that bills its hours.
+ */
+export function clientHourRate(
+  entry: Pick<TimeEntry, 'hourly_rate' | 'project_id'>,
+  project: BillableProject | undefined,
+  rateByProject?: ReadonlyMap<string, number>,
+): number {
+  if (entry.hourly_rate != null) return entry.hourly_rate;
+  if (project && !billsHourly(project)) return 0;
+  return rateByProject?.get(entry.project_id) ?? project?.hourly_rate ?? 0;
+}
+
+export interface CompanyBalances {
+  byProject: Map<string, ProjectBillingTotals>;
+  unpaid: number;
+  overdue: number;
+  notInvoiced: number;
+  received: number;
+}
+
+/** Every project's balances in one currency, and their sum. */
+export function companyBalances(
+  projects: Project[],
+  invoices: ProjectInvoice[],
+  timeEntries: TimeEntry[],
+  currency: string = activeRegion().currency,
+): CompanyBalances {
+  const group = <T extends { project_id: string }>(rows: T[]) => {
+    const byProject = new Map<string, T[]>();
+    for (const row of rows) {
+      const list = byProject.get(row.project_id);
+      if (list) list.push(row);
+      else byProject.set(row.project_id, [row]);
+    }
+    return byProject;
+  };
+  const invoicesOf = group(invoices);
+  const entriesOf = group(timeEntries);
+  const byProject = new Map(projects.map(project => [
+    project.id,
+    projectBillingTotals(project, invoicesOf.get(project.id) ?? [], entriesOf.get(project.id) ?? [], currency),
+  ]));
+  const sum = (key: 'unpaid' | 'overdue' | 'notInvoiced' | 'received') =>
+    [...byProject.values()].reduce((total, row) => total + Math.round(row[key] * 100), 0) / 100;
+  return { byProject, unpaid: sum('unpaid'), overdue: sum('overdue'), notInvoiced: sum('notInvoiced'), received: sum('received') };
+}
+
 /**
  * The finance engine. Computes every money figure the app shows from raw workspace
  * data for a given range + project filter. Pure and side-effect free.
@@ -209,13 +269,9 @@ export function computeFinanceData(input: FinanceEngineInput): FinanceData {
   const taxRateByProject = new Map(projects.map(p => [p.id, p.tax_rate ?? null]));
   const paymentsInRange = fInvoices
     .filter(inv => inv.status !== 'cancelled')
-    .flatMap(inv => invoiceAmountReceived(inv, taxRateByProject.get(inv.project_id))
+    .flatMap(inv => invoiceAmountReceived(inv, invoiceTaxRate(inv, taxRateByProject.get(inv.project_id)))
       .map(part => ({ project_id: inv.project_id, date: part.date, amount: part.amount })))
     .filter(part => part.date >= startKey && part.date <= endKey);
-  // What is still owed on overdue invoices (part payments come off).
-  const overdue = fInvoices
-    .filter(inv => inv.status === 'overdue')
-    .reduce((s, i) => s + i.amount - invoiceAmountPaid(i, taxRateByProject.get(i.project_id)), 0);
   const invoiced = activeInvoices.reduce((s, i) => s + i.amount, 0);
   const received = paymentsInRange.reduce((s, part) => s + part.amount, 0);
   // A count is not money: every currency counts.
@@ -235,13 +291,14 @@ export function computeFinanceData(input: FinanceEngineInput): FinanceData {
   const ownerMemberIds = new Set(
     team.filter(member => member.role === 'owner').map(member => member.id),
   );
+  const projectLookup = new Map(fProjects.map(p => [p.id, p]));
   let hours = 0;
   let hourlyEarnedInRange = 0;
   let teamContributionInRange = 0;
   let pendingEarnedInRange = 0;
 
   for (const te of fTimeEntries) {
-    const rate = te.hourly_rate ?? rateByProject.get(te.project_id) ?? 0;
+    const rate = clientHourRate(te, projectLookup.get(te.project_id), rateByProject);
     const billingEntry = projectTimeEntryForBilling(te, now);
     for (const [dayKey, workedHours] of getWorkedHoursByDay(billingEntry, now)) {
       if (dayKey < startKey || dayKey > endKey) continue;
@@ -313,46 +370,10 @@ export function computeFinanceData(input: FinanceEngineInput): FinanceData {
 
   const earned = hourlyEarnedInRange + totalAccruedInRange + teamContributionInRange;
 
-  // ── Per-project outstanding (all-time snapshot) ──
-  const outstandingByProject = new Map<string, number>();
-  for (const p of fProjects) {
-    if (p.status === 'archived') continue;
-    const pInvoicesAll = fInvoices.filter(inv => inv.project_id === p.id && inv.status !== 'cancelled');
-    const pPaidAll = pInvoicesAll.reduce((s, i) => s + invoiceAmountPaid(i, p.tax_rate ?? null), 0);
-    // Same eligibility as earned revenue: internal time is never owed, and
-    // anyone but the owner is owed for only once their time is approved.
-    const projectEntries = fTimeEntries.filter(te =>
-      te.project_id === p.id &&
-      te.work_type !== 'internal' &&
-      (ownerMemberIds.has(te.member_id) || isApprovedTime(te)),
-    );
-    const isHourly = !!p.hourly_tracking;
-    const rate = p.hourly_rate ?? 0;
-    const pInvoicedByType = invoicedTotalsByItemType(pInvoicesAll);
-    const pHourlyInvoiced = pInvoicedByType.hourly;
-    const pNonHourlyOwed = pInvoicedByType.fixed + pInvoicedByType.recurring + pInvoicedByType.reimbursement;
-    const pInvoicedTotal = pInvoicesAll.reduce((s, i) => s + i.amount, 0);
-    const pBillable = isHourly
-      ? Math.max(
-          totalBillableAmount(
-            projectEntries.map(te => ({
-              id: te.id,
-              hours: getWorkedHours(projectTimeEntryForBilling(te, now), now),
-              hourly_rate: te.hourly_rate,
-            })),
-            rate,
-          ),
-          pHourlyInvoiced,
-        ) + pNonHourlyOwed
-      : pInvoicedTotal;
-    outstandingByProject.set(p.id, Math.max(0, pBillable - pPaidAll));
-  }
-  const outstanding = Array.from(outstandingByProject.values()).reduce((s, v) => s + v, 0);
-
-  const projectLookup = new Map(fProjects.map(p => [p.id, p]));
+  // An archived project can still be owed money, so every project counts here.
+  const balances = companyBalances(fProjects, projectInvoices, fTimeEntries, input.currency);
 
   const projectBreakdown: ProjectFinanceRow[] = fProjects
-    .filter(p => p.status !== 'archived')
     .map(p => {
       const pInvoices = activeInvoices.filter(inv => inv.project_id === p.id);
       const pPayments = paymentsInRange.filter(inv => inv.project_id === p.id);
@@ -360,24 +381,28 @@ export function computeFinanceData(input: FinanceEngineInput): FinanceData {
       const pHourlyEarned = hourlyEarnedByProjectInRange.get(p.id) ?? 0;
       const pTeamContribution = teamContributionByProjectInRange.get(p.id) ?? 0;
       const pAccrued = accruedByProjectInRange.get(p.id) ?? 0;
+      const balance = balances.byProject.get(p.id);
       return {
         id: p.id,
         name: p.name,
         color: p.color,
         hourlyRate: p.hourly_rate,
-        isHourly: !!p.hourly_tracking,
+        isHourly: billsHourly(p),
         invoiced: pInvoices.reduce((s, i) => s + i.amount, 0),
         earned: pHourlyEarned + pAccrued + pTeamContribution,
         received: pPayments.reduce((s, part) => s + part.amount, 0),
-        outstanding: outstandingByProject.get(p.id) ?? 0,
+        unpaid: balance?.unpaid ?? 0,
+        overdue: balance?.overdue ?? 0,
+        notInvoiced: balance?.notInvoiced ?? 0,
         hours: pHours,
       };
     })
-    .filter(p => p.invoiced > 0 || p.hours > 0 || p.outstanding > 0 || Math.abs(p.earned) > 0.005)
+    .filter(p => p.invoiced !== 0 || p.received !== 0 || p.hours > 0 || p.unpaid > 0 || p.notInvoiced !== 0 || Math.abs(p.earned) > 0.005)
     .sort((a, b) => b.earned - a.earned);
 
   return {
-    earned, received, invoiced, outstanding, overdue, hours,
+    earned, received, invoiced, hours,
+    unpaid: balances.unpaid, overdue: balances.overdue, notInvoiced: balances.notInvoiced,
     pendingEarned: pendingEarnedInRange, activeInvoicesCount, excludedInvoices,
     projectBreakdown, invoicesInRange,
     workByDay, fixedByDayProject, recurringByDayProject, paymentsByDay, projectLookup,
@@ -386,14 +411,18 @@ export function computeFinanceData(input: FinanceEngineInput): FinanceData {
 
 // ── Company summary (dashboard KPI cards) — thin view over the engine ──
 export interface CompanyFinanceSummary {
-  earned: number; received: number; invoiced: number; outstanding: number; overdue: number; hours: number;
+  earned: number; received: number; invoiced: number; hours: number;
+  unpaid: number; overdue: number; notInvoiced: number;
   /** Invoices in another currency, left out of these totals (see excludedNote). */
   excludedInvoices: number;
 }
 
 export function computeCompanyFinanceSummary(input: FinanceEngineInput): CompanyFinanceSummary {
   const d = computeFinanceData(input);
-  return { earned: d.earned, received: d.received, invoiced: d.invoiced, outstanding: d.outstanding, overdue: d.overdue, hours: d.hours, excludedInvoices: d.excludedInvoices };
+  return {
+    earned: d.earned, received: d.received, invoiced: d.invoiced, hours: d.hours,
+    unpaid: d.unpaid, overdue: d.overdue, notInvoiced: d.notInvoiced, excludedInvoices: d.excludedInvoices,
+  };
 }
 
 // Contributor attribution is additive to the established finance engine.
@@ -487,7 +516,7 @@ export function computeFinanceAttribution(input: FinanceAttributionInput): Finan
     const row = ensureMemberRow(member);
     if (!row) continue;
     const project = projectLookup.get(entry.project_id);
-    const rate = entry.hourly_rate ?? input.rateByProject.get(entry.project_id) ?? (project?.hourly_tracking ? project.hourly_rate ?? 0 : 0);
+    const rate = clientHourRate(entry, project, input.rateByProject);
     const billingEntry = projectTimeEntryForBilling(entry, input.now);
     for (const [dateKey, workedHours] of getWorkedHoursByDay(billingEntry, input.now)) {
       if (dateKey < startKey || dateKey > endKey) continue;

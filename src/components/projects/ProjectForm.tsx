@@ -1,7 +1,8 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
-import { Calendar, ChevronDown, Clock, FileText, History, Plus, Receipt, Users, type LucideIcon } from 'lucide-react';
+import { Calendar, ChevronDown, Clock, FileText, History, Plus, Users, type LucideIcon } from 'lucide-react';
 import { Project } from '@/lib/types';
 import { useApp } from '@/lib/store';
 import { Button } from '@/components/ui/Button';
@@ -21,6 +22,7 @@ import { Card, CardRow } from '@/components/ui/Card';
 import { SaveBar } from '@/components/ui/SaveBar';
 import { ProjectColorPicker } from './ProjectColorPicker';
 import { useBrand } from '@/lib/brand/context';
+import { billsClient, billsHourly } from '@/lib/project-billing';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
@@ -169,7 +171,7 @@ function FormPanel({ form, formRef, project, title, saveLabel, onClose }: {
   saveLabel: string;
   onClose: () => void;
 }) {
-  const { requestClose, dialog } = useDiscardGuard(form.dirty || form.saving, onClose, PROJECT_DISCARD);
+  const { requestClose, dialog } = useDiscardGuard(form.dirty || form.saving, onClose, PROJECT_DISCARD, { links: true });
   const dismiss = () => { if (!form.saving) requestClose(); };
   return (
     <TaskPanelShell
@@ -310,18 +312,16 @@ function basicsOf(project: Project, clientId: string): ProjectBasics {
     startDate: project.start_date || '',
     dueDate: project.due_date || '',
     timeTracking: project.time_tracking_enabled ?? project.hourly_tracking ?? false,
-    clientTimeBilling: project.client_time_billing ?? (project.hourly_tracking ? 'hourly' : 'included'),
     budgetType: project.budget_type ?? '',
     budgetValue: project.budget_value != null ? String(project.budget_value) : '',
-    billingAddress: project.billing_address ?? '',
-    billingEmail: project.billing_email ?? '',
-    taxRate: project.tax_rate != null ? String(project.tax_rate) : '',
+    billing: 'none',
+    billingAmount: '',
     memberIds: project.member_ids,
     clientId,
   };
 }
 
-/** The full form: basics, people, schedule, time and budget, billing. */
+/** The full form: basics, people, schedule, time and budget. How it bills is on its Billing tab. */
 function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElement | null>, onSaved?: () => void): ProjectFormState {
   const { team, contacts, portalSettings, updateProject, addProjectContact, getPrimaryClient } = useApp();
   const { access, teamMemberId } = useAuth();
@@ -565,21 +565,19 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
             checked={fields.timeTracking}
             onChange={(timeTracking) => set({ timeTracking })}
             label="Track time on this project"
-            // The home project is never billed: time on it is internal.
-            description={project.is_home ? 'People log hours here. Time on it is internal and never billed.' : 'People log hours here; billing can draft invoices from them.'}
+            description={!rights.manageBilling ? 'People log hours here.'
+              : billsHourly(project) ? 'People log hours here, and the client pays for them.'
+              : billsClient(project) ? 'People log hours here. They are not billed by the hour.'
+              : 'People log hours here. Time on it is internal.'}
           />
         )}
-        {rights.timeOn && fields.timeTracking && rights.manageBilling && !project.is_home && (
-          <Select
-            label="Client billing"
-            value={fields.clientTimeBilling}
-            onChange={(value) => set({ clientTimeBilling: value as ProjectBasics['clientTimeBilling'] })}
-            options={[
-              { value: 'hourly', label: 'Bill tracked time to client' },
-              { value: 'included', label: 'Time is included in project price' },
-            ]}
-            helperText="Employee pay is worked out either way. Included time never enters the client invoice queue."
-          />
+        {rights.manageBilling && !project.is_home && (
+          <p className="text-xs text-zinc-400">
+            {billsClient(project) ? 'This project bills a client. ' : 'This project is not billed. '}
+            <Link href={`/projects/${project.id}?tab=billing`} className="rounded text-brand-300 underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400">
+              Change it on the Billing tab
+            </Link>
+          </p>
         )}
         {rights.manageBilling && (
           <div className="space-y-4">
@@ -660,43 +658,6 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
           )}
           </div>
         )}
-      </>
-    ),
-  });
-
-  // The home project takes no invoices, so it has nothing to bill to.
-  if (rights.manageBilling && !project.is_home) sections.push({
-    key: 'billing',
-    icon: Receipt,
-    title: 'Billing',
-    description: 'Shown on invoice PDFs. Uses the primary client\'s details when blank.',
-    body: (
-      <>
-        <Textarea
-          label="Bill to address"
-          value={fields.billingAddress}
-          onChange={(v) => set({ billingAddress: v.slice(0, 300) })}
-          placeholder={'Client name or company\nStreet address\nCity, State 12345'}
-          rows={3}
-          maxLength={300}
-          showCharCount
-        />
-        <TextInput
-          label="Bill to email"
-          type="email"
-          value={fields.billingEmail}
-          onChange={(billingEmail) => set({ billingEmail })}
-          placeholder="billing@client.com"
-          error={errors.billingEmail}
-        />
-        <TextInput
-          label="Tax rate"
-          inputMode="decimal"
-          value={fields.taxRate}
-          onChange={(v) => set({ taxRate: v.replace(/[^0-9.]/g, '') })}
-          placeholder="0"
-          suffix="%"
-        />
       </>
     ),
   });

@@ -64,6 +64,11 @@ export interface OutboxEntry {
   silent?: boolean;
   /** What the screen needs to draw it while it waits (a chat message's text and chips). JSON only. */
   meta?: Record<string, unknown>;
+  /**
+   * It makes something the person must not lose (time they worked): refused, it stays, reloads included, until
+   * Retry saves it or they let it go. A server error is tried again when the app next loads.
+   */
+  keep?: boolean;
   /** When it was made (ms). */
   at: number;
   attempts: number;
@@ -87,8 +92,8 @@ export interface OutboxKind {
   itemHeld?: (entry: OutboxEntry, result: BulkResult & { ok: false }) => void;
   /** Someone else got there first (409): read the item again. */
   handled?: (entry: OutboxEntry, message: string) => void;
-  /** It was refused: anything beyond the overlay to put back. */
-  failed?: (entry: OutboxEntry, message: string) => void;
+  /** It was refused: anything beyond the overlay to put back. True when it told the person itself (no toast then). */
+  failed?: (entry: OutboxEntry, message: string) => void | boolean;
 }
 
 export interface EnqueueInput {
@@ -105,6 +110,7 @@ export interface EnqueueInput {
   label: string;
   silent?: boolean;
   meta?: Record<string, unknown>;
+  keep?: boolean;
 }
 
 const STORAGE_PREFIX = 'pm:outbox:';
@@ -162,8 +168,8 @@ const subscribe = (listener: () => void) => {
 function persist() {
   const area = storageArea();
   if (!area || !member) return;
-  // Failed entries are shown in this session only: a refusal is never sent again by itself.
-  const keep = entries.filter((entry) => entry.state !== 'failed').map((entry) => ({ ...entry, state: 'queued' as const }));
+  // Failed entries are shown in this session only, unless they hold something to keep: a refusal is never sent again by itself.
+  const keep = entries.filter((entry) => entry.state !== 'failed' || entry.keep).map((entry) => (entry.state === 'failed' ? entry : { ...entry, state: 'queued' as const }));
   try {
     if (keep.length) area.setItem(STORAGE_PREFIX + member, JSON.stringify(keep));
     else area.removeItem(STORAGE_PREFIX + member);
@@ -214,14 +220,18 @@ export function startOutbox(memberId: string | null) {
   const now = Date.now();
   const known = new Set(entries.map((entry) => entry.key));
   const replay = saved
-    .filter((entry) => entry && typeof entry.key === 'string' && typeof entry.url === 'string' && now - entry.at < MAX_AGE_MS && !known.has(entry.key))
-    .map((entry) => ({ ...entry, state: 'queued' as const }));
+    .filter((entry) => entry && typeof entry.key === 'string' && typeof entry.url === 'string' && (entry.keep || now - entry.at < MAX_AGE_MS) && !known.has(entry.key))
+    .map((entry) => (entry.state === 'failed' && entry.keep && !serverTrouble(entry.status ?? 0)
+      ? entry : { ...entry, state: 'queued' as const, attempts: entry.state === 'failed' ? 0 : entry.attempts }));
   entries = [...replay, ...entries];
   if (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') online = navigator.onLine;
   persist();
   emit();
   pump();
 }
+
+/** The server could not answer (nothing was refused). */
+const serverTrouble = (status: number) => status >= 500 || status === 408 || status === 429;
 
 let listening = false;
 function listen() {
@@ -255,12 +265,13 @@ export function enqueue(input: EnqueueInput): { key: string; result: Promise<Out
     label: input.label,
     silent: input.silent,
     meta: input.meta,
+    keep: input.keep,
     at: Date.now(),
     attempts: 0,
     state: 'queued',
   };
   // A new action on an item clears what last failed there: this is the next try.
-  entries = entries.filter((other) => !(other.state === 'failed' && other.targets.some((t) => entry.targets.includes(t))));
+  entries = entries.filter((other) => !(other.state === 'failed' && !other.keep && other.targets.some((t) => entry.targets.includes(t))));
   entries = [...entries, entry];
   const result = new Promise<OutboxOutcome>((resolve) => {
     waiters.set(entry.key, [...(waiters.get(entry.key) ?? []), resolve]);
@@ -308,15 +319,25 @@ export function retry(key: string): Promise<OutboxOutcome> | null {
   entries = entries.filter((e) => e.key !== key);
   return enqueue({
     kind: entry.kind, action: entry.action, targets: entry.targets, scope: entry.scope, url: entry.url, method: entry.method,
-    body: entry.body, tables: entry.tables, patch: entry.patch, bulk: entry.bulk, label: entry.label, silent: entry.silent, meta: entry.meta,
+    body: entry.body, tables: entry.tables, patch: entry.patch, bulk: entry.bulk, label: entry.label, silent: entry.silent, meta: entry.meta, keep: entry.keep,
   }).result;
+}
+
+/** Changes what a refused entry will send when it is tried again (a kept one takes what the person did since). */
+export function amend(key: string, change: Pick<Partial<OutboxEntry>, 'body' | 'meta'>) {
+  if (!entries.some((e) => e.key === key && e.state === 'failed')) return;
+  update(key, change);
+  persist();
+  emit();
 }
 
 /** Lets a failure go: the item shows as the server has it. */
 export function dismissFailure(key: string) {
   const before = entries.length;
   entries = entries.filter((e) => !(e.key === key && e.state === 'failed'));
-  if (entries.length !== before) emit();
+  if (entries.length === before) return;
+  persist();
+  emit();
 }
 
 function settle(key: string, outcome: OutboxOutcome) {
@@ -421,7 +442,8 @@ async function deliver(entry: OutboxEntry) {
     scheduleRetry(Math.min(current.attempts, MAX_IN_FLIGHT_STEP));
     return;
   }
-  if (response.status === 409) {
+  // A kept entry holds the person's own work: a conflict is a refusal they hear about, never "done".
+  if (response.status === 409 && !current.keep) {
     // Someone (or this same action, sent before) got there first: done, and read again.
     entries = entries.filter((e) => e.key !== entry.key);
     persist();
@@ -432,7 +454,7 @@ async function deliver(entry: OutboxEntry) {
     pump();
     return;
   }
-  if (response.status >= 500 || response.status === 408 || response.status === 429) {
+  if (serverTrouble(response.status)) {
     if (current.attempts < MAX_SERVER_ATTEMPTS) {
       update(entry.key, { state: 'queued' });
       persist();
@@ -500,9 +522,9 @@ function subsetEntry(entry: OutboxEntry, ids: string[], error: string, status: n
 function fail(entry: OutboxEntry, message: string, status: number, handler: OutboxKind | undefined) {
   update(entry.key, { state: 'failed', error: message, status });
   persist();
-  handler?.failed?.(entry, message);
+  const told = handler?.failed?.(entry, message) === true;
   emit();
-  if (!entry.silent || !waiters.has(entry.key)) toast('error', `${entry.label} did not go through: ${message}`, {
+  if (!told && (!entry.silent || !waiters.has(entry.key))) toast('error', `${entry.label} did not go through: ${message}`, {
     action: { label: 'Retry', onClick: () => { void retry(entry.key); } },
   });
   settle(entry.key, { status: 'failed', message, httpStatus: status });

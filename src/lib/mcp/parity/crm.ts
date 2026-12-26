@@ -622,7 +622,7 @@ export const CRM_TOOLS: PmTool[] = [
     name: 'list_invoices',
     lead: 'List every invoice you can see, across projects.',
     progressLabel: 'Listing invoices',
-    detail: 'Oldest first, for accounting: lines that sum to amount, tax_amount, total, payments, outstanding, the project and the customer. status: one or more statuses; updated_since an ISO date-time; project_id narrows it.',
+    detail: 'Oldest first, for accounting: lines that sum to amount, tax_rate, tax_amount, total, payments, outstanding, the project and the customer. status: one or more statuses; updated_since an ISO date-time; project_id narrows it.',
     input: z.object({
       status: z.array(z.enum(INVOICE_STATUSES)).min(1).optional(),
       updated_since: z.iso.datetime({ offset: true }).optional(),

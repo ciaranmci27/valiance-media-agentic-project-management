@@ -21,6 +21,7 @@ const invoiceState = {
   getProject: () => fixtureProject,
   getTimeEntriesByProject: () => [],
   getInvoicesByProject: () => sampleInvoices,
+  projectInvoices: sampleInvoices, projects: [fixtureProject], projectContacts: [],
 };
 const invoiceClient = {
   from(table: string) {

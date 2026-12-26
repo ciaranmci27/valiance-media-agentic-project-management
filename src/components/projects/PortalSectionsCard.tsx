@@ -11,6 +11,7 @@ import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { Toggle } from '@/components/ui/inputs/Toggle';
 import { GroupLabel, RailCard } from '@/components/projects/TabLayout';
 import { isClientBillable } from '@/lib/time-entry-utils';
+import { clientSeesInvoice } from '@/lib/portal-billing';
 import { DEFAULT_SECTION_ORDER, PORTAL_SECTION_LABELS, type PortalSectionKey } from '@/lib/types';
 
 // The portal is two columns on desktop: these fill the main column, the rest
@@ -109,7 +110,7 @@ export function PortalSectionsCard({ projectId }: { projectId: string }) {
 
   if (!settings || !project) return null;
 
-  const sentInvoices = getInvoicesByProject(projectId).filter((inv) => inv.status !== 'draft').length;
+  const sentInvoices = getInvoicesByProject(projectId).filter(clientSeesInvoice).length;
   const loggedHours = getTimeEntriesByProject(projectId).filter(isClientBillable).length;
   const updates = getPortalUpdates(projectId).length;
   const sharedFiles = getEntityFiles('project', projectId).filter((f) => f.visibility === 'external').length;
@@ -130,7 +131,7 @@ export function PortalSectionsCard({ projectId }: { projectId: string }) {
       case 'show_hours':
         return loggedHours > 0
           ? { text: `Showing ${plural(loggedHours, 'session')}`, showing: true }
-          : { text: 'Hidden until billable hours are logged', showing: false };
+          : { text: 'Hidden until client hours are approved', showing: false };
       case 'show_updates':
         return updates > 0
           ? { text: `Showing ${plural(updates, 'update')}`, showing: true }

@@ -33,7 +33,10 @@ export interface InvoiceEmailSlots {
 export function invoiceEmailDefaults(ctx: {
   projectName: string;
   invoiceNumber: string;
+  /** What there is to pay: the total with tax, less any part already paid. */
   amount: number;
+  /** The part already paid, when some of it is. */
+  paidSoFar?: number;
   dueDate: string | null;
   paidDate: string | null;
   status: InvoiceStatus;
@@ -46,7 +49,9 @@ export function invoiceEmailDefaults(ctx: {
   const dueText = ctx.dueDate ? ` due ${fmtDate(ctx.dueDate)}` : '';
   const overdueText = ctx.dueDate ? `was due ${fmtDate(ctx.dueDate)} and is now past due` : 'is past due';
   const paidText = ctx.paidDate ? ` on ${fmtDate(ctx.paidDate)}` : '';
-  const amount = formatMoneyExact(ctx.amount, { currency: ctx.currency, locale: ctx.locale });
+  const money = (value: number) => formatMoneyExact(value, { currency: ctx.currency, locale: ctx.locale });
+  // "$400.00", or "$400.00 left of $1,000.00" once part of it is paid.
+  const amount = ctx.paidSoFar ? `${money(ctx.amount)} left of ${money(ctx.amount + ctx.paidSoFar)}` : money(ctx.amount);
 
   switch (ctx.status) {
     case 'draft':
@@ -64,7 +69,7 @@ export function invoiceEmailDefaults(ctx: {
     case 'overdue':
       return {
         subject: `Overdue invoice ${ctx.invoiceNumber} for ${ctx.projectName}`,
-        opening_line: `A quick reminder that invoice ${ctx.invoiceNumber} for ${amount} ${overdueText}. The invoice PDF is attached for reference.`,
+        opening_line: `A quick reminder that invoice ${ctx.invoiceNumber}${ctx.paidSoFar ? `, with ${amount},` : ` for ${amount}`} ${overdueText}. The invoice PDF is attached for reference.`,
         closing_line: 'Please let us know if you need anything from us to complete payment.',
       };
     case 'cancelled':
@@ -77,7 +82,7 @@ export function invoiceEmailDefaults(ctx: {
     default:
       return {
         subject: `Invoice ${ctx.invoiceNumber} for ${ctx.projectName}`,
-        opening_line: `Invoice ${ctx.invoiceNumber} for ${amount} is attached${dueText ? ` and is${dueText}` : ''}.`,
+        opening_line: `Invoice ${ctx.invoiceNumber}${ctx.paidSoFar ? `, with ${amount},` : ` for ${amount}`} is attached${dueText ? ` and is${dueText}` : ''}.`,
         closing_line: 'Thank you, and let us know if you have any questions.',
       };
   }
@@ -89,7 +94,10 @@ interface InvoiceEmailParams {
   portalUrl: string | null;
   logoUrl?: string;
   invoiceNumber: string;
+  /** What there is to pay: the total with tax, less any part already paid. */
   invoiceAmount: number;
+  /** The part already paid, when some of it is: shown with the invoice's total. */
+  paidSoFar?: number;
   issueDate: string;
   dueDate: string | null;
   paidDate: string | null;
@@ -221,6 +229,7 @@ function renderInvoiceEmail(params: InvoiceEmailParams): { subject: string; html
     logoUrl,
     invoiceNumber,
     invoiceAmount,
+    paidSoFar = 0,
     issueDate,
     dueDate,
     paidDate,
@@ -255,6 +264,10 @@ function renderInvoiceEmail(params: InvoiceEmailParams): { subject: string; html
     { label: 'Invoice', value: invoiceNumber, strong: true },
     { label: 'Issued', value: fmtDate(issueDate) },
     ...(dueDate ? [{ label: 'Due', value: fmtDate(dueDate) }] : []),
+    ...(paidSoFar > 0 ? [
+      { label: 'Invoice total', value: formatMoneyExact(invoiceAmount + paidSoFar, { currency, locale }) },
+      { label: 'Paid so far', value: formatMoneyExact(paidSoFar, { currency, locale }) },
+    ] : []),
     ...(paidDate ? [{ label: 'Paid', value: fmtDate(paidDate) }] : []),
   ];
 
@@ -292,6 +305,10 @@ function renderInvoiceEmail(params: InvoiceEmailParams): { subject: string; html
     `Invoice: ${invoiceNumber}`,
     `Issued: ${fmtDate(issueDate)}`,
     ...(dueDate ? [`Due: ${fmtDate(dueDate)}`] : []),
+    ...(paidSoFar > 0 ? [
+      `Invoice total: ${formatMoneyExact(invoiceAmount + paidSoFar, { currency, locale })}`,
+      `Paid so far: ${formatMoneyExact(paidSoFar, { currency, locale })}`,
+    ] : []),
     ...(paidDate ? [`Paid: ${fmtDate(paidDate)}`] : []),
     '',
     details.note,

@@ -8,7 +8,9 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
-import { getWorkedHoursByDay, isRunning } from '@/lib/time-entry-utils';
+import { isRunning } from '@/lib/time-entry-utils';
+import { formatDay } from '@/lib/time-format';
+import { appTimeZone, dayKeyIn } from '@/lib/time-zone';
 import { hourApprovalsExist } from '@/lib/finance/finance-views';
 import { useRegion } from '@/lib/region/context';
 import { StatStrip } from '@/components/ui/StatStrip';
@@ -66,18 +68,13 @@ export function TimesheetView() {
 
   // Weeks start on the workspace's first day; a picked week follows it if it changes.
   const { weekStart: firstDay } = useRegion();
-  const thisWeek = startOfWeek(new Date(now), firstDay);
-  const [pickedWeek, setWeekStart] = useState(() => startOfWeek(new Date(), firstDay));
+  const zone = appTimeZone();
+  const thisWeek = startOfWeek(new Date(`${dayKeyIn(new Date(now), zone)}T12:00:00`), firstDay);
+  const [pickedWeek, setWeekStart] = useState(thisWeek);
   const weekStart = useMemo(() => startOfWeek(pickedWeek, firstDay), [pickedWeek, firstDay]);
   const isThisWeek = weekStart.getTime() === thisWeek.getTime();
   const days = useMemo(() => weekDays(weekStart), [weekStart]);
 
-  // Worked hours by local day, once per entry, shared by both sections.
-  const hoursByEntry = useMemo(() => {
-    const map = new Map<string, Map<string, number>>();
-    for (const entry of timeEntries) map.set(entry.id, getWorkedHoursByDay(entry, now));
-    return map;
-  }, [timeEntries, now]);
 
   // The queue shows while reviews can exist: humans need review (auto-approve
   // off), agents always do, or something is waiting from before a change.
@@ -92,6 +89,13 @@ export function TimesheetView() {
     () => timeEntries.filter((entry) => entry.member_id === teamMemberId),
     [timeEntries, teamMemberId],
   );
+  // Worked hours by day, the days of the person's own zone, for what can reach the picked week.
+  const hoursByEntry = useMemo(() => {
+    const [from, to] = [addDays(weekStart, -2).getTime(), addDays(weekStart, 9).getTime()];
+    return new Map(ownEntries
+      .filter((entry) => Date.parse(entry.start_time) < to && (!entry.end_time || Date.parse(entry.end_time) > from))
+      .map((entry) => [entry.id, workedHoursByDayInZone(entry, now, zone)]));
+  }, [ownEntries, weekStart, now, zone]);
 
   return (
     <div className="space-y-6 lg:space-y-8">
@@ -147,6 +151,9 @@ export function TimesheetView() {
 // Your hours
 // ---------------------------------------------------------------------------
 
+/** "12h Client, 3h Internal", once some of the hours are internal. */
+const splitWords = (total: number, internal: number) => (internal > 0 ? `${fmtHours(total - internal)} Client, ${fmtHours(internal)} Internal` : undefined);
+
 type ProjectRow = {
   project: Project | null;
   projectId: string;
@@ -176,13 +183,14 @@ function OwnHours({
   // Picking a day narrows the project rows to it; picking it again clears it.
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const dayKeys = days.map(dayKey);
-  const todayKey = dayKey(new Date());
+  const todayKey = dayKeyIn(new Date(), appTimeZone());
   const activeDay = selectedDay && dayKeys.includes(selectedDay) ? selectedDay : null;
 
-  const { byDay, rows, total } = useMemo(() => {
+  const { byDay, rows, total, internal } = useMemo(() => {
     const byDay = new Map<string, number>(dayKeys.map((key) => [key, 0]));
     const byProject = new Map<string, ProjectRow>();
     const projectById = new Map(projects.map((project) => [project.id, project]));
+    let internal = 0;
     for (const entry of entries) {
       const perDay = hoursByEntry.get(entry.id);
       if (!perDay) continue;
@@ -193,6 +201,7 @@ function OwnHours({
         if (hours <= 0) continue;
         byDay.set(key, (byDay.get(key) ?? 0) + hours);
         inWeek += hours;
+        if (entry.work_type === 'internal') internal += hours;
         if (!activeDay || key === activeDay) inScope += hours;
       }
       if (inWeek <= 0 || inScope <= 0) continue;
@@ -210,14 +219,15 @@ function OwnHours({
       byProject.set(entry.project_id, row);
     }
     const total = [...byDay.values()].reduce((sum, hours) => sum + hours, 0);
-    return { byDay, rows: [...byProject.values()], total };
+    return { byDay, rows: [...byProject.values()], total, internal };
     // dayKeys is derived from days; listing days keeps the memo honest.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entries, hoursByEntry, projects, days, activeDay]);
 
+  const split = splitWords(total, internal);
   const daysWorked = [...byDay.values()].filter((hours) => hours > 0).length;
   const summary = total > 0
-    ? `${fmtHours(total)} across ${daysWorked} ${daysWorked === 1 ? 'day' : 'days'}`
+    ? `${fmtHours(total)} across ${daysWorked} ${daysWorked === 1 ? 'day' : 'days'}${split ? `: ${split}` : ''}`
     : isThisWeek ? 'Nothing logged yet this week' : 'Nothing logged this week';
 
   const columns: Column<ProjectRow>[] = [
@@ -257,7 +267,7 @@ function OwnHours({
       width: 'w-32',
       className: 'hidden lg:table-cell',
       sortValue: (row) => row.last,
-      render: (row) => <span className="text-xs text-zinc-400">{fmtShortDate(new Date(row.last))}</span>,
+      render: (row) => <span className="text-xs text-zinc-400">{formatDay(row.last)}</span>,
     },
   ];
 
@@ -387,7 +397,9 @@ function OwnEmpty({ isThisWeek }: { isThisWeek: boolean }) {
 type PersonRow = {
   member: TeamMember;
   week: number;
+  weekInternal: number;
   month: number;
+  monthInternal: number;
   pending: number;
   topProject: Project | null;
   last: string | null;
@@ -421,7 +433,7 @@ function TeamHours({
       if (!keys) { keys = new Set(recentDayKeysInZone(today.getTime(), zone)); monthKeysByZone.set(zone, keys); }
       return keys;
     };
-    const byMember = new Map<string, { week: number; month: number; pending: number; last: string | null; perProject: Map<string, number> }>();
+    const byMember = new Map<string, { week: number; weekInternal: number; month: number; monthInternal: number; pending: number; last: string | null; perProject: Map<string, number> }>();
     // Older entries cannot reach the picked week or the last 30 days (a day of
     // slack for timezones): they still count as waiting and as last logged,
     // but their hours are not split into days.
@@ -431,12 +443,17 @@ function TeamHours({
       const monthKeys = monthKeysFor(zone);
       const old = !!entry.end_time && Date.parse(entry.end_time) < oldest;
       const perDay = old ? new Map<string, number>() : workedHoursByDayInZone(entry, now, zone);
-      const stat = byMember.get(entry.member_id) ?? { week: 0, month: 0, pending: 0, last: null, perProject: new Map() };
+      const stat = byMember.get(entry.member_id) ?? { week: 0, weekInternal: 0, month: 0, monthInternal: 0, pending: 0, last: null, perProject: new Map() };
+      const internal = entry.work_type === 'internal';
       for (const [key, hours] of perDay) {
         if (hours <= 0) continue;
-        if (weekKeys.has(key)) stat.week += hours;
+        if (weekKeys.has(key)) {
+          stat.week += hours;
+          if (internal) stat.weekInternal += hours;
+        }
         if (monthKeys.has(key)) {
           stat.month += hours;
+          if (internal) stat.monthInternal += hours;
           stat.perProject.set(entry.project_id, (stat.perProject.get(entry.project_id) ?? 0) + hours);
         }
       }
@@ -459,7 +476,9 @@ function TeamHours({
       out.push({
         member,
         week: stat?.week ?? 0,
+        weekInternal: stat?.weekInternal ?? 0,
         month: stat?.month ?? 0,
+        monthInternal: stat?.monthInternal ?? 0,
         pending: stat?.pending ?? 0,
         topProject: topId ? projectById.get(topId) ?? null : null,
         last: stat?.last ?? null,
@@ -473,6 +492,8 @@ function TeamHours({
 
   const weekTotal = rows.reduce((sum, row) => sum + row.week, 0);
   const monthTotal = rows.reduce((sum, row) => sum + row.month, 0);
+  const weekInternal = rows.reduce((sum, row) => sum + row.weekInternal, 0);
+  const monthInternal = rows.reduce((sum, row) => sum + row.monthInternal, 0);
   const logging = rows.filter((row) => row.week > 0).length;
   const pendingTotal = rows.reduce((sum, row) => sum + row.pending, 0);
   const weekLabel = isThisWeek ? 'This week' : `Week of ${fmtShortDate(weekStart)}`;
@@ -540,7 +561,7 @@ function TeamHours({
       className: 'hidden xl:table-cell',
       sortValue: (row) => row.last ?? '',
       render: (row) => (
-        <span className="text-xs text-zinc-400">{row.last ? fmtShortDate(new Date(row.last)) : 'Never'}</span>
+        <span className="text-xs text-zinc-400">{row.last ? formatDay(row.last) : 'Never'}</span>
       ),
     },
   ];
@@ -558,8 +579,8 @@ function TeamHours({
         label="Team hours"
         loading={loading}
         stats={[
-          { label: weekLabel, value: weekTotal > 0 ? fmtHours(weekTotal) : null, empty: '0h' },
-          { label: 'Last 30 days', value: monthTotal > 0 ? fmtHours(monthTotal) : null, empty: '0h' },
+          { label: weekLabel, value: weekTotal > 0 ? fmtHours(weekTotal) : null, empty: '0h', context: splitWords(weekTotal, weekInternal) },
+          { label: 'Last 30 days', value: monthTotal > 0 ? fmtHours(monthTotal) : null, empty: '0h', context: splitWords(monthTotal, monthInternal) },
           { label: 'People logging', value: `${logging} of ${rows.length}`, context: isThisWeek ? 'this week' : 'that week' },
           showPending && {
             label: 'Waiting for review',

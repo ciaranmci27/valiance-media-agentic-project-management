@@ -60,7 +60,7 @@ export default function BillingCalendarPage() {
   };
   const drafted = visible.filter((item) => item.status === 'draft').length;
 
-  const back = <HeaderBack href="/finances">Finances</HeaderBack>;
+  const back = <HeaderBack href="/finances?tab=invoices">Invoices</HeaderBack>;
 
   return (
     <div className="animate-fadeIn min-h-screen">
@@ -128,7 +128,7 @@ export default function BillingCalendarPage() {
                 compact
                 icon={<CalendarClock />}
                 title="Nothing bills on its own in this range"
-                description="Add a retainer or schedule hourly drafts on a project's Invoices tab to see what is coming."
+                description="Add a retainer or schedule hourly drafts on a project's Billing tab to see what is coming."
               />
             ) : (
               <BillingForecastList

@@ -23,8 +23,10 @@ export async function GET(
   }
 
   // `?theme=paper` asks for the print version on white; the dark canvas is the default.
-  const theme = new URL(req.url).searchParams.get('theme') === 'paper' ? 'paper' : 'dark';
-  const attachment = await buildInvoicePdfAttachment(projectId, invoiceId, auth.data.memberId, theme);
+  // `?as=sent` is the copy an email carries, where a draft already reads as sent.
+  const query = new URL(req.url).searchParams;
+  const theme = query.get('theme') === 'paper' ? 'paper' : 'dark';
+  const attachment = await buildInvoicePdfAttachment(projectId, invoiceId, auth.data.memberId, theme, query.get('as') === 'sent');
   if ('error' in attachment) {
     return NextResponse.json({ error: attachment.error }, { status: 400 });
   }

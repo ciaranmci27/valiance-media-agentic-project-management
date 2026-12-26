@@ -20,7 +20,7 @@ import { forbidden } from './errors';
  *   contacts.manage and is made inline when one is sent.
  */
 
-export const BILLING_FIELDS = ['hourly_rate', 'budget_type', 'budget_value', 'billing_address', 'billing_email', 'tax_rate', 'invoice_pdf_options', 'client_time_billing'] as const;
+export const BILLING_FIELDS = ['bills_client', 'fixed_price', 'hourly_rate', 'budget_type', 'budget_value', 'billing_address', 'billing_email', 'tax_rate', 'invoice_pdf_options', 'client_time_billing'] as const;
 export const AGENT_FIELDS = ['autonomous_enabled', 'auto_merge_enabled', 'integration_branch', 'production_branch', 'suggestions_per_cycle', 'suggestion_queue_cap', 'audit_interval_hours', 'sensitive_paths', 'repo_path'] as const;
 export const CORE_FIELDS = ['name', 'description', 'color', 'status', 'start_date', 'due_date', 'lead_id', 'project_brief', 'delivery_health', 'health_note', 'schedule_calendar', 'hourly_tracking', 'time_tracking_enabled'] as const;
 const WRITABLE_FIELDS = new Set<string>([...CORE_FIELDS, ...BILLING_FIELDS, ...AGENT_FIELDS]);

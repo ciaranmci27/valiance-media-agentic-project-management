@@ -45,6 +45,8 @@ interface StatStripProps {
   layout?: 'standard' | 'summary';
   /** Inside a card already: no surface of its own, edges aligned to the card's content. */
   bare?: boolean;
+  /** A section of a card that has the surface: standard padding, hairlines its full height, context in full. */
+  flush?: boolean;
   /** Values show as placeholders while the figures load; labels stay. */
   loading?: boolean;
   /** Names the list for screen readers. */
@@ -108,7 +110,7 @@ function fitFor(items: Stat[], bare: boolean, summary: boolean) {
  * never becomes a grid of separate tiles, so an odd stat is never left alone
  * on a row.
  */
-export function StatStrip({ stats, layout = 'standard', bare = false, loading = false, label, className = '' }: StatStripProps) {
+export function StatStrip({ stats, layout = 'standard', bare = false, flush = false, loading = false, label, className = '' }: StatStripProps) {
   const items = stats.filter((stat): stat is Stat => !!stat);
   if (items.length === 0) return null;
   const summary = layout === 'summary';
@@ -119,12 +121,12 @@ export function StatStrip({ stats, layout = 'standard', bare = false, loading = 
       data-row={fit.row}
       data-grid={fit.grid}
       style={{ '--strip-n': items.length, '--strip-g': fit.columns } as CSSProperties}
-      className={`@container/stat-strip min-w-0 ${bare ? '' : 'glass-card rounded-xl overflow-hidden'} ${className}`}
+      className={`@container/stat-strip min-w-0 ${flush ? 'overflow-hidden' : bare ? '' : 'glass-card rounded-xl overflow-hidden'} ${className}`}
     >
       <ul
         aria-label={label}
         aria-busy={loading || undefined}
-        className={`flex flex-col [--strip-cols:var(--strip-g)] strip-row:grid strip-row:grid-cols-[repeat(var(--strip-cols),minmax(0,1fr))] strip-row:divide-y-0 strip-row:overflow-hidden strip-line:[--strip-cols:var(--strip-n)] ${
+        className={`flex flex-col [--strip-cols:var(--strip-g)] strip-row:grid strip-row:grid-cols-[repeat(var(--strip-cols),minmax(0,1fr))] strip-row:divide-y-0 strip-row:overflow-hidden strip-line:[--strip-cols:var(--strip-n)] ${flush ? 'h-full' : ''} ${
           // Bare strips line their stats up with the card's content edges.
           summary ? 'gap-y-1.5 py-3.5 strip-row:gap-y-4 strip-row:py-4' :
             'divide-y divide-white/[0.06] ' + (bare ? '-my-2.5 strip-row:-mx-4 strip-row:-my-3' : '')
@@ -134,7 +136,7 @@ export function StatStrip({ stats, layout = 'standard', bare = false, loading = 
           const key = stat.id ?? (typeof stat.label === 'string' ? stat.label : String(index));
           const Icon = stat.icon;
           const interactive = !!stat.href || !!stat.onSelect;
-          const pad = summary ? 'px-4 lg:px-5' : bare ? 'py-2.5 strip-row:px-4 strip-row:py-3' : 'px-4 py-3 strip-row:px-5 strip-row:py-4';
+          const pad = summary ? 'px-4 lg:px-5' : bare ? 'py-2.5 strip-row:px-4 strip-row:py-3' : flush ? 'px-4 py-3 lg:px-5 strip-row:py-4' : 'px-4 py-3 strip-row:px-5 strip-row:py-4';
           const cellClass = `relative grid h-full w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 text-left [grid-template-areas:'label_value''context_value'] strip-row:content-start strip-row:items-start strip-row:gap-x-3 strip-row:[grid-template-areas:'label_label''value_spark''context_context'] ${pad} ${
             interactive
               ? `transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 ${
@@ -177,7 +179,7 @@ export function StatStrip({ stats, layout = 'standard', bare = false, loading = 
                 </span>
               )}
               {(stat.context || stat.change) && !loading && (
-                <span className="[grid-area:context] block min-w-0 truncate text-xs text-zinc-500 strip-row:mt-0.5 strip-row:line-clamp-2 strip-row:whitespace-normal">
+                <span className={`[grid-area:context] block min-w-0 truncate text-xs text-zinc-500 strip-row:mt-0.5 strip-row:whitespace-normal ${flush ? 'strip-row:overflow-visible' : 'strip-row:line-clamp-2'}`}>
                   {stat.change && <ChangeMark change={stat.change} />}
                   {stat.change ? stat.change.against ?? stat.context : stat.context}
                 </span>

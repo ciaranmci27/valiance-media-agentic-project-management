@@ -10,7 +10,7 @@ import { budgetAlertsEnabled } from '@/lib/api/budget-alerts';
 import { resolveProjectHourlyRate, TIME_ENTRY_SELECT, mapTimeEntryRow } from '@/lib/supabase/queries';
 import { assertTasksInProject, replaceEntryTaskLinks, withLiveTaskIds } from '@/lib/api/task-guards';
 import { apiKeyAllows, sanitizeTimeEntryForAccess } from '@/lib/api/access';
-import { hasOwnBillingRate, OTHERS_TIME_MESSAGE, retimeEntry, timeReach } from '@/lib/api/time-entries';
+import { correctApproved, hasOwnBillingRate, holdMessage, OTHERS_TIME_MESSAGE, readEntryHold, retimeEntry, timeReach } from '@/lib/api/time-entries';
 import {
   APPROVED_ENTRY_LOCKED_MESSAGE,
   INVOICED_WORK_TYPE_LOCKED_MESSAGE,
@@ -55,11 +55,20 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
   const canManageAll = apiKeyAllows(access, scopes, 'time.manage_all');
   const reach = timeReach(access, scopes, teamMemberId);
   if (!reach.canChange(before)) throw notFound('Time entry');
-  if (!canManageAll && before.approval_status === 'approved' && approvedEntryLocked(access)) {
-    // Approval locks the time and money, not the notes: the description and
-    // linked tasks stay editable by the entry's own member.
-    const locked = lockedApprovedFields(body as Record<string, unknown>);
-    if (locked.length > 0) throw badRequest(`${APPROVED_ENTRY_LOCKED_MESSAGE} (not ${locked.join(', ')})`);
+  // Approval locks the time and money, not the notes. People still correct
+  // their own approved time until it is invoiced or paid out, and it goes back
+  // for approval; an agent's was converted to billed time and stays.
+  const locked = before.approval_status === 'approved' && approvedEntryLocked(access) ? lockedApprovedFields(body as Record<string, unknown>) : [];
+  let corrects = false;
+  if (locked.length > 0 && reach.own.includes(before.member_id)) {
+    const { data: member, error: memberError } = await supabase.from('team_members').select('role').eq('id', before.member_id).single();
+    if (memberError) throw memberError;
+    corrects = member.role !== 'agent' && member.role !== 'owner';
+  }
+  if (locked.length > 0 && !corrects && !canManageAll) throw badRequest(`${APPROVED_ENTRY_LOCKED_MESSAGE} (not ${locked.join(', ')})`);
+  if (corrects) {
+    const hold = await readEntryHold(supabase, entryId);
+    if (hold) throw conflict(`This time entry is locked. ${holdMessage(hold)}`, { reason: 'time_locked' });
   }
 
   const patch: Record<string, unknown> = { ...(body as Record<string, unknown>) };
@@ -106,10 +115,10 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
   // Observed live: the dev agent linking a task to the day's billing session
   // got a 500 and blocked. No columns to change means fetch, not update.
   let updated;
-  if (Object.keys(patch).length > 0) {
+  const write = async (approval: Record<string, unknown> = {}) => {
     let query = supabase
       .from('project_time_entries')
-      .update(patch as any)
+      .update({ ...patch, ...approval } as any)
       .eq('id', entryId)
       .eq('project_id', id)
       .is('deleted_at', null);
@@ -123,7 +132,11 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
     if (error && /^(Invoiced|Approved) time entry .* locked$/.test(error.message)) throw conflict(error.message, { reason: 'time_locked' });
     if (error) throw error;
     if (!data) throw conflict('This entry changed while it was being edited. Read it again, then retry.', { reason: 'entry_changed' });
-    updated = data;
+    return data;
+  };
+  if (Object.keys(patch).length > 0) {
+    const timeChanges = ['start_time', 'end_time', 'segments'].some((key) => key in patch) || (!!patch.work_type && patch.work_type !== (before.work_type || 'client'));
+    updated = corrects && timeChanges ? await correctApproved(supabase, before, write) : await write();
   } else {
     const { data, error } = await supabase
       .from('project_time_entries')

@@ -14,7 +14,7 @@ import {
   demoTeam, demoContacts, demoContactEmails, demoProjects, demoProjectContacts, demoTasks,
   demoLeads, demoLeadInteractions, demoLeadProposals, demoLeadFields,
   demoLeadContacts, demoActivities,
-  demoPortalSettings, demoPortalUpdates, demoPortalUpdateAttachments, demoEntityFiles, demoTimeEntries,
+  demoPortalSettings, demoPortalUpdates, demoPortalUpdateAttachments, demoEntityFiles, demoTimeEntries, demoPayrollData,
   demoProjectGoals, demoTaskSuggestions, demoAgentActivity, demoProjectInvoices, demoReminders, demoTaskTemplates,
   demoProjectSections, demoProjectSectionTemplateRuns,
 } from '@/lib/demo-data';
@@ -122,12 +122,16 @@ import { homeOnlyProject, homeOnlyScope, type ProjectsModeView } from '@/lib/hom
 import { companyReportIssue } from '@/lib/finance/finance-views';
 import { earningsSource, memberEarnings, payrollRead } from '@/lib/finance/payroll-read';
 import { DEFAULT_ITEM_COLOR } from '@/lib/brand';
-import { findStalePausedEntries, isStalePause } from '@/lib/time-entry-utils';
+import { findStalePausedEntries } from '@/lib/time-entry-utils';
+import { entryHold } from '@/lib/time-entry-lock';
+import { profileTimeZone } from '@/lib/time-zone';
+import { refreshedTime } from '@/lib/time-writes';
+import { useTimeTracking, type TimeTracking } from '@/lib/use-time-tracking';
 import { PortalAttachmentError } from './portal-update-error';
 import { hasPermission, canOpenInbox, canReadTasks, isModuleEnabled } from '@/lib/access-control';
 import { loadRetainerFinanceInputs } from '@/lib/finance/use-retainer-finance';
 import { rollbackScope } from '@/lib/optimistic';
-import { cancel as cancelOutboxEntry, enqueue, findWaiting, itemLanded, overlayPatches, registerOutboxKind, startOutbox, useOutboxKind } from '@/lib/action-outbox';
+import { cancel as cancelOutboxEntry, enqueue, findWaiting, itemLanded, outboxEntries, overlayPatches, registerOutboxKind, startOutbox, useOutboxKind } from '@/lib/action-outbox';
 // Registers the Inbox's outbox handlers before anything saved is replayed.
 import '@/lib/communications/inbox-client';
 import { INBOX_TABLES, INBOX_UPDATED_EVENT } from '@/lib/communications/inbox-types';
@@ -139,7 +143,6 @@ import { workspaceApi } from '@/lib/agent-workspace';
 import { assignTemplateKeys, keyDatesOf, mainKeyDate, planRun, plannedDateIssues, RUNNER, type PlannedTask, type RunTaskTemplateInput, type TaskTemplateRunResult } from '@/lib/task-templates';
 import { toLocalDateString } from '@/lib/date-utils';
 import { agentRefusalWords } from '@/lib/agent-refusal';
-import { profileTimeZone } from '@/lib/time-zone';
 
 // A refused move to Trash says why (time on an invoice, payments from an
 // accounting connection, no permission); anything else gets the fallback.
@@ -288,6 +291,12 @@ const TRASH_SIDE_SLICES: Partial<Record<string, RealtimeSlice[]>> = {
   invoice_payments: ['invoices'],
 };
 
+// Tables that change what another slice shows: an invoice says which hours are fixed.
+const REALTIME_SIDE_SLICES: Partial<Record<string, RealtimeSlice[]>> = {
+  project_invoices: ['timeEntries'],
+  invoice_time_entry_allocations: ['timeEntries'],
+};
+
 const NO_LONGER_IN_TRASH = 'This is no longer in Trash. Someone may have restored it already.';
 
 function trashSlices(recordType: string): RealtimeSlice[] {
@@ -303,7 +312,7 @@ const REALTIME_DEBOUNCE_MS = 400;
 // events missed while the websocket was suspended (laptop sleep, mobile).
 const REALTIME_CATCHUP_AFTER_MS = 60_000;
 
-interface AppContextType {
+interface AppContextType extends TimeTracking {
   // Data
   /**
    * Every project this person can read, hidden or not. Lookups, money and
@@ -342,7 +351,6 @@ interface AppContextType {
   portalUpdates: PortalUpdate[];
   entityFiles: EntityFile[];
   apiKeys: ApiKey[];
-  timeEntries: TimeEntry[];
   projectCredentials: ProjectCredentialListItem[];
   projectInvoices: ProjectInvoice[];
   businessSettings: BusinessSettings | null;
@@ -578,22 +586,16 @@ interface AppContextType {
   getGoalsByProject: (projectId: string) => ProjectGoal[];
   getSuggestionsByGoal: (goalId: string) => TaskSuggestion[];
 
-  // Time Entry CRUD
-  addTimeEntry: (entry: Omit<TimeEntry, 'id' | 'created_at' | 'updated_at'>) => void;
-  updateTimeEntry: (id: string, updates: Partial<Pick<TimeEntry, 'member_id' | 'start_time' | 'end_time' | 'segments' | 'description' | 'work_type' | 'task_ids'>>, options?: { silent?: boolean }) => void;
-  deleteTimeEntry: (id: string) => Promise<boolean>;
+  // Time tracking (the rest is TimeTracking, lib/use-time-tracking)
   getTimeEntriesByProject: (projectId: string) => TimeEntry[];
-  startTimer: (projectId: string, memberId: string, description?: string, customStartTime?: string, workType?: 'client' | 'internal', taskIds?: string[]) => void;
-  pauseTimer: (entryId: string, extra?: Partial<Pick<TimeEntry, 'description'>>) => void;
-  resumeTimer: (entryId: string) => void;
-  stopTimer: (entryId: string, extra?: Partial<Pick<TimeEntry, 'description'>>) => void;
-  resumeStoppedTimer: (entryId: string) => Promise<boolean>;
-  getRunningTimer: (projectId: string, memberId?: string) => TimeEntry | undefined;
 
   // Credential CRUD
   addCredential: (projectId: string, data: { label: string; category: string; fields: Record<string, string> }) => Promise<ProjectCredentialListItem | undefined>;
   updateCredential: (id: string, data: { label?: string; category?: string; fields?: Record<string, string> }) => Promise<boolean>;
   deleteCredential: (id: string) => Promise<boolean>;
+  /** Who else can open it, replacing the list. False when it was not saved. */
+  shareCredential: (id: string, memberIds: string[]) => Promise<boolean>;
+  /** Its values, or null when they could not be read (the caller says so). */
   revealCredential: (id: string) => Promise<CredentialPayload | null>;
   getCredentialsByProject: (projectId: string) => ProjectCredentialListItem[];
 
@@ -672,7 +674,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [portalUpdateAttachments, setPortalUpdateAttachmentsState] = useState<PortalUpdateAttachment[]>([]);
   const [entityFiles, setEntityFilesState] = useState<EntityFile[]>([]);
   const [apiKeys, setApiKeys] = useState<ApiKey[]>([]);
-  const [timeEntries, setTimeEntriesState] = useState<TimeEntry[]>([]);
+  // The server's rows; what shows has the writes still waiting laid over them (useTimeTracking).
+  const [timeRows, setTimeRowsState] = useState<TimeEntry[]>([]);
+  const timeRowsRef = useRef<TimeEntry[]>([]);
   const [projectCredentials, setProjectCredentialsState] = useState<ProjectCredentialListItem[]>([]);
   const [projectInvoices, setProjectInvoicesState] = useState<ProjectInvoice[]>([]);
   const [businessSettings, setBusinessSettings] = useState<BusinessSettings | null>(null);
@@ -743,7 +747,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const setPortalUpdates = (value: SetStateAction<PortalUpdate[]>) => { markSliceMutated('portal'); setPortalUpdatesState(value); };
   const setPortalUpdateAttachments = (value: SetStateAction<PortalUpdateAttachment[]>) => { markSliceMutated('portal'); setPortalUpdateAttachmentsState(value); };
   const setEntityFiles = (value: SetStateAction<EntityFile[]>) => { markSliceMutated('files'); setEntityFilesState(value); };
-  const setTimeEntries = (value: SetStateAction<TimeEntry[]>) => { markSliceMutated('timeEntries'); setTimeEntriesState(value); };
+  const setTimeRows = (value: SetStateAction<TimeEntry[]>) => {
+    markSliceMutated('timeEntries');
+    timeRowsRef.current = typeof value === 'function' ? value(timeRowsRef.current) : value;
+    setTimeRowsState(timeRowsRef.current);
+  };
   const setProjectCredentials = (value: SetStateAction<ProjectCredentialListItem[]>) => { markSliceMutated('credentials'); setProjectCredentialsState(value); };
   const setProjectInvoices = (value: SetStateAction<ProjectInvoice[]>) => { markSliceMutated('invoices'); setProjectInvoicesState(value); };
   const setProjectGoals = (value: SetStateAction<ProjectGoal[]>) => { markSliceMutated('goals'); setProjectGoalsState(value); };
@@ -885,7 +893,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setPortalUpdates([...demoPortalUpdates]);
       setPortalUpdateAttachments([...demoPortalUpdateAttachments]);
       setEntityFiles([...demoEntityFiles]);
-      setTimeEntries([...demoTimeEntries]);
+      setTimeRows([...demoTimeEntries]);
       setProjectInvoices([...demoProjectInvoices]);
       setReminders(demoReminders());
       setProjectCredentials([]);
@@ -1036,13 +1044,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // (crossed a midnight AND paused 4h+). This runs silently so users
         // don't see yesterday's paused state on load.
         const staleEntries = findStalePausedEntries(timeEntriesData, (entry) => {
-          // Own entries judge "yesterday" by the browser's clock: the profile
-          // timezone is an unreliable 'UTC' default with no settings UI.
-          // Teammates keep their profile timezone, with the age floor in
-          // isStalePause absorbing that default's skew.
-          if (entry.member_id === teamMemberId) return undefined;
-          return teamData.find(m => m.id === entry.member_id)?.timezone;
-        });
+          const member = teamData.find(m => m.id === entry.member_id);
+          // The person's own day is their profile zone; teammates' zones may be the unset
+          // default, whose skew the age floor in isStalePause absorbs.
+          return entry.member_id === teamMemberId ? profileTimeZone(member) : member?.timezone;
+        // A change still waiting to be sent decides what the entry is, not this.
+        }).filter(entry => !outboxEntries().some(waiting => waiting.targets.includes(entry.id)));
         if (staleEntries.length > 0) {
           await Promise.all(staleEntries.map(async (entry) => {
             const lastEnd = entry.segments[entry.segments.length - 1]?.end;
@@ -1051,7 +1058,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
               const response = await fetch('/api/workspace/time-entries', {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ id: entry.id, end_time: lastEnd }),
+                body: JSON.stringify({ id: entry.id, action: 'stop', at: lastEnd }),
               });
               if (!response.ok) throw new Error('Failed to finalize stale time entry');
               // Mutate the local copy so the first paint already reflects finalization
@@ -1061,7 +1068,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             }
           }));
         }
-        setTimeEntries(timeEntriesData);
+        setTimeRows(current => refreshedTime(current, timeEntriesData));
 
         setProjectCredentials(projectCredentialsData);
         setBusinessSettings(businessSettingsData);
@@ -1219,11 +1226,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             // Timer buttons write far faster than a refetch round-trip, which
             // is why this slice is the one that visibly lost the race.
             if (superseded()) break;
-            // An entry with timer writes still in flight keeps its local
-            // state: the refetch can land between "describe" and "stop" and
-            // would flip a just-stopped timer back to running for a moment.
-            setTimeEntries(prev => rows.map(row =>
-              pendingEntryWrites.current.has(row.id) ? (prev.find(p => p.id === row.id) ?? row) : row));
+            setTimeRows(current => refreshedTime(current, rows));
           }
           break;
         case 'credentials':
@@ -1485,6 +1488,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const slice = REALTIME_TABLE_SLICES[payload.table];
         if (!slice) return;
         queue(slice, payload);
+        REALTIME_SIDE_SLICES[payload.table]?.forEach(side => queue(side));
       })
       .subscribe((status, err) => {
         if (disposed) return;
@@ -1588,6 +1592,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ));
     if (skipSupabase) return true;
 
+    // What the server said about a refused save, else a plain line.
+    let reason = 'Failed to update project';
     try {
       const response = await fetch('/api/workspace/projects', {
         method: 'PATCH',
@@ -1595,7 +1601,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         body: JSON.stringify({ id, ...updates }),
       });
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || 'Failed to update project');
+      if (!response.ok) {
+        reason = payload.error || reason;
+        throw new Error(reason);
+      }
       setProjects(current => current.map(project => project.id === id ? payload.data as Project : project));
 
       // Auto-sync portal slug when project name changes
@@ -1651,7 +1660,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return true;
     } catch {
       setProjects(rollbackScope(prev, proj => proj.id === id));
-      toast('error', 'Failed to update project');
+      toast('error', reason);
       return false;
     }
   };
@@ -3536,11 +3545,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const result = await res.json();
       setProjectCredentials(prev => prev.map(c => c.id === optimisticId ? result.data : c));
       const project = projects.find(p => p.id === projectId);
-      notify(allMemberIds(), 'New credential added', `${actorName()} added a credential to "${project?.name || 'project'}".`, `/projects/${projectId}`, 'project', projectId, 'portal_settings');
+      notify(allMemberIds(), 'New key added', `${actorName()} added a key to "${project?.name || 'project'}".`, `/projects/${projectId}`, 'project', projectId, 'portal_settings');
       return result.data;
     } catch {
       setProjectCredentials(prev => prev.filter(c => c.id !== optimisticId));
-      toast('error', 'Failed to save credential');
+      toast('error', 'Could not save the key. Try again.');
       return undefined;
     }
   };
@@ -3564,15 +3573,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       });
       if (!res.ok) throw new Error();
       const result = await res.json();
-      setProjectCredentials(creds => creds.map(c => c.id === id ? result.data : c));
+      // The answer is the key's own row, without who it is shared with.
+      setProjectCredentials(creds => creds.map(c => c.id === id ? { ...c, ...result.data } : c));
       if (existing) {
         const project = projects.find(p => p.id === existing.project_id);
-        notify(allMemberIds(), 'Credential updated', `${actorName()} updated a credential in "${project?.name || 'project'}".`, `/projects/${existing.project_id}`, 'project', existing.project_id, 'portal_settings');
+        notify(allMemberIds(), 'Key updated', `${actorName()} updated a key in "${project?.name || 'project'}".`, `/projects/${existing.project_id}`, 'project', existing.project_id, 'portal_settings');
       }
       return true;
     } catch {
       setProjectCredentials(rollbackScope(prev, c => c.id === id));
-      toast('error', 'Failed to update credential');
+      toast('error', 'Could not save the key. Try again.');
       return false;
     }
   };
@@ -3582,7 +3592,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const existing = projectCredentials.find(c => c.id === id);
     setProjectCredentials(creds => creds.filter(c => c.id !== id));
     if (skipSupabase) {
-      trashInDemo('project_credentials', id, existing?.label ?? 'Credential', projectName(existing?.project_id), existing?.project_id ?? null,
+      trashInDemo('project_credentials', id, existing?.label ?? 'Key', projectName(existing?.project_id), existing?.project_id ?? null,
         () => setProjectCredentials(rollbackScope(prev, c => c.id === id)));
       return true;
     }
@@ -3592,12 +3602,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!res.ok) throw new Error();
       if (existing) {
         const project = projects.find(p => p.id === existing.project_id);
-        notify(allMemberIds(), 'Credential moved to Trash', `${actorName()} moved a credential on "${project?.name || 'project'}" to Trash.`, `/projects/${existing.project_id}`, 'project', existing.project_id, 'portal_settings');
+        notify(allMemberIds(), 'Key moved to Trash', `${actorName()} moved a key on "${project?.name || 'project'}" to Trash.`, `/projects/${existing.project_id}`, 'project', existing.project_id, 'portal_settings');
       }
       return true;
     } catch {
       setProjectCredentials(rollbackScope(prev, c => c.id === id));
-      toast('error', 'Failed to delete credential');
+      toast('error', 'Could not move the key to Trash');
+      return false;
+    }
+  };
+
+  const shareCredential = async (id: string, memberIds: string[]): Promise<boolean> => {
+    try {
+      if (!skipSupabase) {
+        const res = await fetch('/api/workspace/credentials', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ credential_id: id, member_ids: memberIds }),
+        });
+        if (!res.ok) return false;
+      }
+      setProjectCredentials(creds => creds.map(c => c.id === id ? { ...c, shared_member_ids: memberIds } : c));
+      return true;
+    } catch {
       return false;
     }
   };
@@ -3612,7 +3639,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const result = await res.json();
       return result.data;
     } catch {
-      toast('error', 'Failed to reveal credential');
       return null;
     }
   };
@@ -3730,293 +3756,40 @@ export function AppProvider({ children }: { children: ReactNode }) {
       .catch(() => {});
   };
 
-  // Time Entry CRUD
-  const addTimeEntry = async (entry: Omit<TimeEntry, 'id' | 'created_at' | 'updated_at'>) => {
-    const optimisticId = clientUuid();
-    const now = new Date().toISOString();
-    const optimistic: TimeEntry = {
-      ...entry,
-      id: optimisticId,
-      created_at: now,
-      updated_at: now,
-    };
-    setTimeEntries(prev => [optimistic, ...prev]);
-    if (skipSupabase) return;
-
-    try {
-      // keepalive for parity with updateTimeEntry: a timer start clicked on
-      // the way out the door should survive the tab closing.
-      const response = await fetch('/api/workspace/time-entries', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(entry),
-        keepalive: true,
-      });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || 'Failed to add time entry');
-      const created = payload.data as TimeEntry;
-      setTimeEntries(prev => prev.map(te => te.id === optimisticId ? created : te));
-      const project = projects.find(p => p.id === entry.project_id);
-      notify(allMemberIds(), `Time logged on "${project?.name || 'project'}"`, `${actorName()} logged time.`, `/projects/${entry.project_id}`, 'project', entry.project_id, 'time_entries');
-      triggerBudgetAlerts(entry.project_id);
-    } catch (err) {
-      setTimeEntries(prev => prev.filter(te => te.id !== optimisticId));
-      toast('error', 'Failed to add time entry');
-    }
-  };
-
-  // Per-entry write chain. Timer transitions fire PATCHes in quick succession
-  // (describe -> pause, pause -> resume, resume -> stop), and responses used to
-  // apply in ARRIVAL order: a slow earlier response could land after a faster
-  // later one and revert the newer state locally, flipping the UI back to
-  // Paused after a Resume and inviting a second click that rewrote the
-  // segments again. Chaining per entry keeps requests and their responses in
-  // issue order; entries never contend with each other.
-  const entryWriteChains = useRef(new Map<string, Promise<void>>());
-  // Writes queued per entry and not yet answered. Only the LAST answer is
-  // applied: an earlier response (the description save sent just before a
-  // Stop) still carries the old open timer, and applying it flashed the
-  // stopped timer back to running and refilled the form.
-  const pendingEntryWrites = useRef(new Map<string, number>());
-
-  const updateTimeEntry = async (
-    id: string,
-    updates: Partial<Pick<TimeEntry, 'member_id' | 'start_time' | 'end_time' | 'segments' | 'description' | 'work_type' | 'task_ids'>>,
-    options: { silent?: boolean } = {},
-  ) => {
-    const existing = timeEntries.find(te => te.id === id);
-    setTimeEntries(te => te.map(entry =>
-      entry.id === id ? { ...entry, ...updates, updated_at: new Date().toISOString() } : entry
-    ));
-    if (skipSupabase) return;
-
-    pendingEntryWrites.current.set(id, (pendingEntryWrites.current.get(id) ?? 0) + 1);
-    const settle = () => {
-      const left = (pendingEntryWrites.current.get(id) ?? 1) - 1;
-      if (left > 0) pendingEntryWrites.current.set(id, left);
-      else pendingEntryWrites.current.delete(id);
-      return left === 0;
-    };
-    const send = async () => {
-      try {
-        // keepalive lets the request outlive the page. Without it, clicking
-        // Stop and closing the tab aborted the PATCH after the optimistic UI
-        // already showed the timer stopped, and the server kept billing all
-        // night. The payloads here are far under the keepalive 64KB cap.
-        const response = await fetch('/api/workspace/time-entries', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id, ...updates }),
-          keepalive: true,
-        });
-        const payload = await response.json();
-        if (!response.ok) throw new Error(payload.error || 'Failed to update time entry');
-        const updated = payload.data as TimeEntry;
-        if (settle()) setTimeEntries(entries => entries.map(entry => entry.id === id ? updated : entry));
-        if (!options.silent && existing) {
-          const project = projects.find(p => p.id === existing.project_id);
-          notify(allMemberIds(), `Time entry updated on "${project?.name || 'project'}"`, `${actorName()} updated a time entry.`, `/projects/${existing.project_id}`, 'project', existing.project_id, 'time_entries');
-        }
-        // Only time fields can move budget usage; description edits (debounced
-        // while typing) must not trigger a server-side evaluation each keystroke
-        const affectsBudget = 'segments' in updates || 'start_time' in updates || 'end_time' in updates;
-        if (existing && affectsBudget) triggerBudgetAlerts(existing.project_id);
-      } catch (err) {
-        // Restore just this entry. Reverting the whole array (what this used to
-        // do) also discarded any other row that changed while the request was
-        // in flight - a teammate's timer, or a second edit of your own.
-        // A later queued write still owns the entry; its answer decides.
-        if (settle() && existing) setTimeEntries(te => te.map(entry => (entry.id === id ? existing : entry)));
-        toast('error', err instanceof Error ? err.message : 'Failed to update time entry');
-      }
-    };
-    // send() never rejects (errors are handled inside), so the chain is safe
-    // to extend without a catch link.
-    const chained = (entryWriteChains.current.get(id) ?? Promise.resolve()).then(send);
-    entryWriteChains.current.set(id, chained);
-    try {
-      await chained;
-    } finally {
-      if (entryWriteChains.current.get(id) === chained) entryWriteChains.current.delete(id);
-    }
-  };
-
-  const deleteTimeEntry = async (id: string) => {
-    const existing = timeEntries.find(te => te.id === id);
-    if (skipSupabase) {
-      const prev = timeEntries;
-      setTimeEntries(te => te.filter(entry => entry.id !== id));
-      trashInDemo('project_time_entries', id, existing?.description?.trim() || 'Time entry', projectName(existing?.project_id), existing?.project_id ?? null,
-        () => setTimeEntries(rollbackScope(prev, entry => entry.id === id)));
-      return true;
-    }
-
-    try {
-      const response = await fetch(`/api/workspace/time-entries?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
-      if (!response.ok) {
-        const payload = await response.json();
-        if (response.status === 403 || response.status === 409) throw new TrashError(response.status === 403 ? 'forbidden' : 'blocked', payload.error);
-        throw new Error(payload.error || 'Failed to delete time entry');
-      }
-      setTimeEntries(te => te.filter(entry => entry.id !== id));
-      if (existing) {
-          const project = projects.find(p => p.id === existing.project_id);
-          notify(allMemberIds(), `Time entry moved to Trash on "${project?.name || 'project'}"`, `${actorName()} moved a time entry to Trash.`, `/projects/${existing.project_id}`, 'project', existing.project_id, 'time_entries');
-      }
-      return true;
-    } catch (err) {
-      toast('error', trashFailure(err, 'Failed to delete time entry'));
-      return false;
-    }
-  };
+  // Demo invoices and payouts name their hours; the server says it for everyone else.
+  const heldTimeRows = useMemo(() => {
+    if (!isDemoMode) return timeRows;
+    return timeRows.map(row => ({ ...row, held: entryHold({
+      invoices: projectInvoices.filter(invoice => invoice.time_allocations?.some(slice => slice.time_entry_id === row.id)).map(invoice => ({ project_invoices: invoice })),
+      payouts: demoPayrollData.allocations.filter(slice => slice.time_entry_id === row.id)
+        .map(slice => ({ team_member_payouts: demoPayrollData.payouts.find(payout => payout.id === slice.payout_id) ?? null })),
+    }) }));
+  }, [isDemoMode, timeRows, projectInvoices]);
+  const timeTracking = useTimeTracking({
+    rows: heldTimeRows,
+    rowsRef: timeRowsRef,
+    setRows: setTimeRows,
+    projects,
+    team,
+    memberId: teamMemberId,
+    demo: isDemoMode,
+    refresh: () => { void refreshSlice('timeEntries'); },
+    announce: (entry, what) => {
+      const project = projects.find(p => p.id === entry.project_id)?.name || 'project';
+      const [title, message] = {
+        logged: [`Time logged on "${project}"`, `${actorName()} logged time.`],
+        updated: [`Time entry updated on "${project}"`, `${actorName()} updated a time entry.`],
+        trashed: [`Time entry moved to Trash on "${project}"`, `${actorName()} moved a time entry to Trash.`],
+      }[what];
+      notify(allMemberIds(), title, message, `/projects/${entry.project_id}`, 'project', entry.project_id, 'time_entries');
+    },
+    timeChanged: triggerBudgetAlerts,
+    trashInDemo: (entry, restore) => trashInDemo('project_time_entries', entry.id, entry.description?.trim() || 'Time entry', projectName(entry.project_id), entry.project_id, restore),
+  });
+  const { timeEntries } = timeTracking;
 
   const getTimeEntriesByProject = (projectId: string) =>
     timeEntries.filter(te => te.project_id === projectId);
-
-  // Keys ("projectId:memberId") of timer starts whose POST is still in flight.
-  // The state-based duplicate check below cannot catch a double-click: the
-  // second click's handler runs before the optimistic entry from the first has
-  // re-rendered, so both pass the find(). A ref is synchronous.
-  const timerStartsInFlight = useRef(new Set<string>());
-
-  const startTimer = async (projectId: string, memberId: string, description = '', customStartTime?: string, workType: 'client' | 'internal' = 'client', taskIds: string[] = []) => {
-    const inFlightKey = `${projectId}:${memberId}`;
-    if (timerStartsInFlight.current.has(inFlightKey)) return;
-    // Check if this member already has an unfinalized timer (running or paused) on this project.
-    // Per-member check so multiple teammates can track simultaneously on the same project.
-    const existing = timeEntries.find(te => te.project_id === projectId && te.member_id === memberId && te.end_time === null);
-    if (existing) {
-      toast('error', 'You already have a timer running for this project');
-      return;
-    }
-
-    const startTime = customStartTime || new Date().toISOString();
-    const entry: Omit<TimeEntry, 'id' | 'created_at' | 'updated_at'> = {
-      project_id: projectId,
-      member_id: memberId,
-      start_time: startTime,
-      end_time: null,
-      segments: [{ start: startTime, end: null }],
-      hourly_rate: projects.find(project => project.id === projectId)?.hourly_rate ?? 0,
-      description,
-      work_type: workType,
-      task_ids: taskIds,
-    };
-    timerStartsInFlight.current.add(inFlightKey);
-    try {
-      await addTimeEntry(entry);
-    } finally {
-      timerStartsInFlight.current.delete(inFlightKey);
-    }
-  };
-
-  const pauseTimer = async (entryId: string, extra: Partial<Pick<TimeEntry, 'description'>> = {}) => {
-    const active = timeEntries.find(te => te.id === entryId);
-    if (!active || active.end_time !== null) return;
-    const last = active.segments[active.segments.length - 1];
-    // Already paused — no-op
-    if (!last || last.end !== null) return;
-    const pausedAt = new Date().toISOString();
-    const newSegments = [
-      ...active.segments.slice(0, -1),
-      { ...last, end: pausedAt },
-    ];
-    // Silent: pause/resume are personal state transitions, not team-visible events.
-    await updateTimeEntry(active.id, { ...extra, segments: newSegments }, { silent: true });
-  };
-
-  const resumeTimer = async (entryId: string) => {
-    const active = timeEntries.find(te => te.id === entryId);
-    if (!active || active.end_time !== null) return;
-    const last = active.segments[active.segments.length - 1];
-    // Not paused, nothing to resume
-    if (!last || last.end === null) return;
-    // Stale guard: a pause left over from a previous day should not resume
-    // into a session spanning days. Staleness is judged by the browser's
-    // clock: the UI only lets you resume your own timer from your own
-    // browser, and the profile timezone is an unreliable 'UTC' default that
-    // used to finalize fresh evening pauses. When the pause IS stale, the
-    // click still does what the button says: the old session is saved at the
-    // pause and a fresh timer starts carrying the same details. Silently
-    // ending the entry here was the "resume just ends it" bug.
-    if (isStalePause(last.end)) {
-      await updateTimeEntry(active.id, { end_time: last.end }, { silent: true });
-      const startTime = new Date().toISOString();
-      // addTimeEntry directly, not startTimer: this closure's timeEntries
-      // still holds the just-finalized entry as unfinalized, so startTimer's
-      // duplicate check would reject the restart.
-      await addTimeEntry({
-        project_id: active.project_id,
-        member_id: active.member_id,
-        start_time: startTime,
-        end_time: null,
-        segments: [{ start: startTime, end: null }],
-        hourly_rate: active.hourly_rate ?? 0,
-        description: active.description,
-        work_type: active.work_type,
-        task_ids: active.task_ids || [],
-      });
-      toast('info', 'That pause was from a previous day, so the session was saved and a new timer started');
-      return;
-    }
-    const resumedAt = new Date().toISOString();
-    const newSegments = [...active.segments, { start: resumedAt, end: null }];
-    await updateTimeEntry(active.id, { segments: newSegments }, { silent: true });
-  };
-
-  const stopTimer = async (entryId: string, extra: Partial<Pick<TimeEntry, 'description'>> = {}) => {
-    const active = timeEntries.find(te => te.id === entryId);
-    if (!active || active.end_time !== null) return;
-    // Close any open segment before finalizing so `segments` stays consistent.
-    let segments = active.segments;
-    const last = segments[segments.length - 1];
-    const nowIso = new Date().toISOString();
-    if (last && last.end === null) {
-      segments = [...segments.slice(0, -1), { ...last, end: nowIso }];
-    }
-    // end_time mirrors the last segment's end (either the nowIso we just set,
-    // or the already-present paused_at if stopping from a paused state).
-    const finalEnd = segments[segments.length - 1]?.end ?? nowIso;
-    await updateTimeEntry(active.id, { ...extra, segments, end_time: finalEnd });
-  };
-
-  // Reopen a recently stopped entry: the undo for an accidental Stop click.
-  // Appends a fresh open segment and clears end_time, so the stopped gap
-  // becomes an ordinary pause in the same session. The panel decides WHICH
-  // entry offers this (own most recent entry, stopped recently); the store
-  // enforces the invariants: the entry is finalized, and a member never has
-  // two unfinalized entries on one project. Approval state needs no handling
-  // here: the DB trigger resets a reopened entry to 'draft' and re-approves
-  // per policy on the next stop.
-  const resumeStoppedTimer = async (entryId: string): Promise<boolean> => {
-    const entry = timeEntries.find(te => te.id === entryId);
-    if (!entry || entry.end_time === null) return false;
-    const existing = timeEntries.find(te =>
-      te.project_id === entry.project_id && te.member_id === entry.member_id && te.end_time === null);
-    if (existing) {
-      toast('error', 'You already have a timer running for this project');
-      return false;
-    }
-    const resumedAt = new Date().toISOString();
-    // Legacy rows may predate segments; synthesize the closed block first so
-    // the reopened entry's elapsed time stays correct.
-    const base = entry.segments?.length
-      ? entry.segments
-      : [{ start: entry.start_time, end: entry.end_time }];
-    await updateTimeEntry(
-      entryId,
-      { end_time: null, segments: [...base, { start: resumedAt, end: null }] },
-      { silent: true },
-    );
-    return true;
-  };
-
-  const getRunningTimer = (projectId: string, memberId?: string) =>
-    timeEntries.find(te =>
-      te.project_id === projectId &&
-      te.end_time === null &&
-      (memberId === undefined || te.member_id === memberId)
-    );
 
   // API Key CRUD
   const addApiKeyAction = async (name: string, scopes: string[], expiresInDays?: number | null): Promise<string | undefined> =>
@@ -5012,7 +4785,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       portalUpdates,
       entityFiles,
       apiKeys,
-      timeEntries,
       projectCredentials,
       loading,
       invoicesLoading,
@@ -5086,15 +4858,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       deleteEntityFile,
       updateEntityFileVisibility,
       getEntityFiles,
-      addTimeEntry,
-      updateTimeEntry,
-      deleteTimeEntry,
-      startTimer,
-      pauseTimer,
-      resumeTimer,
-      stopTimer,
-      resumeStoppedTimer,
-      getRunningTimer,
+      ...timeTracking,
       getTimeEntriesByProject,
       addApiKey: addApiKeyAction,
       createApiKey: createApiKeyAction,
@@ -5150,6 +4914,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addCredential,
       updateCredential,
       deleteCredential,
+      shareCredential,
       revealCredential,
       getCredentialsByProject,
       projectInvoices,

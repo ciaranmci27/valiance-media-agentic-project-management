@@ -1,10 +1,24 @@
 import type { Project, ProjectInvoice, TimeEntry } from '@/lib/types';
 import {
-  billedHourlyPool, buildUnpaidHoursLineItem, ensureLineItems, heldRangesFromInvoices, totalBillableAmount,
+  billedHourlyPool, buildUnpaidHoursLineItem, heldRangesFromInvoices, invoicedTotalsByItemType, totalBillableAmount,
 } from '@/lib/invoice-utils';
 import { toLocalDateKey } from '@/lib/date-utils';
-import { invoiceAmountPaid } from '@/lib/invoice-payments';
 import { getWorkedHours, isClientBillable } from '@/lib/time-entry-utils';
+import { hasPermission, isModuleEnabled, type AccessContext } from '@/lib/access-control';
+import { billsClient, billsHourly } from '@/lib/project-billing';
+
+/**
+ * Whether this person reads everything "Not invoiced yet" is made of: the
+ * project's rates and price, and everyone's hours when hours are billed.
+ * Without them a screen says so instead of showing a smaller figure as the
+ * whole one.
+ */
+export function canTotalNotInvoiced(access: AccessContext | null, project: Project | undefined): boolean {
+  if (!billsClient(project)) return true;
+  if (!hasPermission(access, 'billing.manage') && !hasPermission(access, 'finance.company.read')) return false;
+  if (!billsHourly(project) || !isModuleEnabled(access, 'time')) return true;
+  return hasPermission(access, 'time.read_all') || hasPermission(access, 'time.manage_all');
+}
 
 /**
  * The hours behind a project's billable total and the rates they bill at, in
@@ -33,87 +47,41 @@ export function hoursAtRatesNote(
 }
 
 /**
- * A project's billing totals: what the Billing tab's tiles show and what the
- * Overview quotes, computed in one place so the two never disagree.
- *
- * Outstanding keeps the hourly vs non-hourly rule: an hourly project owes its
- * accrued billable time (invoiced or not) minus what was paid; any other
- * project owes what was invoiced minus what was paid.
+ * How much of its budget a project has used, the same for the team and in the
+ * client's emails: approved client hours for a budget in hours; for a budget in
+ * money, those hours at their rates when hours are billed, else what sent
+ * invoices bill for the work. A draft never counts, so an email never reveals
+ * one. Pass invoices in the budget's currency.
  */
+export function projectBudgetUsed(
+  project: Project | undefined,
+  invoices: ProjectInvoice[],
+  timeEntries: TimeEntry[],
+): number {
+  const work = timeEntries.filter(isClientBillable).map((entry) => ({
+    id: entry.id, hours: getWorkedHours(entry), hourly_rate: entry.hourly_rate,
+  }));
+  if (project?.budget_type === 'hours') return work.reduce((sum, entry) => sum + entry.hours, 0);
+  if (billsHourly(project)) return totalBillableAmount(work, project?.hourly_rate ?? 0);
+  const billed = invoicedTotalsByItemType(invoices.filter((invoice) => invoice.status !== 'draft'));
+  return billed.hourly + billed.fixed + billed.recurring;
+}
+
+/** A project's budget as its screens show it. What it is owed comes from projectBillingTotals. */
 export function computeInvoiceSummary(
   project: Project | undefined,
   invoices: ProjectInvoice[],
   timeEntries: TimeEntry[],
 ) {
-  const isHourly = project?.client_time_billing
-    ? project.client_time_billing === 'hourly'
-    : (project?.hourly_tracking ?? false);
-  const hourlyRate = project?.hourly_rate ?? 0;
-  const finalizedHourEntries = isHourly
-    ? timeEntries
-        .filter(isClientBillable)
-        .map((te) => ({
-          id: te.id,
-          start_time: te.start_time,
-          end_time: te.end_time,
-          hours: getWorkedHours(te),
-          hourly_rate: te.hourly_rate,
-          description: te.description,
-        }))
-    : [];
-  const totalHours = finalizedHourEntries.reduce((sum, entry) => sum + entry.hours, 0);
-  const accruedHourlyTotal = totalBillableAmount(finalizedHourEntries, hourlyRate);
   const hasBudget = project?.budget_type != null && project?.budget_value != null;
-  const budgetType = project?.budget_type ?? null;
   const budgetValue = project?.budget_value ?? 0;
-
-  const activeInvoices = invoices.filter((inv) => inv.status !== 'cancelled');
-  const totalInvoiced = activeInvoices.reduce((sum, inv) => sum + inv.amount, 0);
-  // Part payments count their share of the amount; a paid invoice counts in full.
-  const taxRate = project?.tax_rate ?? null;
-  const totalPaid = activeInvoices.reduce((sum, inv) => sum + invoiceAmountPaid(inv, taxRate), 0);
-  let hourlyInvoiced = 0;
-  let serviceInvoiced = 0;
-  let reimbursementInvoiced = 0;
-  for (const inv of activeInvoices) {
-    for (const li of ensureLineItems(inv)) {
-      if (li.item_type === 'hourly') hourlyInvoiced += Number(li.amount) || 0;
-      else if (li.item_type === 'reimbursement') reimbursementInvoiced += Number(li.amount) || 0;
-      else serviceInvoiced += Number(li.amount) || 0;
-    }
-  }
-  const serviceLineTotal = hourlyInvoiced + serviceInvoiced;
-  // Billable = service work plus reimbursable charges the client still owes.
-  const billableTotal =
-    Math.max(accruedHourlyTotal, hourlyInvoiced) + serviceInvoiced + reimbursementInvoiced;
-  const outstanding = isHourly
-    ? Math.max(0, billableTotal - totalPaid)
-    : Math.max(0, totalInvoiced - totalPaid);
-
-  let budgetUsed = 0;
-  if (hasBudget) {
-    budgetUsed = budgetType === 'hours' ? totalHours : isHourly ? accruedHourlyTotal : serviceLineTotal;
-  }
-  const budgetPct =
-    hasBudget && budgetValue > 0 ? Math.min(100, (budgetUsed / budgetValue) * 100) : 0;
-
+  const budgetUsed = hasBudget ? projectBudgetUsed(project, invoices, timeEntries) : 0;
   return {
-    isHourly,
-    hourlyRate,
-    finalizedHourEntries,
-    totalHours,
-    accruedHourlyTotal,
     hasBudget,
-    budgetType,
+    budgetType: project?.budget_type ?? null,
     budgetValue,
-    activeInvoices,
-    totalInvoiced,
-    taxRate,
-    totalPaid,
-    billableTotal,
-    outstanding,
     budgetUsed,
-    budgetPct,
+    budgetPct: hasBudget && budgetValue > 0 ? Math.min(100, (budgetUsed / budgetValue) * 100) : 0,
   };
 }
 
@@ -130,7 +98,20 @@ export function unbilledHours(
   timeEntries: TimeEntry[],
   options: { editingId?: string | null; from?: string | null; to?: string | null; timezone?: string } = {},
 ) {
-  const { isHourly, hourlyRate, finalizedHourEntries } = computeInvoiceSummary(project, [], timeEntries);
+  const isHourly = project?.bills_client === false ? false : project?.client_time_billing
+    ? project.client_time_billing === 'hourly'
+    : (project?.hourly_tracking ?? false);
+  const hourlyRate = project?.hourly_rate ?? 0;
+  const finalizedHourEntries = isHourly
+    ? timeEntries.filter(isClientBillable).map((te) => ({
+        id: te.id,
+        start_time: te.start_time,
+        end_time: te.end_time,
+        hours: getWorkedHours(te),
+        hourly_rate: te.hourly_rate,
+        description: te.description,
+      }))
+    : [];
   const { editingId, from, to, timezone } = options;
   // Paid hourly dollars plus live hourly lines with no sessions behind them
   // (typed over by hand): both are billed, so FIFO starts after them.

@@ -650,7 +650,7 @@ async function routeChecks(db: PGlite, s: Seeded) {
     check('portal: on shows invoices and hours', portalOn.status === 200 && portalOn.body.settings.show_invoices === true && portalOn.body.invoices.length === 1 && portalOn.body.settings.show_hours === true, portalOn.body?.settings);
     await setModules(db, allBut('billing'));
     const noBilling = await openPortal();
-    check('portal: billing off leaves out invoices and money', noBilling.status === 200 && noBilling.body.settings.show_invoices === false && noBilling.body.invoices.length === 0 && noBilling.body.billing === null, { settings: noBilling.body?.settings, billing: noBilling.body?.billing });
+    check('portal: billing off leaves out invoices and money', noBilling.status === 200 && noBilling.body.settings.show_invoices === false && noBilling.body.invoices.length === 0 && noBilling.body.balance === null, { settings: noBilling.body?.settings, balance: noBilling.body?.balance });
     check('portal: billing off keeps hours', noBilling.body?.settings?.show_hours === true, noBilling.body?.settings);
     await setModules(db, allBut('time'));
     const noTime = await openPortal();

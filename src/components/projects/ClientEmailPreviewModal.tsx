@@ -1,13 +1,18 @@
 'use client';
 
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Loader2, X as XIcon, RotateCcw, Paperclip, FileText, ExternalLink } from 'lucide-react';
+import { Loader2, X as XIcon, RotateCcw, Paperclip, FileText, ExternalLink, UserPlus } from 'lucide-react';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Textarea } from '@/components/ui/inputs/Textarea';
 import { Popover } from '@/components/ui/Popover';
 import { toast } from '@/components/ui/Toast';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { demoInvoiceEmail } from '@/components/invoices/demo-invoice-email';
+import { useBrand } from '@/lib/brand/context';
+import { useDemo } from '@/lib/demo-context';
+import { useRegion } from '@/lib/region/context';
 import { useApp } from '@/lib/store';
 import type { ClientCommType, ClientCommunication } from '@/lib/types';
 
@@ -193,7 +198,10 @@ export default function ClientEmailPreviewModal(props: ClientEmailPreviewModalPr
 
 function EmailEditor(props: ClientEmailPreviewModalProps) {
   const { open, onClose, projectId, manual, pending, readonlyComm, onCompleted } = props;
-  const { getContactsByProject } = useApp();
+  const { getContactsByProject, getPrimaryClient, getContact, getProject, projectInvoices, updateInvoice, refreshData } = useApp();
+  const { isDemoMode } = useDemo();
+  const brand = useBrand();
+  const region = useRegion();
 
   const mode: 'manual' | 'pending' | 'readonly' = readonlyComm
     ? 'readonly'
@@ -238,6 +246,15 @@ function EmailEditor(props: ClientEmailPreviewModalProps) {
     metadata: readonlyComm.metadata || {},
   } : null);
   const [previewError, setError] = useState<string | null>(null);
+  // Nobody to send to: said once, with where to add them, in place of the editor.
+  const [missingClient, setMissingClient] = useState<string | null>(null);
+  const demoInvoice = isDemoMode && type === 'invoice' ? projectInvoices.find(row => row.id === context.invoiceId) : undefined;
+  const demoClient = getPrimaryClient(projectId);
+  const demo = isDemoMode && type === 'invoice' ? {
+    invoice: demoInvoice, project: getProject(projectId), client: demoClient ? getContact(demoClient.contact_id) : undefined, brand, region,
+  } : null;
+  const demoRef = useRef(demo);
+  useLayoutEffect(() => { demoRef.current = demo; });
   const error = draft.to?.length === 0 ? 'Add at least one recipient.' : previewError;
   const [submitting, setSubmitting] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -250,7 +267,7 @@ function EmailEditor(props: ClientEmailPreviewModalProps) {
     setError(null);
   };
   const attachments = useMemo<PreviewAttachment[]>(() => {
-    if (preview?.attachments?.length) return preview.attachments;
+    if (preview?.attachments) return preview.attachments;
     return attachmentsFromMetadata(projectId, type, preview?.metadata, context.invoiceId);
   }, [context.invoiceId, preview, projectId, type]);
 
@@ -262,6 +279,21 @@ function EmailEditor(props: ClientEmailPreviewModalProps) {
     const { signal } = controller;
     const run = async () => {
       try {
+        const inDemo = demoRef.current;
+        if (inDemo) {
+          const answer = await demoInvoiceEmail({ ...inDemo, overrides: draft.overrides, recipients: { to: draft.to, cc: draft.cc, bcc: draft.bcc } });
+          if (signal.aborted) return;
+          if ('error' in answer) {
+            if (answer.code) setMissingClient(answer.code);
+            throw new Error(answer.error);
+          }
+          const snapshot = reviewedDraft(draft, answer, signal);
+          if (!snapshot) throw new Error('Check the email content and recipients before sending.');
+          setPreview(answer);
+          setDraft(snapshot);
+          setReviewed(snapshot);
+          return;
+        }
         const res = await fetch(`/api/projects/${projectId}/client-communications`, {
           method: 'POST',
           signal,
@@ -273,7 +305,10 @@ function EmailEditor(props: ClientEmailPreviewModalProps) {
         });
         const data = await res.json();
         if (signal.aborted) return;
-        if (!res.ok) throw new Error(data.error || 'Preview failed');
+        if (!res.ok) {
+          if (data.code) setMissingClient(data.code);
+          throw new Error(data.error || 'Preview failed');
+        }
         const snapshot = reviewedDraft(draft, data, signal);
         if (!snapshot) throw new Error('Check the email content and recipients before sending.');
         setPreview(data);
@@ -331,6 +366,18 @@ function EmailEditor(props: ClientEmailPreviewModalProps) {
     handleSlotChange(key, preview.defaults[key] ?? '');
   };
 
+  // An emailed draft is now sent: the list says so before the window closes.
+  const finish = async (message: string, markedSent: boolean | undefined) => {
+    if (type === 'invoice' && !isDemoMode) await refreshData(['invoices']);
+    if (markedSent === false) {
+      toast('error', 'The email went out, but the invoice could not be marked as sent. Choose Mark as sent in its menu.');
+    } else {
+      toast('success', message);
+    }
+    onCompleted?.();
+    onClose();
+  };
+
   const handleSend = async () => {
     if (!type || !current || submitting) return;
     if (to.length === 0) {
@@ -339,6 +386,11 @@ function EmailEditor(props: ClientEmailPreviewModalProps) {
     }
     setSubmitting(true);
     try {
+      if (isDemoMode && type === 'invoice') {
+        if (demoInvoice?.status === 'draft') await updateInvoice(demoInvoice.id, { status: 'sent' });
+        await finish(`Invoice sent to ${to.join(', ')} (demo, no email went out)`, true);
+        return;
+      }
       const res = await fetch(`/api/projects/${projectId}/client-communications`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -354,9 +406,7 @@ function EmailEditor(props: ClientEmailPreviewModalProps) {
       if (!res.ok) {
         toast('error', data.error || 'Failed to send email');
       } else {
-        toast('success', 'Email sent to client');
-        onCompleted?.();
-        onClose();
+        await finish(type === 'invoice' ? `Invoice sent to ${to.join(', ')}` : 'Email sent to client', data.markedSent);
       }
     } catch (err) {
       toast('error', err instanceof Error ? err.message : 'Failed to send email');
@@ -386,9 +436,7 @@ function EmailEditor(props: ClientEmailPreviewModalProps) {
       if (!res.ok) {
         toast('error', data.error || 'Failed to approve');
       } else {
-        toast('success', 'Email approved and sent');
-        onCompleted?.();
-        onClose();
+        await finish('Email approved and sent', data.markedSent);
       }
     } catch (err) {
       toast('error', err instanceof Error ? err.message : 'Failed to approve');
@@ -428,8 +476,28 @@ function EmailEditor(props: ClientEmailPreviewModalProps) {
       ? `Preview: ${config.title}`
       : mode === 'pending'
         ? `Review: ${config.title}`
-        : config.title;
+        : type === 'invoice' ? 'Send invoice' : config.title;
   const showsInvoiceAttachment = type === 'invoice';
+  const sendsDraft = mode !== 'readonly' && type === 'invoice'
+    && projectInvoices.some(row => row.id === context.invoiceId && row.status === 'draft');
+
+  if (missingClient) {
+    return (
+      <Modal isOpen={open} onClose={onClose} title={modalTitle} size="md" cancelLabel="Close">
+        <EmptyState
+          compact
+          icon={<UserPlus />}
+          title={missingClient === 'NO_CLIENT' ? 'No client on this project' : 'No client email'}
+          description={missingClient === 'NO_CLIENT'
+            ? 'Add the primary client in the project settings, then send this invoice.'
+            : 'Add a bill to email with Edit on the Billing tab, or an email on its primary client, then send this invoice.'}
+          action={missingClient === 'NO_CLIENT'
+            ? <Button href={`/projects/${projectId}?tab=settings`} size="sm">Open project settings</Button>
+            : <Button href={`/projects/${projectId}?tab=billing`} size="sm" onClick={onClose}>Open Billing</Button>}
+        />
+      </Modal>
+    );
+  }
 
   return (
     <Modal
@@ -438,7 +506,7 @@ function EmailEditor(props: ClientEmailPreviewModalProps) {
       title={modalTitle}
       size="full"
       primaryAction={mode === 'readonly' ? undefined : {
-        label: submitting ? 'Sending' : 'Send email',
+        label: submitting ? 'Sending' : type === 'invoice' ? 'Send invoice' : 'Send email',
         onClick: () => void (mode === 'pending' ? handleApprove() : handleSend()),
         disabled: !current || submitting,
         busy: submitting,
@@ -534,6 +602,7 @@ function EmailEditor(props: ClientEmailPreviewModalProps) {
             {showsInvoiceAttachment ? (
               <AttachmentPreviewList attachments={attachments} />
             ) : null}
+            {sendsDraft && <p className="text-xs text-zinc-400">Sending it also marks the invoice as sent.</p>}
           </div>
         </div>
         )}

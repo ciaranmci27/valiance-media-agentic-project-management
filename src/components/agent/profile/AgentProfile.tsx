@@ -11,7 +11,7 @@ import { Activity, useCallback, useEffect, useMemo, useState, type ReactNode } f
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
-  AlertTriangle, Archive, ArchiveRestore, FolderKanban, LogOut, PauseCircle, PlayCircle, Plus, RefreshCw, StickyNote, Trash2, UserCheck, Users, UserX,
+  AlertTriangle, Archive, ArchiveRestore, FolderKanban, LogOut, Pause, PauseCircle, PlayCircle, Plus, RefreshCw, StickyNote, Trash2, UserCheck, Users, UserX,
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -981,7 +981,7 @@ function AgentRuns({ agentId, onOpenTask }: { agentId: string; onOpenTask: (id: 
 }
 
 /** A setup the template's defaults cannot fill: its settings, opened in place to finish. */
-interface PendingSetup { projectId: string; projectName: string; settings: SettingsValues; errors: Record<string, string>; done?: () => void }
+interface PendingSetup { projectId: string; projectName: string; settings: SettingsValues; errors: Record<string, string>; status: 'active' | 'paused'; done?: () => void }
 
 function AgentProjects({ detail, projectAccess, canEdit, suspended, templateLabel, templateLabels, templates }: {
   projectAccess: ReturnType<typeof profileProjects>;
@@ -1006,10 +1006,12 @@ function AgentProjects({ detail, projectAccess, canEdit, suspended, templateLabe
   const { visible: onProjects, hiddenCount, total } = projectAccess;
   const statuses = new Map(onProjects.map((p) => [p.id, p.status]));
   const withoutSetupRow = onProjects.filter((p) => !assigned.has(p.id));
-  // Detail only returns the first 100 setups. An unloaded one must not be overwritten with defaults.
+  // Detail only returns the first 500 setups. An unloaded one must not be overwritten with defaults.
   const setupTotal = detail.projects_total ?? detail.projects.length;
   const partial = setupTotal > detail.projects.length;
   const viewer = { isOwner: access?.role === 'owner', manageMembers: hasPermission(access, 'project_members.manage') };
+  // A project's Overview links to this agent's setup there.
+  const openProject = useSearchParams().get('project');
   const elsewhere = visibleProjects.filter((p) => p.status !== 'archived' && !assigned.has(p.id) && !statuses.has(p.id));
   // Putting it on a new project gives it access, so only who may grant that sees them (the server's rule).
   const available = elsewhere.filter((p) => isDemoMode || canAddAgentToProject(viewer, p, agentId)).sort((a, b) => a.name.localeCompare(b.name));
@@ -1018,6 +1020,8 @@ function AgentProjects({ detail, projectAccess, canEdit, suspended, templateLabe
   // A known template can have no fields. A missing one may belong to a disabled module.
   const template = templates.data?.find(t => t.key === templateKey);
   const schema = template?.settings ?? [];
+  // One project may need this agent set up as something else than its own template.
+  const templateChoices = templates.data?.map((t) => ({ key: t.key, label: t.label, schema: t.settings ?? [] }));
   const needsTemplate = !!templateKey && (!template || templates.revalidating || templates.refreshFailed);
   const setupBlocked = !canEdit || !!busy || needsTemplate;
   const templateNotice = canEdit && needsTemplate && (adding || pending || (!partial && withoutSetupRow.length > 0)) && (
@@ -1033,23 +1037,23 @@ function AgentProjects({ detail, projectAccess, canEdit, suspended, templateLabe
   const projectNameOf = (id: string) => onProjects.find((p) => p.id === id)?.name ?? projects.find((p) => p.id === id)?.name ?? 'this project';
 
   // Set up with the template's defaults; when they leave a required setting empty, its settings open here to finish.
-  const setUpOn = async (id: string, done?: () => void, values?: SettingsValues) => {
+  const setUpOn = async (id: string, done?: () => void, values?: SettingsValues, status: 'active' | 'paused' = 'active') => {
     if (setupBlocked || demoStops(isDemoMode)) return;
     const settings = values ?? settingsDefaults(schema);
     const missing = validateSettings(schema, settings);
     if (Object.keys(missing).length) {
-      setPending({ projectId: id, projectName: projectNameOf(id), settings, errors: values ? missing : {}, done });
+      setPending({ projectId: id, projectName: projectNameOf(id), settings, errors: values ? missing : {}, done, status });
       return;
     }
     setBusy(id);
     try {
-      await saveAssignment(id, agentId, { status: 'active', template_key: templateKey, settings: cleanSettings(settings), instructions: '' });
+      await saveAssignment(id, agentId, { status, template_key: templateKey, settings: cleanSettings(settings), instructions: '' });
       setPending(null);
       done?.();
-      toast('success', values ? 'Set up' : 'Set up. Open Settings on it to fill in the details.');
+      toast('success', status === 'paused' ? `Paused on ${projectNameOf(id)}` : values ? 'Set up' : 'Set up. Open Settings on it to fill in the details.');
     } catch (error) {
       if (error instanceof WorkspaceApiError && (error.details as { reason?: string } | undefined)?.reason === 'invalid_settings') {
-        setPending({ projectId: id, projectName: projectNameOf(id), settings, errors: fieldErrorsFrom(error), done });
+        setPending({ projectId: id, projectName: projectNameOf(id), settings, errors: fieldErrorsFrom(error), done, status });
       } else {
         toast('error', error instanceof Error ? error.message : 'Could not set it up');
       }
@@ -1060,14 +1064,14 @@ function AgentProjects({ detail, projectAccess, canEdit, suspended, templateLabe
 
   const pendingPanel = pending && (
     <section aria-labelledby="ap-pending" className="animate-slideDown rounded-2xl bg-white/[0.03] p-4 ring-1 ring-inset ring-white/[0.08] sm:p-5">
-      <h2 id="ap-pending" className="text-sm font-semibold text-white">Set up on {pending.projectName}</h2>
-      <p className="mt-0.5 text-xs text-zinc-500">{templateLabel ?? 'Its template'} needs these filled in before it can start there.</p>
+      <h2 id="ap-pending" className="text-sm font-semibold text-white">{pending.status === 'paused' ? 'Pause' : 'Set up'} on {pending.projectName}</h2>
+      <p className="mt-0.5 text-xs text-zinc-500">{templateLabel ?? 'Its template'} needs these filled in {pending.status === 'paused' ? 'first. It stays paused until you resume it.' : 'before it can start there.'}</p>
       {needsTemplate ? templateNotice : <div className="mt-4">
         <SettingsForm schema={schema} values={pending.settings} onChange={(settings) => setPending({ ...pending, settings })} errors={pending.errors} disabled={!!busy} idPrefix="pending-setup" />
       </div>}
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="ghost" onClick={() => setPending(null)} disabled={!!busy}>Cancel</Button>
-        <Button onClick={() => void setUpOn(pending.projectId, pending.done, pending.settings)} disabled={setupBlocked}>{busy ? 'Setting up' : 'Set up'}</Button>
+        <Button onClick={() => void setUpOn(pending.projectId, pending.done, pending.settings, pending.status)} disabled={setupBlocked}>{busy ? 'Saving' : pending.status === 'paused' ? 'Pause' : 'Set up'}</Button>
       </div>
     </section>
   );
@@ -1084,7 +1088,7 @@ function AgentProjects({ detail, projectAccess, canEdit, suspended, templateLabe
             ? 'Only people on those projects see them here.'
             : canEdit && available.length === 0 && withheld > 0
               ? 'Adding it to a project takes an Owner or someone who assigns project members.'
-              : "Project membership gives it access to that project’s brief, settings and instructions."}
+              : "Project membership gives it access to that project’s context, settings and instructions."}
         action={canEdit && available.length > 0 ? <Button size="sm" icon={<Plus size={13} aria-hidden="true" />} onClick={() => setAdding(true)}>Add to a project</Button> : undefined}
       />
     );
@@ -1102,7 +1106,7 @@ function AgentProjects({ detail, projectAccess, canEdit, suspended, templateLabe
         {suspended
           ? ` Project setup is unavailable while ${agentName} is suspended.`
           : partial
-            ? ` Showing ${detail.projects.length} of ${setupTotal} setups. Open a project’s Agents tab to check the rest.`
+            ? ` Showing ${detail.projects.length} of ${setupTotal} setups.`
             : withoutSetupRow.length > 0 && ' Access lets the agent work here. Setup adds project settings and instructions.'}
       </>}
       action={canEdit && !adding && !pending && available.length > 0 && (
@@ -1126,9 +1130,10 @@ function AgentProjects({ detail, projectAccess, canEdit, suspended, templateLabe
       {!adding && !pending && templateNotice && <div className="mx-4 mb-3 lg:mx-5">{templateNotice}</div>}
       <AssignmentList
         rows={detail.projects}
-        mode="agent"
         canEdit={canEdit}
         templateLabels={templateLabels}
+        templates={templateChoices}
+        openProject={openProject}
         flags={row => ({
           projectStatus: statuses.get(row.project_id),
           noAccess: !!detail.project_access && !statuses.has(row.project_id),
@@ -1137,10 +1142,10 @@ function AgentProjects({ detail, projectAccess, canEdit, suspended, templateLabe
         memberships={{
           projects: withoutSetupRow,
           render: p => (
-            <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 sm:flex-nowrap sm:px-5">
+            <li key={p.id} data-project={p.id} className="scroll-mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 sm:flex-nowrap sm:px-5">
               <FolderKanban size={16} aria-hidden="true" className="shrink-0 text-zinc-400" />
               <div className="flex min-w-0 flex-1 basis-44 flex-wrap items-center gap-x-2 gap-y-1 sm:basis-0">
-                <Link href={`/projects/${p.id}?tab=agents`} className="min-w-0 wrap-anywhere rounded text-sm font-semibold text-white hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">{p.name}</Link>
+                <Link href={`/projects/${p.id}`} className="min-w-0 wrap-anywhere rounded text-sm font-semibold text-white hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">{p.name}</Link>
                 <Pill tone="neutral">{partial ? 'Has access' : 'Access only'}</Pill>
                 {p.status === 'archived' && <Pill>Archived</Pill>}
                 {p.status === 'completed' && <Pill>Completed</Pill>}
@@ -1151,11 +1156,17 @@ function AgentProjects({ detail, projectAccess, canEdit, suspended, templateLabe
                     {busy === p.id ? 'Setting up' : 'Set up'}
                   </Button>
                 )}
-                {takeOff.canTakeOff(p.id) && (
-                  <RowActionsMenu label={`Actions for ${p.name}`} actions={[{
-                    label: 'Take off this project', icon: <LogOut size={14} />, variant: 'danger',
-                    onClick: () => takeOff.request({ projectId: p.id, projectName: p.name, agentId, agentName, hasSetup: partial ? null : false }),
-                  }]} />
+                {((canEdit && !partial && !setupBlocked && !pending && !adding) || takeOff.canTakeOff(p.id)) && (
+                  <RowActionsMenu label={`Actions for ${p.name}`} actions={[
+                    ...(canEdit && !partial && !setupBlocked && !pending && !adding ? [{
+                      label: 'Pause on this project', icon: <Pause size={14} />,
+                      onClick: () => void setUpOn(p.id, undefined, undefined, 'paused'),
+                    }] : []),
+                    ...(takeOff.canTakeOff(p.id) ? [{
+                      label: 'Take off this project', icon: <LogOut size={14} />, variant: 'danger' as const,
+                      onClick: () => takeOff.request({ projectId: p.id, projectName: p.name, agentId, agentName, hasSetup: partial ? null : false }),
+                    }] : []),
+                  ]} />
                 )}
               </div>
             </li>

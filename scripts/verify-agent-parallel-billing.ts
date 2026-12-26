@@ -222,7 +222,7 @@ async function seed(db: PGlite) {
   const owner = await member('Olivia', 'owner');
   const alexa = await member('Alexa', 'agent');
   const nova = await member('Nova', 'agent');
-  const project = async (name: string, rate: number) => (await q<{ id: string }>('INSERT INTO pm.projects (name, time_tracking_enabled, hourly_tracking, hourly_rate) VALUES ($1, true, true, $2) RETURNING id', [name, rate]))[0].id;
+  const project = async (name: string, rate: number) => (await q<{ id: string }>('INSERT INTO pm.projects (name, time_tracking_enabled, hourly_tracking, hourly_rate, bills_client) VALUES ($1, true, true, $2, true) RETURNING id', [name, rate]))[0].id;
   const beta = await project('Beta', 100);
   const gamma = await project('Gamma', 80);
   for (const p of [beta, gamma]) for (const m of [alexa, nova]) await q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2)', [p, m]);

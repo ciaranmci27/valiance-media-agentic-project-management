@@ -61,17 +61,21 @@ export function paidHourlyLineItemTotal(invoices: ProjectInvoice[]): number {
   return total;
 }
 
+/** Statuses whose hours are billed. A cancelled invoice holds nothing. */
+const HELD_STATUSES = new Set(['draft', 'sent', 'overdue', 'paid']);
+
 /**
- * The FIFO pool for drafting: paid hourly dollars, plus hourly lines on a
- * draft, sent or overdue invoice that no session allocation backs (an amount
- * typed over by hand detaches its sessions). Those are billed too, so their
- * dollars count like paid ones; allocated lines are held slice by slice
- * instead (heldRangesFromInvoices). Same rule as invoice_billed_hourly_pool.
+ * The FIFO pool for drafting: hourly dollars on live invoices, paid or not,
+ * that no session allocation backs (an amount typed over by hand detaches its
+ * sessions). They are credited to the oldest hours nobody holds; allocated
+ * lines are held slice by slice instead (heldRangesFromInvoices), so hours
+ * approved late never soak up what another session was paid with. Same rule
+ * as invoice_billed_hourly_pool.
  */
 export function billedHourlyPool(invoices: ProjectInvoice[]): number {
-  let total = paidHourlyLineItemTotal(invoices);
+  let total = 0;
   for (const inv of invoices) {
-    if (inv.status !== 'draft' && inv.status !== 'sent' && inv.status !== 'overdue') continue;
+    if (!HELD_STATUSES.has(inv.status)) continue;
     const allocated = new Set((inv.time_allocations ?? []).map((allocation) => allocation.line_item_id));
     const items = ensureLineItems(inv);
     const legacy = !(Array.isArray(inv.line_items) && inv.line_items.length > 0);
@@ -184,6 +188,10 @@ const MONEY_EPSILON = 0.005000001;
 // below half of the smallest visible unit as rounding noise so it cannot
 // create a phantom allocation that renders as 0 hrs / $0.
 const HOURS_EPSILON = 0.000050001;
+
+// Allocations are stored rounded: under 0.001 h left of a session an invoice
+// holds is billed. A session no invoice holds bills however short it is.
+export const HELD_HOURS_EPSILON = 0.000999999;
 
 function hasUsablePool(pool: number): boolean {
   return pool > MONEY_EPSILON;
@@ -320,15 +328,12 @@ function unpaidPortionsByEntry(
 }
 
 /**
- * Hours already on a live invoice that is not paid yet (draft, sent or
- * overdue), per time entry, as [start, end) offsets in worked hours. They are
- * billed, so the next invoice must not take them again. Paid invoices are not
- * listed here: their dollars are the FIFO pool above. The same rule lives in
- * SQL (invoice_unbilled_slices), so a scheduled draft and this form agree.
+ * Hours already on a live invoice (draft, sent, overdue or paid), per time
+ * entry, as [start, end) offsets in worked hours. They are billed, so the next
+ * invoice must not take them again. The same rule lives in SQL
+ * (invoice_unbilled_slices), so a scheduled draft and this form agree.
  */
 export type HeldRanges = ReadonlyMap<string, ReadonlyArray<readonly [number, number]>>;
-
-const HELD_STATUSES = new Set(['draft', 'sent', 'overdue']);
 
 export function heldRangesFromInvoices(invoices: ProjectInvoice[], excludeInvoiceId?: string | null): HeldRanges {
   const held = new Map<string, Array<[number, number]>>();
@@ -372,30 +377,42 @@ function subtractHeld(
 }
 
 /**
- * The unbilled time, oldest first: each entry's part beyond the paid pool,
- * minus what other live invoices hold: at most one slice per entry.
+ * The unbilled time, oldest first: each entry minus what live invoices hold,
+ * after the pool has paid for the oldest of it: at most one slice per entry.
  */
 function unbilledSlices<E extends BillableEntry>(
   sorted: E[],
-  paidPool: number,
+  billedPool: number,
   fallbackRate: number,
   held?: HeldRanges,
 ): Array<UnbilledSlice<E>> {
-  const portions = unpaidPortionsByEntry(sorted, paidPool, fallbackRate);
   const slices: Array<UnbilledSlice<E>> = [];
+  let pool = billedPool;
   for (const entry of sorted) {
-    const portion = portions.get(entry.id);
-    if (!portion || portion.hours <= 0) continue;
-    const pieces = subtractHeld(
-      portion.startOffsetHours,
-      portion.startOffsetHours + portion.hours,
-      held?.get(entry.id) ?? [],
-    );
+    const rate = rateForEntry(entry, fallbackRate);
+    if (rate <= 0 || entry.hours * rate <= MONEY_EPSILON) continue;
     // An invoice line holds one allocation per session, so a session split by
     // a held piece in its middle offers its first free piece now and the
     // rest to the next invoice. The SQL walk does the same.
-    const first = pieces.find(([s, e]) => e - s > HOURS_EPSILON);
-    if (first) slices.push({ entry, startOffsetHours: first[0], hours: first[1] - first[0] });
+    const taken = held?.get(entry.id) ?? [];
+    const leftover = taken.length > 0 ? HELD_HOURS_EPSILON : HOURS_EPSILON;
+    const pieces = subtractHeld(0, entry.hours, taken).sort((a, b) => a[0] - b[0]);
+    for (const [pieceStart, end] of pieces) {
+      if (end - pieceStart <= leftover) continue;
+      let start = pieceStart;
+      if (hasUsablePool(pool)) {
+        const cost = (end - start) * rate;
+        if (poolCoversCost(pool, cost)) {
+          pool = subtractCost(pool, cost);
+          continue;
+        }
+        start += pool / rate;
+        pool = 0;
+      }
+      if (end - start <= leftover) continue;
+      slices.push({ entry, startOffsetHours: start, hours: end - start });
+      break;
+    }
   }
   return slices;
 }

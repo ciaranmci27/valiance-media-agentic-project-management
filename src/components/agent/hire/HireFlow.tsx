@@ -1089,7 +1089,7 @@ function ProjectsStep({ draft, setDraft, template, projects, errors, outside }: 
         placeholder="Pick projects"
       />
       {draft.projectIds.length === 0 ? (outside ? null : (
-        <p className="rounded-xl bg-white/[0.02] px-4 py-3 text-sm text-zinc-400">With no projects it can&apos;t see any tasks yet. Add it to a project later from the project&apos;s Agents tab.</p>
+        <p className="rounded-xl bg-white/[0.02] px-4 py-3 text-sm text-zinc-400">With no projects it can&apos;t see any tasks yet. Add it to a project later from its Connections tab.</p>
       )) : (
         <ul className="space-y-2">
           {shown.map((id) => {

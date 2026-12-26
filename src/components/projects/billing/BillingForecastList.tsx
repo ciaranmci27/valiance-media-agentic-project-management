@@ -12,7 +12,7 @@ import type { BillingForecastItem } from '@/lib/types';
 
 /**
  * Invoices ahead, grouped by month: what each will hold, which amounts are
- * exact (retainers) and which are estimates (hours, marked "est."), and what
+ * exact (fees) and which are estimates (hours, marked "est."), and what
  * is already drafted. Used by the Billing window and the billing calendar.
  */
 
@@ -149,7 +149,7 @@ export function BillingForecastList({ items, showProject = false, continues = fa
                     <p className="mt-1.5 text-xs text-zinc-400">Excluded from totals until billing resumes.</p>
                   )}
                   {item.sources.includes(',') && (
-                    <p className="mt-1.5 text-[11px] text-zinc-500">Retainer and hours on one invoice.</p>
+                    <p className="mt-1.5 text-[11px] text-zinc-500">Fee and hours on one invoice.</p>
                   )}
                 </li>
               ))}

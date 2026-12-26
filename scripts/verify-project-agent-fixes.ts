@@ -5,11 +5,6 @@
  *   agent's project membership removes its setup there; a person's
  *   membership or another project's setup is untouched. Pinning alone keeps
  *   an entry's updated_at; editing it stamps it.
- * - Who may change a setup on a project's Agents tab is the server's rule:
- *   Owners, project_members.manage and team.manage edit every row; an
- *   agent's owners (in person or through a group) edit theirs; nobody else.
- * - A setup is checked before its PUT: a required setting left empty answers
- *   errors and nothing is sent.
  * - "Written by an agent" clears when a person edits an entry or marks it
  *   checked (the rule, and updateBriefEntry over a fake PostgREST); an
  *   agent's own edit leaves it.
@@ -30,10 +25,9 @@ import { createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import type { AccessContext } from '../src/lib/access-control';
 import {
-  briefEntryChanges, canEditAssignment, editsEveryAssignment, ownsAgent, pinnedReach, pinnedReachLine, PINNED_REACH, setupMembers, submitAssignment,
-  type AssignmentBody,
+  briefEntryChanges, pinnedReach, pinnedReachLine, PINNED_REACH, setupMembers,
 } from '../src/lib/project-agents-ui';
-import { settingsErrorFields, validateTemplateSettings, type SettingsField } from '../src/lib/project-agents';
+import { settingsErrorFields, validateTemplateSettings } from '../src/lib/project-agents';
 import { groupUsagePhrases } from '../src/lib/groups';
 
 const MIGRATION = '20261127000400_project_agent_fixes.sql';
@@ -52,33 +46,6 @@ const access = (role: AccessContext['role'], permissions: string[], memberId = '
 });
 
 async function pureChecks() {
-  // --- Who edits a setup ------------------------------------------------------------------
-  const plain = { isOwner: false, manageMembers: false, manageTeam: false, memberId: 'me' };
-  const agentOwnedByGroup = { owners: [{ id: 'someone-else' }], owner_groups: [{ id: 'g-finance' }] };
-  const agentOwnedByMe = { owners: [{ id: 'me' }], owner_groups: [] };
-  const agentOfOthers = { owners: [{ id: 'someone-else' }], owner_groups: [{ id: 'g-other' }] };
-  check('edit: a member of an owning group edits that agent\'s rows', canEditAssignment(plain, agentOwnedByGroup, ['g-finance']));
-  check('edit: an owner in person edits their agent\'s rows', canEditAssignment(plain, agentOwnedByMe, []));
-  check('edit: team.manage edits every row', canEditAssignment({ ...plain, manageTeam: true }, agentOfOthers, []) && editsEveryAssignment({ ...plain, manageTeam: true }));
-  check('edit: project_members.manage edits every row', canEditAssignment({ ...plain, manageMembers: true }, agentOfOthers, []));
-  check('edit: an Owner edits every row', canEditAssignment({ ...plain, isOwner: true }, undefined, []));
-  check('edit: anyone else edits nothing', !canEditAssignment(plain, agentOfOthers, ['g-finance']) && !canEditAssignment(plain, undefined, ['g-finance']));
-  check('edit: a group the viewer left owns nothing for them', !ownsAgent(plain, agentOwnedByGroup, []));
-
-  // --- Required settings before the PUT ---------------------------------------------------
-  const schema: SettingsField[] = [
-    { key: 'repo', label: 'Repository', type: 'text', required: true },
-    { key: 'branch', label: 'Branch', type: 'text', default: 'dev' },
-  ];
-  const sent: AssignmentBody[] = [];
-  const save = async (body: AssignmentBody) => { sent.push(body); };
-  const missing = await submitAssignment({ templateKey: 'builder', schema, settings: { branch: 'dev' }, instructions: '' }, save);
-  check('setup: a required setting left empty is refused before anything is sent', !!missing.repo && sent.length === 0, { missing, sent });
-  check('setup: the error reads under its field, without the label', missing.repo === 'Fill this in.', missing);
-  const ok = await submitAssignment({ templateKey: 'builder', schema, settings: { repo: 'acme/site', branch: '' }, instructions: ' Ask first. ', status: 'paused' }, save);
-  check('setup: a filled draft is sent once, cleaned and with its status', Object.keys(ok).length === 0 && sent.length === 1
-    && sent[0].template_key === 'builder' && sent[0].settings.repo === 'acme/site' && !('branch' in sent[0].settings) && sent[0].instructions === 'Ask first.' && sent[0].status === 'paused', sent);
-
   // --- Settings errors keep their label out of a field -------------------------------------
   const typed = validateTemplateSettings([{ key: 'cap', label: 'Daily cap', type: 'number', min: 1 }], { cap: 0 });
   const fields = typed.ok ? {} : settingsErrorFields(typed.errors);

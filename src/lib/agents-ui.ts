@@ -66,7 +66,7 @@ export type HireStep = (typeof HIRE_STEPS)[number]['key'];
 
 export const PROJECT_SETUP_STEPS = [
   { key: 'basics', label: 'Basics' },
-  { key: 'brief', label: 'Brief' },
+  { key: 'brief', label: 'Context' },
   { key: 'agents', label: 'Agents' },
   { key: 'people', label: 'People' },
   { key: 'done', label: 'Done' },

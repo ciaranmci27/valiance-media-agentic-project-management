@@ -94,8 +94,8 @@ const base = (over: Partial<AgentAnalyticsInput> = {}): AgentAnalyticsInput => (
     { id: HELPER, name: 'Helper', role: null },
   ],
   projects: [
-    { id: SITE, hourly_tracking: true, hourly_rate: 100 },
-    { id: APP, hourly_tracking: false, hourly_rate: null },
+    { id: SITE, client_time_billing: 'hourly', hourly_rate: 100 },
+    { id: APP, client_time_billing: 'included', hourly_rate: null },
   ],
   runs: [], activities: [], questions: [], tasks: [], reopens: [], timeEntries: [],
   billingModuleOn: true, canReadRevenue: true, ...over,
@@ -705,8 +705,8 @@ check('revenue says so without time.read_all', scopeNotes({ projectsReadAll: tru
     { id: HELPER, name: 'Helper', role: 'agent' },
   ] as TeamMember[];
   const projects = [
-    { id: SITE, name: 'Site', hourly_tracking: true, hourly_rate: 100 },
-    { id: APP, name: 'App', hourly_tracking: true, hourly_rate: 80 },
+    { id: SITE, name: 'Site', bills_client: true, client_time_billing: 'hourly', hourly_rate: 100 },
+    { id: APP, name: 'App', bills_client: true, client_time_billing: 'hourly', hourly_rate: 80 },
   ] as Project[];
   const entries = [
     entry(BUILDER, SITE, '2026-11-02T10:00:00Z', '2026-11-02T11:00:00Z', { billing_multiplier: 1.5 }),
@@ -720,7 +720,7 @@ check('revenue says so without time.read_all', scopeNotes({ projectsReadAll: tru
   const ours = buildAgentAnalytics(base({ projects, timeEntries: entries }));
   const theirs = computeFinanceAttribution({
     projects, invoices: [], timeEntries: entries, team, now: NOW, range, timezone: TZ,
-    rateByProject: new Map(projects.map((p) => [p.id, p.hourly_tracking && p.hourly_rate ? p.hourly_rate : 0])),
+    rateByProject: new Map(projects.map((p) => [p.id, p.hourly_rate ?? 0])),
   });
   const byAgent = breakdown(ours.facts, 'agent', { agentName: (id) => id, projectName: (id) => id, roleOf: () => null });
   for (const member of team) {
@@ -729,6 +729,12 @@ check('revenue says so without time.read_all', scopeNotes({ projectsReadAll: tru
     check(`${member.name}: revenue matches Finances`, Math.abs((mine?.revenue ?? 0) - (row?.grossRevenue ?? 0)) < 1e-6, { mine: mine?.revenue, theirs: row?.grossRevenue });
     check(`${member.name}: approved hours match Finances`, Math.abs((mine?.billableHours ?? 0) - (row?.hours ?? 0)) < 1e-6, { mine: mine?.billableHours, theirs: row?.hours });
   }
+  // Hours tracked where a fee covers them earn nothing by the hour, here or in Finances.
+  const fee = [{ ...projects[0], client_time_billing: 'included', hourly_tracking: true }] as Project[];
+  const covered = [entries[0]];
+  const attribution = computeFinanceAttribution({ projects: fee, invoices: [], timeEntries: covered, team, now: NOW, range, timezone: TZ, rateByProject: new Map([[SITE, 100]]) });
+  check('hours a fee covers are not revenue', buildAgentAnalytics(base({ projects: fee, timeEntries: covered })).totals.sums.revenue === 0
+    && (attribution.rows.find((r) => r.memberId === BUILDER)?.grossRevenue ?? 0) === 0);
   const reviewerHours = byAgent.find((r) => r.key === REVIEWER)?.group.sums.billableHours ?? 0;
   check('an entry crossing the range end counts only its part in range', reviewerHours > 0 && reviewerHours < 30, reviewerHours);
   check('pending and rejected time is not revenue', (byAgent.find((r) => r.key === HELPER)?.group.sums.revenue ?? 0) === 0

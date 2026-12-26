@@ -15,6 +15,7 @@ import { ThemeSync } from '@/components/layout/ThemeSync';
 import { TimeZoneSync } from '@/components/layout/TimeZoneSync';
 import { DemoBanner } from '@/components/layout/DemoBanner';
 import { LoadErrorBanner } from '@/components/layout/LoadErrorBanner';
+import { PhoneTimer } from '@/components/time/OwnTimer';
 import { WorkspaceNotices } from '@/components/layout/WorkspaceNotices';
 import { KeyboardShortcuts } from '@/components/layout/KeyboardShortcuts';
 import { AskHost } from '@/components/chat/AskPanel';
@@ -173,6 +174,7 @@ function StoreGate({ children }: { children: React.ReactNode }) {
           <main className={`app-main lg:ml-60 ${pathname === '/ai' ? '' : 'min-h-dvh'}`}>
             <DemoBanner />
             <LoadErrorBanner />
+            <Suspense fallback={null}><PhoneTimer /></Suspense>
             <Suspense fallback={null}><WorkspaceNotices /></Suspense>
             {waitForInvoices ? (
               <div className="p-4 lg:p-6">

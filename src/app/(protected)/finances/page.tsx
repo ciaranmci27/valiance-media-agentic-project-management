@@ -15,7 +15,9 @@ import { DataTable, type Column } from '@/components/ui/DataTable';
 import { BarChart, type BarSeries } from '@/components/ui/BarChart';
 import { Popover } from '@/components/ui/Popover';
 import { ensureLineItems, spreadLineItem } from '@/lib/invoice-utils';
+import { billsHourly } from '@/lib/project-billing';
 import {
+  clientHourRate,
   computeFinanceData,
   computeFinanceAttribution,
   invoiceInCurrency,
@@ -36,9 +38,10 @@ import {
   ChevronDown,
   Check,
   Users,
-  CalendarClock,
 } from 'lucide-react';
 import { Avatar } from '@/components/ui/Avatar';
+import { InvoicesTab } from '@/components/finances/InvoicesTab';
+import { invoiceTaxRate, invoiceTotal } from '@/lib/invoice-payments';
 import { PayrollPanel } from '@/components/finances/PayrollPanel';
 import { TimesheetView } from '@/components/time/TimesheetView';
 import { ProjectTabs, projectPanelId, projectTabId } from '@/components/projects/ProjectTabs';
@@ -47,8 +50,7 @@ import { CardHeader } from '@/components/ui/Card';
 import { CountBadge } from '@/components/ui/CountBadge';
 import { useDemo } from '@/lib/demo-context';
 import { earningsSource, memberEarnings, payrollRead } from '@/lib/finance/payroll-read';
-import { useRead, warmRead } from '@/lib/query-cache';
-import { billingCalendarRead, useBillingToday, useIntent } from '@/lib/reads';
+import { useRead } from '@/lib/query-cache';
 import { FINANCE_TAB_LABELS, companyReportIssue, financeViews, type FinanceTab } from '@/lib/finance/finance-views';
 import { EmployeeEarningsDashboard } from '@/components/finances/EmployeeEarningsDashboard';
 import { useAuth } from '@/lib/auth-context';
@@ -186,9 +188,9 @@ type EarningsSource = 'company' | 'business' | 'owner' | 'human' | 'agent' | 'me
 const SOURCE_OPTIONS: { value: Exclude<EarningsSource, 'member'>; label: string; hint: string }[] = [
   { value: 'company', label: 'Company', hint: 'Every contributor plus business revenue' },
   { value: 'business', label: 'Business', hint: 'Fixed and recurring accrued revenue' },
-  { value: 'owner', label: 'Owner', hint: 'Owner billable time' },
-  { value: 'human', label: 'Human team', hint: 'Approved billable value minus compensation' },
-  { value: 'agent', label: 'AI agents', hint: 'Billable value minus tracked model cost' },
+  { value: 'owner', label: 'Owner', hint: 'Owner client time' },
+  { value: 'human', label: 'Human team', hint: 'Approved client value minus compensation' },
+  { value: 'agent', label: 'AI agents', hint: 'Client value minus tracked model cost' },
 ];
 
 /** The one way a missing measurement renders. Never a fake zero. */
@@ -212,7 +214,7 @@ interface DayProjectWork {
   value: number;   // hourly value (hours * rate)
   fixed: number;   // amortized fixed line-item revenue for this project on the day
   recurring: number; // amortized recurring line-item revenue for this project on the day
-  teamContribution: number; // employee billable revenue minus employee compensation
+  teamContribution: number; // employee client revenue minus employee compensation
 }
 
 interface DayBar {
@@ -626,19 +628,10 @@ function buildRangeBars(
  * The company view (Client invoicing): revenue, the earnings chart, invoices
  * and the per-project breakdown, for people who read company finance.
  */
-function UpcomingInvoicesLink() {
-  const { isDemoMode } = useDemo();
+function AllInvoicesLink() {
   const { access } = useAuth();
-  const today = useBillingToday();
-  const intent = useIntent(access);
   if (!financeViews(access).invoices) return null;
-  return (
-    <Button variant="secondary" size="sm" href="/finances/billing" aria-label="Upcoming invoices"
-      icon={<CalendarClock size={15} aria-hidden="true" />}
-      {...intent(() => { if (!isDemoMode) void warmRead(billingCalendarRead(today, 6)); })}>
-      Upcoming
-    </Button>
-  );
+  return <Button variant="secondary" size="sm" href="/finances?tab=invoices">All invoices</Button>;
 }
 
 function TotalsTitle() {
@@ -647,6 +640,16 @@ function TotalsTitle() {
       <DollarSign size={16} aria-hidden="true" className="text-zinc-400" />
       <h2 className="text-sm font-semibold text-white">Totals</h2>
     </>
+  );
+}
+
+/** One set of totals and what it covers: a period, or now. */
+function TotalsGroup({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="border-t border-white/[0.06] px-4 pb-4 pt-3 first-of-type:border-t-0 lg:px-5">
+      <p className="mb-3 text-xs text-zinc-400">{title}</p>
+      {children}
+    </div>
   );
 }
 
@@ -739,11 +742,11 @@ function CompanyOverview() {
   // Outside-click + Escape for the range/project dropdowns is handled by the
   // portaled Popover component that renders each menu (see below).
 
-  // Build a lookup: project_id -> hourly_rate (0 if not hourly)
+  // Build a lookup: project_id -> hourly_rate (0 when its hours are not billed)
   const rateByProject = useMemo(() => {
     const map = new Map<string, number>();
     for (const p of projects) {
-      map.set(p.id, p.hourly_tracking && p.hourly_rate ? p.hourly_rate : 0);
+      map.set(p.id, billsHourly(p) ? p.hourly_rate ?? 0 : 0);
     }
     return map;
   }, [projects]);
@@ -792,8 +795,9 @@ function CompanyOverview() {
       totalInvoiced: engine.invoiced,
       totalEarned: engine.earned,
       totalPaymentsReceived: engine.received,
-      totalOutstanding: engine.outstanding,
-      totalOverdue: engine.overdue,
+      unpaid: engine.unpaid,
+      overdue: engine.overdue,
+      notInvoiced: engine.notInvoiced,
       totalHours: engine.hours,
       totalPendingEarned: engine.pendingEarned,
       activeInvoicesCount: engine.activeInvoicesCount,
@@ -1112,16 +1116,20 @@ function CompanyOverview() {
     const payableMemberIds = new Set(
       team.filter(member => member.role !== 'owner' && member.role !== 'agent').map(member => member.id),
     );
+    const ownerMemberIds = new Set(team.filter(member => member.role === 'owner').map(member => member.id));
+    const projectById = new Map(projects.map(project => [project.id, project]));
     for (const te of effectiveTimeEntries) {
       if (!includeProject(te.project_id)) continue;
-      const rate = te.hourly_rate ?? rateByProject.get(te.project_id) ?? 0;
+      const rate = clientHourRate(te, projectById.get(te.project_id), rateByProject);
+      const counts = ownerMemberIds.has(te.member_id) || te.approval_status === 'approved';
       const perHour = getWorkedHoursByHour(projectTimeEntryForBilling(te, now), drilldownDay, now);
       for (let h = 0; h < 24; h++) {
         const hours = perHour[h];
         if (hours <= 0) continue;
         const billableValue = te.work_type === 'internal' ? 0 : hours * rate;
         const isEmployee = payableMemberIds.has(te.member_id);
-        const value = isEmployee ? 0 : billableValue;
+        // The engine's rule: only the owner's time counts before it is approved.
+        const value = isEmployee || !counts ? 0 : billableValue;
         const teamContribution = isEmployee && te.approval_status === 'approved'
           ? billableValue - (hours * Number(te.compensation_rate || 0))
           : 0;
@@ -1216,6 +1224,7 @@ function CompanyOverview() {
     () => chartBars.some(d => d.hourlyValue > 0 || d.fixedRevenue > 0 || d.recurringRevenue > 0 || d.paymentReceived > 0 || Math.abs(d.teamContribution) > 0.005),
     [chartBars],
   );
+  const rangeLabel = preset === 'custom' ? 'Custom range' : PRESET_OPTIONS.find(o => o.value === preset)?.label ?? '';
   const chartIsEmpty = !hasAnyChartData || (!showHourly && !showRecurring && !showFixed && !showTeam && !showPayments);
 
   // Track which categories have data so legend only shows relevant items
@@ -1552,10 +1561,26 @@ function CompanyOverview() {
               ]}
             />
           ) : (
+            <>
+            {/* Balances do not follow the period, so they sit apart from it. */}
+            <TotalsGroup title="As of now">
+              <StatStrip
+                bare
+                label="Balances as of now"
+                stats={[
+                  {
+                    label: 'Invoiced, unpaid',
+                    value: money(data.unpaid),
+                    context: data.overdue > 0 ? <span className="text-red-300">Overdue {money(data.overdue)}</span> : undefined,
+                  },
+                  { label: 'Not invoiced yet', value: money(data.notInvoiced), context: 'Drafts, approved hours and fixed prices' },
+                ]}
+              />
+            </TotalsGroup>
+            <TotalsGroup title={rangeLabel}>
             <StatStrip
               bare
-              className="px-4 py-4 lg:px-5"
-              label="Totals"
+              label={`Totals, ${rangeLabel}`}
               stats={[
                 { label: 'Earned', value: money(data.totalEarned) },
                 // Worked but unapproved value. Shown rather than folded into
@@ -1571,11 +1596,6 @@ function CompanyOverview() {
                   value: money(data.totalPendingEarned),
                   context: 'Awaiting approval',
                 },
-                {
-                  label: 'Outstanding',
-                  value: money(data.totalOutstanding),
-                                    context: data.totalOverdue > 0 ? <span className="text-red-300">{money(data.totalOverdue)} overdue</span> : undefined,
-                },
                 { label: 'Invoiced', value: money(data.totalInvoiced) },
                 { label: 'Received', value: money(data.totalPaymentsReceived) },
                 { label: 'Total hours', value: formatHours(data.totalHours) },
@@ -1584,6 +1604,8 @@ function CompanyOverview() {
                 { label: 'Invoices', value: data.activeInvoicesCount, context: excludedNote(data.excludedInvoices, 'invoice', true) || undefined },
               ]}
             />
+            </TotalsGroup>
+            </>
           )}
         </div>
 
@@ -1611,7 +1633,7 @@ function CompanyOverview() {
                     }}>Back</Button>
                 </>
               ) : (
-                <span className="hidden text-xs text-zinc-400 sm:inline">{PRESET_OPTIONS.find(o => o.value === preset)?.label ?? 'Custom range'}</span>
+                <span className="hidden text-xs text-zinc-400 sm:inline">{rangeLabel}</span>
               )}
             />
 
@@ -1627,7 +1649,7 @@ function CompanyOverview() {
                 drillLevel={isHourView ? 2 : isBucketView ? 1 : 0}
                 drillLabel={isBucketView || chartData.granularity === 'day' ? 'View hours' : 'View days'}
                 icon={<TrendingUp />}
-                empty={{ title: 'No earnings in this range', description: 'Try a different date range or log some billable time.' }}
+                empty={{ title: 'No earnings in this range', description: 'Try a different date range or log some client time.' }}
                 noneSelected={{ title: 'No data series selected', description: 'Toggle a legend below to view earnings data.' }}
                 bars={chartBars}
                 barKey={(day) => day.dateKey}
@@ -1662,7 +1684,7 @@ function CompanyOverview() {
             <CardHeader title="Invoices" icon={<Receipt />} toolbar
               className="shrink-0 border-b border-white/[0.06]"
               afterTitle={<CountBadge tone="neutral" showZero count={data.allInvoices.length} label={`${data.allInvoices.length} invoices in this period`} />}
-              action={<UpcomingInvoicesLink />}
+              action={<AllInvoicesLink />}
             />
 
             {data.allInvoices.length > 0 ? (
@@ -1687,7 +1709,7 @@ function CompanyOverview() {
                         <p className="text-xs text-zinc-400 mt-0.5 truncate">{project?.name || 'Unknown project'}</p>
                       </div>
                       <div className="text-right flex-shrink-0">
-                        <p className="text-sm font-semibold text-white">{money.exact(inv.amount, inv.currency)}</p>
+                        <p className="text-sm font-semibold text-white">{money.exact(invoiceTotal(inv, invoiceTaxRate(inv, project?.tax_rate)), inv.currency)}</p>
                         <p className="text-[11px] text-zinc-500">{fmtDate(inv.date)}</p>
                       </div>
                     </Link>
@@ -1703,7 +1725,7 @@ function CompanyOverview() {
         {/* ── Project Breakdown ────────────────────────────── */}
         <div className="glass-card rounded-xl overflow-hidden flex flex-col min-h-[260px]">
             <div className="px-4 py-3.5 lg:px-5 flex items-center justify-between gap-3 border-b border-white/[0.06] flex-shrink-0">
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 <FolderKanban size={16} aria-hidden="true" className="text-zinc-400" />
                 <h2 className="text-sm font-semibold text-white">By project</h2>
                 <LiveTickIndicator
@@ -1712,7 +1734,7 @@ function CompanyOverview() {
                   recurringIncomeLive={liveServiceRevenue.recurring}
                 />
               </div>
-              <span className="text-xs text-zinc-500 font-medium">{PRESET_OPTIONS.find(o => o.value === preset)?.label ?? 'Custom range'}</span>
+              <span className="text-right text-xs text-zinc-500">{rangeLabel}, balances as of now</span>
             </div>
 
             {data.projectBreakdown.length > 0 ? (
@@ -1722,26 +1744,45 @@ function CompanyOverview() {
                   earned: data.totalEarned,
                   received: data.totalPaymentsReceived,
                   invoiced: data.totalInvoiced,
-                  outstanding: data.totalOutstanding,
+                  unpaid: data.unpaid,
+                  overdue: data.overdue,
+                  notInvoiced: data.notInvoiced,
                   hours: data.totalHours,
                 }}
               />
             ) : (
-              <EmptyState compact icon={<FolderKanban />} title="No project activity in this range" description="Projects with invoices or logged hours will appear here." className="flex-1" />
+              <EmptyState compact icon={<FolderKanban />} title="No project activity in this range" description="Projects with invoices, logged hours or money still to invoice will appear here." className="flex-1" />
             )}
           </div>
     </div>
   );
 }
 
+/** A balance cell: a dash when there is nothing. */
+function Balance({ value }: { value: number }) {
+  const money = useMoney();
+  return <span className={`tabular-nums ${value !== 0 ? 'font-medium' : 'text-zinc-600'}`}>{value !== 0 ? money(value) : '-'}</span>;
+}
+
+/** What is invoiced and unpaid, with its overdue part under it. */
+function Unpaid({ row }: { row: Pick<ProjectFinanceRow, 'unpaid' | 'overdue'> }) {
+  const money = useMoney();
+  return (
+    <>
+      <Balance value={row.unpaid} />
+      {row.overdue > 0 && <span className="block text-[11px] font-normal text-red-300">Overdue {money(row.overdue)}</span>}
+    </>
+  );
+}
+
 /**
- * By project: earned, received, invoiced, outstanding and hours per project,
- * with the range's totals pinned below. The shared DataTable, inside the
+ * By project: earned, received, invoiced and hours in the range, and what is
+ * unpaid and not invoiced as of now, with their totals pinned below. The shared DataTable, inside the
  * card above it; a card per project on phones. A row opens its project.
  */
 function ProjectBreakdownTable({ rows, totals }: {
   rows: ProjectFinanceRow[];
-  totals: { earned: number; received: number; invoiced: number; outstanding: number; hours: number };
+  totals: Pick<ProjectFinanceRow, 'earned' | 'received' | 'invoiced' | 'unpaid' | 'overdue' | 'notInvoiced' | 'hours'>;
 }) {
   const money = useMoney();
   const router = useRouter();
@@ -1804,20 +1845,20 @@ function ProjectBreakdownTable({ rows, totals }: {
       footer: <span className="tabular-nums">{money(totals.invoiced)}</span>,
     },
     {
-      key: 'outstanding',
-      header: 'Outstanding',
+      key: 'unpaid',
+      header: 'Invoiced, unpaid',
       align: 'right',
-      width: 'w-32',
-      render: (p) => (
-        <span className={`font-medium tabular-nums ${p.outstanding > 0 ? '' : 'text-zinc-600'}`}>
-          {p.outstanding > 0 ? money(p.outstanding) : '-'}
-        </span>
-      ),
-      footer: (
-        <span className={`tabular-nums ${totals.outstanding > 0 ? '' : 'text-zinc-600'}`}>
-          {totals.outstanding > 0 ? money(totals.outstanding) : '-'}
-        </span>
-      ),
+      width: 'w-36',
+      render: (p) => <Unpaid row={p} />,
+      footer: <Unpaid row={totals} />,
+    },
+    {
+      key: 'notInvoiced',
+      header: 'Not invoiced yet',
+      align: 'right',
+      width: 'w-36',
+      render: (p) => <Balance value={p.notInvoiced} />,
+      footer: <Balance value={totals.notInvoiced} />,
     },
     {
       key: 'hours',
@@ -1859,7 +1900,11 @@ function ProjectBreakdownTable({ rows, totals }: {
             stats={[
               { label: 'Earned', value: money(p.earned) },
               { label: 'Received', value: money(p.received) },
-              { label: 'Outstanding', value: p.outstanding > 0 ? money(p.outstanding) : null, empty: '-' },
+              {
+                label: 'Invoiced, unpaid', value: p.unpaid > 0 ? money(p.unpaid) : null, empty: '-',
+                context: p.overdue > 0 ? <span className="text-red-300">Overdue {money(p.overdue)}</span> : undefined,
+              },
+              { label: 'Not invoiced yet', value: p.notInvoiced !== 0 ? money(p.notInvoiced) : null, empty: '-' },
               { label: 'Hours', value: p.hours > 0 ? formatHours(p.hours) : null, empty: '-' },
             ]}
           />
@@ -1902,8 +1947,14 @@ function OverviewLoading() {
             <Bone className="h-9 rounded-lg sm:w-28" />
           </div>
         </div>
-        <StatStrip bare loading className="px-4 py-4 lg:px-5" label="Totals"
-          stats={['Earned', 'Outstanding', 'Invoiced', 'Received', 'Total hours', 'Invoices'].map(label => ({ label, value: null }))} />
+        <TotalsGroup title="As of now">
+          <StatStrip bare loading label="Balances as of now"
+            stats={['Invoiced, unpaid', 'Not invoiced yet'].map(label => ({ label, value: null }))} />
+        </TotalsGroup>
+        <TotalsGroup title="Last 30 days">
+          <StatStrip bare loading label="Totals"
+            stats={['Earned', 'Invoiced', 'Received', 'Total hours', 'Invoices'].map(label => ({ label, value: null }))} />
+        </TotalsGroup>
       </div>
       <div className="card-row lg:grid-cols-3">
         <div className="glass-card flex min-h-[500px] flex-col overflow-hidden rounded-xl lg:col-span-2">
@@ -1924,7 +1975,7 @@ function OverviewLoading() {
         </div>
         <div className="glass-card card-fill overflow-hidden rounded-xl">
           <CardHeader toolbar title="Invoices" icon={<Receipt />}
-            className="shrink-0 border-b border-white/[0.06]" action={<UpcomingInvoicesLink />} />
+            className="shrink-0 border-b border-white/[0.06]" action={<AllInvoicesLink />} />
           <SkeletonRows rows={4} action label="Loading invoices" />
         </div>
       </div>
@@ -1963,6 +2014,7 @@ function FinancesTabs() {
   const canReadAllTime = hasPermission(access, 'time.read_all');
   const subtitles: Record<FinanceTab, string> = {
     overview: views.invoices ? 'Compare revenue and invoices across your projects.' : 'Compare project revenue over the period you choose.',
+    invoices: 'Send invoices, record payments and see what clients owe.',
     time: canReadAllTime ? 'Review the hours you and your team log each week.' : 'Review the hours you log each week by project.',
     payroll: 'Review pay rates, approved hours and team payouts.',
     earnings: 'Check your approved hours, pay rates and payouts.',
@@ -1973,7 +2025,7 @@ function FinancesTabs() {
     <div className="animate-fadeIn min-h-screen">
       <Header
         title={views.entry.label}
-        subtitle={active ? subtitles[active] : 'See which projects have invoices coming up soon.'}
+        subtitle={active ? subtitles[active] : undefined}
         subtitleOptions={views.tabs.map(tab => subtitles[tab])}
       />
 
@@ -1987,7 +2039,7 @@ function FinancesTabs() {
           />
         )}
 
-        {active ? (
+        {active && (
           <div
             id={projectPanelId(active)}
             role={views.tabs.length > 1 ? 'tabpanel' : undefined}
@@ -1997,17 +2049,15 @@ function FinancesTabs() {
               invoicesLoading ? <OverviewLoading /> : <CompanyOverview />
             ) : issue === 'failed' ? (
               <EmptyState framed variant="error" title="Could not load company totals"
-                description="Try again to see the latest revenue and outstanding balances." onRetry={() => void retryFailedLoads()} />
+                description="Try again to see the latest revenue and balances." onRetry={() => void retryFailedLoads()} />
             ) : (
               <FinanceEmpty
                 title="Company totals unavailable"
                 body={`Ask an owner for access to ${issue === 'time' ? 'team hours' : issue} to see the full report.`}
-                action={views.invoices && <UpcomingInvoicesLink />}
+                action={<AllInvoicesLink />}
               />
             ))}
-            {views.invoices && (!views.tabs.includes('overview') || (active === 'overview' && issue === 'failed')) && (
-              <div className="flex justify-end"><UpcomingInvoicesLink /></div>
-            )}
+            {active === 'invoices' && <InvoicesTab />}
             {active === 'time' && <TimesheetView />}
             {active === 'payroll' && (hasPayableTeam
               ? <PayrollPanel team={team} projects={projects} />
@@ -2020,13 +2070,6 @@ function FinancesTabs() {
               ))}
             {active === 'earnings' && <MyEarnings />}
           </div>
-        ) : (
-          // Reads invoices, nothing else here: the one place to go is Upcoming invoices.
-          <FinanceEmpty
-            title="Invoices live in Upcoming invoices"
-            body="You can see what bills next, by month and project."
-            action={<Button href="/finances/billing" variant="secondary" size="sm">Open Upcoming invoices</Button>}
-          />
         )}
       </div>
     </div>

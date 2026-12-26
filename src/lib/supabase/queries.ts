@@ -77,7 +77,7 @@ export async function insertProject(
       suggestions_per_cycle: project.suggestions_per_cycle ?? 2,
       repo_path: project.repo_path ?? null,
       created_by: project.created_by,
-      ...Object.fromEntries((['time_tracking_enabled', 'client_time_billing', 'hourly_rate', 'budget_type', 'budget_value', 'billing_address', 'billing_email', 'tax_rate'] as const)
+      ...Object.fromEntries((['time_tracking_enabled', 'bills_client', 'fixed_price', 'client_time_billing', 'hourly_rate', 'budget_type', 'budget_value', 'billing_address', 'billing_email', 'tax_rate'] as const)
         .filter((field) => project[field] !== undefined).map((field) => [field, project[field]])),
     })
     .select()
@@ -1149,6 +1149,8 @@ export async function convertLead(
       ...projectRes.data,
       hourly_rate: null,
       client_time_billing: 'included',
+      bills_client: false,
+      fixed_price: null,
       budget_type: null,
       budget_value: null,
       autonomous_enabled: false,

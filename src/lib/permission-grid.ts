@@ -55,7 +55,7 @@ export const GRID_AREAS = [
   { id: 'project_context', label: 'Project context' },
   { id: 'communications', label: 'Communications' },
   { id: 'portal', label: 'Client portal' },
-  { id: 'credentials', label: 'Credentials' },
+  { id: 'credentials', label: 'Project keys' },
   { id: 'invoices', label: 'Invoices' },
   { id: 'billing', label: 'Billing rates' },
   { id: 'finance', label: 'Finance' },

@@ -1,12 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { invalidateTables, useRead, warmRead, type ReadState } from '@/lib/query-cache';
 import { projectRetainersRead } from '@/lib/reads';
 import { ArrowLeft, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useUndoTrash } from './useUndoTrash';
-import Modal from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { SkeletonRows } from '@/components/ui/Skeleton';
 import { Badge } from '@/components/ui/Badge';
@@ -39,8 +38,6 @@ import type {
 } from '@/lib/types';
 
 interface RetainersModalProps {
-  isOpen: boolean;
-  onClose: () => void;
   projectId: string;
   invoices: ProjectInvoice[];
   team: TeamMember[];
@@ -48,13 +45,12 @@ interface RetainersModalProps {
   canManage: boolean;
   /** compensation.manage: splits are neither shown nor sent without it. */
   canManageSplits: boolean;
-  isDemoMode: boolean;
-  /** Rendered inside another window (the Billing window's Retainers tab), without its own modal. */
-  embedded?: boolean;
   /** Share the host's plain retainer result, including any failed read and its retry. */
   plainRead?: ReadState<ProjectRetainerBundle>;
   /** Called after any change, so a host can refresh what depends on retainers (the forecast). */
   onChanged?: () => void;
+  /** Tells the host a fee is open in the form, and whether it holds unsaved edits. */
+  onEditing?: (state: { open: boolean; dirty: boolean }) => void;
 }
 
 interface SplitRow {
@@ -96,24 +92,21 @@ function errorMessage(error: unknown, fallback: string): string {
   return message && message.length < 140 ? message : fallback;
 }
 
+/** A project's regular fees (retainers), inside the Billing window. Each change here saves on its own. */
 export default function RetainersModal({
-  isOpen,
-  onClose,
   projectId,
   invoices,
   team,
   today,
   canManage,
   canManageSplits,
-  isDemoMode,
-  embedded = false,
   plainRead,
   onChanged,
+  onEditing,
 }: RetainersModalProps) {
   const supabase = useMemo(() => createClient(), []);
-  const enabled = isOpen && !isDemoMode;
-  const shared = enabled && !canManageSplits ? plainRead : undefined;
-  const ownRead = useRead(enabled && !shared ? projectRetainersRead(projectId, canManageSplits) : null);
+  const shared = !canManageSplits ? plainRead : undefined;
+  const ownRead = useRead(!shared ? projectRetainersRead(projectId, canManageSplits) : null);
   const read = shared ?? ownRead;
   const bundle = read.data ?? EMPTY_BUNDLE;
   const [duePeriods, setDuePeriods] = useState<RetainerDuePeriod[] | null>(null);
@@ -138,6 +131,14 @@ export default function RetainersModal({
   const [linkedLines, setLinkedLines] = useState<Set<string>>(new Set());
   const [newAmount, setNewAmount] = useState<number | ''>('');
   const [newAmountDate, setNewAmountDate] = useState(today);
+  // The form as it opened, to tell unsaved edits from an untouched form.
+  const [opened, setOpened] = useState('');
+  const formKey = JSON.stringify([name, amount, timing, startDate, endDate, leadDays, splitRows, [...linkedLines], newAmount]);
+  const formOpen = view === 'form';
+  const formDirty = formOpen && opened !== '' && formKey !== opened;
+  const reportEditing = useEffectEvent((open: boolean, dirty: boolean) => onEditing?.({ open, dirty }));
+  useEffect(() => reportEditing(formOpen, formDirty), [formOpen, formDirty]);
+  useEffect(() => () => reportEditing(false, false), []);
 
   const payableMembers = useMemo(
     () => team.filter((member) => member.role !== 'owner' && member.role !== 'agent'),
@@ -151,7 +152,7 @@ export default function RetainersModal({
 
   // Only managers read due periods. A failed check must not hide the retainers themselves.
   const loadDue = useCallback(async () => {
-    if (!canManage || !enabled) return;
+    if (!canManage) return;
     const request = Symbol();
     dueRequest.current = request;
     setDueFailed(false);
@@ -162,7 +163,7 @@ export default function RetainersModal({
     } catch {
       if (request === dueRequest.current) setDueFailed(true);
     }
-  }, [canManage, enabled, projectId, supabase]);
+  }, [canManage, projectId, supabase]);
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => void loadDue(), 0);
@@ -173,7 +174,6 @@ export default function RetainersModal({
   }, [loadDue]);
 
   const refresh = async () => {
-    if (!enabled) return;
     await Promise.all([
       warmRead(projectRetainersRead(projectId, canManageSplits), { force: true }),
       loadDue(),
@@ -234,6 +234,8 @@ export default function RetainersModal({
     setSplitFrom(today);
     setSplitDirty(false);
     setLinkedLines(new Set());
+    setNewAmount('');
+    setOpened(JSON.stringify(['', '', 'advance', today, '', 1, [], [], '']));
     setShowAdvanced(false);
     setView('form');
   };
@@ -251,16 +253,17 @@ export default function RetainersModal({
       (share) => share.retainer_id === retainer.id && (!share.effective_to || share.effective_to >= today),
     );
     const latestFrom = upcoming.reduce((latest, share) => (share.effective_from > latest ? share.effective_from : latest), '');
-    setSplitRows(
-      upcoming
-        .filter((share) => share.effective_from === latestFrom)
-        .map((share) => ({ member_id: share.member_id, percent: share.percent })),
-    );
+    const splits = upcoming
+      .filter((share) => share.effective_from === latestFrom)
+      .map((share) => ({ member_id: share.member_id, percent: share.percent }));
+    setSplitRows(splits);
     setSplitFrom(latestFrom > today ? latestFrom : today);
     setSplitDirty(false);
     setLinkedLines(new Set());
     setNewAmount('');
     setNewAmountDate(today);
+    setOpened(JSON.stringify([retainer.name, currentAmount(retainer.id), retainer.billing_timing, retainer.start_date,
+      retainer.end_date ?? '', retainer.lead_days, splits, [], '']));
     setShowAdvanced(false);
     setView('form');
   };
@@ -282,10 +285,6 @@ export default function RetainersModal({
 
   const submit = async () => {
     if (!canSubmit) return;
-    if (isDemoMode) {
-      toast('info', 'Retainers are disabled in demo mode');
-      return;
-    }
     setBusy(true);
     try {
       if (editing) {
@@ -301,7 +300,7 @@ export default function RetainersModal({
           // Shares are not in live sync: the finance figures netting them refresh now.
           invalidateTables(['project_retainer_shares']);
         }
-        toast('success', 'Retainer updated');
+        toast('success', 'Fee updated');
       } else {
         await saveProjectRetainer(supabase, null, {
           project_id: projectId,
@@ -316,13 +315,13 @@ export default function RetainersModal({
             .filter((line) => linkedLines.has(line.key))
             .map((line) => ({ invoice_id: line.invoice.id, line_item_id: line.lineId })),
         });
-        toast('success', 'Retainer created');
+        toast('success', 'Fee added');
       }
       setView('list');
       await refresh();
       onChanged?.();
     } catch (error) {
-      toast('error', errorMessage(error, 'Failed to save retainer'));
+      toast('error', errorMessage(error, 'Could not save the fee'));
     } finally {
       setBusy(false);
     }
@@ -334,11 +333,11 @@ export default function RetainersModal({
       await saveProjectRetainer(supabase, retainer.id, {
         status: retainer.status === 'active' ? 'paused' : 'active',
       });
-      toast('success', retainer.status === 'active' ? 'Retainer paused' : 'Retainer resumed');
+      toast('success', retainer.status === 'active' ? 'Fee paused' : 'Fee resumed');
       await refresh();
       onChanged?.();
     } catch (error) {
-      toast('error', errorMessage(error, 'Failed to update retainer'));
+      toast('error', errorMessage(error, 'Could not update the fee'));
     } finally {
       setBusy(false);
     }
@@ -356,7 +355,7 @@ export default function RetainersModal({
       await refresh();
       onChanged?.();
     } catch (error) {
-      toast('error', errorMessage(error, 'Failed to delete retainer'));
+      toast('error', errorMessage(error, 'Could not delete the fee'));
     } finally {
       setBusy(false);
     }
@@ -472,21 +471,21 @@ export default function RetainersModal({
           A draft invoice is created before each bill date. It is never sent automatically.
         </p>
         {canManage ? (
-          <Button size="sm" onClick={openCreate} icon={<Plus size={14} />}>
-            New retainer
+          <Button size="sm" variant="secondary" onClick={openCreate} icon={<Plus size={14} />}>
+            Add a fee
           </Button>
         ) : null}
       </div>
 
       {read.failed || read.refreshFailed ? (
-        <EmptyState compact variant="error" title={read.failed ? 'Could not load retainers' : 'Could not refresh retainers'}
-          description={bundle.retainers.length ? 'Showing the last retainers we received.' : undefined}
+        <EmptyState compact variant="error" title={read.failed ? 'Could not load regular fees' : 'Could not refresh regular fees'}
+          description={bundle.retainers.length ? 'Showing the last answer.' : undefined}
           onRetry={read.reload} />
       ) : read.loading || (read.revalidating && !bundle.retainers.length) ? (
-        <SkeletonRows label="Loading retainers" action={canManage} />
+        <SkeletonRows label="Loading regular fees" action={canManage} />
       ) : bundle.retainers.length === 0 ? (
-        <EmptyState compact title="No retainers on this project"
-          description={canManage ? 'Add a retainer to draft an invoice line each month.' : 'Monthly retainers appear here once they are set up.'} />
+        <EmptyState compact title="No regular fees yet"
+          description={canManage ? 'Add one to draft an invoice every month.' : 'Monthly fees appear here once they are set up.'} />
       ) : null}
       {canManage && dueFailed && bundle.retainers.length > 0 && (
         <EmptyState compact variant="error" title="Could not check billing periods" onRetry={loadDue} />
@@ -535,7 +534,7 @@ export default function RetainersModal({
                       type="button"
                       onClick={() => void trashRetainer(retainer)}
                       className="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-red-500/15 hover:text-red-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400"
-                      aria-label={`Delete retainer ${retainer.name}`}
+                      aria-label={`Move ${retainer.name} to Trash`}
                     >
                       <Trash2 size={14} aria-hidden="true" />
                     </button>
@@ -560,7 +559,7 @@ export default function RetainersModal({
           className="inline-flex items-center gap-1.5 rounded-md text-xs font-medium text-zinc-400 transition-colors hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400"
         >
           <ArrowLeft size={13} aria-hidden="true" />
-          All retainers
+          All fees
         </button>
 
         <div className="grid gap-4 sm:grid-cols-2">
@@ -568,7 +567,7 @@ export default function RetainersModal({
             label="Name"
             value={name}
             onChange={setName}
-            placeholder="Monthly Marketing Retainer"
+            placeholder="Monthly marketing"
             description="Printed as the invoice line."
             className="sm:col-span-2"
           />
@@ -659,7 +658,7 @@ export default function RetainersModal({
           <fieldset className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-4">
             <legend className="px-1 text-[11px] font-semibold text-zinc-400">Already invoiced</legend>
             <p className="text-xs text-zinc-400">
-              Tick any line you already billed for this retainer. Its month counts as billed, and a paid line earns the split right away.
+              Tick any line you already billed for this fee. Its month counts as billed, and a paid line earns the split right away.
             </p>
             <div className="mt-3 space-y-2">
               {linkableLines.map((line) => (
@@ -743,34 +742,17 @@ export default function RetainersModal({
         <div className="flex justify-end gap-2 border-t border-white/[0.08] pt-4">
           <Button variant="secondary" onClick={() => setView('list')}>Cancel</Button>
           <Button onClick={() => void submit()} disabled={!canSubmit}>
-            {editing ? 'Save retainer' : 'Create retainer'}
+            {editing ? 'Save fee' : 'Add fee'}
           </Button>
         </div>
       </div>
     );
   };
 
-  const editingForm = !isDemoMode && canManage && view === 'form';
-  const content = isDemoMode ? (
-    <p className="text-sm text-zinc-400">Retainers are disabled in demo mode.</p>
-  ) : editingForm ? renderForm() : renderList();
-  return (
-    <>
-      {embedded ? (
-        <div>
-          {editingForm && (
-            <h3 className="text-sm font-semibold text-white mb-3">{editing ? 'Edit retainer' : 'New retainer'}</h3>
-          )}
-          {content}
-        </div>
-      ) : (
-        <Modal isOpen={isOpen} onClose={onClose} title={editingForm ? (editing ? 'Edit retainer' : 'New retainer') : 'Project retainers'} size="2xl">
-          <p className="sr-only">
-            Recurring monthly billing for this project. Each retainer drafts its invoice line before the bill date.
-          </p>
-          {content}
-        </Modal>
-      )}
-    </>
-  );
+  return canManage && formOpen ? (
+    <div>
+      <h3 className="mb-3 text-sm font-semibold text-white">{editing ? 'Edit fee' : 'New fee'}</h3>
+      {renderForm()}
+    </div>
+  ) : renderList();
 }

@@ -53,7 +53,7 @@ export function InvoiceLineSplit({ lineAmount, currency, splits, inheritsOnSave,
   const share = current ? Math.round(lineAmount * current.percent) / 100 : 0;
 
   return (
-    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+    <div className={`grid gap-3 ${current ? 'grid-cols-2' : 'grid-cols-1'}`}>
       <Select
         label="Split with"
         value={current?.member_id ?? NONE}
@@ -73,12 +73,12 @@ export function InvoiceLineSplit({ lineAmount, currency, splits, inheritsOnSave,
             max={100}
             suffix="%"
           />
-          <p className="self-end pb-2 text-xs text-zinc-400">
+          <p className="col-span-2 text-xs text-zinc-400">
             {nameOf(current.member_id)} earns {money.exact(share, currency)} when this is paid.
           </p>
         </>
       ) : inheritsOnSave && !splits ? (
-        <p className="self-end pb-2 text-xs text-zinc-400 sm:col-span-2">
+        <p className="text-xs text-zinc-400">
           Takes the split set on the retainer when you save.
         </p>
       ) : null}

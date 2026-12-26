@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { accessAllows, requireSessionAccess, sanitizeProjectForAccess } from '@/lib/api/access';
+import { withBillsClient } from '@/lib/api/bills-client';
 import { ApiError } from '@/lib/api/errors';
 import { patchProject } from '@/lib/supabase/queries';
 import { createProjectFromSession, ProjectCreateError, restrictProjectFields, validateMemberIds } from '@/lib/api/project-create';
@@ -37,7 +38,7 @@ export async function GET() {
   if (error) return plainDbError(error);
 
   // The home project first, so every list and picker reading the store shows it first.
-  const projects = homeProjectFirst(data || []).map((project) => {
+  const projects = homeProjectFirst(await withBillsClient(service, data || [])).map((project) => {
     const normalized = {
       ...project,
       member_ids: (project.project_members || []).map((row: { member_id: string }) => row.member_id),
@@ -90,8 +91,8 @@ export async function PATCH(request: Request) {
     }
   }
   try {
-    const project = await patchProject(service, body.id, updates, memberIds);
-    return NextResponse.json({ data: sanitizeProjectForAccess(project as unknown as Record<string, unknown>, access) });
+    const [project] = await withBillsClient(service, [await patchProject(service, body.id, updates, memberIds) as unknown as Record<string, unknown>]);
+    return NextResponse.json({ data: sanitizeProjectForAccess(project, access) });
   } catch (error) {
     if (error instanceof ApiError) return errorResponse(error.message, error.statusCode);
     const home = homeProjectError(error);

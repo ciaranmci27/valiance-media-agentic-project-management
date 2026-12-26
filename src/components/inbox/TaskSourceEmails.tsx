@@ -115,7 +115,7 @@ export function TaskSourceEmailsSection({ data, taskId, projectId, heading = tru
   /** Linked since the person last looked: a divider goes above the first. */
   isNew?: (email: TaskSourceEmail) => boolean;
   taskId?: string | null;
-  /** The task's project: inside that project's page, links open its Communication tab, not the Inbox. */
+  /** The task's project: inside that project's page, links open its own Inbox tab, not the workspace's. */
   projectId?: string | null;
   heading?: boolean;
   /** Emails and meetings known to be linked (the card counts): placeholder rows until the list arrives. */

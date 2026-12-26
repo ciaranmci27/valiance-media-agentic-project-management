@@ -587,14 +587,14 @@ async function projectRecovery(page: Page) {
     status = 503;
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1080 });
     await page.goto('/credentials');
-    const setup = page.getByText('Set up credential encryption', { exact: true });
-    await setup.or(page.getByText('Could not check credential setup')).waitFor();
+    const setup = page.getByText('Set up encryption', { exact: true });
+    await setup.or(page.getByText('Could not load keys')).waitFor();
     assert.equal(await setup.count(), 0, 'An unavailable configuration never offers setup');
     status = 200;
     await page.getByRole('button', { name: 'Try again' }).click();
     await setup.waitFor();
     await page.goto('/credentials?member');
-    await page.getByText('Credentials unavailable').waitFor();
+    await page.getByText('Keys unavailable').waitFor();
     assert.equal(await setup.count(), 0);
     status = 503;
     await page.goto('/project-settings');
@@ -610,72 +610,6 @@ async function projectRecovery(page: Page) {
   await page.unroute('**/api/encryption/status');
   await page.unroute('**/api/projects/one/budget-history');
   console.log('Passed settings recovery for project history and credentials');
-}
-
-async function projectAgents(page: Page) {
-  const api = '**/api/workspace/**';
-  let release!: () => void;
-  const hold = new Promise<void>(resolve => { release = resolve; });
-  let listCalls = 0;
-  let fail = false;
-  let available = false;
-  await page.route(api, async route => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === '/api/workspace/projects/sample/agents') {
-      await hold;
-      return route.fulfill({ json: { data: { assignments: [] } } });
-    }
-    if (path === '/api/workspace/agents') {
-      listCalls++;
-      if (fail) return route.fulfill({ status: 503, json: {} });
-      const agents = available ? [{ id: 'writer', status: 'active', name: 'Writer' }] : [];
-      return route.fulfill({ json: { data: { agents } } });
-    }
-    if (path === '/api/workspace/agent-templates') return route.fulfill({ json: { data: { templates: [] } } });
-    if (path === '/api/workspace/groups') return route.fulfill({ json: { data: { groups: [] } } });
-    return route.fallback();
-  });
-  try {
-    const member = '/project-agents?member&assign';
-    const heading = page.getByRole('heading', { name: 'Agents on this project' });
-    const add = page.getByRole('button', { name: 'Add agent to project' });
-    const empty = page.getByText('No agents on this project', { exact: true });
-    await page.goto(member);
-    await page.getByRole('status', { name: 'Loading agents' }).waitFor();
-    await page.evaluate(() => document.fonts.ready.then(() => true));
-    const before = await box(heading);
-    assert.equal(await empty.count(), 0);
-    release();
-    await page.getByText('No agents are available to add right now.').waitFor();
-    const after = await box(heading);
-    assert.equal(before.x, after.x);
-    assert.equal(before.y, after.y);
-    assert.equal(await add.count(), 0);
-    assert.equal(await page.getByText('Put an agent on this project').count(), 0);
-    assert.equal(await page.getByText('New agent').count(), 0);
-    fail = true;
-    await page.goto(member);
-    await page.getByText("Could not load this project's agents").waitFor();
-    assert.equal(await empty.count(), 0);
-    available = true;
-    fail = false;
-    await page.getByRole('button', { name: 'Try again' }).click();
-    await add.waitFor();
-    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    const calls = listCalls;
-    await page.goto('/project-agents?guest-assistant');
-    await empty.waitFor();
-    assert.equal(listCalls, calls, 'Guest should not need the workspace roster');
-    assert.equal(await add.count(), 0);
-    available = false;
-    await page.goto('/project-agents');
-    await page.getByRole('link', { name: 'New agent' }).waitFor();
-    assert.equal(await add.count(), 0);
-    console.log('Passed project agent header, empty roster, failure, retry, guest and creator');
-  } finally {
-    release();
-    await page.unroute(api);
-  }
 }
 
 async function recordFailures(page: Page) {
@@ -742,139 +676,65 @@ async function quickSearch(page: Page) {
   }
 }
 
+/** Who may do what on a project's Billing tab, and its reads failing. scripts/e2e/billing-setup.ts covers the billing card and window. */
 async function invoicePanel(page: Page) {
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const reads = (key: string) => page.evaluate(name => performance.getEntriesByName(name).length, key);
+  const fits = async () => assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'No page overflow');
+  const menu = async () => {
+    await button('Actions for INV-101').click();
+    await page.getByRole('menuitem', { name: 'Preview PDF', exact: true }).waitFor();
+    const items = await page.getByRole('menuitem').allInnerTexts();
+    await page.keyboard.press('Escape');
+    return items.map(item => item.split('\n')[0]).filter(item => !item.startsWith('Ask '));
+  };
   const open = async (rights: string) => {
     await page.goto('/invoices?member&' + rights);
-    await page.getByRole('button', { name: 'Actions for INV-101' }).first().waitFor();
-    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'No page overflow');
+    await button('Actions for INV-101').waitFor();
+    await fits();
   };
-  const button = (name: string) => page.getByRole('button', { name, exact: true });
-  const action = button('Actions for INV-101').first();
-  const status = page.getByRole('combobox', { name: 'Status of INV-101' });
-  const record = button('Record payment');
-  const details = button('Show details for INV-101').first();
 
   await page.goto('/invoices?member&manage&overview');
-  await page.getByText('Paid to date', { exact: true }).waitFor();
+  await page.getByText('Invoiced, unpaid', { exact: true }).waitFor();
   assert.equal(await page.locator('[data-forecast-warm]').getAttribute('data-forecast-warm'), 'false', 'Do not warm restricted schedules');
-  assert.equal(await page.evaluate(() => performance.getEntriesByName('panel-forecast').length), 0);
+  assert.equal(await reads('panel-forecast'), 0);
   await page.goto('/invoices?member&read&overview&read-error&empty');
   await page.getByText('Could not load invoices', { exact: true }).waitFor();
-  assert.equal(await page.getByText(/^(Paid to date|No follow-ups due\.)$/).count(), 0);
-  await button('Try again').click();
+  assert.equal(await page.getByText('Invoiced, unpaid', { exact: true }).count(), 0, 'No totals from invoices that did not load');
+  await button('Try again').first().click();
   await page.evaluate(() => dispatchEvent(new Event('retry-done')));
-  await page.getByText('Paid to date', { exact: true }).waitFor();
-  await page.getByText('No follow-ups due.', { exact: true }).waitFor();
-  await page.goto('/invoices?member&read&overview&failed-forecast');
-  await page.getByText('Could not load upcoming drafts').waitFor();
-  await button('Try again').click();
-  await page.getByText('Could not load upcoming drafts').waitFor({ state: 'hidden' });
-  await page.waitForFunction(() => performance.getEntriesByName('panel-forecast').length === 2);
+  await page.getByText('Could not load invoices', { exact: true }).waitFor({ state: 'hidden' });
 
+  // Reading is not changing, and a payment is not an edit.
   await open('read');
-  const reads = (key: string) => page.evaluate(name => performance.getEntriesByName(name).length, key);
-  // Observe the full idle window that used to prefetch and sometimes retry over an open modal.
-  await page.evaluate(() => new Promise<void>(resolve => setTimeout(resolve, 750)));
-  assert.equal(await reads('modal-forecast'), 0, 'A person reading invoices may never open Billing settings');
-  await button('Billing settings').focus();
-  await page.waitForFunction(() => performance.getEntriesByName('modal-forecast').length === 1);
-  await button('Billing settings').click();
-  await page.getByText('No drafts scheduled in the next 12 months.').waitFor();
-  assert.equal(await reads('modal-forecast'), 1, 'Reuse the prepared billing forecast');
-  await page.keyboard.press('Escape');
   assert.equal(await button('New invoice').count(), 0);
-  assert.equal(await status.count(), 0);
-  await action.click();
-  await page.getByText('Preview PDF', { exact: true }).waitFor();
-  assert.equal(await page.getByText(/^(Edit|Duplicate|Move to Trash)$/).count(), 0);
-  await page.keyboard.press('Escape');
-  await details.click();
-  assert.equal(await record.count(), 0);
+  assert.equal(await page.getByRole('button', { name: /^(Edit how this project bills|Set up billing)$/ }).count(), 0);
+  assert.deepEqual(await menu(), ['Preview PDF']);
+  await button('Show details for INV-101').click();
+  await button('Hide details for INV-101').waitFor();
+  assert.equal(await button('Record payment').count(), 0);
   await open('read&record');
-  await details.click();
-  await record.waitFor();
   assert.equal(await button('New invoice').count(), 0);
+  assert.deepEqual(await menu(), ['Preview PDF', 'Record payment']);
+  await button('Show details for INV-101').click();
+  await button('Record payment').waitFor();
   await open('manage');
   await button('New invoice').waitFor();
-  await status.first().waitFor();
-  assert.equal(await button('Billing settings').count(), 0);
-  await button('Retainers').click();
-  await page.getByRole('dialog', { name: 'Project retainers' }).waitFor();
-  await button('New retainer').waitFor();
-  assert.equal(await page.evaluate(() => ['read-project_billing_plans', 'read-project_billing_runs', 'modal-forecast']
-    .reduce((total, name) => total + performance.getEntriesByName(name).length, 0)), 0);
-  assert.equal(await page.evaluate(() => performance.getEntriesByName('panel-forecast').length), 0);
-  await page.keyboard.press('Escape');
-  await action.click();
-  await page.getByText('Duplicate', { exact: true }).waitFor();
+  assert.deepEqual(await menu(), ['Preview PDF', 'Record payment', 'Edit', 'Duplicate', 'Move to Trash']);
+  assert.equal(await reads('read-project_billing_plans') + await reads('read-project_billing_runs') + await reads('panel-forecast') + await reads('modal-forecast'), 0,
+    'Schedules are for people who read invoices');
 
   await page.goto('/invoices?member&read&read-error&empty');
-  await page.getByText('Could not load invoices', { exact: true }).waitFor();
-  assert.equal(await page.getByText('No invoices yet').count(), 0);
-  await button('Try again').click();
+  await page.getByText("Couldn't load invoices", { exact: true }).waitFor();
+  assert.equal(await page.getByText('No invoices yet').count(), 0, 'A failed read is not an empty list');
+  await button('Try again').first().click();
   await page.evaluate(() => {
     if (performance.getEntriesByName('retry-invoices').length !== 1) throw Error('Expected a single retry');
     dispatchEvent(new Event('retry-done'));
   });
   await page.getByText('No invoices yet').waitFor();
   assert.equal(await page.getByText(/Use New invoice/).count(), 0);
-
-  await open('read&failed-forecast');
-  await page.getByText('Could not load upcoming drafts').waitFor();
-  assert.equal(await page.getByText(/No upcoming drafts/).count(), 0);
-  await button('Try again').click();
-  await page.getByText('No upcoming drafts in the next 62 days.').waitFor();
-  await open('read&stale-forecast');
-  await page.getByText('Service plan', { exact: true }).waitFor();
-  await page.evaluate(() => dispatchEvent(new Event('forecast-changed')));
-  await page.getByText('Could not refresh upcoming drafts').waitFor();
-  await page.getByText('Service plan', { exact: true }).waitFor();
-  await button('Try again').click();
-  await page.getByText('No upcoming drafts in the next 62 days.').waitFor();
-  assert.equal(await page.getByText('Service plan', { exact: true }).count(), 0);
-  await open('read&failed-modal&failed-retainers');
-  await button('Billing settings').click();
-  const modal = page.getByRole('dialog', { name: 'Project billing' });
-  await modal.getByText('Could not load the billing forecast').waitFor();
-  await modal.getByRole('tab', { name: /Hours/ }).click();
-  assert.equal(await modal.getByText('Could not load the billing forecast').count(), 0);
-  assert.equal(await button('Save schedule').count(), 0);
-  const previousReads = await reads('read-project_retainers');
-  await modal.getByRole('tab', { name: 'Retainers' }).click();
-  await modal.getByText('Could not load retainers').waitFor();
-  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-  assert.equal(await reads('read-project_retainers'), previousReads, 'A tab change should not restart the failed request');
-  assert.equal(await modal.getByText('No retainers on this project').count(), 0);
-  await page.evaluate(() => { performance.mark('recover'); });
-  await modal.getByRole('button', { name: 'Try again' }).click();
-  await modal.getByText('No retainers on this project').waitFor();
-  assert.equal(await reads('read-project_retainers'), previousReads + 1, 'One retry reads retainers once');
-  assert.equal(await button('New retainer').count(), 0);
-  await modal.getByRole('tab', { name: 'Upcoming' }).click();
-  const retry = modal.getByRole('button', { name: 'Try again' });
-  if (await retry.isVisible()) await retry.click();
-  await modal.getByText('No drafts scheduled in the next 12 months.').waitFor();
-  assert.equal(await modal.getByText(/Add a retainer/i).count(), 0);
-  await open('read&manage');
-  await button('Billing settings').click();
-  const hours = modal.getByRole('tab', { name: /Hours/ });
-  const retainers = modal.getByRole('tab', { name: 'Retainers' });
-  await hours.click();
-  const terms = modal.getByRole('combobox', { name: 'Payment terms' });
-  await terms.click();
-  await page.getByRole('option', { name: 'Custom' }).click();
-  const days = modal.getByLabel('Days until due');
-  await days.fill('37');
-  await retainers.click();
-  await button('New retainer').click();
-  const name = modal.getByRole('textbox', { name: 'Name', exact: true });
-  await name.fill('Monthly support');
-  await hours.click();
-  assert.equal(await days.inputValue(), '37', 'Switching tabs must preserve unsaved terms');
-  await retainers.click();
-  assert.equal(await name.inputValue(), 'Monthly support', 'Switching tabs must preserve an unfinished retainer');
-  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'No overflow with an editor open');
-  console.log('Passed invoice access, retry and stale forecast', page.viewportSize()?.width);
+  console.log('Passed invoice access and retry', page.viewportSize()?.width);
 }
 
 async function chatSetupRecovery(page: Page, role: 'owner' | 'member') {
@@ -1005,16 +865,6 @@ async function main() {
       for (theme of ['light', 'dark']) {
         await page.setViewportSize({ width: theme === 'dark' ? 320 : 1440, height: 844 });
         await invoicePanel(page);
-      }
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--project-agents')) {
-      for (theme of ['light', 'dark']) {
-        for (const width of [320, 768, 1440]) {
-          await page.setViewportSize({ width, height: 844 });
-          await projectAgents(page);
-        }
       }
       assert.deepEqual(errors, []);
       return;

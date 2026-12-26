@@ -15,7 +15,7 @@ type CommunicationView = 'inbox' | 'sent';
 
 export function communicationViews(view: string | null, canReadInbox: boolean, canReadSent: boolean) {
   const views: SubNavItem<CommunicationView>[] = [
-    ...(canReadInbox ? [{ key: 'inbox' as const, label: 'Inbox' }] : []),
+    ...(canReadInbox ? [{ key: 'inbox' as const, label: 'Received' }] : []),
     ...(canReadSent ? [{ key: 'sent' as const, label: 'Sent' }] : []),
   ];
   const active = views.find((v) => v.key === view)?.key ?? views[0]?.key;
@@ -38,8 +38,8 @@ interface CommunicationTabProps {
 }
 
 /**
- * Everything said with the client: email that came in (Inbox) and email that
- * went out (Sent), with the sending tools and alert automation beside it.
+ * A project's Inbox tab: email that came in (Received) and email that went out
+ * to the client (Sent), with the sending tools and alert automation beside it.
  */
 export function CommunicationTab({ projectId, visible = true, view, onViewChange, canReadInbox, canReadSent, onOpenPortal, emailLink }: CommunicationTabProps) {
   const { access } = useAuth();
@@ -53,7 +53,7 @@ export function CommunicationTab({ projectId, visible = true, view, onViewChange
   const [sentQuery, setSentQuery] = useState('');
 
   const { views, active } = communicationViews(view, canReadInbox, canReadSent);
-  // Leaving a direct Sent link removes ?view=. Its Inbox fallback is not a visit.
+  // Leaving a direct Sent link removes ?view=. Its Received fallback is not a visit.
   const kept = useKeptViews<CommunicationView | 'hidden'>(visible && active ? active : 'hidden');
   if (!active) return null;
 
@@ -65,7 +65,7 @@ export function CommunicationTab({ projectId, visible = true, view, onViewChange
           onChange: active === 'inbox' ? setInboxQuery : setSentQuery,
           placeholder: active === 'inbox' ? 'Search email' : 'Search sent email',
         }}
-        filters={views.length > 1 && <SubNav label="Communication views" items={views} active={active} onChange={onViewChange} />}
+        filters={views.length > 1 && <SubNav label="Inbox views" items={views} active={active} onChange={onViewChange} />}
         actions={
           active === 'inbox' ? (
             <>

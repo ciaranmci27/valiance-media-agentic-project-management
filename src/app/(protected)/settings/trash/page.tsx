@@ -46,7 +46,7 @@ const TYPES: Record<string, { label: string; icon: LucideIcon }> = {
   task_files: { label: 'Task file', icon: FileText },
   task_templates: { label: 'Template', icon: LayoutTemplate },
   reminders: { label: 'Reminder', icon: Clock },
-  project_credentials: { label: 'Credential', icon: KeyRound },
+  project_credentials: { label: 'Project key', icon: KeyRound },
   entity_files: { label: 'File', icon: FileText },
   portal_updates: { label: 'Portal update', icon: Megaphone },
   portal_update_attachments: { label: 'Portal attachment', icon: FileText },

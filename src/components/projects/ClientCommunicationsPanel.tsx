@@ -40,7 +40,7 @@ const ALERT_MODE_OPTIONS: { value: AlertMode; label: string }[] = [
 
 /**
  * The emails a person sends by hand (portal welcome, project summary), as the
- * Communication tab's toolbar buttons. Each opens the preview before sending.
+ * Inbox tab's toolbar buttons. Each opens the preview before sending.
  */
 export function SendClientEmailButtons({ projectId, onSent }: { projectId: string; onSent?: () => void }) {
   const { getPrimaryClient } = useApp();

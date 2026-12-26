@@ -133,7 +133,7 @@ export function ConnectSnippets({ connect, agentName, onDownloadBrief, briefBusy
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white/[0.025] px-4 py-3 ring-1 ring-inset ring-white/[0.06]">
           <div className="min-w-0">
             <p className="text-sm font-medium text-white">AGENTS.md</p>
-            <p className="text-xs text-zinc-400">{agentName}&apos;s rules, projects and pinned brief, for its working folder.</p>
+            <p className="text-xs text-zinc-400">{agentName}&apos;s rules, projects and pinned context, for its working folder.</p>
           </div>
           <Button variant="secondary" size="sm" icon={<Download size={13} aria-hidden="true" />} onClick={onDownloadBrief} disabled={briefBusy}>
             {briefBusy ? 'Preparing' : 'Download'}

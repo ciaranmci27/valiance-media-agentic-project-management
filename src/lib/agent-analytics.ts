@@ -1,5 +1,5 @@
 import type { AgentActivity, Project, TeamMember, TimeEntry } from '@/lib/types';
-import { projectTimeEntryForBilling, type DateRange } from '@/lib/finance/summary';
+import { clientHourRate, projectTimeEntryForBilling, type DateRange } from '@/lib/finance/summary';
 import { getWorkedHoursByDay } from '@/lib/time-entry-utils';
 
 export type TrackingState = 'tracked' | 'not_tracked';
@@ -289,8 +289,7 @@ export function computeAgentAnalytics(input: AgentAnalyticsInput): AgentAnalytic
   for (const entry of input.timeEntries) {
     const row = getRow(entry.member_id);
     if (!row || !includeProject(entry.project_id) || entry.work_type === 'internal') continue;
-    const project = projectLookup.get(entry.project_id);
-    const rate = entry.hourly_rate ?? (project?.hourly_tracking ? project.hourly_rate ?? 0 : 0);
+    const rate = clientHourRate(entry, projectLookup.get(entry.project_id));
     const billingEntry = projectTimeEntryForBilling(entry, now);
     // Approval turns worked time into revenue. Before it, the hours are real
     // and the money is not: counting it early meant reviewing a session and

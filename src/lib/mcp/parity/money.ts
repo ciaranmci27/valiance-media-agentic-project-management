@@ -34,7 +34,7 @@ export const MONEY_TOOLS: PmTool[] = [
     name: 'get_unbilled_hours',
     lead: 'Tracked hours a project has not invoiced yet, with amount.',
     progressLabel: 'Reading unbilled hours',
-    detail: 'The same hours and amount the invoice form offers under Add tracked time: approved client time, less what is paid and what a draft, sent or overdue invoice already holds. from and to keep the sessions that started on those days, in the answered timezone. bills_by_the_hour false: the project does not bill time, so it is always 0. Totals only, never who worked. Use get_earned_work for all work done, billed or not.',
+    detail: 'The same hours and amount the invoice form offers under Add tracked time: approved client time, less what is paid and what a draft, sent or overdue invoice already holds. from and to keep the sessions that started on those days, in the answered timezone. bills_by_the_hour false: the project does not bill time, so it is always 0. unpaid, overdue and not_invoiced are what the project owes and what is still to invoice (drafts, hours and the rest of a fixed price), whatever from and to say: use them for those questions. Totals only, never who worked. Use get_earned_work for all work done, billed or not.',
     input: z.object({
       project_id: id('project_id'),
       from: calendarDate.optional().describe('First day, YYYY-MM-DD. Left out: from the start'),
@@ -62,7 +62,7 @@ export const MONEY_TOOLS: PmTool[] = [
     name: 'create_retainer',
     lead: 'Set up a monthly retainer on a project.',
     progressLabel: 'Creating a retainer',
-    detail: 'Like Billing > Retainers, Create: name, the first amount (from start_date), billing_timing, end_date, status and lead_days. Drafts then appear on their own each period. link_lines ties lines you already invoiced by hand to it, so those periods never draft again. Revenue splits cannot be set here.',
+    detail: 'Like Billing > Retainers, Create: name, the first amount (from start_date), billing_timing, end_date, status and lead_days. Adding one makes the project billed to a client. Drafts then appear on their own each period while it is active and billed. link_lines ties lines you already invoiced by hand to it, so those periods never draft again. Revenue splits cannot be set here.',
     input: z.object({
       project_id: id('project_id'),
       name: nameText(),
@@ -151,7 +151,7 @@ export const MONEY_TOOLS: PmTool[] = [
     name: 'get_billing_plan',
     lead: "Read a project's payment terms and hours billing.",
     progressLabel: 'Reading a billing plan',
-    detail: 'payment_terms_days, hours_trigger (manual, days_of_month, every_weeks, reaches_amount, fixed_blocks) with its settings, cap_mode and cap_value, min_amount, combine_with_retainer, paused, starts_on, ends_on. The defaults when none is saved.',
+    detail: 'payment_terms_days, hours_trigger (manual, days_of_month, every_weeks, reaches_amount, fixed_blocks) with its settings, cap_mode and cap_value, min_amount, combine_with_retainer, paused, starts_on, ends_on. The defaults when none is saved. Hours are drafted, never sent, on the scheduled day or once they reach trigger_amount, and only while the project is active, billed to a client (bills_client) and billed by the hour (client_time_billing hourly). Hours approved late go on the next draft.',
     input: z.object({ project_id: id('project_id') }).strict(),
     permission: 'invoices.read',
     method: 'GET',

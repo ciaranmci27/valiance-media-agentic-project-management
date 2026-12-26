@@ -1,10 +1,12 @@
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { isModuleEnabled } from '@/lib/access-control';
 import { withApi } from '@/lib/api/middleware';
 import { badRequest } from '@/lib/api/errors';
 import { logAudit } from '@/lib/api/audit';
+import { budgetAlertsEnabled } from '@/lib/api/budget-alerts';
+import { evaluateBudgetAlerts } from '@/lib/email/client-notifications';
 
 const reviewSchema = z.object({
   entry_ids: z.array(z.string().uuid()).min(1),
@@ -105,6 +107,9 @@ export const POST = withApi(async ({ supabase, params, body, apiKeyId, teamMembe
     afterSnapshot: data,
     statusCode: 200,
   });
+  // Client alerts count approved hours only, so approving is what moves them. After the answer: it never delays or fails a review.
+  if (review.decision === 'approved' && skipped.length < rows.length && budgetAlertsEnabled(access)) after(() => evaluateBudgetAlerts(params.id));
+
   // data as before; meta says what was decided and what was left, and why.
   return NextResponse.json({ success: true, data: data || [], meta: { reviewed: rows.length - skipped.length, skipped } });
 }, { schema: reviewSchema, permission: 'time.approve' });

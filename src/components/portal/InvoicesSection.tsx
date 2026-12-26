@@ -7,7 +7,6 @@ import { SectionCard, SectionCount, SectionHeader } from './SectionHeader';
 import { useMoney } from '@/lib/region/context';
 import { excludedNote } from '@/lib/format';
 import { formatDay } from './format';
-import { summariseInvoices } from './stats';
 
 const INVOICES_INITIAL = 6;
 
@@ -38,14 +37,15 @@ function InvoiceRow({ invoice, onOpen }: { invoice: Invoice; onOpen: (invoiceNum
   const chip = STATUS_CHIP[invoice.status] ?? '';
   const statusLabel = invoice.status.charAt(0).toUpperCase() + invoice.status.slice(1);
   const money = useMoney();
-  const amount = money.exact(invoice.amount, invoice.currency);
+  const amount = money.exact(invoice.total, invoice.currency);
+  const left = invoice.owed > 0 && invoice.owed < invoice.total ? `${money.exact(invoice.owed, invoice.currency)} left` : null;
 
   return (
     <li className="vm-row flex items-center gap-1 py-1 first:pt-0 last:pb-0">
       <button
         type="button"
         onClick={() => onOpen(invoice.invoice_number)}
-        aria-label={`Preview invoice ${invoice.invoice_number}, ${statusLabel}, ${amount}`}
+        aria-label={`Preview invoice ${invoice.invoice_number}, ${statusLabel}, ${amount}${left ? `, ${left}` : ''}`}
         className="-mx-3 grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 rounded-xl px-3 py-4 text-left transition-colors hover:bg-white/[0.03] sm:grid-cols-12"
       >
         <span className="col-span-2 flex min-w-0 items-center justify-between gap-3 sm:col-span-4 sm:justify-start">
@@ -67,7 +67,10 @@ function InvoiceRow({ invoice, onOpen }: { invoice: Invoice; onOpen: (invoiceNum
             </>
           )}
         </span>
-        <span className="vm-mono text-base sm:col-span-3 sm:text-right">{amount}</span>
+        <span className="vm-mono text-base sm:col-span-3 sm:text-right">
+          {amount}
+          {left && <span className="vm-faint block text-xs">{left}</span>}
+        </span>
         <ChevronRight size={16} className="vm-faint justify-self-end sm:col-span-1" aria-hidden="true" />
       </button>
       {invoice.file_url && (
@@ -85,48 +88,21 @@ function InvoiceRow({ invoice, onOpen }: { invoice: Invoice; onOpen: (invoiceNum
   );
 }
 
-/**
- * What is owed, and what that figure is made of. This is the only place in
- * the portal that states a balance, because it is the only place that can
- * qualify it: on an hourly project part of the balance may be tracked work
- * that has not been invoiced yet, and the list underneath is the evidence.
- */
-function BalanceSummary({
-  invoices,
-  billing,
-}: {
-  invoices: Invoice[];
-  billing: PortalData['billing'];
-}) {
+/** What is owed: every open invoice's balance, tax included and payments off. The list underneath adds up to it. */
+function BalanceSummary({ invoices, balance }: { invoices: Invoice[]; balance: NonNullable<PortalData['balance']> }) {
   const money = useMoney();
-  // The balance is in the workspace currency (tracked work is too): an
-  // invoice in another currency is never added to it, and the card says so.
-  const inCurrency = invoices.filter(i => (i.currency || money.currency).toUpperCase() === money.currency);
-  const excluded = invoices.filter(i => i.status !== 'draft' && i.status !== 'cancelled').length
-    - inCurrency.filter(i => i.status !== 'draft' && i.status !== 'cancelled').length;
-  const { balanceDue, uninvoiced } = summariseInvoices(inCurrency, billing);
-  const open = inCurrency.filter(i => i.status !== 'paid' && i.status !== 'draft' && i.status !== 'cancelled').length;
-  // Whole units: cents belong to invoice amounts only.
-  const whole = (value: number) => money(Math.round(value));
-
-  let note = '';
-  if (uninvoiced > 0 && open > 0) {
-    note = `Across ${open} open ${open === 1 ? 'invoice' : 'invoices'}, plus ${whole(uninvoiced)} of tracked work not yet invoiced.`;
-  } else if (uninvoiced > 0) {
-    note = `Tracked work not yet invoiced. You will get an invoice before anything is due.`;
-  } else if (open > 0) {
-    note = `Across ${open} open ${open === 1 ? 'invoice' : 'invoices'}.`;
-  } else {
-    note = 'Nothing outstanding.';
-  }
+  const open = invoices.filter(i => i.owed > 0 && (i.currency || money.currency).toUpperCase() === money.currency.toUpperCase()).length;
 
   return (
     <div className="vm-tile mb-7 px-5 py-5 sm:px-6">
-      <p className="vm-label">Balance due</p>
-      <p className={`vm-stat mt-2.5 ${balanceDue > 0 ? 'text-(--vm-copper-300)' : ''}`}>{whole(balanceDue)}</p>
-      <p className="vm-faint mt-2.5 max-w-[46ch] text-xs leading-relaxed">{note}</p>
-      {excluded > 0 && (
-        <p className="vm-faint mt-1 max-w-[46ch] text-xs leading-relaxed">{excludedNote(excluded)}</p>
+      <p className="vm-label">Invoiced, unpaid</p>
+      <p className={`vm-stat mt-2.5 ${balance.unpaid > 0 ? 'text-(--vm-copper-300)' : ''}`}>{money.exact(balance.unpaid)}</p>
+      <p className="vm-faint mt-2.5 max-w-[46ch] text-xs leading-relaxed">
+        {open > 0 ? `Across ${open} open ${open === 1 ? 'invoice' : 'invoices'}.` : 'Nothing to pay right now.'}
+        {balance.overdue > 0 && <span className="text-(--vm-error)"> Overdue {money.exact(balance.overdue)}.</span>}
+      </p>
+      {balance.excluded > 0 && (
+        <p className="vm-faint mt-1 max-w-[46ch] text-xs leading-relaxed">{excludedNote(balance.excluded)}</p>
       )}
     </div>
   );
@@ -134,11 +110,11 @@ function BalanceSummary({
 
 export function InvoicesSection({
   invoices,
-  billing,
+  balance,
   onOpen,
 }: {
   invoices: PortalData['invoices'];
-  billing: PortalData['billing'];
+  balance: PortalData['balance'];
   onOpen: (invoiceNumber: string) => void;
 }) {
   const [showAll, setShowAll] = useState(false);
@@ -154,7 +130,7 @@ export function InvoicesSection({
     <SectionCard sectionKey="show_invoices">
       <SectionHeader title="Invoices" right={<SectionCount>{invoices.length}</SectionCount>} />
 
-      <BalanceSummary invoices={invoices} billing={billing} />
+      {balance && <BalanceSummary invoices={invoices} balance={balance} />}
 
       {sorted.length === 0 && (
         <p className="vm-muted text-sm">No invoices yet.</p>

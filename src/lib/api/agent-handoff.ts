@@ -140,7 +140,7 @@ async function assertReceiverCanOpen(db: SupabaseClient, agentId: string, projec
   if (!access || !(accessAllowsProject(access, projectId, 'api') || accessAllowsProject(access, projectId, 'app'))) {
     throw new ApiError(422, 'VALIDATION_ERROR', "That agent cannot open this task's project", {
       reason: 'receiver_no_project_access',
-      hint: 'Add the agent to the project (its Agents tab), or hand the work to an agent that is on it.',
+      hint: 'Add the agent to the project (its Connections tab), or hand the work to an agent that is on it.',
     });
   }
 }

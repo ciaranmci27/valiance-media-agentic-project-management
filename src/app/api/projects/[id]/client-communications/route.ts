@@ -110,7 +110,7 @@ export async function POST(
   if (body.action === 'preview') {
     const result = await previewCommunication(projectId, type, overrides, context, recipients);
     if ('error' in result) {
-      return NextResponse.json({ error: result.error }, { status: 400 });
+      return NextResponse.json({ error: result.error, code: result.code }, { status: 400 });
     }
     return NextResponse.json({
       to: result.to,
@@ -132,7 +132,7 @@ export async function POST(
     recipients,
   });
   if (!result.success) {
-    return NextResponse.json({ error: result.error || 'Send failed' }, { status: 400 });
+    return NextResponse.json({ error: result.error || 'Send failed', code: result.code }, { status: 400 });
   }
-  return NextResponse.json({ success: true, communicationId: result.communicationId });
+  return NextResponse.json({ success: true, communicationId: result.communicationId, markedSent: result.markedSent });
 }

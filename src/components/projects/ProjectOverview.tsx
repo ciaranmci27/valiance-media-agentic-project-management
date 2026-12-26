@@ -10,8 +10,11 @@ import {
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
 import { compareReminders, nextReminderFor, reminderGroup, reminderZone, whenLabel } from '@/lib/reminders';
-import { invoiceOutstanding } from '@/lib/invoice-payments';
-import { computeInvoiceSummary } from '@/lib/invoice-summary';
+import { invoiceOutstanding, invoiceTaxRate } from '@/lib/invoice-payments';
+import { canTotalNotInvoiced } from '@/lib/invoice-summary';
+import { invoiceInCurrency } from '@/lib/finance/summary';
+import { billsClient, projectBillingTotals } from '@/lib/project-billing';
+import { useAuth } from '@/lib/auth-context';
 import { getWorkedHours } from '@/lib/time-entry-utils';
 import { parseDateOnly } from '@/lib/date-utils';
 import { excludedNote, formatHours } from '@/lib/format';
@@ -25,6 +28,7 @@ import { ActivityTimeline } from '@/components/agent/ActivityTimeline';
 import { useProjectActivity } from '@/lib/use-project-activity';
 import { useRead } from '@/lib/query-cache';
 import { projectEmailsRead, projectForecastRead, useBillingToday } from '@/lib/reads';
+import { PERSON_CHIP, ProjectAgentChips, useProjectAgents } from '@/components/agent/ProjectAgentChips';
 import { Bone, CardLink, GroupLabel, RailCard, Skeleton } from '@/components/projects/TabLayout';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { StatStrip } from '@/components/ui/StatStrip';
@@ -81,8 +85,6 @@ function RowBody({ icon, title, detail, end }: { icon: ReactNode; title: string;
 // The Details card's dates edit in place, so they shed the input chrome.
 const INLINE_DATE_CLASS = '!w-fit !justify-start !gap-1 !border-transparent !bg-transparent !shadow-none hover:!bg-white/[0.06] focus:!ring-0 focus:!border-transparent !px-1.5 !-mx-1.5 !py-0.5 !rounded-md';
 
-const PERSON_CHIP = 'inline-flex items-center gap-1.5 max-w-full pl-1 pr-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.06] text-sm text-zinc-200';
-
 /** Recent activity: what the team did on this project, blended with the agents' log. */
 function ProjectActivityCard({ projectId }: { projectId: string }) {
   const { team, agent, loaded, failed } = useProjectActivity(projectId);
@@ -100,6 +102,7 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
     getInvoicesByProject, getTimeEntriesByProject, getPortalSettings, getPortalUpdates, loadErrors, refreshData,
   } = useApp();
   const { isDemoMode } = useDemo();
+  const { access } = useAuth();
   const money = useMoney();
   const { weekStart: firstDayOfWeek } = useRegion();
   const project = getProject(projectId);
@@ -120,19 +123,24 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
 
   const invoicesFailed = can.invoices && loadErrors.includes('invoices');
   const invoices = can.invoices && !invoicesFailed ? getInvoicesByProject(projectId) : [];
-  const taxRate = project?.tax_rate;
+  const owed = (inv: (typeof invoices)[number]) => invoiceOutstanding(inv, invoiceTaxRate(inv, project?.tax_rate));
   const unpaid = invoices
-    .filter(inv => (inv.status === 'sent' || inv.status === 'overdue') && invoiceOutstanding(inv, taxRate) > 0)
+    .filter(inv => (inv.status === 'sent' || inv.status === 'overdue') && owed(inv) > 0)
     .sort((a, b) => a.date.localeCompare(b.date));
-  // The Billing tab's own totals, so Outstanding reads the same in both places.
+  // The same balances as the Billing tab and Finances (projectBillingTotals).
   // Totals are in the workspace currency: an invoice in another one is left
   // out and named, never added to them.
-  const totalsCurrency = money.currency.toUpperCase();
-  const totalsInvoices = invoices.filter(inv => (inv.currency || totalsCurrency).toUpperCase() === totalsCurrency);
-  const otherCurrencyInvoices = invoices.length - totalsInvoices.length;
-  const billing = can.invoices && !invoicesFailed
-    ? computeInvoiceSummary(project, totalsInvoices, getTimeEntriesByProject(projectId))
+  const inTotals = invoiceInCurrency(money.currency);
+  const otherCurrencyInvoices = invoices.filter(inv => inv.status !== 'cancelled' && !inTotals(inv)).length;
+  const billing = can.invoices && !invoicesFailed && (billsClient(project) || invoices.length > 0)
+    ? projectBillingTotals(project, invoices, getTimeEntriesByProject(projectId), money.currency)
     : null;
+  const notInvoicedKnown = canTotalNotInvoiced(access, project) && !loadErrors.includes('timeEntries');
+  const notInvoicedParts = billing && [
+    billing.drafts !== 0 && `Drafts ${money(billing.drafts)}`,
+    billing.hours.hours > 0 && `${formatHours(billing.hours.hours)} of hours`,
+    billing.fixedLeft > 0 && `Fixed price ${money(billing.fixedLeft)}`,
+  ].filter(Boolean).join(', ');
 
   // Emails waiting on a person: a cached read (reads.ts), warmed before
   // the project opens and refreshed by the inbox's own changes.
@@ -198,7 +206,8 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
   };
 
   // ── People ──
-  const members = (project?.member_ids || []).map(id => getTeamMember(id)).filter(Boolean) as TeamMember[];
+  const members = ((project?.member_ids || []).map(id => getTeamMember(id)).filter(Boolean) as TeamMember[]).filter(m => m.role !== 'agent');
+  const agents = useProjectAgents(projectId);
   const contacts = can.contacts ? getContactsByProject(projectId) : [];
 
   const assignees = (task: Task) =>
@@ -258,7 +267,7 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
                   {(emails?.total ?? 0) > emailThreads.length && (
                     <div className="mt-1.5">
                       <CardLink onClick={() => onOpenTab('communication', 'inbox')}>
-                        {(emails?.total ?? 0) - emailThreads.length} more in Communication
+                        {(emails?.total ?? 0) - emailThreads.length} more in Inbox
                       </CardLink>
                     </div>
                   )}
@@ -279,7 +288,7 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
                         detail={inv.due_date ? `Due ${shortDate(inv.due_date)}` : `Sent ${shortDate(inv.date)}`}
                         end={
                           <span className={`text-sm tabular-nums ${inv.status === 'overdue' ? 'text-amber-300' : 'text-zinc-200'}`}>
-                            {money.exact(invoiceOutstanding(inv, taxRate), inv.currency)}
+                            {money.exact(owed(inv), inv.currency)}
                           </span>
                         }
                       />
@@ -438,7 +447,7 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
           title="People"
           action={can.contacts ? <CardLink onClick={onOpenContacts}>Contacts</CardLink> : undefined}
         >
-          {members.length === 0 && contacts.length === 0 ? (
+          {members.length === 0 && agents.length === 0 && contacts.length === 0 ? (
             <div className="space-y-2">
               <p className="text-sm text-zinc-500">No one is on this project yet.</p>
               <div className="flex flex-wrap gap-3">
@@ -459,6 +468,12 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
                       </li>
                     ))}
                   </ul>
+                </div>
+              )}
+              {agents.length > 0 && (
+                <div>
+                  <GroupLabel>Agents</GroupLabel>
+                  <ProjectAgentChips projectId={projectId} agents={agents} />
                 </div>
               )}
               {contacts.length > 0 && (
@@ -508,18 +523,24 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
             {invoicesFailed && (
               <EmptyState compact variant="error" title="Could not load invoices" onRetry={() => refreshData(['invoices'])} />
             )}
+            {!billing && !invoicesFailed && <p className="text-sm text-zinc-500">Not billed to a client.</p>}
             {billing && (
               <StatStrip
                 bare
                 label="Billing"
                 stats={[
                   {
-                    label: 'Outstanding',
-                    value: money(billing.outstanding),
-                    tone: billing.outstanding > 0 ? 'warning' : 'default',
-                    context: billing.isHourly ? 'Includes hours not yet invoiced' : 'Invoiced and not yet paid',
+                    label: 'Invoiced, unpaid',
+                    value: money(billing.unpaid),
+                    context: billing.overdue > 0 ? <span className="text-red-300">Overdue {money(billing.overdue)}</span> : undefined,
                   },
-                  { label: 'Paid to date', value: money(billing.totalPaid) },
+                  {
+                    label: 'Not invoiced yet',
+                    value: notInvoicedKnown ? money(billing.notInvoiced) : null,
+                    empty: 'Unavailable',
+                    context: notInvoicedKnown ? notInvoicedParts || undefined : 'Needs access to team hours and rates',
+                  },
+                  { label: 'Paid', value: money(billing.received) },
                 ]}
               />
             )}

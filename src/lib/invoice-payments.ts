@@ -21,7 +21,12 @@ export function taxOn(taxable: number, taxRate: number | null | undefined): numb
   return (Math.sign(scaled) * cents) / 100;
 }
 
-/** Tax on an invoice as the PDF adds it: the project rate on every line but reimbursements. */
+/** The rate an invoice is taxed at: its own once it has one, else the project's. */
+export function invoiceTaxRate(invoice: Pick<ProjectInvoice, 'tax_rate'>, projectRate: number | null | undefined): number | null {
+  return invoice.tax_rate ?? projectRate ?? null;
+}
+
+/** Tax on an invoice as the PDF adds it: its rate on every line but reimbursements. */
 export function invoiceTaxAmount(invoice: Pick<ProjectInvoice, 'id' | 'amount' | 'invoice_type' | 'line_items'>, taxRate: number | null | undefined): number {
   if (taxRate == null) return 0;
   const taxableCents = ensureLineItems(invoice as ProjectInvoice)

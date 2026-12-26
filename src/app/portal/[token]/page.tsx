@@ -185,6 +185,7 @@ function PortalContent({ data, token, portal }: {
             key={key}
             entries={data.hours.entries}
             totalHours={data.hours.total_hours}
+            notInvoiced={data.hours.not_invoiced}
           />
         );
       case 'show_files':
@@ -203,7 +204,7 @@ function PortalContent({ data, token, portal }: {
           <InvoicesSection
             key={key}
             invoices={data.invoices}
-            billing={data.billing}
+            balance={data.balance}
             onOpen={openInvoice}
           />
         );

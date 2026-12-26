@@ -62,12 +62,14 @@ export interface ProjectTabExtension extends ExtensionAccess {
   /** Letters, numbers and dashes; the tab's address is ?tab=x-<key>. */
   key: string;
   label: string;
+  /** One line under the project's name while it is open: what it is for. */
+  subtitle?: string;
   /**
-   * The core tab it sits under as a view: 'files' (beside Files, Brief and
-   * Credentials), 'agents' (beside Agents) or 'settings' (beside the
-   * project's settings and Client portal). Left out, it is a tab of its own
-   * after the core ones. A core tab the viewer cannot see still shows for a
-   * view of yours they can.
+   * The core tab it sits under as a view: 'files' (beside Files) or
+   * 'settings' (beside General, Client portal and Context). Left out,
+   * it is a tab of its own after the core ones. A core tab the viewer cannot
+   * see still shows for a view of yours they can. ('agents' is from when
+   * projects had an Agents tab, and now means 'settings'.)
    */
   group?: ProjectTabGroup;
   /**

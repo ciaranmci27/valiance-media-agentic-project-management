@@ -40,7 +40,7 @@ import {
   NO_RUN_FILTERS, RUN_FEED_COLUMNS, RUNS_PAGE_SIZE, runCursorFilter, runFeedQuery, toRunSummary, type RunCursor, type RunFeedFilters,
 } from '@/lib/agents-tab';
 import type {
-  AgentActivity, BillingForecastItem, ProjectBudgetHistoryEntry, ProjectBillingPlan, ProjectBillingRun, ProjectContext, TaskSource, TeamActivity,
+  AgentActivity, BillingForecastItem, ProjectBudgetHistoryEntry, ProjectBillingPlan, ProjectBillingRun, ProjectHourlyRate, ProjectContext, TaskSource, TeamActivity,
 } from '@/lib/types';
 import { isInboxFilter, isInboxTab, type InboxAttention } from '@/lib/communications/inbox-view';
 import {
@@ -170,12 +170,32 @@ export function projectForecastUntilRead(projectId: string, until: string): Read
   };
 }
 
-/** The project's billing plan (when hours are drafted, payment terms). */
-export function projectBillingPlanRead(projectId: string): Read<ProjectBillingPlan> {
+/** The project's billing plan (when hours are drafted, payment terms). The demo's is a sample, edited in this cache only. */
+export function projectBillingPlanRead(projectId: string, isDemo = false): Read<ProjectBillingPlan> {
   return {
-    key: `project-billing-plan:${projectId}`,
-    tables: ['project_billing_plans'],
-    load: () => fetchBillingPlan(createClient(), projectId),
+    key: `project-billing-plan:${isDemo ? 'demo:' : ''}${projectId}`,
+    tables: isDemo ? [] : ['project_billing_plans'],
+    load: () => isDemo ? Promise.resolve(demoBillingPlan(projectId)) : fetchBillingPlan(createClient(), projectId),
+  };
+}
+
+const demoBillingPlan = (projectId: string): ProjectBillingPlan => ({
+  project_id: projectId, payment_terms_days: 15, hours_trigger: 'days_of_month', days_of_month: [1, 16],
+  every_weeks: 2, weeks_anchor: null, trigger_amount: null, cap_mode: 'none', cap_value: null, min_amount: 0,
+  combine_with_retainer: true, paused: false, starts_on: null, ends_on: null,
+});
+
+/** The project's client rate schedule, newest first. Needs billing.manage. */
+export function projectRatesRead(projectId: string): Read<ProjectHourlyRate[]> {
+  return {
+    key: `project-hourly-rates:${projectId}`,
+    tables: ['project_hourly_rates'],
+    load: async () => {
+      const { data, error } = await createClient().from('project_hourly_rates').select('*')
+        .eq('project_id', projectId).is('deleted_at', null).order('effective_at', { ascending: false });
+      if (error) throw error;
+      return (data ?? []) as ProjectHourlyRate[];
+    },
   };
 }
 
@@ -206,18 +226,16 @@ export function projectPaymentsRead(projectId: string): Read<Awaited<ReturnType<
   };
 }
 
-/**
- * What the Billing modal opens on: its plan, retainers and a year of forecast.
- * Warmed on intent at either entry to Billing settings.
- */
-export function billingModalReads(projectId: string, today: string): Read<unknown>[] {
+/** A year of the project's forecast: "What bills next" in the Billing window. */
+export function projectForecastYearRead(projectId: string, today: string): Read<BillingForecastItem[]> {
   const until = new Date(`${today}T12:00:00`);
   until.setMonth(until.getMonth() + 12);
-  return [
-    projectBillingPlanRead(projectId),
-    projectRetainersRead(projectId, false),
-    projectForecastUntilRead(projectId, until.toISOString().slice(0, 10)),
-  ];
+  return projectForecastUntilRead(projectId, until.toISOString().slice(0, 10));
+}
+
+/** What the Billing window opens on beyond its card's reads. Warmed on intent. */
+export function billingModalReads(projectId: string, today: string): Read<unknown>[] {
+  return [projectBillingPlanRead(projectId), projectRetainersRead(projectId, false), projectForecastYearRead(projectId, today)];
 }
 
 /** Billing plans and runs are not in live sync: a screen that edited them says so here. */

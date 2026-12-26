@@ -24,6 +24,10 @@ export interface Project {
   hourly_rate: number | null;
   time_tracking_enabled?: boolean;
   client_time_billing?: 'hourly' | 'included';
+  /** The project is billed to a client. Off: nothing is drafted for it and new time is internal (lib/project-billing.ts). */
+  bills_client?: boolean;
+  /** The agreed fixed price, before tax. Null: no fixed price. */
+  fixed_price?: number | null;
   budget_type: 'hours' | 'amount' | null;
   budget_value: number | null;
   autonomous_enabled: boolean;
@@ -589,6 +593,7 @@ export interface TimeEntry {
   instance_id?: string | null;  // The copy of an agent whose timer this is; null: the member itself
   billing_multiplier?: number;  // Snapshot at session start; agent sessions are converted at approval
   billing_converted_at?: string | null;  // Stamped when the agent billing conversion ran (single-shot)
+  held?: { by: 'invoice' | 'cancelled' | 'payout'; reason: string } | null;  // Why its time can no longer change (lib/time-entry-lock), as the app's list says
   raw_time_snapshot?: {  // Immutable raw clock data captured before agent billing conversion
     version: number;
     start_time: string;
@@ -676,6 +681,8 @@ export interface ProjectInvoice {
   mime_type: string | null;
   /** True for drafts the retainer job created. */
   auto_generated?: boolean;
+  /** The tax rate it was sent with, percent. Null while it is a draft: it follows the project's (lib/invoice-payments.ts invoiceTaxRate). */
+  tax_rate?: number | null;
   /** ISO 4217, stamped from the workspace when it was made. Missing before 1.7.0's migration: the workspace currency. */
   currency?: string;
   created_by: string | null;
@@ -1139,7 +1146,7 @@ export interface EntityFile {
 // NOTIFICATIONS
 // ============================================================
 
-export type NotificationEntityType = 'task' | 'project' | 'lead' | 'comment' | 'member' | 'contact' | 'suggestion' | 'goal' | 'question' | 'invoice' | 'reminder' | 'webhook' | 'schedule' | 'ai_server';
+export type NotificationEntityType = 'task' | 'project' | 'lead' | 'comment' | 'member' | 'contact' | 'suggestion' | 'goal' | 'question' | 'invoice' | 'reminder' | 'webhook' | 'schedule' | 'ai_server' | 'time_entry' | 'billing_plan';
 
 export interface Notification {
   id: string;
@@ -1599,6 +1606,8 @@ export interface PortalData {
   }[];
   hours: {
     total_hours: number;
+    /** Approved client hours no invoice carries yet; null where the client does not see hours or they are not billed. The amount is null when invoices are hidden. */
+    not_invoiced: { hours: number; amount: number | null } | null;
     entries: {
       id: string;
       start_time: string;
@@ -1619,7 +1628,7 @@ export interface PortalData {
       // FIFO payment status against paid hourly line items. Null when the
       // project isn't hourly or has no rate set; the portal only renders
       // the badge on hourly projects.
-      payment_status: 'paid' | 'partial' | 'unpaid' | null;
+      payment_status: 'paid' | 'partial' | 'invoiced' | 'not_invoiced' | null;
     }[];
   };
   updates: {
@@ -1632,31 +1641,25 @@ export interface PortalData {
     created_at: string;
     attachments: { id: string; name: string; file_url: string; file_size: number; mime_type: string }[];
   }[];
-  billing: {
-    hourly_tracking: boolean;
-    hourly_rate: number;
-    total_hours: number;
-    billable_total: number;
-  } | null;
+  /** What the client owes, in the workspace currency, and how many invoices in another one it leaves out. Null when invoices are hidden. */
+  balance: { unpaid: number; overdue: number; excluded: number } | null;
+  /** Sent invoices only: never a draft or a cancelled one. */
   invoices: {
     id: string;
     invoice_number: string;
-    amount: number;
+    /** What the invoice comes to and what is left to pay, tax included. */
+    total: number;
+    owed: number;
     status: string;
-    invoice_type: string;
     /** ISO 4217; null on rows stored before invoices had one (the workspace currency). */
     currency?: string | null;
-    line_items: InvoiceLineItem[];
     date: string;
     due_date: string | null;
     paid_date: string | null;
-    description: string;
     file_url: string | null;
     file_name: string | null;
     file_size: number | null;
     mime_type: string | null;
-    /** The amount (before tax) received so far: in full once paid, a share for a part payment. */
-    paid_amount?: number;
   }[];
   /** Server-built PDF data for each visible invoice, keyed by invoice id.
    *  Empty when invoices aren't shown. Lets the portal preview the same

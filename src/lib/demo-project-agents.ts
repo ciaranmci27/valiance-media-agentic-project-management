@@ -8,7 +8,7 @@ import type { GroupMemberView, GroupRole, GroupUsage, GroupView } from '@/lib/gr
 import type { Read } from '@/lib/query-cache';
 
 /**
- * Demo data for a project's Agents tab, its Brief, company and group
+ * Demo data for a project's agents, its Brief, company and group
  * knowledge, groups and project setup. Writes change this module's copy
  * only: they show at once and last until a reload, never reaching a
  * database. Reads come from here through the same Read shape the real
@@ -168,7 +168,7 @@ export function demoAgentsListRead(): Read<AgentListItem[]> {
   };
 }
 
-export function demoPutAssignment(projectId: string, agentId: string, body: {
+function demoPutAssignment(projectId: string, agentId: string, body: {
   status?: 'active' | 'paused';
   template_key?: string | null;
   settings?: SettingsValues;
@@ -207,17 +207,6 @@ export function demoPutAssignment(projectId: string, agentId: string, body: {
     project_name: demoProjects.find((p) => p.id === projectId)?.name ?? st.madeProjects.get(projectId),
   });
   st.access.set(projectId, (st.access.get(projectId) ?? new Set()).add(agentId));
-}
-
-export function demoRemoveAssignment(projectId: string, agentId: string): void {
-  const st = s();
-  st.assignments = st.assignments.filter((a) => !(a.project_id === projectId && a.agent_id === agentId));
-}
-
-/** Takes an agent off a demo project: its access goes, and its setup with it (as the database trigger does). */
-export function demoTakeOff(projectId: string, agentId: string): void {
-  s().access.get(projectId)?.delete(agentId);
-  demoRemoveAssignment(projectId, agentId);
 }
 
 // ── Briefs and knowledge ────────────────────────────────────────────────
@@ -392,7 +381,7 @@ export function demoRestoreGroup(groupId: string): boolean {
 
 // ── Project setup ───────────────────────────────────────────────────────
 
-/** What the demo setup made, recorded so its project's Agents tab and Brief show it. */
+/** What the demo setup made, recorded so its project's Overview and Brief show it. */
 export function demoRecordSetup(projectId: string, projectName: string, input: {
   brief: { section: BriefSectionKey; content: string; pinned: boolean }[];
   agents: { agent_id: string; template_key: string | null; settings: SettingsValues; instructions: string }[];

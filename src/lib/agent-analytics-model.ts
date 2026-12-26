@@ -1,5 +1,5 @@
-import type { AgentActivity, Project, Task, TimeEntry } from '@/lib/types';
-import { projectTimeEntryForBilling, type DateRange } from '@/lib/finance/summary';
+import type { AgentActivity, Task, TimeEntry } from '@/lib/types';
+import { clientHourRate, projectTimeEntryForBilling, type BillableProject, type DateRange } from '@/lib/finance/summary';
 import { getWorkedHoursByDay } from '@/lib/time-entry-utils';
 import { normalizePullRequestUrl } from '@/lib/agent-analytics';
 import { dateKeyOf, sweep } from '@/lib/agent-telemetry-analytics';
@@ -541,7 +541,7 @@ export interface AgentAnalyticsInput {
   timezone?: string;
   now: number;
   agents: AnalyticsAgent[];
-  projects: Pick<Project, 'id' | 'hourly_tracking' | 'hourly_rate'>[];
+  projects: BillableProject[];
   runs: RunRow[];
   /** Agent events in the window (usage, PRs, reviews, blocked, host failure records). */
   activities: AgentActivity[];
@@ -1087,13 +1087,10 @@ export function buildAgentAnalytics(input: AgentAnalyticsInput): AgentAnalyticsM
   }
 
   // Billable time, with the Finances rules: approved time is revenue
-  // (approval_status === 'approved', exactly), everything else waits. The
-  // rate is the entry's snapshot, else the project's hourly rate.
+  // (approval_status === 'approved', exactly), everything else waits, and
+  // an hour is worth the rate it was logged at (clientHourRate).
   const projectById = new Map(input.projects.map((p) => [p.id, p]));
-  const rateOf = (entry: TimeEntry) => {
-    const project = projectById.get(entry.project_id);
-    return entry.hourly_rate ?? (project?.hourly_tracking ? project.hourly_rate ?? 0 : 0);
-  };
+  const rateOf = (entry: TimeEntry) => clientHourRate(entry, projectById.get(entry.project_id));
   for (const entry of input.timeEntries) {
     if (!agentIds.has(entry.member_id) || entry.work_type === 'internal') continue;
     const rate = rateOf(entry);

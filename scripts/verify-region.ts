@@ -265,8 +265,9 @@ async function database() {
 /** Retainers in two currencies on one project: one draft per currency, never one sum. */
 async function retainerDrafts() {
   const db = await createFullSchemaDatabase();
+  await actAs(db, null);
   await db.exec('RESET ROLE');
-  const project = (await db.query<{ id: string }>("INSERT INTO pm.projects (name) VALUES ('Two currencies') RETURNING id")).rows[0].id;
+  const project = (await db.query<{ id: string }>("INSERT INTO pm.projects (name, client_time_billing) VALUES ('Two currencies', 'hourly') RETURNING id")).rows[0].id;
   const retainer = async (name: string, currency: string, amount: number) => {
     const id = (await db.query<{ id: string }>(
       "INSERT INTO pm.project_retainers (project_id, name, start_date, currency) VALUES ($1, $2, '2026-11-01', $3) RETURNING id",

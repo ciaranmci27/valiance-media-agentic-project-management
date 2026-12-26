@@ -2,7 +2,6 @@ import InvoicesPanel from '@/components/projects/InvoicesPanel';
 import { ProjectOverview } from '@/components/projects/ProjectOverview';
 import { projectOverviewReads, useProjectReadAccess } from '@/lib/reads';
 import { refreshBilling } from '@/lib/reads';
-import { ProjectAgentsTab } from '@/components/agent/ProjectAgentsTab';
 import { QuickSearch } from '@/components/layout/QuickSearch';
 import { EmployeeEarningsDashboard } from '@/components/finances/EmployeeEarningsDashboard';
 import { useState, useSyncExternalStore } from 'react';
@@ -16,7 +15,7 @@ import Notifications from '@/app/(protected)/notifications/page';
 import { NotificationPreferencesSection } from '@/components/settings/NotificationPreferencesSection';
 import Finances from '@/app/(protected)/finances/page';
 import BillingCalendar from '@/app/(protected)/finances/billing/page';
-import { CredentialsPanel } from '@/components/projects/CredentialsPanel';
+import { KeysTab } from '@/components/projects/keys/KeysTab';
 import { ProjectSettings } from '@/components/projects/ProjectForm';
 import type { Project } from '@/lib/types';
 import Inbox from '@/app/(protected)/inbox/page';
@@ -108,12 +107,11 @@ function OverviewProbe() {
 
 const pages: Record<string, React.ReactNode> = {
   '/invoices': location.search.includes('overview') ? <OverviewProbe /> : <InvoicesPanel projectId="sample" projectColor="#4f827b" />,
-  '/project-agents': <ProjectAgentsTab projectId="sample" />,
   '/search': <QuickSearch open onClose={() => {}} />,
   '/earnings': <EarningsProbe />,
   '/finances': <Finances />,
   '/finances/billing': <BillingCalendar />,
-  '/credentials': <CredentialsPanel projectId="one" />,
+  '/credentials': <KeysTab projectId="one" />,
   '/project-settings': <ProjectSettings project={{ id: 'one', name: 'Sample project', status: 'active', color: '#12918a', member_ids: ['owner'] } as Project} />,
   '/notifications': <Notifications />,
   '/preferences': <div className="p-4 lg:p-6"><NotificationPreferencesSection canManageAgents={false} canSetUpEmail={new URLSearchParams(location.search).has('owner')} /></div>,

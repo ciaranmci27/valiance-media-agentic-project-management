@@ -1,6 +1,7 @@
 'use client';
 
 import { UseTemplateButton } from '@/components/templates/UseTemplateButton';
+import { addMonthlyFee, ProjectBillingChoice } from '@/components/projects/billing/ProjectBillingChoice';
 import { ProjectColorPicker } from '@/components/projects/ProjectColorPicker';
 import { useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -11,7 +12,7 @@ import { useDemo } from '@/lib/demo-context';
 import { useBrand } from '@/lib/brand/context';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { invalidateTables, useRead } from '@/lib/query-cache';
-import { agentsListRead, agentTemplatesRead } from '@/lib/reads';
+import { agentsListRead, agentTemplatesRead, useBillingToday } from '@/lib/reads';
 import {
   cleanSettings, roleLabel, settingsDefaults, settingsSummary, validateSettings, windowOf, INSTRUCTIONS_MAX, projectSetupSteps,
   type ProjectSetupStep, showMoreLabel,
@@ -89,6 +90,9 @@ export function ProjectSetupFlow() {
     timeOn: isModuleEnabled(access, 'time'),
   };
   const canCreate = hasPermission(access, 'projects.manage');
+  // The demo keeps no retainers.
+  const canAddFee = !isDemoMode && hasPermission(access, 'invoices.manage');
+  const today = useBillingToday();
   const readsAll = hasPermission(access, 'projects.read_all');
   const isOwner = access?.role === 'owner';
   const canBrief = agentsOn && hasPermission(access, 'project_context.manage');
@@ -109,6 +113,7 @@ export function ProjectSetupFlow() {
   const [serverError, setServerError] = useState<string | null>(null);
   const [created, setCreated] = useState<ProjectSetupResponse | null>(null);
   const [clientUnconfirmed, setClientUnconfirmed] = useState(false);
+  const [feeUnconfirmed, setFeeUnconfirmed] = useState(false);
   const router = useRouter();
   const dirty = !created && (JSON.stringify(initial) !== JSON.stringify(basics)
     || !!(brief.overview || brief.rules || brief.links || brief.goals.length || agents.length));
@@ -225,7 +230,11 @@ export function ProjectSetupFlow() {
         const linked = await addProjectContact(result.project.id, basics.clientId, 'Client', null, true).catch(() => false);
         setClientUnconfirmed(!linked);
       }
-      invalidateTables(['projects', 'project_agents', 'project_context', 'project_goals']);
+      if (canAddFee && rights.manageBilling && basics.billing === 'fee') {
+        const added = await addMonthlyFee(result.project.id, Number(basics.billingAmount), basics.startDate, today).then(() => true, () => false);
+        setFeeUnconfirmed(!added);
+      }
+      invalidateTables(['projects', 'project_agents', 'project_context', 'project_goals', 'project_retainers']);
       setCreated(result);
       go(steps.length - 1);
     } catch (error) {
@@ -275,7 +284,7 @@ export function ProjectSetupFlow() {
       stepper={<Stepper steps={steps} current={stepIndex} reached={created ? stepIndex : Math.min(reached, lastInput)} onJump={created || busy ? undefined : go} label="Setup steps" />}
       aside={!created && canBrief && steps.some(s => s.key === 'agents') ? (
         <ChatSetupAside
-          prompt={'"Set up a project called Website refresh for Acme, due March 1. Put Nova on it as the builder and add our brand rules to the brief."'}
+          prompt={'"Set up a project called Website refresh for Acme, due March 1. Put Nova on it as the builder and add our brand rules to its context."'}
         />
       ) : undefined}
     >
@@ -328,8 +337,24 @@ export function ProjectSetupFlow() {
               presets={colors}
               surface="base"
             />
+            {rights.manageBilling && (
+              <ProjectBillingChoice
+                value={basics.billing}
+                amount={basics.billingAmount}
+                onChange={(patch) => set(patch)}
+                hoursAllowed={rights.timeOn}
+                feeAllowed={canAddFee}
+                error={errors.billingAmount}
+              />
+            )}
             {rights.timeOn && (
-              <Toggle checked={basics.timeTracking} onChange={(timeTracking) => set({ timeTracking })} label="Track time on this project" description="People log hours here; billing can draft invoices from them." />
+              <Toggle
+                checked={basics.timeTracking || basics.billing === 'hourly'}
+                onChange={(timeTracking) => set({ timeTracking })}
+                disabled={basics.billing === 'hourly'}
+                label="Track time on this project"
+                description={basics.billing === 'hourly' ? 'On, because the client pays by the hour.' : 'People log hours here.'}
+              />
             )}
             {rights.manageBilling && (
               <div className="grid gap-4 sm:grid-cols-2">
@@ -360,7 +385,7 @@ export function ProjectSetupFlow() {
         <StepPanel
           key="brief"
           stepKey="brief"
-          title={canBrief ? 'The brief' : 'Goals'}
+          title={canBrief ? 'Context' : 'Goals'}
           description={canBrief ? `What every agent and new teammate should know. The overview and the rules are pinned: agents always see the newest ${PINNED_REACH.perScope} pinned entries, the first ${PINNED_REACH.entry} characters of each, and find the rest by search.` : 'What should this project achieve?'}
         >
           <div className="space-y-6">
@@ -444,11 +469,16 @@ export function ProjectSetupFlow() {
               Check the project’s contacts before linking the client again.
             </p>
           )}
+          {feeUnconfirmed && (
+            <p role="alert" className="mb-4 text-sm text-input-error">
+              Couldn’t confirm the monthly fee. Check the project’s Billing tab before adding it again.
+            </p>
+          )}
           {(canBrief || canGoals || steps.some(s => s.key === 'agents')) && (
             <StatStrip
               label="What was set up"
               stats={[
-                ...(canBrief ? [{ label: 'Brief entries', value: created.brief?.length ?? 0 }] : []),
+                ...(canBrief ? [{ label: 'Context entries', value: created.brief?.length ?? 0 }] : []),
                 ...(canGoals ? [{ label: 'Goals', value: created.goals?.length ?? 0 }] : []),
                 ...(steps.some(s => s.key === 'agents') ? [{ label: 'Agents', value: created.assignments?.length ?? 0 }] : []),
               ]}
@@ -500,7 +530,7 @@ function AgentsStep({ picks, setPicks, options, templates, errors, canHire }: {
   if (options.length === 0) {
     return (
       <p className="rounded-xl bg-white/[0.02] px-4 py-3 text-sm text-zinc-400">
-        {canHire ? 'No agents on the team yet. After you create the project, open its Agents tab to create one.' : 'No agents on the team yet. An Owner can create one and add it to this project later.'}
+        {canHire ? 'No agents on the team yet. Create one later from AI Agents and add it to this project.' : 'No agents on the team yet. An Owner can create one and add it to this project later.'}
       </p>
     );
   }

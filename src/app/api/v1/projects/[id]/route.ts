@@ -9,6 +9,7 @@ import { patchProject } from '@/lib/supabase/queries';
 import { logAudit } from '@/lib/api/audit';
 import { trashForApi } from '@/lib/api/trash';
 import { apiKeyAllows, sanitizeProjectForAccess } from '@/lib/api/access';
+import { AGENT_FIELDS, BILLING_FIELDS } from '@/lib/api/project-create';
 
 export const GET = withApi(async ({ supabase, params, access }) => {
   const { data, error } = await supabase
@@ -29,10 +30,6 @@ export const GET = withApi(async ({ supabase, params, access }) => {
 
   return success(project);
 }, { permission: 'projects.read' });
-
-/** Fields a project update leaves alone unless the key holds a second permission: billing and the agent's working setup. */
-const BILLING_FIELDS = ['hourly_rate', 'budget_type', 'budget_value', 'billing_address', 'billing_email', 'tax_rate', 'invoice_pdf_options', 'client_time_billing'];
-const AGENT_FIELDS = ['autonomous_enabled', 'auto_merge_enabled', 'integration_branch', 'production_branch', 'suggestions_per_cycle', 'suggestion_queue_cap', 'audit_interval_hours', 'sensitive_paths', 'repo_path'];
 
 /**
  * Changes a project. Billing fields need billing.manage and the agent's
@@ -60,7 +57,7 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
     if (missing.length > 0) throw badRequest('member_ids names people who are not on the team', { missing });
   }
   const ignored: { field: string; needs: string }[] = [];
-  const leaveAlone = (fields: string[], needs: string) => {
+  const leaveAlone = (fields: readonly string[], needs: string) => {
     for (const field of fields) {
       if (field in updates) ignored.push({ field, needs });
       delete updates[field];

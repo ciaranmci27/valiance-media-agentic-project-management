@@ -50,6 +50,7 @@ import { useProjectExperience, useProjectIntent } from '@/components/projects/us
 import { projectDestination, resolveExperience } from '@/lib/project-experience';
 import { useProjectViews } from '@/components/projects/use-project-views';
 import { AiNudgeCard } from './AiNudge';
+import { SidebarTimer } from '@/components/time/OwnTimer';
 import { openQuickSearch } from './QuickSearch';
 import { useCustomNavItems } from '@/lib/extensions/hooks';
 import type { InboxAttention } from '@/lib/communications/inbox-view';
@@ -180,7 +181,8 @@ export function Sidebar() {
   const homeEntries: NavEntry[] = homeProject ? homeNavTabs(homeProject.id, homeViews.layout, true).map(({ tab, href }) => ({
     href,
     icon: homeTabIcon(tab, homeViews.customTabs),
-    label: homeViews.tabLabel(tab),
+    // The workspace's own Inbox is in this list too, so the project's says which it is.
+    label: tab === 'communication' ? 'Project inbox' : homeViews.tabLabel(tab),
     active: homeActive === tab,
   })) : [];
   const projectsEntries: NavEntry[] = homeOnly
@@ -469,6 +471,7 @@ export function Sidebar() {
 
         {/* User section */}
         <div className="p-3 border-t border-white/5">
+          {!loading && <SidebarTimer onNavigate={closeSidebar} />}
           {loading ? (
             <div className="flex items-center gap-3 px-2 py-2">
               <div className="w-8 h-8 rounded-full bg-white/10 animate-pulse flex-shrink-0" />
@@ -538,7 +541,7 @@ const HOME_TAB_ICONS: Partial<Record<ProjectView, typeof LayoutDashboard>> = {
   communication: ICONS.email,
   time: ICONS.time,
   files: ICONS.files,
-  agents: ICONS.agent,
+  credentials: ICONS.apiKey,
   settings: ICONS.settings,
 };
 

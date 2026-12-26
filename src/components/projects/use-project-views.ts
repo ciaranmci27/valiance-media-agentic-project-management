@@ -12,15 +12,14 @@ export const PROJECT_VIEW_LABELS: Record<ProjectCoreView, string> = {
   overview: 'Overview',
   tasks: 'Tasks',
   initiatives: PROJECT_SECTION_LABEL.plural,
-  communication: 'Communication',
+  communication: 'Inbox',
   time: 'Time',
   files: 'Files',
-  brief: 'Brief',
-  credentials: 'Credentials',
-  agents: 'Agents',
+  credentials: 'Keys',
   billing: 'Billing',
   settings: 'General',
   portal: 'Client portal',
+  brief: 'Context',
 };
 
 /**
@@ -43,9 +42,8 @@ export function useProjectViews(project: Project | undefined) {
   const canReadCredentials = hasPermission(access, 'credentials.reveal_shared') || hasPermission(access, 'credentials.manage');
   const canReadInvoices = hasPermission(access, 'invoices.read') || hasPermission(access, 'invoices.manage');
   const canReadTime = hasPermission(access, 'time.manage_own') || hasPermission(access, 'time.read_all') || hasPermission(access, 'time.manage_all');
-  // Agents and the brief belong to the AI agents module; the brief opens with read or manage (the server takes either).
-  const agentsOn = isModuleEnabled(access, 'agents');
-  const canReadBrief = agentsOn && (hasPermission(access, 'project_context.read') || hasPermission(access, 'project_context.manage'));
+  // Context belongs to the AI agents module and opens with read or manage (the server takes either).
+  const canReadBrief = isModuleEnabled(access, 'agents') && (hasPermission(access, 'project_context.read') || hasPermission(access, 'project_context.manage'));
 
   // Who may open each view. A view with nothing they may read is left out,
   // rather than shown empty, and a tab with no view left goes with it.
@@ -60,7 +58,6 @@ export function useProjectViews(project: Project | undefined) {
     files: canReadFiles,
     brief: canReadBrief,
     credentials: canReadCredentials,
-    agents: agentsOn,
     // The home project is internal: no invoices and no client portal.
     billing: canReadInvoices && !project?.is_home,
     settings: canEditProject,

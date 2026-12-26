@@ -88,8 +88,7 @@ async function main() {
     const payment = await import('../src/app/api/v1/projects/[id]/invoices/[invoiceId]/payments/[paymentId]/route');
     const invoiceRoute = await import('../src/app/api/v1/projects/[id]/invoices/[invoiceId]/route');
     const earned = await import('../src/app/api/v1/billing/earned-work/route');
-    const { summariseInvoices } = await import('../src/components/portal/stats');
-    const { totalBillableAmount } = await import('../src/lib/invoice-utils');
+    const { portalBilling } = await import('../src/lib/portal-billing');
 
     const owner = await insertKey(db, OWNER, ['invoices.read', 'invoices.record_payments'], 'Books');
     const reader = await insertKey(db, OWNER, ['invoices.read'], 'Reader');
@@ -266,16 +265,16 @@ async function main() {
     const gamma = res.json.data.projects.find((p: any) => p.project.id === P3);
     const earnedTotal = gamma.time.reduce((sum: number, day: any) => sum + day.amount, 0);
     const slices = await q<{ v: string }>('SELECT COALESCE(sum(hours * rate), 0)::numeric(12,2)::text v FROM invoice_unbilled_slices($1)', [P3]);
-    const entries = await q<{ id: string; hours: number; hourly_rate: number }>(
-      `SELECT id, time_entry_worked_hours(segments, start_time, end_time)::float8 hours, hourly_rate::float8 hourly_rate
+    const entries = await q(`SELECT id, start_time::text, end_time::text, hourly_rate::float8 hourly_rate, work_type, approval_status, '[]'::jsonb segments
        FROM project_time_entries WHERE project_id = $1`, [P3]);
     const portalInvoices = (await q('SELECT * FROM project_invoices WHERE project_id = $1', [P3])).map((row) => ({ ...row, amount: Number(row.amount) }));
-    const portal = summariseInvoices(portalInvoices as any, {
-      hourly_tracking: true, hourly_rate: 120, total_hours: 0, billable_total: totalBillableAmount(entries, 120),
-    } as any);
+    const seen = (project: unknown, invoices: unknown, time: unknown) => portalBilling({
+      project: project as any, invoices: invoices as any, entries: time as any, currency: 'USD', showInvoices: true, showHours: true,
+    });
+    const portal = seen({ id: P3, bills_client: true, client_time_billing: 'hourly', hourly_rate: 120 }, portalInvoices, entries);
     check('earned time less billed hourly equals the unbilled slices',
       earnedTotal === 810 && Number(slices[0].v) === earnedTotal - 360, { earnedTotal, slices });
-    check('...and the portal uninvoiced figure', Math.round(portal.uninvoiced * 100) === Math.round((earnedTotal - 360) * 100), portal);
+    check('...and what the portal says is not invoiced yet', portal.notInvoiced?.amount === earnedTotal - 360 && portal.notInvoiced?.hours === 3.5, portal);
 
     // -- Figures the panel, portal and finances show -------------------------
     const figures = await import('../src/lib/invoice-payments');
@@ -302,11 +301,8 @@ async function main() {
     // i2 was created as paid with no paid date, so its payment is dated today, outside September.
     check('finances count a part payment as received on its day',
       finance.received === 250 && finance.paymentsByDay.get('2026-09-22') === 250 && finance.paymentsByDay.size === 1, { received: finance.received, byDay: [...finance.paymentsByDay] });
-    const portalFigures = summariseInvoices([
-      { ...loaded!, paid_amount: figures.invoiceAmountPaid(loaded!, null) },
-      { ...fullyPaid!, paid_amount: figures.invoiceAmountPaid(fullyPaid!, null) },
-    ] as any, null);
-    check('the portal counts the part payment as paid', portalFigures.paid === 500 && portalFigures.balanceDue === 750, portalFigures);
+    const portalFigures = seen({ id: P1, bills_client: true, client_time_billing: 'included', tax_rate: null }, [loaded!, fullyPaid!], []);
+    check('the portal takes the part payment off what is owed', portalFigures.balance?.unpaid === 750 && portalFigures.balance.overdue === 0, portalFigures);
   } finally {
     await server.close();
     await db.close();

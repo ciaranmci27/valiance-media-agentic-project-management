@@ -4,7 +4,7 @@ import { hasPermission, isModuleEnabled, type AccessContext, type PermissionKey 
  * What a person sees of money and time, worked out once so the sidebar, the
  * Finances page and the Time page always agree on the name and the tabs.
  *
- * - Client invoicing (`billing`) adds the company Overview and invoices.
+ * - Client invoicing (`billing`) adds the company Overview and the Invoices tab.
  * - Team pay (`team_pay`) adds the Team pay tab for whoever runs pay, and My earnings
  *   for everyone else who is paid.
  * - Time tracking adds the timesheet: your own hours, the team's for people
@@ -15,7 +15,7 @@ import { hasPermission, isModuleEnabled, type AccessContext, type PermissionKey 
  * nobody, so the permission checks below carry the module checks.
  */
 
-export type FinanceTab = 'overview' | 'time' | 'payroll' | 'earnings';
+export type FinanceTab = 'overview' | 'invoices' | 'time' | 'payroll' | 'earnings';
 
 export type FinanceEntryKind = 'finances' | 'earnings' | 'time';
 
@@ -31,12 +31,13 @@ export interface FinanceViews {
   tabs: FinanceTab[];
   /** The sidebar entry, or null when there is nothing to open. */
   entry: FinanceEntry | null;
-  /** Reads invoices: the page offers Upcoming invoices. */
+  /** Reads invoices: the Invoices tab, and Upcoming invoices behind it. */
   invoices: boolean;
 }
 
 export const FINANCE_TAB_LABELS: Record<FinanceTab, string> = {
   overview: 'Overview',
+  invoices: 'Invoices',
   time: 'Time',
   payroll: 'Team pay',
   earnings: 'My earnings',
@@ -81,6 +82,7 @@ export function financeViews(access: AccessContext | null | undefined): FinanceV
   if (overview || invoices || payroll) {
     const tabs: FinanceTab[] = [];
     if (overview) tabs.push('overview');
+    if (invoices) tabs.push('invoices');
     if (time) tabs.push('time');
     if (payroll) tabs.push('payroll');
     if (earnings) tabs.push('earnings');

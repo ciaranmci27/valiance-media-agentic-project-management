@@ -49,17 +49,19 @@ function check(label: string, ok: boolean, detail?: unknown) {
 
 // ── A project's tabs: every old ?tab= link opens its view ──────────────────
 {
-  const custom = [{ key: 'fleet', group: 'agents' as const }, { key: 'scorecard' }];
+  const custom = [{ key: 'fleet', group: 'settings' as const }, { key: 'scorecard' }];
   const everyone = projectTabLayout(() => true, custom);
   const open = (tab: string | null, layout = everyone) => {
     const at = resolveProjectView(tab, layout, custom);
     return `${at.tab}/${at.view}`;
   };
   check('eight core tabs by how often they are used, then an install\'s own',
-    everyone.map((t) => t.key).join() === 'overview,tasks,communication,time,files,agents,billing,settings,x-scorecard',
+    everyone.map((t) => t.key).join() === 'overview,tasks,communication,time,billing,files,credentials,settings,x-scorecard',
     everyone.map((t) => t.key));
   check('a grouped install tab is a view under its tab, after the core views',
-    everyone.find((t) => t.key === 'agents')?.views.join() === 'agents,x-fleet');
+    everyone.find((t) => t.key === 'settings')?.views.join() === 'settings,portal,brief,x-fleet');
+  check('an install view still grouped under the old Agents tab moves to Settings',
+    projectTabLayout(() => true, [{ key: 'old', group: 'agents' }]).find((t) => t.key === 'settings')?.views.at(-1) === 'x-old');
   const links: [string | null, string][] = [
     [null, 'overview/overview'],
     ['tasks', 'tasks/tasks'],
@@ -68,10 +70,10 @@ function check(label: string, ok: boolean, detail?: unknown) {
     ['communications', 'communication/communication'],
     ['time', 'time/time'],
     ['files', 'files/files'],
-    ['brief', 'files/brief'],
-    ['credentials', 'files/credentials'],
-    ['agents', 'agents/agents'],
-    ['x-fleet', 'agents/x-fleet'],
+    ['brief', 'settings/brief'],
+    ['credentials', 'credentials/credentials'],
+    ['agents', 'overview/overview'],
+    ['x-fleet', 'settings/x-fleet'],
     ['billing', 'billing/billing'],
     ['invoices', 'billing/billing'],
     ['settings', 'settings/settings'],
@@ -83,36 +85,38 @@ function check(label: string, ok: boolean, detail?: unknown) {
   for (const [tab, expected] of links) check(`?tab=${tab} opens ${expected}`, open(tab) === expected, open(tab));
 
   // A viewer who may read the client portal but not edit the project.
-  const portalOnly = projectTabLayout((view: ProjectCoreView) => !['settings', 'credentials', 'brief', 'agents'].includes(view), custom);
+  const portalOnly = projectTabLayout((view: ProjectCoreView) => !['settings', 'credentials', 'brief'].includes(view));
   check('Settings shows for a portal reader, holding only the portal',
     portalOnly.find((t) => t.key === 'settings')?.views.join() === 'portal');
   check('?tab=settings lands such a viewer on the portal', open('settings', portalOnly) === 'settings/portal', open('settings', portalOnly));
-  check('a hidden view lands on the first open view of its tab', open('credentials', portalOnly) === 'files/files', open('credentials', portalOnly));
-  check('a tab left with only an install view keeps it', open('x-fleet', portalOnly) === 'agents/x-fleet', open('x-fleet', portalOnly));
-  const noAgents = projectTabLayout((view) => view !== 'agents');
+  check('a hidden view lands on the first open view of its tab', open('brief', portalOnly) === 'settings/portal', open('brief', portalOnly));
+  check('?tab=credentials opens the Overview for someone without keys', open('credentials', portalOnly) === 'overview/overview', open('credentials', portalOnly));
+  const fleetOnly = projectTabLayout((view) => !['settings', 'portal', 'brief'].includes(view), custom);
+  check('a tab left with only an install view keeps it', open('x-fleet', fleetOnly) === 'settings/x-fleet' && open('settings', fleetOnly) === 'settings/x-fleet', open('x-fleet', fleetOnly));
+  const noTime = projectTabLayout((view) => view !== 'time');
   check('a tab with nothing to open is left out, and its links open the Overview',
-    !noAgents.some((t) => t.key === 'agents') && open('agents', noAgents) === 'overview/overview');
+    !noTime.some((t) => t.key === 'time') && open('time', noTime) === 'overview/overview');
   check('an install tab with no group stays a tab of its own (today\'s behaviour)',
     projectTabLayout(() => true, [{ key: 'scorecard' }]).at(-1)?.views.join() === 'x-scorecard');
 }
 
 // ── <name> only: the home project's tabs are the sidebar ───────────────────
 {
-  const custom = [{ key: 'fleet', group: 'agents' as const }, { key: 'scorecard' }];
+  const custom = [{ key: 'fleet', group: 'settings' as const }, { key: 'scorecard' }];
   // The home project as the page builds it: no Billing, no client portal.
   const home = projectTabLayout((view) => view !== 'billing' && view !== 'portal', custom);
   const nav = homeNavTabs('h1', home);
   const shown = nav.map((n) => `${n.tab}>${n.href}`).join('|');
   check('one entry per tab, in the page\'s order, the Overview with no ?tab=',
-    shown === 'overview>/projects/h1|tasks>/projects/h1?tab=tasks|communication>/projects/h1?tab=communication|time>/projects/h1?tab=time|files>/projects/h1?tab=files|agents>/projects/h1?tab=agents|settings>/projects/h1?tab=settings|x-scorecard>/projects/h1?tab=x-scorecard', shown);
+    shown === 'overview>/projects/h1|tasks>/projects/h1?tab=tasks|communication>/projects/h1?tab=communication|time>/projects/h1?tab=time|files>/projects/h1?tab=files|credentials>/projects/h1?tab=credentials|settings>/projects/h1?tab=settings|x-scorecard>/projects/h1?tab=x-scorecard', shown);
   check('Billing never shows, even when a layout carries it', !homeNavTabs('h1', projectTabLayout(() => true)).some((n) => n.tab === 'billing'));
-  const noModules = projectTabLayout((view) => !['agents', 'time', 'communication', 'billing', 'portal', 'brief'].includes(view));
+  const noModules = projectTabLayout((view) => !['time', 'communication', 'billing', 'portal', 'brief'].includes(view));
   check('a tab whose module is off is not in the sidebar either',
-    homeNavTabs('h1', noModules).map((n) => n.tab).join() === 'overview,tasks,files,settings', homeNavTabs('h1', noModules));
+    homeNavTabs('h1', noModules).map((n) => n.tab).join() === 'overview,tasks,files,credentials,settings', homeNavTabs('h1', noModules));
   const active = (path: string, tab: string | null) => activeHomeNavTab(path, tab, 'h1', home, custom);
   check('the open tab lights its entry', active('/projects/h1', 'time') === 'time');
   check('a view lights the tab it sits in (Sections lights Tasks)', active('/projects/h1', 'initiatives') === 'tasks');
-  check('an install view under Agents lights Agents', active('/projects/h1', 'x-fleet') === 'agents');
+  check('an install view under Settings lights Settings', active('/projects/h1', 'x-fleet') === 'settings');
   check('no ?tab= lights the Overview', active('/projects/h1', null) === 'overview');
   check('a view the home project lacks lights where the page lands', active('/projects/h1', 'portal') === 'settings' && active('/projects/h1', 'billing') === 'overview');
   check('nothing lights away from the home project', active('/projects/h2', 'tasks') === null && active('/dashboard', null) === null);

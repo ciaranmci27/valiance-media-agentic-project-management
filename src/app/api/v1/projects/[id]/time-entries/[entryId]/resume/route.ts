@@ -5,7 +5,7 @@ import { logAudit } from '@/lib/api/audit';
 import { isStalePause } from '@/lib/time-entry-utils';
 import type { TimeSegment } from '@/lib/types';
 import { sanitizeTimeEntryForAccess } from '@/lib/api/access';
-import { timeReach } from '@/lib/api/time-entries';
+import { keepOneRunning, pausedTimers, timeReach } from '@/lib/api/time-entries';
 import { enforceCopiesLimit } from '@/lib/api/agent-copies';
 
 export const POST = withApi(async ({ supabase, params, apiKeyId, teamMemberId, access, scopes }) => {
@@ -83,6 +83,7 @@ export const POST = withApi(async ({ supabase, params, apiKeyId, teamMemberId, a
 
   if (error) throw error;
   await releaseCopy();
+  const paused = await keepOneRunning(supabase, before.member_id);
 
   logAudit(supabase, {
     method: 'POST',
@@ -96,5 +97,5 @@ export const POST = withApi(async ({ supabase, params, apiKeyId, teamMemberId, a
     statusCode: 200,
   });
 
-  return success(sanitizeTimeEntryForAccess(data, access, 'api'));
+  return success({ ...sanitizeTimeEntryForAccess(data, access, 'api'), ...pausedTimers(paused) });
 }, { permission: ['time.manage_own', 'time.manage_all'] });

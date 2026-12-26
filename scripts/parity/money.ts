@@ -195,6 +195,7 @@ async function unbilledHoursArea(h: Harness, readKey: string, flatProject: strin
   check('money: unbilled hours leave out paid, drafted, internal and unapproved time', all.status === 200 && all.json.data?.hours === 5.5 && all.json.data?.amount === 550
     && all.json.data?.sessions === 3 && all.json.data?.bills_by_the_hour === true && all.json.data?.first_day === '2026-03-02' && all.json.data?.last_day === '2026-03-19'
     && all.json.data?.timezone === 'America/Los_Angeles' && /^[A-Z]{3}$/.test(all.json.data?.currency ?? ''), all.json);
+  check('money: with the project figures: drafts and hours are not invoiced, nothing is owed', all.json.data?.not_invoiced === 700 && all.json.data?.unpaid === 0 && all.json.data?.overdue === 0, all.json);
   const service = getServiceClient();
   const row = (await service.from('projects').select('*').eq('id', project).single()).data;
   const [invoices, entries] = [await fetchAllProjectInvoices(service, project), await fetchTimeEntriesByProject(service, project)];
@@ -204,6 +205,22 @@ async function unbilledHoursArea(h: Harness, readKey: string, flatProject: strin
     check(`money: unbilled hours ${from} to ${to} are what the invoice form offers`, answer.json.data?.hours === hours && answer.json.data?.amount === hours * 100
       && (form?.hours ?? 0) === hours && (form?.amount ?? 0) === hours * 100, { body: answer.json, form });
   }
+  // Sent at 10%, then the project's rate changes: what was sent keeps its own.
+  await q("SELECT set_config('request.jwt.claim.role', 'service_role', false)");
+  await q('UPDATE pm.projects SET tax_rate = 10, fixed_price = 1000 WHERE id = $1', [project]);
+  const sent = await id(`INSERT INTO pm.project_invoices (project_id, invoice_number, amount, status, invoice_type, date, due_date, line_items)
+    VALUES ($1, 'UB-3', 300, 'overdue', 'fixed', '2026-04-01', '2026-04-15', '[{"id":"fixed-line","item_type":"fixed","description":"Phase 1","amount":300,"position":0}]')`, [project]);
+  await q('UPDATE pm.projects SET tax_rate = 20 WHERE id = $1', [project]);
+  await q("SELECT set_config('request.jwt.claim.role', '', false)");
+  const owing = await read('?from=2026-03-10&to=2026-03-19');
+  // Draft 150 at 20%, 550 of hours whatever the period, 700 left of the fixed price.
+  check('money: unpaid is the sent invoice at its own tax, not_invoiced the drafts, hours and rest of the price', owing.json.data?.unpaid === 330 && owing.json.data?.overdue === 330
+    && owing.json.data?.not_invoiced === 1430 && owing.json.data?.hours === 4.5, owing.json);
+  const invoicesRoute = await import('../../src/app/api/v1/invoices/route');
+  const listed = await call(invoicesRoute.GET, readKey, 'GET', `/api/v1/invoices?project_id=${project}`, {});
+  const rate = (number: string) => listed.json.data?.find((row: { invoice_number: string }) => row.invoice_number === number);
+  check('money: an invoice list says the rate each invoice is taxed at', rate('UB-3')?.tax_rate === 10 && rate('UB-3')?.tax_amount === 30 && rate('UB-2')?.tax_rate === 20 && rate('UB-2')?.tax_amount === 30
+    && Boolean(sent), listed.json);
   const overMcp = await tool(readKey, 'get_unbilled_hours', { project_id: project, from: '2026-03-10', to: '2026-03-19' });
   check('money mcp: get_unbilled_hours answers the same', overMcp.listed && overMcp.result.ok === true && overMcp.result.data?.hours === 4.5 && overMcp.result.data?.amount === 450, overMcp.result);
   check('money: unbilled hours never say who worked', !JSON.stringify(all.json).includes(members.member), all.json);

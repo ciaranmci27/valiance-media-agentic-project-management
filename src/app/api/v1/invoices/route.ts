@@ -4,6 +4,7 @@ import { badRequest } from '@/lib/api/errors';
 import { parsePagination, readPage } from '@/lib/api/pagination';
 import { accessAllows } from '@/lib/api/access';
 import { invoiceTotals, normalizedInvoiceLines, outstandingOf, serializePayment } from '@/lib/api/invoice-payments';
+import { invoiceTaxRate } from '@/lib/invoice-payments';
 import { INVOICE_STATUSES, type ProjectInvoice } from '@/lib/types';
 import { postgrestList, trashedProjectIds } from '@/lib/supabase/trash';
 import { getRegion } from '@/lib/region/server';
@@ -78,6 +79,7 @@ export const GET = withApi(async ({ supabase, searchParams, access }) => {
     const amount = Number(row.amount) || 0;
     const total = sums?.total ?? amount;
     const contact = primary.get(row.project_id) ?? null;
+    const taxRate = invoiceTaxRate(row, row.projects?.tax_rate as number | null | undefined);
     return {
       id: row.id,
       invoice_number: row.invoice_number,
@@ -90,7 +92,7 @@ export const GET = withApi(async ({ supabase, searchParams, access }) => {
       // ISO 4217, stamped from the workspace when the invoice was made; a row from
       // before invoices had one is in the workspace currency.
       currency: row.currency || region.currency,
-      tax_rate: row.projects?.tax_rate == null ? null : Number(row.projects.tax_rate),
+      tax_rate: taxRate == null ? null : Number(taxRate),
       tax_amount: Math.round((total - amount) * 100) / 100,
       total,
       paid_total: sums?.paid_total ?? 0,

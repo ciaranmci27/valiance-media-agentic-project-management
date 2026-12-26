@@ -10,7 +10,8 @@ import { fetchMemberBillingMultiplier, resolveProjectHourlyRate, TIME_ENTRY_SELE
 import { assertTasksInProject, withLiveTaskIds } from '@/lib/api/task-guards';
 import { apiKeyAllows, sanitizeTimeEntryForAccess } from '@/lib/api/access';
 import { enforceCopiesLimit } from '@/lib/api/agent-copies';
-import { OTHERS_TIME_MESSAGE, timeReach } from '@/lib/api/time-entries';
+import { keepOneRunning, newTimeWorkType, OTHERS_TIME_MESSAGE, pausedTimers, timeReach } from '@/lib/api/time-entries';
+import { momentIn } from '@/lib/time-zone';
 
 // POST body: either a manual entry (start_time + end_time) or a timer start (neither)
 const postSchema = z.union([createTimeEntrySchema, startTimerSchema]);
@@ -59,43 +60,11 @@ export const GET = withApi(async ({ supabase, params, searchParams, access, team
   return paginated(entries.map((entry) => sanitizeTimeEntryForAccess(entry as unknown as Record<string, unknown>, access, 'api')), { page, limit, total: count || 0 });
 }, { permission: ['time.manage_own', 'time.read_all', 'time.manage_all'] });
 
-/**
- * If a timezone is provided and the timestamp has no offset indicator
- * (no 'Z', '+', or '-' after the time), interpret the bare timestamp
- * in the given timezone and convert to UTC ISO string.
- */
+/** A bare wall clock is read in the zone; a time that says its own offset stays as it is. */
 function applyTimezone(timestamp: string, timezone: string): string {
-  // Already has an offset — leave it alone
-  if (/[Zz]$/.test(timestamp) || /[+-]\d{2}:\d{2}$/.test(timestamp)) {
-    return timestamp;
-  }
-
-  // Parse the bare datetime as UTC so the algorithm is server-timezone-independent
-  const d = new Date(timestamp.endsWith('Z') ? timestamp : timestamp + 'Z');
-  if (isNaN(d.getTime())) return timestamp;
-
-  // Use Intl to find the UTC offset for this timezone at the given instant.
-  // We format in the target timezone, then compute the difference.
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: timezone,
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
-    hour12: false,
-  }).formatToParts(d);
-
-  const get = (type: string) => parts.find(p => p.type === type)?.value || '0';
-  const tzDate = new Date(
-    `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}:${get('second')}Z`
-  );
-
-  // offset = tzDate(UTC-interpreted) - d(UTC-interpreted)
-  // This tells us how far ahead the timezone is from UTC
-  const offsetMs = tzDate.getTime() - d.getTime();
-
-  // The bare timestamp represents local time in the given timezone.
-  // To convert to UTC, subtract the offset.
-  const utc = new Date(d.getTime() - offsetMs);
-  return utc.toISOString();
+  if (/[Zz]$/.test(timestamp) || /[+-]\d{2}:?\d{2}$/.test(timestamp)) return timestamp;
+  const moment = momentIn(timestamp, timezone);
+  return Number.isNaN(moment) ? timestamp : new Date(moment).toISOString();
 }
 
 export const POST = withApi(async ({ supabase, params, body, apiKeyId, teamMemberId, access, scopes }) => {
@@ -206,7 +175,7 @@ export const POST = withApi(async ({ supabase, params, body, apiKeyId, teamMembe
     segments,
     hourly_rate: hourlyRate,
     description: entry.description || '',
-    work_type: entry.work_type || 'client',
+    work_type: entry.work_type ?? await newTimeWorkType(supabase, id),
     billing_multiplier: billingMultiplier,
     // Only a copy's timer sends it, so a database before per-copy timers takes the rest as before.
     ...(instance ? { instance_id: instance } : {}),
@@ -228,6 +197,8 @@ export const POST = withApi(async ({ supabase, params, body, apiKeyId, teamMembe
   }
 
   await releaseCopy();
+  // A person has one running timer: starting this one pauses the other.
+  const paused = isTimer ? await keepOneRunning(supabase, entry.member_id) : [];
 
   const uniqueTaskIds = [...new Set(taskIds)];
   if (uniqueTaskIds.length > 0) {
@@ -250,5 +221,5 @@ export const POST = withApi(async ({ supabase, params, body, apiKeyId, teamMembe
     statusCode: 201,
   });
 
-  return created(sanitizeTimeEntryForAccess(data, access, 'api'));
+  return created({ ...sanitizeTimeEntryForAccess(data, access, 'api'), ...pausedTimers(paused) });
 }, { schema: postSchema, permission: ['time.manage_own', 'time.manage_all'] });

@@ -350,7 +350,7 @@ async function analyticsChecks(s: Seed, db: PGlite) {
   await analyticsFixture(s);
   await db.exec('RESET ROLE');
   const agents = [{ id: s.builder.id, name: 'Builder', role: null }, { id: s.planner.id, name: 'Planner', role: null }];
-  const projects = [{ id: s.apex, hourly_tracking: false, hourly_rate: null }, { id: s.zenith, hourly_tracking: false, hourly_rate: null }] as AgentAnalyticsInput['projects'];
+  const projects = [s.apex, s.zenith].map((id) => ({ id, hourly_rate: null, bills_client: false, client_time_billing: 'included', fixed_price: null, is_home: false })) as AgentAnalyticsInput['projects'];
   const rawActivities = (await s.q<Loose>('SELECT * FROM pm.agent_activities')).map((a) => ({ ...a, created_at: iso(a.created_at) })) as AgentActivity[];
   // The run's provider comes from agent_runs (the feed's columns stay as they were).
   const feed = (await s.q<Loose>(`SELECT f.*, r.provider FROM pm.agent_run_feed f LEFT JOIN pm.agent_runs r ON f.source = 'run' AND r.id = f.id

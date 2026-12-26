@@ -40,10 +40,10 @@ export interface ScopeRef {
 export const SCOPE_WORDS: Record<ContextScope, { label: string; says: string }> = {
   workspace: { label: 'Company knowledge', says: 'What everyone here should know.' },
   group: { label: 'Group knowledge', says: "What this group's members should know." },
-  project: { label: 'Project brief', says: 'What every agent and person on this project should know.' },
+  project: { label: 'Project context', says: 'What every agent and person on this project should know.' },
   agent: { label: 'Agent notes', says: 'What this agent should always keep in mind.' },
   member: { label: 'What it remembers', says: 'What your assistant remembers about you. Only you and your assistant see it.' },
-  initiative: { label: 'Section brief', says: 'What every agent and person working on this section should know.' },
+  initiative: { label: 'Section context', says: 'What every agent and person working on this section should know.' },
 };
 
 /** One entry with the scope it belongs to (search results, the pack's scoped context). */

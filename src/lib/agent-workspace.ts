@@ -133,7 +133,7 @@ export interface AgentDetail {
   copies?: AgentCopiesState | null;
   current_run: AgentRunSummary | null;
   projects: ProjectAgentAssignment[];
-  /** Every assignment the viewer reaches; projects holds the first 100. */
+  /** Every assignment the viewer reaches; projects holds the first 500. */
   projects_total?: number;
   /** Projects it has access to (project members) that the viewer reaches; how it actually works on them. */
   project_access?: { projects: { id: string; name: string; status: string }[]; hidden_count: number; total?: number };

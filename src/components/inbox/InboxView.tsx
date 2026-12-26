@@ -211,7 +211,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
     return () => window.removeEventListener('popstate', onPop);
   }, [embedded, readUrl]);
 
-  // An embedded inbox (a project's Communication tab) opens what a link names, each time it names something new.
+  // An embedded inbox (a project's Inbox tab) opens what a link names, each time it names something new.
   const linkThread = embedded ? link?.thread ?? null : null;
   const linkMessage = embedded ? link?.message ?? null : null;
   const linkTask = embedded ? link?.task ?? null : null;

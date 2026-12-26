@@ -9,6 +9,33 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.149 (2026-12-26)
+
+### Added
+
+- **How this project bills**, one card at the top of a project's Billing tab: by the hour, a regular fee, a fixed price, a mix, or not billed. It says in plain words what bills next.
+- **Finances > Invoices** lists every client's invoices in one place, with search, filters and every action.
+- Your running timer is on every page, with Pause and Stop. After 8 hours without a pause it asks when you really stopped.
+- A project's Time tab lists each session on one line, by day, and opens it for the parts, tasks and money. Totals sit on the toolbar, client and internal apart.
+- Linking tasks to time takes one tap for the ones you work on or just finished, and a search for the rest, completed ones included. Linked tasks show in full and can change on any session.
+- A project's Overview names the agents working there. Each opens its settings and instructions for that project on its own page.
+- API: `bills_client` and `fixed_price` on projects, and `unpaid`, `overdue` and `not_invoiced` with a project's unbilled hours.
+
+### Changed
+
+- **Send** emails the invoice and marks the draft sent. An invoice turns overdue by itself once its due date passes.
+- "Invoiced, unpaid" and "Not invoiced yet" are the same two figures on every screen, in the client portal and over the API. An invoice keeps the tax rate it was sent with.
+- You have one running timer. Starting another pauses the first, over the API too (`paused_timers` in the answer). Agents keep a timer for each project and copy.
+- New time is client work on a project that bills a client, and internal on one that does not. One tap changes it. Time already logged stays as it is.
+- People can correct their own hours until they are on an invoice or paid out. Approved hours go back for approval.
+- A project's tabs are Overview, Tasks, Inbox, Time, Billing, Files, Keys and Settings. Inbox was Communication, and the Brief is now Context, under Settings. The Agents tab is gone: set an agent up for a project on its page, under Connections. Old links still open. A custom tab grouped under Agents now shows under Settings.
+- **Keys**, once Credentials, has its own tab: one list you can sort and search. Each key opens in the side panel to show, copy, edit or share. The permissions and the feature switch are called Project keys; the API and the client portal still say credentials.
+- The client portal no longer sends hours, rates, cancelled invoices or internal notes that its page leaves out.
+
+### Database
+
+- `20261225200000_project_billing.sql`
+
 ## 2.0.148 (2026-12-25)
 
 ### Added

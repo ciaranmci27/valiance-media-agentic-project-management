@@ -66,5 +66,5 @@ export async function PATCH(
   if (!result.success) {
     return NextResponse.json({ error: result.error || 'Action failed' }, { status: 400 });
   }
-  return NextResponse.json({ success: true, communicationId: result.communicationId });
+  return NextResponse.json({ success: true, communicationId: result.communicationId, markedSent: result.markedSent });
 }

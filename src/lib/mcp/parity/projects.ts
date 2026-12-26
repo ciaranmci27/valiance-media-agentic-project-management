@@ -27,7 +27,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
     name: 'update_project',
     lead: 'Change a project: name, dates, status, people, billing.',
     progressLabel: 'Updating a project',
-    detail: "Only what you send changes. Set project_brief, delivery_health, health_note or schedule_calendar. lead_id must already be on the project. member_ids replaces the people on it (needs project_members.manage; agents go through set_project_agent). Billing fields (hourly_rate, budget_type, budget_value, billing_address, billing_email, tax_rate, client_time_billing) need billing.manage and the agent's working setup (autonomous_enabled, repo_path, branches, caps) agents.manage: without them those fields are left alone and meta.ignored_fields names each with the permission it needs. A budget change is kept in the project's budget history, as the app does.",
+    detail: "Only what you send changes. Set project_brief, delivery_health, health_note or schedule_calendar. lead_id must already be on the project. member_ids replaces the people on it (needs project_members.manage; agents go through set_project_agent). Billing fields (bills_client, fixed_price, hourly_rate, budget_type, budget_value, billing_address, billing_email, tax_rate, client_time_billing) need billing.manage and the agent's working setup (autonomous_enabled, repo_path, branches, caps) agents.manage: without them those fields are left alone and meta.ignored_fields names each with the permission it needs. Turning on hourly billing or setting a fixed_price also sets bills_client unless you send it. A budget change is kept in the project's budget history, as the app does.",
     input: z.object({
       project_id: id('project_id'),
       ...deliverySchema.shape,
@@ -40,6 +40,8 @@ export const PROJECTS_TOOLS: PmTool[] = [
       hourly_tracking: z.boolean().optional(),
       time_tracking_enabled: z.boolean().optional(),
       member_ids: z.array(id('member_ids')).max(500).optional().describe('Every person on the project; replaces the list'),
+      bills_client: z.boolean().optional().describe('Whether the project is billed to a client. false keeps its rates, plan and retainers and stops drafts'),
+      fixed_price: z.number().min(0).nullable().optional().describe('The agreed price of a fixed price project, before tax'),
       client_time_billing: z.enum(['hourly', 'included']).optional(),
       hourly_rate: z.number().min(0).nullable().optional(),
       budget_type: z.enum(['hours', 'amount']).nullable().optional(),

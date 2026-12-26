@@ -209,7 +209,7 @@ export function AccessTab({ part, detail, keyPowers, suspended, managedBy, statu
           id="cn-pack"
           title="What it reads"
           icon={<FileText />}
-          description="Preview the rules, settings and project briefs this agent receives in AGENTS.md."
+          description="Preview the rules, settings and project context this agent receives in AGENTS.md."
           action="instructions"
           defaultOpen={technicalAnchor === 'cn-pack'}
         >

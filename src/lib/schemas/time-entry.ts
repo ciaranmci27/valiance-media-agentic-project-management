@@ -11,7 +11,8 @@ export const timeSegmentSchema = z.object({
 export const startTimerSchema = z.object({
   member_id: z.string().uuid('Invalid member'),
   description: z.string().default(''),
-  work_type: z.enum(['client', 'internal']).default('client'),
+  // Left out: client work on a project billed to a client, else internal.
+  work_type: z.enum(['client', 'internal']).optional(),
   task_ids: z.array(z.string().uuid('Invalid task')).optional(),
   // The copy of an agent whose timer this is (its instance_id): each copy keeps its own.
   instance_id: instanceIdSchema.optional(),
@@ -26,7 +27,7 @@ export const createTimeEntrySchema = z.object({
   start_time: z.string().min(1, 'Start time is required'),
   end_time: z.string().min(1, 'End time is required'),
   description: z.string().default(''),
-  work_type: z.enum(['client', 'internal']).default('client'),
+  work_type: z.enum(['client', 'internal']).optional(),
   timezone: z.string().optional(), // e.g. 'America/Phoenix'
   task_ids: z.array(z.string().uuid('Invalid task')).optional(),
   instance_id: instanceIdSchema.optional(),

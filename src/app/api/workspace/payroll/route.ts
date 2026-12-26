@@ -1,7 +1,9 @@
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 import { accessAllows, accessAllowsProject, deniedResponse, requireSessionAccess, sanitizeTimeEntryForAccess } from '@/lib/api/access';
 import { fetchAllRows } from '@/lib/supabase/fetch-all';
 import { plainDbError } from '@/lib/api/plain-error';
+import { budgetAlertsEnabled } from '@/lib/api/budget-alerts';
+import { evaluateBudgetAlerts } from '@/lib/email/client-notifications';
 
 /** fetchAllRows as a { data, error } result, to sit beside single queries. */
 function allRows<T>(page: Parameters<typeof fetchAllRows<T>>[0]) {
@@ -134,6 +136,10 @@ export async function POST(request: Request) {
     if (error) {
       const status = error.message.includes('Compensation rate missing') ? 409 : 500;
       return NextResponse.json({ error: error.message }, { status });
+    }
+    // Budget alerts count approved hours only, so approving is what moves them.
+    if (body.decision === 'approved' && budgetAlertsEnabled(access)) {
+      for (const projectId of new Set((reviewEntries || []).map((entry) => entry.project_id))) after(() => evaluateBudgetAlerts(projectId));
     }
     return NextResponse.json({ data });
   }

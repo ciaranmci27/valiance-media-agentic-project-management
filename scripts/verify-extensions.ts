@@ -88,8 +88,8 @@ function registry() {
     const starter = readFileSync(join(__dirname, '..', '..', 'release', 'app-custom-stubs', 'src', 'custom', 'index.ts'), 'utf8');
     check('stubs: the starter src/custom/index.ts is an empty registry', /export default defineExtensions\(\{\}\);/.test(starter));
     check('own install: src/custom/index.ts validates', Object.values(customExtensions).every((list) => Array.isArray(list)));
-    check('own install: the fleet settings tab and badge come from src/custom',
-      customExtensions.projectTabs.some((tab) => tab.key === 'fleet' && tab.group === 'agents') && customExtensions.projectBadges.some((badge) => badge.key === 'autonomous'));
+    check('own install: the fleet settings view and badge come from src/custom',
+      customExtensions.projectTabs.some((tab) => tab.key === 'fleet' && tab.group === 'settings') && customExtensions.projectBadges.some((badge) => badge.key === 'autonomous'));
     check('stubs: src/custom/api.ts has no routes', customApi.length === 0);
     check('stubs: src/custom/middleware.ts opens no paths', customPublicPaths.length === 0);
   }
@@ -107,7 +107,7 @@ function registry() {
   check('registry: duplicate project tab keys are refused', !!dupTab && dupTab.includes('key "score"'), dupTab);
   const badGroup = thrown(() => defineExtensions({ projectTabs: [{ key: 'a', label: 'A', component: Noop, group: 'billing' as never }] }));
   check('registry: a project tab under a tab that takes no views is refused by name', !!badGroup && badGroup.includes("project tab a: group"), badGroup);
-  check('registry: a project tab may sit under Agents, Files or Settings', !thrown(() => defineExtensions({
+  check('registry: a project tab may sit under Files or Settings, and the old Agents group still builds', !thrown(() => defineExtensions({
     projectTabs: [{ key: 'a', label: 'A', component: Noop, group: 'agents' }, { key: 'b', label: 'B', component: Noop, group: 'files' }, { key: 'c', label: 'C', component: Noop, group: 'settings' }],
   })));
   const dupWidget = thrown(() => defineExtensions({

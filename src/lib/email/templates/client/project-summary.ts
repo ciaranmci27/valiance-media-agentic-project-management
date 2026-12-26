@@ -49,9 +49,12 @@ interface ProjectSummaryParams {
   clientName: string;
   portalUrl: string;
   logoUrl?: string;
-  unpaidHours: number | null;
-  hourlyRate: number | null;
-  currentBalance: number;
+  /** Invoiced and not yet paid, tax included, less part payments. */
+  unpaid: number;
+  /** The part of unpaid past its due date. */
+  overdue: number;
+  /** Approved client hours no invoice carries yet; null when hours are not billed. */
+  notInvoicedHours: number | null;
   lastPaymentDate: string | null;
   lastPaymentAmount: number | null;
   /** The paid invoice's own currency; left out, the workspace's. */
@@ -91,7 +94,7 @@ export function buildProjectSummaryEmail(params: ProjectSummaryParams & { brand:
 function renderProjectSummaryEmail(params: ProjectSummaryParams): { subject: string; html: string; text: string } {
   const {
     projectName, clientName, portalUrl, logoUrl,
-    unpaidHours, hourlyRate, currentBalance,
+    unpaid, overdue, notInvoicedHours,
     lastPaymentDate, lastPaymentAmount, lastPaymentCurrency,
     budgetType, budgetValue, budgetUsed,
     slots, region, balanceNote,
@@ -103,7 +106,7 @@ function renderProjectSummaryEmail(params: ProjectSummaryParams): { subject: str
   const teal = accentPalette();
   const billing = params.billing !== false;
 
-  const allCaughtUp = currentBalance <= 0 && (!unpaidHours || unpaidHours <= 0);
+  const allCaughtUp = unpaid <= 0 && !(notInvoicedHours && notInvoicedHours > 0);
 
   let statsHtml = '';
   if (!billing) {
@@ -112,19 +115,16 @@ function renderProjectSummaryEmail(params: ProjectSummaryParams): { subject: str
     statsHtml = tile(
       `${label('Balance', { color: teal.bright })}
        <p style="margin: 0 0 4px 0; font-family: ${FONT_MONO}; font-size: 24px; line-height: 1.1; font-weight: 300; letter-spacing: -0.02em; color: ${teal.bright};">All caught up</p>
-       <p style="margin: 0; font-family: ${FONT_SANS}; font-size: 14px; line-height: 1.5; color: ${EMAIL.body};">No outstanding balance at this time.</p>`,
+       <p style="margin: 0; font-family: ${FONT_SANS}; font-size: 14px; line-height: 1.5; color: ${EMAIL.body};">Nothing to pay right now.</p>`,
       { tone: 'teal', padding: '20px 22px' },
     );
   } else {
     const stats: Array<{ label: string; value: string }> = [];
-    if (unpaidHours && unpaidHours > 0 && hourlyRate && hourlyRate > 0) {
-      stats.push({ label: 'Hours since last payment', value: fmtHours(unpaidHours) });
-    }
-    if (currentBalance > 0) {
-      stats.push({ label: 'Current balance', value: fmtCurrency(currentBalance) });
-    }
-    if (stats.length > 0) statsHtml = statGrid(stats);
-    if (currentBalance > 0 && balanceNote) statsHtml += paragraph(escapeHtml(balanceNote), { muted: true, size: 13 });
+    if (unpaid > 0) stats.push({ label: 'Invoiced, unpaid', value: fmtCurrency(unpaid) });
+    if (overdue > 0) stats.push({ label: 'Overdue', value: fmtCurrency(overdue) });
+    if (notInvoicedHours && notInvoicedHours > 0) stats.push({ label: 'Not invoiced yet', value: fmtHours(notInvoicedHours) });
+    statsHtml = statGrid(stats);
+    if (balanceNote) statsHtml += paragraph(escapeHtml(balanceNote), { muted: true, size: 13 });
   }
 
   // Plain-text lines for the facts beneath the numbers. The HTML renders the
@@ -183,15 +183,12 @@ function renderProjectSummaryEmail(params: ProjectSummaryParams): { subject: str
   if (!billing) {
     // No balance lines.
   } else if (allCaughtUp) {
-    lines.push('All caught up. No outstanding balance at this time.', '');
+    lines.push('All caught up. Nothing to pay right now.', '');
   } else {
-    if (unpaidHours && unpaidHours > 0) {
-      lines.push(`Hours since last payment: ${fmtHours(unpaidHours)}`);
-    }
-    if (currentBalance > 0) {
-      lines.push(`Current balance: ${fmtCurrency(currentBalance)}`);
-      if (balanceNote) lines.push(balanceNote);
-    }
+    if (unpaid > 0) lines.push(`Invoiced, unpaid: ${fmtCurrency(unpaid)}`);
+    if (overdue > 0) lines.push(`Overdue: ${fmtCurrency(overdue)}`);
+    if (notInvoicedHours && notInvoicedHours > 0) lines.push(`Not invoiced yet: ${fmtHours(notInvoicedHours)}`);
+    if (balanceNote) lines.push(balanceNote);
     lines.push('');
   }
   detailRows.forEach(r => lines.push(`${r.label}: ${r.value}`));

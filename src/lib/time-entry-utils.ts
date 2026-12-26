@@ -298,17 +298,78 @@ export function findStalePausedEntries(
   });
 }
 
-/** Returns a new segments array with the last segment closed at `endIso`. */
-export function closeOpenSegment(segments: TimeSegment[], endIso: string): TimeSegment[] {
-  if (segments.length === 0) return segments;
+/**
+ * What a timer button does. `stop_at` sets the real end of a timer someone
+ * forgot: work after that moment is taken off. `reopen` is Resume on a
+ * stopped entry.
+ */
+export type TimerAction = 'pause' | 'resume' | 'stop' | 'stop_at' | 'reopen';
+type TimerClock = Pick<TimeEntry, 'start_time' | 'end_time' | 'segments'>;
+
+/**
+ * A timer after a button pressed at `at`. The screen and the server both run
+ * this, on their own copy of the entry, so what shows at once is what is
+ * saved. An action that already happened, or that arrives after something
+ * newer, changes nothing and gives the same entry back: sending one twice, or
+ * late, never undoes a later press.
+ */
+export function applyTimerAction<T extends TimerClock>(entry: T, action: TimerAction, at: string): T {
+  const time = Date.parse(at);
+  const segments = entry.segments?.length ? entry.segments : [{ start: entry.start_time, end: entry.end_time }];
   const last = segments[segments.length - 1];
-  if (last.end !== null) return segments; // nothing to close
-  return [...segments.slice(0, -1), { ...last, end: endIso }];
+  const lastEnd = last.end === null ? null : Date.parse(last.end);
+  if (Number.isNaN(time)) return entry;
+  if (action === 'reopen') {
+    if (entry.end_time === null || time < Date.parse(entry.end_time)) return entry;
+    const closed = last.end === null ? [...segments.slice(0, -1), { ...last, end: entry.end_time }] : segments;
+    return { ...entry, end_time: null, segments: [...closed, { start: at, end: null }] };
+  }
+  if (entry.end_time !== null) return entry;
+  if (action === 'resume') {
+    return lastEnd === null || time < lastEnd ? entry : { ...entry, segments: [...segments, { start: at, end: null }] };
+  }
+  if (action === 'stop_at') {
+    const kept = segments.filter((segment) => Date.parse(segment.start) < time);
+    const end = kept[kept.length - 1];
+    if (!end || segments.slice(0, -1).some((segment) => segment.end !== null && Date.parse(segment.end) === time)) return entry;
+    const closedAt = end.end !== null && Date.parse(end.end) < time ? end.end : at;
+    return { ...entry, end_time: closedAt, segments: [...kept.slice(0, -1), { ...end, end: closedAt }] };
+  }
+  // Pause and Stop end the work since the last start; older presses are behind it.
+  if (time < Date.parse(last.start)) return entry;
+  if (action === 'pause') {
+    return lastEnd !== null ? entry : { ...entry, segments: [...segments.slice(0, -1), { ...last, end: at }] };
+  }
+  const end = last.end ?? at;
+  return { ...entry, end_time: end, segments: [...segments.slice(0, -1), { ...last, end }] };
 }
 
-/** Returns a new segments array with a new open segment appended. */
-export function appendOpenSegment(segments: TimeSegment[], startIso: string): TimeSegment[] {
-  return [...segments, { start: startIso, end: null }];
+/** When the running stretch of a timer began (ms); null when it is not running. */
+export function runningSince(entry: TimerClock): number | null {
+  if (entry.end_time !== null) return null;
+  const last = entry.segments?.[entry.segments.length - 1];
+  return last && last.end === null ? Date.parse(last.start) : null;
+}
+
+/** A timer running this long without a pause was probably forgotten (pm.notify_long_timers rings the bell at the same point). */
+export const LONG_TIMER_MS = 8 * 3_600_000;
+
+/** Two clocks with the same start, end and breaks, however the times are spelled. */
+export function sameClock(a: TimerClock, b: TimerClock): boolean {
+  const ms = (value: string | null) => (value === null ? null : Date.parse(value));
+  const flat = (entry: TimerClock) => JSON.stringify([ms(entry.start_time), ms(entry.end_time), (entry.segments ?? []).map((s) => [ms(s.start), ms(s.end)])]);
+  return flat(a) === flat(b);
+}
+
+/** Worked hours split the way every total shows them: Client and Internal. */
+export function clientInternalHours(entries: TimeEntry[], hoursOf: (entry: TimeEntry) => number = getWorkedHours): { client: number; internal: number; total: number } {
+  let client = 0;
+  let internal = 0;
+  for (const entry of entries) {
+    if (entry.work_type === 'internal') internal += hoursOf(entry);
+    else client += hoursOf(entry);
+  }
+  return { client, internal, total: client + internal };
 }
 
 /**

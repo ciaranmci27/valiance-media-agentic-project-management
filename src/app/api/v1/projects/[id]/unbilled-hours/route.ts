@@ -4,6 +4,7 @@ import { success } from '@/lib/api/response';
 import { badRequest, notFound } from '@/lib/api/errors';
 import { toLocalDateKey } from '@/lib/date-utils';
 import { unbilledHours } from '@/lib/invoice-summary';
+import { projectBillingTotals } from '@/lib/project-billing';
 import { getRegion } from '@/lib/region/server';
 import { calendarDate } from '@/lib/schemas/shared';
 import { fetchAllRows } from '@/lib/supabase/fetch-all';
@@ -35,7 +36,8 @@ function day(value: string | null, name: string): string | null {
 /**
  * The tracked hours a new invoice for the project would offer, with their
  * amount: the invoice form's own calculation (unbilledHours). Everyone's
- * hours count, as totals only, since an invoice bills them all.
+ * hours count, as totals only, since an invoice bills them all. With them,
+ * the project's two figures, as every screen shows them, whatever the period.
  */
 export const GET = withApi<unknown, { id: string }>(async ({ supabase, params, searchParams, teamMemberId, access }) => {
   const from = day(searchParams.get('from'), 'from');
@@ -59,12 +61,17 @@ export const GET = withApi<unknown, { id: string }>(async ({ supabase, params, s
   if (error) throw error;
   if (!project) throw notFound('Project');
 
-  const { isHourly, draft } = unbilledHours(project as Project, invoices, entries.map(mapTimeEntryRow), { from, to, timezone });
+  const time = entries.map(mapTimeEntryRow);
+  const { isHourly, draft } = unbilledHours(project as Project, invoices, time, { from, to, timezone });
+  const totals = projectBillingTotals(project as Project, invoices, time, region.currency);
   return success({
     project: { id: params.id, name: (project as Project).name },
     bills_by_the_hour: isHourly,
     hours: draft ? Math.round(draft.hours * 10_000) / 10_000 : 0,
     amount: draft?.amount ?? 0,
+    unpaid: totals.unpaid,
+    overdue: totals.overdue,
+    not_invoiced: totals.notInvoiced,
     currency: region.currency,
     sessions: draft?.allocations.length ?? 0,
     first_day: draft ? toLocalDateKey(draft.startDate, timezone) : null,

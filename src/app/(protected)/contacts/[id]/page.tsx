@@ -19,7 +19,10 @@ import { Textarea } from '@/components/ui/inputs/Textarea';
 import { Edit, Mail, Phone, StickyNote, Plus, FolderKanban, Target, UserCircle, Receipt } from 'lucide-react';
 import { Project } from '@/lib/types';
 import { formatPhone } from '@/lib/format-phone';
-import { excludedNote, totalInCurrency } from '@/lib/format';
+import { excludedNote } from '@/lib/format';
+import { companyBalances, invoiceInCurrency } from '@/lib/finance/summary';
+import { canTotalNotInvoiced } from '@/lib/invoice-summary';
+import { invoiceOutstanding, invoiceTaxRate, invoiceTotal, isPartiallyPaid } from '@/lib/invoice-payments';
 import { useMoney } from '@/lib/region/context';
 import { toast } from '@/components/ui/Toast';
 import { useAuth } from '@/lib/auth-context';
@@ -30,7 +33,7 @@ import { useUndoTrash } from '@/components/projects/useUndoTrash';
 export default function ContactDetailPage() {
   const params = useParams();
   const router = useRouter();
-  const { getContact, getContactEmails, getProjectsByContact, getInvoicesByContact, getProject, leads, leadContacts, deleteProject, updateContact, homeOnly, loadErrors, refreshData } = useApp();
+  const { getContact, getContactEmails, getProjectsByContact, getInvoicesByContact, getProject, projects, timeEntries, leads, leadContacts, deleteProject, updateContact, homeOnly, loadErrors, refreshData } = useApp();
   const { access } = useAuth();
   const canManageContacts = hasPermission(access, 'contacts.manage');
   const canManageProjects = hasPermission(access, 'projects.manage');
@@ -280,9 +283,18 @@ export default function ContactDetailPage() {
             return new Date(y, m - 1, d).toLocaleDateString(money.locale, { month: 'short', day: 'numeric', year: y !== new Date().getFullYear() ? 'numeric' : undefined });
           };
           // Totals in the workspace currency; an invoice in another currency is left out, never added.
-          const paid = totalInCurrency(contactInvoices.filter(i => i.status === 'paid'), i => i.amount, i => i.currency, money.currency);
-          const outstanding = totalInCurrency(contactInvoices.filter(i => i.status !== 'paid' && i.status !== 'cancelled' && i.status !== 'draft'), i => i.amount, i => i.currency, money.currency);
-          const leftOut = excludedNote(paid.excluded + outstanding.excluded);
+          const contactProjectIds = new Set([...linkedProjects.map(project => project.id), ...contactInvoices.map(invoice => invoice.project_id)]);
+          const contactProjects = projects.filter(project => contactProjectIds.has(project.id));
+          const balances = companyBalances(contactProjects, contactInvoices, timeEntries, money.currency);
+          const notInvoicedKnown = contactProjects.every(project => canTotalNotInvoiced(access, project)) && !loadErrors.includes('timeEntries');
+          const inTotals = invoiceInCurrency(money.currency);
+          const leftOut = excludedNote(contactInvoices.filter(i => i.status !== 'cancelled' && !inTotals(i)).length);
+          const figures = [
+            { label: 'Invoiced, unpaid', value: balances.unpaid },
+            ...(balances.overdue > 0 ? [{ label: 'Overdue', value: balances.overdue, className: 'text-red-300' }] : []),
+            ...(notInvoicedKnown ? [{ label: 'Not invoiced yet', value: balances.notInvoiced }] : []),
+            { label: 'Paid', value: balances.received },
+          ];
           return (
             <div className="glass-card rounded-xl overflow-hidden flex flex-col">
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3.5 lg:px-5 border-b border-white/[0.06] flex-shrink-0">
@@ -290,22 +302,21 @@ export default function ContactDetailPage() {
                   <Receipt size={16} aria-hidden="true" className="text-zinc-400" />
                   <h2 className="flex items-center gap-2 text-sm font-semibold text-white">Invoices <span className="text-xs font-normal tabular-nums text-zinc-500">{contactInvoices.length}</span></h2>
                 </div>
-                <div className="flex items-center gap-4 text-xs">
-                  <div>
-                    <span className="text-zinc-500">Paid</span>
-                    <span className="ml-1.5 font-semibold text-emerald-400">{money.exact(paid.total)}</span>
-                  </div>
-                  <div>
-                    <span className="text-zinc-500">Outstanding</span>
-                    <span className="ml-1.5 font-semibold text-white">{money.exact(outstanding.total)}</span>
-                  </div>
-                </div>
+                <dl className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                  {figures.map(figure => (
+                    <div key={figure.label} className="flex gap-1.5">
+                      <dt className="text-zinc-500">{figure.label}</dt>
+                      <dd className={`font-semibold tabular-nums ${figure.className ?? 'text-white'}`}>{money.exact(figure.value)}</dd>
+                    </div>
+                  ))}
+                </dl>
               </div>
               {leftOut && <p className="px-5 pt-3 text-xs text-zinc-500">{leftOut}</p>}
               {/* Invoice cards */}
               <div className="overflow-y-auto p-4 space-y-2" style={{ maxHeight: '250px' }}>
                 {contactInvoices.map((invoice) => {
                   const project = getProject(invoice.project_id);
+                  const taxRate = invoiceTaxRate(invoice, project?.tax_rate);
                   return (
                     <div key={invoice.id} className="p-3 rounded-lg border border-white/[0.08] hover:border-white/[0.12] transition-colors">
                       <div className="flex items-center justify-between mb-2">
@@ -316,13 +327,14 @@ export default function ContactDetailPage() {
                           <span className="text-sm font-semibold text-white">{invoice.invoice_number}</span>
                         </div>
                         <span className="text-sm font-semibold text-white">
-                          {money.exact(invoice.amount, invoice.currency)}
+                          {money.exact(invoiceTotal(invoice, taxRate), invoice.currency)}
                         </span>
                       </div>
                       <div className="flex items-center gap-3 text-xs text-zinc-400">
                         <span>Issued: {fmtDate(invoice.date)}</span>
                         {invoice.due_date && invoice.due_date !== invoice.date && <span>Due: {fmtDate(invoice.due_date)}</span>}
                         {invoice.paid_date && <span className="text-emerald-400">Paid: {fmtDate(invoice.paid_date)}</span>}
+                        {isPartiallyPaid(invoice, taxRate) && <span className="ml-auto tabular-nums">{money.exact(invoiceOutstanding(invoice, taxRate), invoice.currency)} left</span>}
                       </div>
                       {project && (
                         <p className="mt-1.5 text-xs text-zinc-500">{project.name}</p>

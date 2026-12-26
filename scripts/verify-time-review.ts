@@ -7,6 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { NextRequest } from 'next/server';
 import { startFakePostgrest } from './fake-postgrest';
 import { createFullSchemaDatabase } from './full-schema-db';
@@ -18,6 +19,9 @@ async function main() {
   const db = await createFullSchemaDatabase();
   const server = await startFakePostgrest(db, { keepAliveTimeout: 0 });
   Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: server.url, SUPABASE_SERVICE_ROLE_KEY: 'fake-service-key', NEXT_PUBLIC_APP_URL: 'http://localhost' });
+  // The budget checks a route leaves for after its answer; there is no request scope here.
+  let later: Array<() => unknown> = [];
+  (createRequire(__filename)('next/server') as { after: (work: () => unknown) => void }).after = (work) => { if (String(work).includes('evaluateBudgetAlerts')) later.push(work); };
   try {
     const q = async (sql: string, args: unknown[] = []) => (await db.query<Loose>(sql, args)).rows;
     const id = async (sql: string, args: unknown[] = []) => (await q(sql + ' RETURNING id', args))[0].id as string;
@@ -90,6 +94,29 @@ async function main() {
     const mine = await entry(olivia, 'pending');
     assert.equal((await review([sent, mine], 'approved')).status, 400);
     assert.deepEqual(await statuses(), start);
+    // A client's budget alert counts approved hours, so approving is what sends it: once, after the answer, whatever happens to it.
+    const client = await id("INSERT INTO pm.contacts(name,email) VALUES ('Casey','casey@example.test')");
+    await q('INSERT INTO pm.project_contacts(project_id,contact_id,is_primary_client) VALUES ($1,$2,true)', [project, client]);
+    await q("UPDATE pm.projects SET budget_type='hours', budget_value=1 WHERE id=$1", [project]);
+    await q("INSERT INTO pm.portal_settings(project_id,token,enabled,alert_mode,notification_thresholds,require_alert_approval) VALUES ($1,'fixture-token',true,'percentage','{50}',true)", [project]);
+    const alerts = () => q("SELECT status FROM pm.client_communications WHERE project_id=$1 AND notification_type='budget_threshold'", [project]);
+    later = [];
+    const refused = await entry(sam, 'pending');
+    await review([refused], 'rejected', 'Wrong project');
+    await review([approved], 'approved');
+    assert.equal(later.length, 0, 'rejecting, or approving nothing new, does not check the budget');
+    const good = await Promise.all([entry(sam, 'pending'), entry(sam, 'pending')]);
+    assert.equal((await review(good, 'approved')).status, 200);
+    assert.equal(later.length, 1, 'one check for the whole review');
+    assert.equal((await alerts()).length, 0, 'the answer does not wait for it');
+    await later[0]();
+    assert.equal((await alerts()).length, 1);
+    await review([await entry(sam, 'pending')], 'approved');
+    await later[1]();
+    assert.equal((await alerts()).length, 1, 'a second approval does not send it again');
+    await q("UPDATE pm.workspace_modules SET enabled=false WHERE module_id='portal'");
+    assert.equal((await review([await entry(sam, 'pending')], 'approved')).status, 200);
+    assert.equal(later.length, 2, 'no client portal, no alert');
     console.log('Time review passed');
   } finally { await server.close(); await db.close(); }
 }

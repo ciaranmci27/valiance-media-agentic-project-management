@@ -52,6 +52,23 @@ interface Entry {
   id: string; start_time: string; end_time: string; hours: number; hourly_rate: number;
 }
 
+// Hours approved late are still billed, and hours a paid invoice names are never offered again.
+function checkLateHours() {
+  const entry = (id: string, day: string, hours: number) => ({ id, start_time: `${day}T09:00:00Z`, end_time: `${day}T12:00:00Z`, hours, hourly_rate: 100 });
+  const late = entry('late', '2026-07-01', 2);
+  const paid = entry('paid', '2026-07-05', 3);
+  const invoice = (allocated: boolean, status = 'paid') => [{
+    id: 'i', status, amount: 300, invoice_type: 'hourly', line_items: [{ id: 'h', item_type: 'hourly', amount: 300 }],
+    time_allocations: allocated ? [{ line_item_id: 'h', time_entry_id: 'paid', start_offset_hours: 0, allocated_hours: 3, allocated_amount: 300 }] : [],
+  }] as unknown as ProjectInvoice[];
+  const offered = (invoices: ProjectInvoice[]) =>
+    buildUnpaidHoursLineItem([late, paid], billedHourlyPool(invoices), 100, undefined, heldRangesFromInvoices(invoices))
+      ?.allocations.map((slice) => `${slice.time_entry_id}:${slice.start_offset_hours}+${slice.allocated_hours}`).join(' ') ?? '';
+  check('late hours: the paid session stays paid, the late one is billed', offered(invoice(true)) === 'late:0+2', offered(invoice(true)));
+  check('late hours: a paid amount with no sessions pays the oldest first', offered(invoice(false)) === 'paid:1+2', offered(invoice(false)));
+  check('late hours: a cancelled invoice holds nothing', offered(invoice(true, 'cancelled')) === 'late:0+2 paid:0+3', offered(invoice(true, 'cancelled')));
+}
+
 // The Billing tab's Totals note names the rates the hours really bill at:
 // an agent's own rate is not the project's.
 function checkRateNote() {
@@ -73,6 +90,7 @@ function checkRateNote() {
 
 async function main() {
   checkRateNote();
+  checkLateHours();
   const db = await createDraftingDatabase();
   const owner = randomUUID();
   await db.query("INSERT INTO team_members(id, name, role, timezone) VALUES ($1, 'Owner', 'owner', 'UTC')", [owner]);

@@ -29,6 +29,9 @@ export const DELIVERY_CREATE_ERROR = 'Set delivery details after creating the pr
 const patchOnly = z.never({ error: DELIVERY_CREATE_ERROR }).optional();
 /** Billing, as the Edit project panel sets it. */
 const projectBilling = {
+  // Left out, turning on hourly billing, a fixed price or a retainer turns it on (pm.apply_project_billing).
+  bills_client: z.boolean().optional(),
+  fixed_price: z.number().min(0).max(9_999_999_999).nullable().optional(),
   hourly_rate: z.number().min(0).max(99_999_999).nullable().optional(),
   budget_type: z.enum(['hours', 'amount']).nullable().optional(),
   budget_value: z.number().min(0).max(9_999_999_999).nullable().optional(),

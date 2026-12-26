@@ -16,7 +16,7 @@
 import { withInvoiceTaskContext } from '@/lib/api/invoice-task-lines';
 import { getBrand } from '@/lib/brand/server';
 import { getRegion } from '@/lib/region/server';
-import { excludedNote, totalInCurrency } from '@/lib/format';
+import { excludedNote } from '@/lib/format';
 import { getActorClient, getServiceClient } from '@/lib/api/supabase-service';
 import { currentActorVia } from '@/lib/api/request-context';
 import { sendTransactional } from './send-mail';
@@ -56,6 +56,7 @@ import type {
   BusinessSettings,
   ClientCommType,
   Contact,
+  InvoicePayment,
   InvoiceTimeEntryAllocation,
   Project,
   ProjectInvoice,
@@ -64,8 +65,14 @@ import type {
 } from '@/lib/types';
 import { buildInvoiceData } from '@/lib/invoice-pdf/buildInvoiceData';
 import { InvoicePdfIntegrityError } from '@/lib/invoice-pdf/resolveInvoicePdfBilling';
+import { invoicePaidTotal, invoiceTaxRate, invoiceTotal } from '@/lib/invoice-payments';
 import { DEFAULT_INVOICE_PDF_OPTIONS, type InvoicePdfData, type InvoicePdfTheme } from '@/lib/invoice-pdf/types';
-import { ensureLineItems, paidHourlyLineItemTotal, invoicedTotalsByItemType, unpaidHoursByEntry } from '@/lib/invoice-utils';
+import { ensureLineItems, totalBillableAmount } from '@/lib/invoice-utils';
+import { projectBudgetUsed } from '@/lib/invoice-summary';
+import { invoiceInCurrency } from '@/lib/finance/summary';
+import { clientSeesInvoice, portalBilling } from '@/lib/portal-billing';
+import { billsHourly } from '@/lib/project-billing';
+import { getWorkedHours, isClientBillable } from '@/lib/time-entry-utils';
 import { resolveProjectHourlyRate } from '@/lib/supabase/queries';
 import { projectIsLive } from '@/lib/supabase/trash';
 import { enabledModuleSet, moduleEnabled } from '@/lib/modules/server';
@@ -78,8 +85,15 @@ type AlertMode = 'percentage' | 'dollar_interval' | 'none';
 export interface SendResult {
   success: boolean;
   error?: string;
+  /** Why it could not go out, for a screen that can help (NO_CLIENT_EMAIL). */
+  code?: RenderErrorCode;
   communicationId?: string;
+  /** Invoice emails: whether the invoice now counts as sent. False only when the email went out and the update failed. */
+  markedSent?: boolean;
 }
+
+/** Nobody to send to: no primary client, or no address for the project's client. */
+export type RenderErrorCode = 'NO_CLIENT' | 'NO_CLIENT_EMAIL';
 
 export interface Recipients {
   to: string[];
@@ -108,6 +122,7 @@ export interface RenderedAttachment {
 
 export interface RenderError {
   error: string;
+  code?: RenderErrorCode;
 }
 
 /** Extra runtime context required for specific comm types. */
@@ -185,6 +200,55 @@ async function getPrimaryClient(projectId: string): Promise<PrimaryClient | null
   return { contactId: c.id, name: c.name || 'there', email: c.email };
 }
 
+/**
+ * Who an invoice goes to: the project's bill to email when it has one, else
+ * the primary client's own. The email is kept in that client's history, so a
+ * project always needs one, with or without an address.
+ */
+async function getInvoiceClient(projectId: string): Promise<(PrimaryClient & { taxRate: number | null }) | RenderError> {
+  const supabase = getServiceClient();
+  const [{ data: project, error }, contact] = await Promise.all([
+    supabase.from('projects').select('billing_email, tax_rate').eq('id', projectId).is('deleted_at', null).maybeSingle(),
+    getPrimaryContactForInvoicePdf(projectId),
+  ]);
+  if (error || !project) return { error: error?.message || 'Project not found' };
+  if (!contact) return { error: 'This project has no primary client yet', code: 'NO_CLIENT' };
+  const email = normalizeEmailList([project.billing_email ?? ''])[0] ?? normalizeEmailList([contact.email ?? ''])[0];
+  if (!email) return { error: 'This project has no client email address yet', code: 'NO_CLIENT_EMAIL' };
+  return {
+    contactId: contact.id,
+    name: contact.name || 'there',
+    email,
+    taxRate: project.tax_rate == null ? null : Number(project.tax_rate),
+  };
+}
+
+/** The invoice as its client will have it: a draft goes out as sent. */
+function asSentInvoice(invoice: ProjectInvoice): ProjectInvoice {
+  return invoice.status === 'draft' ? { ...invoice, status: 'sent' } : invoice;
+}
+
+/**
+ * Marks the invoice an email just carried as sent. Only a draft moves, so
+ * sending a sent, overdue or paid invoice again leaves it as it is. The email
+ * is already out, so a failed write is tried again before it is reported.
+ */
+async function markInvoiceSent(invoiceId: string, triggeredBy: string | null): Promise<boolean> {
+  const supabase = getActorClient(triggeredBy, currentActorVia());
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const { error } = await supabase
+      .from('project_invoices')
+      .update({ status: 'sent' })
+      .eq('id', invoiceId)
+      .eq('status', 'draft')
+      .is('deleted_at', null);
+    if (!error) return true;
+    console.error('[client-notifications] invoice emailed but not marked sent', { invoiceId, attempt, error: error.message });
+    if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 200 * attempt));
+  }
+  return false;
+}
+
 interface PortalInfo {
   token: string;
   accentColor: string;
@@ -234,27 +298,21 @@ function portalUrl(token: string): string {
   return `${getSiteUrl()}/portal/${token}`;
 }
 
-interface ProjectRow {
-  id: string;
-  name: string;
-  hourly_tracking: boolean;
-  hourly_rate: number | null;
-  budget_type: 'hours' | 'amount' | null;
-  budget_value: number | null;
-  created_by: string | null;
-}
+/** A project row as the billing rules read it. */
+type ProjectRow = Project & { created_by: string | null };
 
 async function getProject(projectId: string): Promise<ProjectRow | null> {
   const supabase = getServiceClient();
   const { data } = await supabase
     .from('projects')
-    .select('id, name, hourly_tracking, hourly_rate, budget_type, budget_value, created_by')
+    // The whole row, so a billing column this database does not have yet is not an error.
+    .select('*')
     .eq('id', projectId)
     // A project in Trash sends its client nothing.
     .is('deleted_at', null)
     .maybeSingle();
   const project = (data as ProjectRow | null) ?? null;
-  if (!project || !project.hourly_tracking) return project;
+  if (!project || !billsHourly(project)) return project;
   const currentRate = await resolveProjectHourlyRate(
     supabase,
     project.id,
@@ -277,38 +335,38 @@ async function getApprovalRecipients(project: ProjectRow): Promise<string[]> {
 
 // ─── Hour + invoice helpers ───────────────────────────────────────────────────
 
-type SegmentLike = { start: string; end: string | null };
-
-function getWorkedHoursFromSegments(segments: SegmentLike[]): number {
-  if (!segments || segments.length === 0) return 0;
-  let totalMs = 0;
-  for (const seg of segments) {
-    const startMs = new Date(seg.start).getTime();
-    const endMs = seg.end ? new Date(seg.end).getTime() : Date.now();
-    totalMs += Math.max(0, endMs - startMs);
-  }
-  return totalMs / 3_600_000;
+/** The project's approved client time: the only hours a client is ever told about. */
+async function getClientTime(projectId: string): Promise<TimeEntry[]> {
+  const supabase = getServiceClient();
+  const { data, error } = await supabase
+    .from('project_time_entries')
+    .select('id, project_id, start_time, end_time, segments, hourly_rate, work_type, approval_status')
+    .eq('project_id', projectId)
+    .not('end_time', 'is', null)
+    .is('deleted_at', null);
+  if (error) throw error;
+  return ((data ?? []) as unknown as TimeEntry[]).filter(isClientBillable);
 }
 
-function computeUnpaidHours(
-  entries: Array<{ id?: string; end_time: string | null; start_time: string; segments: SegmentLike[]; hourly_rate?: number | null }>,
-  invoices: ProjectInvoice[],
-  hourlyRate: number,
-): number {
-  // Pool only the hourly portion of paid invoices. A single invoice can mix
-  // hourly, fixed, recurring, and reimbursement line items, so we walk
-  // line_items rather than bucketing by the invoice-level invoice_type.
-  const finalized = entries
-    .filter(e => e.end_time !== null)
-    .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime())
-    .map((entry, index) => ({
-      id: entry.id ?? `${entry.start_time}:${index}`,
-      hours: getWorkedHoursFromSegments(entry.segments),
-      hourly_rate: entry.hourly_rate,
-    }));
-
-  const unpaidByEntry = unpaidHoursByEntry(finalized, paidHourlyLineItemTotal(invoices), hourlyRate);
-  return [...unpaidByEntry.values()].reduce((sum, hours) => sum + hours, 0);
+/** The project's sent invoices with their payments and billed sessions: no draft, nothing cancelled. */
+async function getSentInvoices(projectId: string): Promise<ProjectInvoice[]> {
+  const supabase = getServiceClient();
+  const { data, error } = await supabase
+    .from('project_invoices')
+    .select('*, invoice_time_entry_allocations(*), invoice_payments(*)')
+    .eq('project_id', projectId)
+    .neq('status', 'draft')
+    .neq('status', 'cancelled')
+    .is('deleted_at', null)
+    .is('invoice_payments.deleted_at', null);
+  if (error) throw error;
+  return (data ?? []).map((row) => ({
+    ...row,
+    amount: Number(row.amount) || 0,
+    time_allocations: parseAllocations((row as UnknownRow).invoice_time_entry_allocations),
+    payments: (((row as UnknownRow).invoice_payments ?? []) as InvoicePayment[])
+      .map((payment) => ({ ...payment, amount: Number(payment.amount) })),
+  }) as unknown as ProjectInvoice).filter(clientSeesInvoice);
 }
 
 interface EmailAttachment {
@@ -534,6 +592,7 @@ async function loadInvoicePdfData(
   projectId: string,
   invoiceId: string,
   triggeredBy: string | null,
+  asSent: boolean,
 ): Promise<InvoicePdfData | RenderError> {
   const [
     project,
@@ -571,7 +630,7 @@ async function loadInvoicePdfData(
       ? `${portalUrl(portal.token)}?invoice=${encodeURIComponent(invoice.invoice_number)}`
       : null;
     return buildInvoiceData({
-      invoice,
+      invoice: asSent ? asSentInvoice(invoice) : invoice,
       project,
       primaryContact,
       businessSettings,
@@ -623,8 +682,10 @@ export async function buildInvoicePdfAttachment(
   invoiceId: string,
   triggeredBy?: string | null,
   theme: InvoicePdfTheme = 'dark',
+  /** The copy an email carries: a draft reads as the sent invoice it is about to be. */
+  asSent = false,
 ): Promise<EmailAttachment | RenderError> {
-  const data = await loadInvoicePdfData(projectId, invoiceId, triggeredBy ?? null);
+  const data = await loadInvoicePdfData(projectId, invoiceId, triggeredBy ?? null, asSent);
   if ('error' in data) return data;
   return renderInvoicePdf(data, theme);
 }
@@ -640,7 +701,7 @@ export async function buildInvoiceEmailAttachments(
   invoiceId: string,
   triggeredBy?: string | null,
 ): Promise<EmailAttachment[] | RenderError> {
-  const built = await buildInvoicePdfAttachment(projectId, invoiceId, triggeredBy, 'dark');
+  const built = await buildInvoicePdfAttachment(projectId, invoiceId, triggeredBy, 'dark', true);
   return 'error' in built ? built : [built];
 }
 
@@ -650,50 +711,34 @@ interface BudgetUsage {
   currentUsage: number;
 }
 
-/** Computes current budget usage using the same rules as InvoicesPanel. */
+/** Budget usage from approved client time and sent invoices, by the rule the Billing tab uses. */
 async function getBudgetUsage(project: ProjectRow): Promise<BudgetUsage> {
-  const supabase = getServiceClient();
-  const { data: entries } = await supabase
-    .from('project_time_entries')
-    .select('segments, end_time, hourly_rate')
-    .eq('project_id', project.id)
-    .not('end_time', 'is', null)
-    .is('deleted_at', null);
+  const [entries, invoices, { currency }] = await Promise.all([
+    getClientTime(project.id),
+    project.budget_type === 'amount' && !billsHourly(project) ? getSentInvoices(project.id) : [],
+    getRegion(),
+  ]);
+  return budgetUsage(project, invoices, entries, currency);
+}
 
-  const totalHours = (entries || []).reduce(
-    (sum, e) => sum + getWorkedHoursFromSegments(e.segments || []),
-    0,
-  );
+function budgetUsage(project: ProjectRow, invoices: ProjectInvoice[], entries: TimeEntry[], currency: string): BudgetUsage {
+  const work = entries.map((entry) => ({ id: entry.id, hours: getWorkedHours(entry), hourly_rate: entry.hourly_rate }));
+  return {
+    totalHours: work.reduce((sum, entry) => sum + entry.hours, 0),
+    totalAccrued: billsHourly(project) ? totalBillableAmount(work, project.hourly_rate ?? 0) : 0,
+    // A budget is in the workspace currency: invoices in another one never count toward it.
+    currentUsage: project.budget_type ? projectBudgetUsed(project, invoices.filter(invoiceInCurrency(currency)), entries) : 0,
+  };
+}
 
-  const rate = project.hourly_rate || 0;
-  const totalAccrued = (entries || []).reduce(
-    (sum, entry) => sum + getWorkedHoursFromSegments(entry.segments || []) * (Number(entry.hourly_rate) || rate),
-    0,
-  );
-
-  let currentUsage = 0;
-  if (project.budget_type === 'hours') {
-    currentUsage = totalHours;
-  } else if (project.budget_type === 'amount') {
-    if (project.hourly_tracking && rate > 0) {
-      currentUsage = totalAccrued;
-    } else {
-      const { data: invoices } = await supabase
-        .from('project_invoices')
-        .select('*')
-        .eq('project_id', project.id)
-        .neq('status', 'draft')
-        .is('deleted_at', null);
-      // A budget is in the workspace currency: invoices in another one never count toward it.
-      const { currency } = await getRegion();
-      const inBudgetCurrency = ((invoices || []) as ProjectInvoice[])
-        .filter(inv => (inv.currency || currency).toUpperCase() === currency);
-      const totals = invoicedTotalsByItemType(inBudgetCurrency);
-      currentUsage = totals.hourly + totals.fixed + totals.recurring;
-    }
-  }
-
-  return { totalHours, totalAccrued, currentUsage };
+/** The last money received: a part payment counts like a full one. */
+function lastPayment(project: ProjectRow, invoices: ProjectInvoice[]): { date: string; amount: number; currency: string | null } | null {
+  const payments = invoices.flatMap((invoice) => invoice.payments?.length
+    ? invoice.payments.map((payment) => ({ date: payment.paid_date, amount: payment.amount, currency: invoice.currency ?? null }))
+    : invoice.status === 'paid' && invoice.paid_date
+      ? [{ date: invoice.paid_date, amount: invoiceTotal(invoice, invoiceTaxRate(invoice, project.tax_rate)), currency: invoice.currency ?? null }]
+      : []);
+  return payments.sort((a, b) => b.date.localeCompare(a.date))[0] ?? null;
 }
 
 // ─── Rendering ────────────────────────────────────────────────────────────────
@@ -726,8 +771,10 @@ export async function renderCommunication(
     return { error: 'Portal is not enabled for this project' };
   }
 
-  const client = await getPrimaryClient(projectId);
-  if (!client) return { error: 'No primary client contact with an email address' };
+  const invoiceClient = type === 'invoice' ? await getInvoiceClient(projectId) : null;
+  if (invoiceClient && 'error' in invoiceClient) return invoiceClient;
+  const client = invoiceClient ?? await getPrimaryClient(projectId);
+  if (!client) return { error: 'No primary client contact with an email address', code: 'NO_CLIENT_EMAIL' };
 
   const recipients = resolveRecipients(client.email, recipientsOverride);
   if (recipients.to.length === 0) {
@@ -788,9 +835,9 @@ export async function renderCommunication(
       const slots: ProjectSummarySlots = { ...defaults, ...(overrides as Partial<ProjectSummarySlots>) };
       const { subject, html, text } = buildProjectSummaryEmail({
         ...common,
-        unpaidHours: null,
-        hourlyRate: null,
-        currentBalance: 0,
+        unpaid: 0,
+        overdue: 0,
+        notInvoicedHours: null,
         lastPaymentDate: null,
         lastPaymentAmount: null,
         budgetType: null,
@@ -812,87 +859,33 @@ export async function renderCommunication(
         metadata: {},
       };
     }
-    const usage = await getBudgetUsage(project);
-    const isHourly = project.hourly_tracking ?? false;
-    const hourlyRate = project.hourly_rate ?? 0;
-
-    const { data: invoices } = await supabase
-      .from('project_invoices')
-      .select('*')
-      .eq('project_id', projectId)
-      .neq('status', 'draft')
-      .is('deleted_at', null);
-    const allInvoices = (invoices || []) as ProjectInvoice[];
-    // The balance and budget are in the workspace currency: an invoice in
-    // another currency is never added to them, and the email says so.
-    const { excluded } = totalInCurrency(allInvoices, inv => inv.amount, inv => inv.currency, region.currency);
-    const activeInvoices = allInvoices.filter(inv => (inv.currency || region.currency).toUpperCase() === region.currency);
-
-    const { data: entries } = await supabase
-      .from('project_time_entries')
-      .select('id, start_time, end_time, segments, hourly_rate')
-      .eq('project_id', projectId)
-      .is('deleted_at', null);
-    const allEntries = entries || [];
-
-    const totalInvoiced = activeInvoices.reduce((sum, inv) => sum + inv.amount, 0);
-    const totalPaid = activeInvoices
-      .filter(inv => inv.status === 'paid')
-      .reduce((sum, inv) => sum + inv.amount, 0);
-
-    // Bucket invoiced dollars by line-item type, not by the invoice-level
-    // invoice_type, so a mixed invoice contributes correctly to each bucket.
-    const invoicedByType = invoicedTotalsByItemType(activeInvoices);
-    const hourlyInvoiced = invoicedByType.hourly;
-    const nonHourlyOwed = invoicedByType.fixed + invoicedByType.recurring + invoicedByType.reimbursement;
-    const serviceInvoiced = invoicedByType.hourly + invoicedByType.fixed + invoicedByType.recurring;
-    const billableTotal = Math.max(usage.totalAccrued, hourlyInvoiced) + nonHourlyOwed;
-    const outstanding = isHourly
-      ? Math.max(0, billableTotal - totalPaid)
-      : Math.max(0, totalInvoiced - totalPaid);
-
-    let unpaidHours: number | null = null;
-    if (isHourly && hourlyRate > 0) {
-      unpaidHours = computeUnpaidHours(
-        allEntries.map(e => ({
-          end_time: e.end_time,
-          start_time: e.start_time,
-            segments: e.segments || [],
-            hourly_rate: e.hourly_rate,
-        })),
-        activeInvoices,
-        hourlyRate,
-      );
-    }
-
-    const paidInvoices = allInvoices
-      .filter((inv): inv is ProjectInvoice & { paid_date: string } => inv.status === 'paid' && !!inv.paid_date)
-      .sort((a, b) => new Date(b.paid_date).getTime() - new Date(a.paid_date).getTime());
-    const lastPaid = paidInvoices[0] || null;
-
-    let budgetUsed: number | null = null;
-    if (project.budget_type && project.budget_value) {
-      budgetUsed = project.budget_type === 'hours'
-        ? usage.totalHours
-        : (isHourly ? usage.totalAccrued : serviceInvoiced);
-    }
+    const [invoices, entries] = await Promise.all([getSentInvoices(projectId), getClientTime(projectId)]);
+    // The client's own figures, the ones the portal shows, in the workspace
+    // currency: an invoice in another one is never added, and the email says so.
+    const { balance, notInvoiced } = portalBilling({
+      project, invoices, entries, currency: region.currency, showInvoices: true, showHours: modules.has('time'),
+    });
+    const budgetUsed = project.budget_type && project.budget_value
+      ? budgetUsage(project, invoices, entries, region.currency).currentUsage
+      : null;
+    const lastPaid = lastPayment(project, invoices);
 
     const defaults = projectSummaryDefaults({ projectName: project.name });
     const slots: ProjectSummarySlots = { ...defaults, ...(overrides as Partial<ProjectSummarySlots>) };
     const { subject, html, text } = buildProjectSummaryEmail({
       ...common,
-      unpaidHours,
-      hourlyRate: isHourly ? hourlyRate : null,
-      currentBalance: outstanding,
-      lastPaymentDate: lastPaid?.paid_date || null,
-      lastPaymentAmount: lastPaid?.amount || null,
+      unpaid: balance?.unpaid ?? 0,
+      overdue: balance?.overdue ?? 0,
+      notInvoicedHours: notInvoiced?.hours ?? null,
+      lastPaymentDate: lastPaid?.date ?? null,
+      lastPaymentAmount: lastPaid?.amount ?? null,
       lastPaymentCurrency: lastPaid?.currency ?? null,
       budgetType: project.budget_type,
       budgetValue: project.budget_value,
       budgetUsed,
       slots,
       region,
-      balanceNote: excludedNote(excluded),
+      balanceNote: excludedNote(balance?.excluded ?? 0),
     });
 
     return {
@@ -909,8 +902,21 @@ export async function renderCommunication(
   }
 
   if (type === 'invoice') {
-    const invoice = await getInvoiceWithAllocations(projectId, context.invoiceId);
-    if ('error' in invoice) return invoice;
+    const loaded = await getInvoiceWithAllocations(projectId, context.invoiceId);
+    if ('error' in loaded) return loaded;
+    const invoice = asSentInvoice(loaded);
+    const { data: payments, error: paymentsError } = await getServiceClient()
+      .from('invoice_payments')
+      .select('amount')
+      .eq('invoice_id', invoice.id)
+      .is('deleted_at', null);
+    if (paymentsError) return { error: paymentsError.message };
+    // What the PDF and the app show: tax included, and what is left once part of it is paid.
+    const taxRate = invoiceTaxRate(invoice, invoiceClient?.taxRate);
+    const total = invoiceTotal(invoice, taxRate);
+    const paidSoFar = invoicePaidTotal({ payments: (payments ?? []) as ProjectInvoice['payments'] });
+    const partPaid = (invoice.status === 'sent' || invoice.status === 'overdue') && paidSoFar > 0 && paidSoFar < total;
+    const amounts = { amount: partPaid ? Math.round((total - paidSoFar) * 100) / 100 : total, paidSoFar: partPaid ? paidSoFar : 0 };
     const invoicePortalUrl = portal
       ? `${portalUrl(portal.token)}?invoice=${encodeURIComponent(invoice.invoice_number)}`
       : null;
@@ -919,7 +925,7 @@ export async function renderCommunication(
     const defaults = invoiceEmailDefaults({
       projectName: project.name,
       invoiceNumber: invoice.invoice_number,
-      amount: invoice.amount,
+      ...amounts,
       dueDate: invoice.due_date,
       paidDate: invoice.paid_date,
       status: invoice.status,
@@ -932,7 +938,8 @@ export async function renderCommunication(
       ...common,
       portalUrl: invoicePortalUrl,
       invoiceNumber: invoice.invoice_number,
-      invoiceAmount: invoice.amount,
+      invoiceAmount: amounts.amount,
+      paidSoFar: amounts.paidSoFar,
       issueDate: invoice.date,
       dueDate: invoice.due_date,
       paidDate: invoice.paid_date,
@@ -968,7 +975,7 @@ export async function renderCommunication(
         {
           filename: attachmentFilename,
           contentType: 'application/pdf',
-          previewUrl: `/api/projects/${projectId}/invoices/${invoice.id}/pdf`,
+          previewUrl: `/api/projects/${projectId}/invoices/${invoice.id}/pdf?as=sent`,
         },
       ],
     };
@@ -1012,7 +1019,7 @@ export async function renderCommunication(
   }
 
   if (type === 'dollar_interval') {
-    if (!project.hourly_tracking || !project.hourly_rate) {
+    if (!billsHourly(project) || !project.hourly_rate) {
       return { error: 'Dollar interval alerts require an hourly project' };
     }
     const milestone = context.milestone;
@@ -1266,7 +1273,7 @@ export async function sendCommunication(
     opts.context || {},
     opts.recipients,
   );
-  if ('error' in rendered) return { success: false, error: rendered.error };
+  if ('error' in rendered) return { success: false, error: rendered.error, code: rendered.code };
   if (!rendered.subject.trim() || !rendered.html.trim()) {
     return { success: false, error: 'Rendered email is missing required content' };
   }
@@ -1331,6 +1338,9 @@ export async function sendCommunication(
     return { success: false, error: sendRes.error || 'Send failed' };
   }
 
+  if (type === 'invoice' && invoiceId) {
+    return { success: true, communicationId: commId, markedSent: await markInvoiceSent(invoiceId, opts.triggeredBy ?? null) };
+  }
   return { success: true, communicationId: commId };
 }
 
@@ -1548,6 +1558,9 @@ export async function approveCommunication(
     return { success: false, error: sendRes.error || 'Send failed' };
   }
 
+  if (invoiceId) {
+    return { success: true, communicationId: commId, markedSent: await markInvoiceSent(invoiceId, triggeredBy) };
+  }
   return { success: true, communicationId: commId };
 }
 
@@ -1725,7 +1738,7 @@ async function evaluatePercentageAlerts(project: ProjectRow, portal: PortalInfo)
 }
 
 async function evaluateDollarIntervalAlerts(project: ProjectRow, portal: PortalInfo): Promise<void> {
-  if (!project.hourly_tracking || !project.hourly_rate || project.hourly_rate <= 0) return;
+  if (!billsHourly(project) || !project.hourly_rate || project.hourly_rate <= 0) return;
   const interval = portal.dollarInterval;
   if (!interval || interval <= 0) return;
 

@@ -5,7 +5,7 @@ import { ChevronDown, CircleDollarSign } from 'lucide-react';
 import type { PortalData } from '@/lib/types';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { startOfWeek, type WeekStart } from '@/lib/region';
-import { useRegion } from '@/lib/region/context';
+import { useMoney, useRegion } from '@/lib/region/context';
 import { SectionCard, SectionCount, SectionHeader } from './SectionHeader';
 import {
   formatBreakDuration, formatDate, formatHoursMinutes, formatMonthDay, formatTime, rise,
@@ -32,10 +32,11 @@ const MEMBER_TINTS = [
   'var(--vm-teal)',
 ];
 
-const PAYMENT: Record<'paid' | 'partial' | 'unpaid', { tip: string; className: string }> = {
+const PAYMENT: Record<NonNullable<Entry['payment_status']>, { tip: string; className: string }> = {
   paid: { tip: 'Paid', className: 'text-(--vm-teal-200)' },
   partial: { tip: 'Partially paid', className: 'text-(--vm-copper-300)' },
-  unpaid: { tip: 'Unpaid', className: 'vm-faint' },
+  invoiced: { tip: 'Invoiced, unpaid', className: 'text-(--vm-copper-300)' },
+  not_invoiced: { tip: 'Not invoiced yet', className: 'vm-faint' },
 };
 
 type Entry = PortalData['hours']['entries'][number];
@@ -253,10 +254,13 @@ function EntryRow({ entry, showMember }: { entry: Entry; showMember: boolean }) 
 export function HoursSection({
   entries,
   totalHours,
+  notInvoiced,
 }: {
   entries: PortalData['hours']['entries'];
   totalHours: number;
+  notInvoiced: PortalData['hours']['not_invoiced'];
 }) {
+  const money = useMoney();
   const [showAll, setShowAll] = useState(false);
   const visible = showAll ? entries : entries.slice(0, HOURS_INITIAL);
   const hiddenCount = entries.length - HOURS_INITIAL;
@@ -285,6 +289,16 @@ export function HoursSection({
       />
 
       <WeeklyChart entries={entries} />
+
+      {notInvoiced && notInvoiced.hours > 0 && (
+        <dl className="vm-tile mt-8 flex items-baseline justify-between gap-4 px-5 py-4 sm:px-6">
+          <dt className="vm-label">Not invoiced yet</dt>
+          <dd className="vm-mono text-sm">
+            {formatHoursMinutes(notInvoiced.hours)}
+            {notInvoiced.amount !== null && <span className="vm-faint"> / {money.exact(notInvoiced.amount)}</span>}
+          </dd>
+        </dl>
+      )}
 
       {showMember && (
         <div className="mt-8">

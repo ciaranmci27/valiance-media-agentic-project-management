@@ -16,7 +16,7 @@ export const MONEY_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'POST', path: '/api/v1/projects/:id/retainers', group: 'Retainers', scopes: MANAGE,
-    description: 'Sets up a retainer (Billing > Retainers, Create). Drafts then appear on their own each period, lead_days before the bill date. link_lines ties lines already invoiced by hand to it, in the same transaction, so those periods never draft again. Takes Idempotency-Key. Answers 201 with the retainer. Revenue splits cannot be set over the API. MCP: create_retainer.',
+    description: 'Sets up a retainer (Billing > Retainers, Create). Adding one makes the project billed to a client (bills_client). Drafts then appear on their own each period, lead_days before the bill date, while the project is active and billed to a client; periods that come due while it is not are recorded as skipped and can be drafted by hand. link_lines ties lines already invoiced by hand to it, in the same transaction, so those periods never draft again. Takes Idempotency-Key. Answers 201 with the retainer. Revenue splits cannot be set over the API. MCP: create_retainer.',
     params: [projectParam],
     body: [
       { name: 'name', type: 'string', required: true, description: 'Shown on each invoice line' },
@@ -31,7 +31,7 @@ export const MONEY_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'PATCH', path: '/api/v1/projects/:id/retainers/:retainerId', group: 'Retainers', scopes: MANAGE,
-    description: 'Edits a retainer: only the fields sent change. status paused stops new drafts and active resumes them; end_date ends it (the last month prorates). The amount changes by date with POST .../amounts. 404 when the retainer is not in this project or is in Trash. MCP: update_retainer.',
+    description: 'Edits a retainer: only the fields sent change. status paused stops new drafts and active resumes them; end_date ends it (the last month prorates). Moving start_date never bills a month one of its invoices already covers. The amount changes by date with POST .../amounts. 404 when the retainer is not in this project or is in Trash. MCP: update_retainer.',
     params: [projectParam, retainerParam],
     body: [
       { name: 'name', type: 'string', required: false, description: 'New name' },
@@ -66,12 +66,12 @@ export const MONEY_ENDPOINTS: EndpointDoc[] = [
   // Billing plan
   {
     method: 'GET', path: '/api/v1/projects/:id/billing-plan', group: 'Billing Plans', scopes: READ,
-    description: 'The project\'s billing plan: payment_terms_days, hours_trigger (manual, days_of_month, every_weeks, reaches_amount, fixed_blocks), days_of_month, every_weeks, weeks_anchor, trigger_amount, cap_mode, cap_value, min_amount, combine_with_retainer, paused, starts_on, ends_on and currency. The defaults (manual, due on receipt) when none is saved. MCP: get_billing_plan.',
+    description: 'The project\'s billing plan: payment_terms_days, hours_trigger (manual, days_of_month, every_weeks, reaches_amount, fixed_blocks), days_of_month, every_weeks, weeks_anchor, trigger_amount, cap_mode, cap_value, min_amount, combine_with_retainer, paused, starts_on, ends_on and currency. The defaults (manual, due on receipt) when none is saved. Hours are drafted by an hourly job, only while the project is active, bills_client is true and client_time_billing is hourly: on each scheduled day (in the workspace time zone) every approved hour from before it that no invoice holds, or when that work reaches trigger_amount. Hours approved late go on the next draft, once. Nothing is sent. Turning billing back on starts the plan that day, so a date that passed meanwhile is not drafted at once. MCP: get_billing_plan.',
     params: [projectParam],
   },
   {
     method: 'PATCH', path: '/api/v1/projects/:id/billing-plan', group: 'Billing Plans', scopes: MANAGE,
-    description: 'Changes the billing plan (Billing > Hours): only the fields sent change. A new hours_trigger without starts_on starts today, so switching drafting on never drafts past dates. every_weeks needs weeks_anchor, reaches_amount and fixed_blocks need trigger_amount, a cap_mode other than none needs cap_value (400 otherwise). Answers the saved plan. MCP: update_billing_plan.',
+    description: 'Changes the billing plan (Billing > Hours): only the fields sent change. A new hours_trigger without starts_on starts today, so switching drafting on never drafts past dates. A plan drafts nothing on a project that is not active, not billed to a client or not billed by the hour (GET says when drafts are made). every_weeks needs weeks_anchor, reaches_amount and fixed_blocks need trigger_amount, a cap_mode other than none needs cap_value (400 otherwise). Answers the saved plan. MCP: update_billing_plan.',
     params: [projectParam],
     body: [
       { name: 'payment_terms_days', type: 'number', required: false, description: '0-120 days until an invoice is due (0 = on receipt)' },

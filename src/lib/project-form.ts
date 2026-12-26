@@ -7,6 +7,9 @@ import type { Project } from '@/lib/types';
  * so a project is created the same way from either. Pure.
  */
 
+/** How a new project bills, chosen once at setup; the Billing tab changes it later. */
+export type BillingStart = 'none' | 'hourly' | 'fee' | 'fixed';
+
 export interface ProjectBasics {
   name: string;
   description: string;
@@ -15,12 +18,11 @@ export interface ProjectBasics {
   startDate: string;
   dueDate: string;
   timeTracking: boolean;
-  clientTimeBilling: 'hourly' | 'included';
   budgetType: 'hours' | 'amount' | '';
   budgetValue: string;
-  billingAddress: string;
-  billingEmail: string;
-  taxRate: string;
+  /** New projects only: how it bills, and the rate or amount beside it. */
+  billing: BillingStart;
+  billingAmount: number | '';
   memberIds: string[];
   /** The primary client (a contact id), set after the project exists. */
   clientId: string;
@@ -45,12 +47,10 @@ export function emptyProjectBasics(memberId: string | null): ProjectBasics {
     startDate: '',
     dueDate: '',
     timeTracking: false,
-    clientTimeBilling: 'included',
     budgetType: '',
     budgetValue: '',
-    billingAddress: '',
-    billingEmail: '',
-    taxRate: '',
+    billing: 'none',
+    billingAmount: '',
     memberIds: memberId ? [memberId] : [],
     clientId: '',
   };
@@ -63,27 +63,47 @@ const numberOrNull = (value: string) => (value && !isNaN(parseFloat(value)) ? pa
  * the name: a project's primary client is optional (the API and Edit project
  * make projects without one, and internal work has none).
  */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- opts is the callers' contract; nothing in it is required today
 export function validateProjectBasics(fields: ProjectBasics, opts: { creating: boolean; rights: Pick<ProjectFormRights, 'manageContacts'> }): Record<string, string> {
   const errors: Record<string, string> = {};
   if (!fields.name.trim()) errors.name = 'Give the project a name.';
   if (fields.description.length > PROJECT_DESCRIPTION_MAX) errors.description = `Keep the description under ${PROJECT_DESCRIPTION_MAX} characters.`;
   if (fields.startDate && fields.dueDate && fields.dueDate < fields.startDate) errors.dueDate = 'The due date is before the start date.';
-  if (fields.billingEmail.trim() && !/^\S+@\S+\.\S+$/.test(fields.billingEmail.trim())) errors.billingEmail = 'Enter an email address.';
+  const amount = opts.creating ? billingAmountError(fields.billing, fields.billingAmount) : undefined;
+  if (amount) errors.billingAmount = amount;
   return errors;
+}
+
+export function billingAmountError(billing: BillingStart, amount: number | ''): string | undefined {
+  if (billing === 'none' || Number(amount) > 0) return undefined;
+  return billing === 'hourly' ? 'Enter what the client pays per hour.' : 'Enter the amount.';
+}
+
+/** The billing fields a new project starts with. A regular fee is a retainer, added once the project exists. */
+export function newProjectBilling(billing: BillingStart, amount: number | ''): Partial<Project> {
+  return {
+    // Left out, the database says: hourly bills a client, nothing chosen does not.
+    ...(billing === 'fee' || billing === 'fixed' ? { bills_client: true } : {}),
+    client_time_billing: billing === 'hourly' ? 'hourly' : 'included',
+    ...(billing === 'hourly' ? { hourly_rate: Number(amount) } : {}),
+    ...(billing === 'fixed' ? { fixed_price: Number(amount) } : {}),
+  };
 }
 
 /**
  * The project row a save sends. Fields the person may not change are left
  * out (billing without billing.manage, members without project member
- * rights), and an existing project keeps what this form does not show.
+ * rights), and an existing project keeps what this form does not show: how
+ * it bills is set on its Billing tab.
  */
 export function projectPayload(
   fields: ProjectBasics,
   rights: ProjectFormRights,
-  existing: Pick<Project, 'member_ids' | 'hourly_rate'> | null,
+  existing: Pick<Project, 'member_ids'> | null,
   self: string | null,
 ): Omit<Project, 'id' | 'created_at' | 'updated_at'> {
+  const billing = existing || !rights.manageBilling ? null : newProjectBilling(fields.billing, fields.billingAmount);
+  // Hours can only be billed when they are tracked.
+  const tracked = fields.timeTracking || (rights.timeOn && billing?.client_time_billing === 'hourly');
   return {
     name: fields.name.trim(),
     description: fields.description.trim(),
@@ -91,20 +111,16 @@ export function projectPayload(
     status: fields.status,
     start_date: fields.startDate || null,
     due_date: fields.dueDate || null,
-    hourly_tracking: fields.timeTracking,
-    time_tracking_enabled: fields.timeTracking,
+    hourly_tracking: tracked,
+    time_tracking_enabled: tracked,
     member_ids: rights.manageMembers
       ? fields.memberIds
       : existing?.member_ids || (self ? [self] : []),
     ...(rights.manageBilling
       ? {
-          client_time_billing: fields.clientTimeBilling,
-          hourly_rate: existing?.hourly_rate ?? null,
           budget_type: fields.budgetType || null,
           budget_value: numberOrNull(fields.budgetValue),
-          billing_address: fields.billingAddress.trim() || null,
-          billing_email: fields.billingEmail.trim() || null,
-          tax_rate: numberOrNull(fields.taxRate),
+          ...billing,
         }
       : {}),
   } as Omit<Project, 'id' | 'created_at' | 'updated_at'>;

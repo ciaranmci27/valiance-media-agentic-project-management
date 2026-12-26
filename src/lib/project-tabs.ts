@@ -4,15 +4,15 @@
  *
  * The URL's ?tab= names a view, never just a tab: ?tab=initiatives opens the
  * Tasks tab on its Sections view. Every view has its own key, so a link
- * built before views were grouped under tabs (Sections, Brief,
- * Credentials, Client portal, an install's x-<key> tab) still opens the same
+ * built when a view sat elsewhere (Context as `brief` and Keys as
+ * `credentials` under Files, an install's x-<key> tab) still opens the same
  * screen. A tab's own key is its first view's key.
  */
 
 /** The core views, in the order they sit inside their tab. */
 export type ProjectCoreView =
-  | 'overview' | 'tasks' | 'initiatives' | 'communication' | 'time'
-  | 'files' | 'brief' | 'credentials' | 'agents' | 'billing' | 'settings' | 'portal';
+  | 'overview' | 'tasks' | 'initiatives' | 'communication' | 'time' | 'billing'
+  | 'files' | 'credentials' | 'settings' | 'portal' | 'brief';
 
 /** A core view, or an install's own tab (src/custom `projectTabs`), keyed x-<key>. */
 export type ProjectView = ProjectCoreView | `x-${string}`;
@@ -23,26 +23,33 @@ export const PROJECT_TABS = [
   ['tasks', 'initiatives'],
   ['communication'],
   ['time'],
-  ['files', 'brief', 'credentials'],
-  ['agents'],
   ['billing'],
-  ['settings', 'portal'],
+  ['files'],
+  ['credentials'],
+  ['settings', 'portal', 'brief'],
 ] as const satisfies readonly (readonly ProjectCoreView[])[];
 
-/** A core tab an install's own tab may sit under as a view (`group` on a `projectTabs` entry). */
-export const PROJECT_TAB_GROUPS = ['files', 'agents', 'settings'] as const;
+/**
+ * A core tab an install's own tab may sit under as a view (`group` on a
+ * `projectTabs` entry). Projects once had an Agents tab: 'agents' still
+ * works, and puts the view under Settings.
+ */
+export const PROJECT_TAB_GROUPS = ['files', 'settings', 'agents'] as const;
 export type ProjectTabGroup = (typeof PROJECT_TAB_GROUPS)[number];
+const groupTab = (group: ProjectTabGroup): ProjectCoreView => (group === 'agents' ? 'settings' : group);
 
 export const DEFAULT_PROJECT_VIEW: ProjectView = 'overview';
 
 /**
  * Names links once used that were never a view's key: the billing
  * notifications the database writes (?tab=invoices) and client message
- * approval emails already sent (?tab=communications).
+ * approval emails already sent (?tab=communications). The Agents tab's links
+ * open the Overview, whose People card names the agents and opens each one's setup.
  */
 export const PROJECT_VIEW_ALIASES: Readonly<Record<string, ProjectCoreView>> = {
   invoices: 'billing',
   communications: 'communication',
+  agents: 'overview',
 };
 
 export interface ProjectTabLayoutTab {
@@ -65,7 +72,7 @@ export function projectTabLayout(
   const tabs: { key: ProjectView; all: ProjectView[] }[] = PROJECT_TABS.map((views) => ({ key: views[0], all: [...views] }));
   for (const tab of custom) {
     const view = `x-${tab.key}` as const;
-    const home = tab.group ? tabs.find((t) => t.key === tab.group) : undefined;
+    const home = tab.group ? tabs.find((t) => t.key === groupTab(tab.group!)) : undefined;
     if (home) home.all.push(view);
     else tabs.push({ key: view, all: [view] });
   }
@@ -79,7 +86,7 @@ function homeTabOf(view: string, custom: readonly { key: string; group?: Project
   const core = PROJECT_TABS.find((views) => (views as readonly string[]).includes(view));
   if (core) return core[0];
   const own = custom.find((tab) => `x-${tab.key}` === view);
-  return own ? (own.group ?? view as ProjectView) : null;
+  return own ? (own.group ? groupTab(own.group) : view as ProjectView) : null;
 }
 
 /**

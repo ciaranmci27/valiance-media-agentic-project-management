@@ -368,7 +368,7 @@ function MenuItem({ icon: Icon, label, hint, disabled = false, onClick }: { icon
 
 /**
  * Where a linked file comes from, in a few words, with the email or meeting one click
- * away: in the project's Communication tab when the task is open there, as
+ * away: in the project's Inbox tab when the task is open there, as
  * the task's email list links it.
  */
 function sourceLabel(file: TaskFileView, emailHref: (threadId: string, messageId: string) => string): ReactNode {

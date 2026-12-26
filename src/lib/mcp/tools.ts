@@ -1428,7 +1428,7 @@ export const PM_TOOLS: PmTool[] = [
       entry_id: id('entry_id').optional().describe('pause, resume, stop and update'),
       worked_until: workedUntilInput.optional(),
       description: z.string().max(2000).optional().describe('start, log and update'),
-      work_type: z.enum(['client', 'internal']).optional().describe('start and log; default client'),
+      work_type: z.enum(['client', 'internal']).optional().describe('start and log; left out, the project decides: client when it bills a client, else internal'),
       task_ids: z.array(id('task_ids')).max(20).optional().describe('start, log and update (update replaces the list)'),
       start_time: z.string().min(1).optional().describe('log only: ISO time'),
       end_time: z.string().min(1).optional().describe('log only: ISO time'),

@@ -9,7 +9,7 @@ import { Header } from '@/components/layout/Header';
 import { Avatar } from '@/components/ui/Avatar';
 import { PriorityBadge } from '@/components/ui/Badge';
 import Link from 'next/link';
-import { FolderKanban, CheckCircle, Clock, AlertTriangle, ArrowRight, Users, Target, Activity, DollarSign, Wallet, BarChart3, CalendarClock, History } from 'lucide-react';
+import { FolderKanban, CheckCircle, Clock, AlertTriangle, ArrowRight, Users, Target, Activity, DollarSign, Wallet, BarChart3, CalendarClock, History, Receipt } from 'lucide-react';
 import { Card, CardRow } from '@/components/ui/Card';
 import { CardLink } from '@/components/projects/TabLayout';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -25,7 +25,8 @@ import { parseDateOnly, toLocalDateString, toLocalDateKey } from '@/lib/date-uti
 import { formatAgo, formatCalendarDay } from '@/lib/time-format';
 import { hasPermission } from '@/lib/access-control';
 import { companyReportIssue } from '@/lib/finance/finance-views';
-import { computeCompanyFinanceSummary, computeMemberEarningsSummary } from '@/lib/finance/summary';
+import { computeCompanyFinanceSummary, computeMemberEarningsSummary, invoiceInCurrency } from '@/lib/finance/summary';
+import { billsHourly } from '@/lib/project-billing';
 import { useRetainerFinanceInputs } from '@/lib/finance/use-retainer-finance';
 import { toDateKey } from '@/lib/finance/vesting';
 import { isRunning } from '@/lib/time-entry-utils';
@@ -163,7 +164,7 @@ function DashboardContent() {
 
   type Kpi = { label: string; value: number | null; display?: string; icon: typeof Clock; context: string; up?: boolean; spark?: number[]; note?: string };
 
-  // Permission-aware money cards. Company-finance users see workspace Earned/Outstanding;
+  // Permission-aware money cards. Company-finance users see workspace Earned and the two balances;
   // members with only own-earnings access see their own Earned/Owed. Figures come from the
   // shared finance summary so they match the Finances page exactly. Last-30-days window.
   // A cached read the boot load primed; live sync refreshes it as invoices change.
@@ -185,21 +186,21 @@ function DashboardContent() {
         const context = invoicesLoading ? 'Loading invoices' : 'Finance data unavailable';
         return [
           { label: 'Earned', value: null, display: invoicesLoading ? '…' : undefined, icon: DollarSign, context },
-          { label: 'Outstanding', value: null, display: invoicesLoading ? '…' : undefined, icon: Wallet, context },
+          { label: 'Invoiced, unpaid', value: null, display: invoicesLoading ? '…' : undefined, icon: Wallet, context },
+          { label: 'Not invoiced yet', value: null, display: invoicesLoading ? '…' : undefined, icon: Receipt, context },
         ];
       }
-      const rateByProject = new Map(projects.map(p => [p.id, p.hourly_tracking && p.hourly_rate ? p.hourly_rate : 0]));
+      const rateByProject = new Map(projects.map(p => [p.id, billsHourly(p) ? p.hourly_rate ?? 0 : 0]));
       // Totals in the workspace currency only: an invoice in another currency is left out, never added.
-      const workspaceCurrency = money.currency.toUpperCase();
-      const invoices = projectInvoices.filter(i => (i.currency || workspaceCurrency).toUpperCase() === workspaceCurrency);
-      const leftOut = excludedNote(projectInvoices.length - invoices.length);
-      const base = { projects, invoices, timeEntries, team, rateByProject, now: nowMs, timezone: tz, lineSharePercent, accruingRetainerLines };
+      const leftOut = excludedNote(projectInvoices.filter(i => i.status !== 'cancelled' && !invoiceInCurrency(money.currency)(i)).length);
+      const base = { projects, invoices: projectInvoices, currency: money.currency, timeEntries, team, rateByProject, now: nowMs, timezone: tz, lineSharePercent, accruingRetainerLines };
       const s = computeCompanyFinanceSummary({ ...base, range });
       const prev = computeCompanyFinanceSummary({ ...base, range: prevRange });
       const trend = trendChip(s.earned, prev.earned, `Last 30 days, ${formatHours(s.hours)} logged`);
       return [
         { label: 'Earned', value: 0, display: money(s.earned), icon: DollarSign, context: trend.text, up: trend.up },
-        { label: 'Outstanding', value: 0, display: money(s.outstanding), icon: Wallet, context: s.overdue > 0 ? `${money(s.overdue)} overdue` : 'to collect', note: leftOut || undefined },
+        { label: 'Invoiced, unpaid', value: 0, display: money(s.unpaid), icon: Wallet, context: s.overdue > 0 ? `Overdue ${money(s.overdue)}` : 'As of now', note: leftOut || undefined },
+        { label: 'Not invoiced yet', value: 0, display: money(s.notInvoiced), icon: Receipt, context: 'As of now' },
       ];
     }
     if (canReadOwnEarnings && employeeEarnings) {

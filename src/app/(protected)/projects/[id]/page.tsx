@@ -9,7 +9,7 @@ import { ProjectContactsPanel } from '@/components/projects/ProjectContactsPanel
 import { ClientPortalTab } from '@/components/projects/ClientPortalTab';
 import { CommunicationTab, communicationViews } from '@/components/projects/CommunicationTab';
 import { TimeTrackingPanel } from '@/components/projects/TimeTrackingPanel';
-import { CredentialsPanel } from '@/components/projects/CredentialsPanel';
+import { KeysTab } from '@/components/projects/keys/KeysTab';
 import InvoicesPanel from '@/components/projects/InvoicesPanel';
 import { ProjectOverview } from '@/components/projects/ProjectOverview';
 import { projectTrashedLine } from '@/components/projects/trash-message';
@@ -30,21 +30,21 @@ import { Edit, Trash2, Clock } from 'lucide-react';
 import { useTrashTask } from '@/components/tasks/useTrashTask';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
+import { billsClient } from '@/lib/project-billing';
 import { useRead, warmRead, warmReads } from '@/lib/query-cache';
 import {
-  agentTemplatesRead, encryptionStatusRead, inboxLandingRead, projectAgentsRead, projectBillingRunsRead, projectBriefRead, projectForecastRead,
-  projectSectionsRead, projectPaymentsRead, projectsModeRead, useBillingToday,
+  encryptionStatusRead, inboxLandingRead, projectBillingPlanRead, projectBillingRunsRead, projectBriefRead, projectForecastRead,
+  projectRetainersRead, projectSectionsRead, projectPaymentsRead, projectsModeRead, useBillingToday,
 } from '@/lib/reads';
 import { isRunning } from '@/lib/time-entry-utils';
 import { hasPermission, canOpenInbox, canReadClientEmail } from '@/lib/access-control';
-import { ProjectAgentsTab } from '@/components/agent/ProjectAgentsTab';
 import { HomeProjectPill } from '@/components/projects/HomeProjectPill';
 import { HiddenByHomeOnly } from '@/components/projects/HiddenByHomeOnly';
 import { BriefTab } from '@/components/projects/BriefTab';
 import { useProjectViews } from '@/components/projects/use-project-views';
 import { emptyExperience, projectDestination, resolveExperience, workspaceFor } from '@/lib/project-experience';
 import { useProjectExperience } from '@/components/projects/useProjectExperience';
-import { resolveProjectView, type ProjectView } from '@/lib/project-tabs';
+import { PROJECT_VIEW_ALIASES, resolveProjectView, type ProjectView } from '@/lib/project-tabs';
 
 function projectSubtitle(view: ProjectView, innerView: string | null, options: {
   canReadInbox: boolean;
@@ -65,9 +65,8 @@ function projectSubtitle(view: ProjectView, innerView: string | null, options: {
       : 'A project lead can turn on time tracking here.';
     case 'files': return 'Find files the team has shared on this project.';
     case 'brief': return 'Review the goals and decisions that guide this project.';
-    case 'credentials': return 'Find the sign-in details saved for this project.';
-    case 'agents': return 'See which agents work here and what they do.';
-    case 'billing': return 'Review project invoices, payments and outstanding balances.';
+    case 'credentials': return 'Find the logins, API keys and cards saved for this project.';
+    case 'billing': return 'See how this project bills, what it is owed and every invoice.';
     case 'settings': return options.canManageProject
       ? 'Update the project name, description and dates.'
       : 'Choose the team members who work on this project.';
@@ -151,20 +150,23 @@ function ProjectDetail({ projectId }: { projectId: string }) {
     canReadInbox, canReadCommunications, timeTrackingOn, canManageProject,
     portalEnabled: canReadPortal && !project?.is_home && !!getPortalSettings(projectId)?.enabled,
   };
+  const subtitleOf = (view: ProjectView, inner: string | null) => customTabs.find((tab) => `x-${tab.key}` === view)?.subtitle
+    ?? projectSubtitle(view, inner, captionOptions);
   const subtitleOptions = [...new Set(layout.flatMap(({ views }) => views.flatMap(view => {
     const inner = view === 'portal' ? 'activity' : view === 'communication' ? 'sent' : null;
-    const first = projectSubtitle(view, null, captionOptions);
-    return inner ? [first, projectSubtitle(view, inner, captionOptions)] : [first];
+    const first = subtitleOf(view, null);
+    return inner ? [first, subtitleOf(view, inner)] : [first];
   })))];
 
   // Warms what a view reads when the pointer rests on its tab or its switch.
   const viewWarm: Partial<Record<ProjectView, () => void>> = {
     initiatives: () => void warmRead(projectSectionsRead(projectId, isDemoMode)),
-    agents: isDemoMode ? undefined : () => warmReads([projectAgentsRead(projectId), agentTemplatesRead(isDemoMode)]),
     brief: isDemoMode ? undefined : () => void warmRead(projectBriefRead(projectId)),
     communication: canReadInbox ? () => void warmRead(inboxLandingRead(projectId, isDemoMode)) : undefined,
     billing: canReadInvoices && !isDemoMode
       ? () => warmReads([
+        // What the Billing card at the top reads.
+        ...(billsClient(project) ? [...(canReadForecast ? [projectBillingPlanRead(projectId)] : []), projectRetainersRead(projectId, false)] : []),
         // Forecasts and runs require explicit read access, even for invoice managers.
         ...(canReadForecast
           ? [projectForecastRead(projectId, billingToday), projectBillingRunsRead(projectId)] : []),
@@ -196,7 +198,7 @@ function ProjectDetail({ projectId }: { projectId: string }) {
     const query = next.toString();
     window.history.pushState(null, '', query ? `${pathname}?${query}` : pathname);
   };
-  // ?view= picks a view inside the open one (Communication's Inbox or Sent,
+  // ?view= picks a view inside the open one (the Inbox's Received or Sent,
   // the portal's Activity); it only means something to the view it was set
   // for, so opening another view drops it.
   const openView = (key: ProjectView, inner?: string) => {
@@ -278,7 +280,7 @@ function ProjectDetail({ projectId }: { projectId: string }) {
   if (project ? !applied && visitedViews.size === 0 : loading || (!projectsMode && !projectsModeState.failed)) {
     return (
       <div className="min-h-screen">
-        {project && <Header title={project.name} wrapTitle subtitle={projectSubtitle(activeView, innerView, captionOptions)} subtitleOptions={subtitleOptions} />}
+        {project && <Header title={project.name} wrapTitle subtitle={subtitleOf(activeView, innerView)} subtitleOptions={subtitleOptions} />}
         <Skeleton label="Loading project" className="space-y-5 px-4 py-5 sm:px-6">
           <Bone className="h-8 w-2/3 max-w-lg" />
           <Bone className="h-10 w-full" />
@@ -358,7 +360,7 @@ function ProjectDetail({ projectId }: { projectId: string }) {
         return <ProjectSectionsTab projectId={projectId} />;
       case 'time':
         return timeTrackingOn ? (
-          <TimeTrackingPanel projectId={projectId} projectColor={project.color} />
+          <TimeTrackingPanel projectId={projectId} />
         ) : (
           // The tab stays while the Time module is on, so "add hours from a
           // project's Time tab" is always true; here it says it is off.
@@ -400,8 +402,6 @@ function ProjectDetail({ projectId }: { projectId: string }) {
         );
       case 'portal':
         return <ClientPortalTab projectId={projectId} view={activeView === 'portal' ? innerView : null} onViewChange={setInnerView} />;
-      case 'agents':
-        return <ProjectAgentsTab projectId={projectId} />;
       case 'brief':
         return <BriefTab projectId={projectId} />;
       case 'billing':
@@ -409,7 +409,7 @@ function ProjectDetail({ projectId }: { projectId: string }) {
       case 'files':
         return <FileAttachments entityType="project" entityId={projectId} layout="grid" />;
       case 'credentials':
-        return <CredentialsPanel projectId={projectId} />;
+        return <KeysTab projectId={projectId} />;
       case 'settings':
         return <ProjectSettings project={project} />;
       default: {
@@ -431,7 +431,7 @@ function ProjectDetail({ projectId }: { projectId: string }) {
             <HomeProjectPill project={project} className="ml-1 align-middle tracking-normal" />
           </>
         ) : project.name}
-        subtitle={projectSubtitle(activeView, innerView, captionOptions)}
+        subtitle={subtitleOf(activeView, innerView)}
         subtitleOptions={subtitleOptions}
         // A long name wraps; the actions menu stays beside it instead of on a row of its own.
         wrapTitle
@@ -459,7 +459,7 @@ function ProjectDetail({ projectId }: { projectId: string }) {
         </div>
       )}
 
-      {searchParams.has('tab') && requestedTab !== activeView && !['communications', 'invoices'].includes(requestedTab) && (
+      {searchParams.has('tab') && requestedTab !== activeView && !Object.hasOwn(PROJECT_VIEW_ALIASES, requestedTab) && (
         <p role="status" className="mt-3 px-4 text-sm text-zinc-400 lg:px-6">That view is unavailable. Showing {viewLabel(activeView)}.</p>
       )}
       {preferences.failed && (

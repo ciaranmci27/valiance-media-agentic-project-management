@@ -471,8 +471,8 @@ export const PERMISSION_GROUPS: Array<{
     id: 'financial',
     label: 'Financial and sensitive',
     permissions: [
-      { key: 'credentials.reveal_shared', label: 'Reveal shared credentials', description: 'Reveal the passwords and logins shared with them.' },
-      { key: 'credentials.manage', label: 'Manage credentials', description: 'Add, reveal, share and delete project passwords and logins.' },
+      { key: 'credentials.reveal_shared', label: 'Open shared project keys', description: 'Open the logins, API keys and cards shared with them on a project.' },
+      { key: 'credentials.manage', label: 'Manage project keys', description: 'Add, open, share and delete the logins, API keys and cards kept on projects.' },
       { key: 'invoices.read', label: 'View invoices', description: 'See invoices and what clients are billed.' },
       { key: 'invoices.draft', label: 'Prepare invoice drafts', description: 'A personal assistant can request an unsent draft for its person to approve. Requires invoice read access. Never sends invoices or records payments.' },
       { key: 'invoices.manage', label: 'Manage invoices', description: 'Create and edit invoices and set their status.' },

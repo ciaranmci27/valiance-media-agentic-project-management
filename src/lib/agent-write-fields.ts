@@ -10,12 +10,12 @@ const words = (text: string) => text.trim().split(/\s+/);
 
 const values = new Set(words(`
   accent_color acceptance_criteria action address addressee agent_label ai_readiness alert_mode also_send_to_channel anchor apply
-  assignee audience audit_interval_hours auto_merge_enabled autonomous_enabled bcc billing_address billing_email blocked body
+  assignee audience audit_interval_hours auto_merge_enabled autonomous_enabled bcc billing_address billing_email bills_client blocked body
   brief budget_type budget_value buffer_days by_when category cc change changes channel chat_enabled client_time_billing color
   company completed confidence contact content context create_initiative criterion custom_role date decision default delay_note
   delivery_health depends_on description detail dollar_interval domain due_date due_in_days effort_estimate email email_enabled emails
   enabled end end_date end_time ends_at entity_type estimated_value evidence expires_at failure field_key fields file_path
-  file_size fixed_date flags freq goals guidance head_sha health health_note holidays hourly_rate hourly_tracking in_thread
+  file_size fixed_date fixed_price flags freq goals guidance head_sha health health_note holidays hourly_rate hourly_tracking in_thread
   info_request initiative instructions integration_branch intent interval is_active is_primary is_primary_client items key kind
   label link links lost_access main match_kind match_value message milestone mime_type mode month_day month_week month_weekday
   name new_sort_order newBudget newBudgetType note notes notification_thresholds notify occurred_at occurrence_note oldBudget

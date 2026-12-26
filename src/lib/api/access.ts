@@ -462,11 +462,17 @@ export function sanitizeProjectForAccess<T extends Record<string, unknown>>(
       tax_rate: null,
       invoice_pdf_options: undefined,
     });
-    // The rate is an input to the revenue figures a company-finance reader is
-    // entitled to; withheld, the finance engine values their hours at $0.
+    // The rate and the fixed price are inputs to the revenue figures a
+    // company-finance reader is entitled to; withheld, those come out short.
     // Reading it is not editing it: billing.manage still gates every write.
     if (!canReadRevenueInputs(access, channel)) {
-      Object.assign(sanitized, { hourly_rate: null, client_time_billing: undefined });
+      Object.assign(sanitized, { hourly_rate: null, fixed_price: null, client_time_billing: undefined });
+      // Whether it bills a client at all is not money, and everyone who tracks
+      // time needs it: without it their client work would start as internal and
+      // never be invoiced. A database before the column answers from the mode.
+      if ('bills_client' in project || 'client_time_billing' in project) {
+        sanitized.bills_client = project.bills_client ?? project.client_time_billing === 'hourly';
+      }
     }
   }
   // The agent block that used to live here is gone on purpose.

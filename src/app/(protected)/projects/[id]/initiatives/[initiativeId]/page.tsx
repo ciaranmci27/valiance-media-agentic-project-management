@@ -77,14 +77,14 @@ export default function ProjectSectionPage() {
   const linkableTasks = useMemo(() => tasks.filter(t => t.project_id === projectId && t.initiative_id === sectionId), [tasks, projectId, sectionId]);
   const progress = projectSectionProgress(linkableTasks, sectionId);
 
-  // Guests read no log; the brief is the agents module's and needs its own grant (as the project's Brief tab).
+  // Guests read no log; the brief is the agents module's and needs its own grant (as the project's Context view).
   const canReadLog = !!detail && detail.recent_entries !== null;
   const canReadBrief = !!detail && isModuleEnabled(access, 'agents') && hasPermission(access, 'project_context.read')
     && detail.can.read_brief && !isDemoMode;
   const segments: { key: Segment; label: string }[] = [
     { key: 'board', label: 'Tasks' },
     ...(canReadLog ? [{ key: 'log' as const, label: 'Log' }] : []),
-    ...(canReadBrief ? [{ key: 'brief' as const, label: 'Brief' }] : []),
+    ...(canReadBrief ? [{ key: 'brief' as const, label: 'Context' }] : []),
   ];
   const requested = searchParams.get('view');
   const segment: Segment = segments.find((s) => s.key === requested)?.key ?? 'board';
@@ -281,13 +281,13 @@ export default function ProjectSectionPage() {
         {canReadBrief && kept.has('brief') && (
           <div hidden={segment !== 'brief'} {...panelProps('brief')}>
             <Card
-              title={`${PROJECT_SECTION_LABEL.singular} brief`}
+              title={`${PROJECT_SECTION_LABEL.singular} context`}
               icon={<BookOpen size={16} aria-hidden="true" />}
               description="What every agent and person working on it should know. Pinned entries go into the context of agents on its tasks."
             >
               <ContextBrief
                 scope={{ scope_type: 'initiative', scope_id: sectionId }}
-                label={`${PROJECT_SECTION_LABEL.lower} brief`}
+                label={`${PROJECT_SECTION_LABEL.lower} context`}
                 emptyText={`Nothing here yet. Add what someone joining this ${PROJECT_SECTION_LABEL.lower} should know.`}
               />
             </Card>

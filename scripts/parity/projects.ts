@@ -52,6 +52,38 @@ export async function projectsArea(h: Harness) {
   const madeSetup = await call(setup.POST, plainCreator, 'POST', '/api/v1/projects/setup', {}, { project: { name: 'Setup Plain', hourly_rate: 95 } });
   check('projects: setup names it too', madeSetup.status === 201 && madeSetup.json.meta?.ignored_fields?.[0]?.field === 'hourly_rate', madeSetup.json);
 
+  // -- billed to a client, and the fixed price ----------------------------------------
+  const madeHourly = await call(collection.POST, billingCreator, 'POST', '/api/v1/projects', {}, { name: 'Create Hourly', client_time_billing: 'hourly', hourly_rate: 95 });
+  check('projects: a create that turns on hourly billing bills a client', madeHourly.status === 201 && madeHourly.json.data?.bills_client === true, madeHourly.json);
+  const madeFixed = await call(collection.POST, billingCreator, 'POST', '/api/v1/projects', {}, { name: 'Create Fixed', fixed_price: 5000 });
+  check('projects: a create with a fixed price keeps it and bills a client', madeFixed.status === 201 && madeFixed.json.data?.bills_client === true && Number(madeFixed.json.data?.fixed_price) === 5000, madeFixed.json);
+  check('projects: a create that says nothing of billing does not', madeBare.json.data?.id && (await storedProject(madeBare.json.data.id)).bills_client === false, madeBare.json);
+  const fixedId = madeFixed.json.data?.id as string;
+  const billingPatch = await key(members.owner, [...creatorScopes, 'billing.manage']);
+  const stopped = await call(project.PATCH, billingPatch, 'PATCH', `/api/v1/projects/${fixedId}`, { id: fixedId }, { bills_client: false });
+  check('projects: turning billing off keeps the price', stopped.status === 200 && stopped.json.data?.bills_client === false && Number(stopped.json.data?.fixed_price) === 5000, stopped.json);
+  const noBilling = await call(project.PATCH, plainCreator, 'PATCH', `/api/v1/projects/${fixedId}`, { id: fixedId }, { bills_client: true, fixed_price: 1 });
+  const fixedRow = await storedProject(fixedId);
+  check('projects: without billing.manage neither changes, and both are named', noBilling.status === 200 && fixedRow.bills_client === false && Number(fixedRow.fixed_price) === 5000
+    && JSON.stringify(noBilling.json.meta?.ignored_fields?.map((f: { field: string }) => f.field).sort()) === JSON.stringify(['bills_client', 'fixed_price']), noBilling.json);
+  await q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [fixedId, members.member]);
+  const memberReader = await key(members.member, ['projects.read']);
+  const [seenPlain, seenBilling] = [
+    await call(project.GET, memberReader, 'GET', `/api/v1/projects/${fixedId}`, { id: fixedId }),
+    await call(project.GET, billingPatch, 'GET', `/api/v1/projects/${fixedId}`, { id: fixedId }),
+  ];
+  check('projects: the price is read with the other billing fields, whether it bills by anyone', seenPlain.json.data?.fixed_price === null && seenPlain.json.data?.bills_client === false
+    && Number(seenBilling.json.data?.fixed_price) === 5000 && seenBilling.json.data?.bills_client === false, { plain: [seenPlain.json.data?.fixed_price, seenPlain.json.data?.bills_client], billing: [seenBilling.json.data?.fixed_price, seenBilling.json.data?.bills_client] });
+  const viaTool = await tool(ownerKey, 'update_project', { project_id: fixedId, bills_client: true, fixed_price: 6000 });
+  check('projects mcp: update_project sets both', viaTool.result.ok === true && viaTool.result.data?.bills_client === true && Number(viaTool.result.data?.fixed_price) === 6000, viaTool.result);
+  const negative = await call(project.PATCH, billingPatch, 'PATCH', `/api/v1/projects/${fixedId}`, { id: fixedId }, { fixed_price: -1 });
+  check('projects: a price below zero is refused', negative.status === 422 || negative.status === 400, negative.json);
+  const [home] = await q<{ id: string }>('SELECT id FROM pm.projects WHERE is_home LIMIT 1');
+  if (home) {
+    const homeBilled = await call(project.PATCH, billingPatch, 'PATCH', `/api/v1/projects/${home.id}`, { id: home.id }, { bills_client: true });
+    check('projects: the home project cannot be billed', homeBilled.status === 409, homeBilled.json);
+  }
+
   const history = await q<{ new_budget_type: string | null; new_budget_value: string | null }>(
     'SELECT * FROM pm.project_budget_history WHERE project_id = $1 ORDER BY created_at DESC LIMIT 1', [P]);
   check('projects: the budget change is kept in budget history', history.length === 1 && Number((history[0] as Record<string, unknown>).new_budget_value ?? (history[0] as Record<string, unknown>).new_value) === 80, history);

@@ -421,7 +421,7 @@ function agentView(row: Row) {
   };
 }
 
-export const AGENT_DETAIL_ASSIGNMENTS = 100;
+export const AGENT_DETAIL_ASSIGNMENTS = 500;
 
 /** An agent's rules as the screens read them, with its escalation group when it has one. */
 function rulesWithGroup(row: Row): AgentRules & { agent_escalate_to_group: string | null } {

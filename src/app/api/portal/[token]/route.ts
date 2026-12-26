@@ -16,8 +16,9 @@ import { getBrand } from '@/lib/brand/server';
 import { getRegion } from '@/lib/region/server';
 import type { Region } from '@/lib/region';
 import { getWorkedHours, getWorkedMs, isClientBillable } from '@/lib/time-entry-utils';
-import { fifoPaymentStatuses, paidHourlyLineItemTotal, totalBillableAmount } from '@/lib/invoice-utils';
-import { invoiceAmountPaid } from '@/lib/invoice-payments';
+import { sessionBilling } from '@/lib/session-billing';
+import { billsHourly } from '@/lib/project-billing';
+import { clientSeesInvoice, portalBilling, portalInvoice, portalInvoicePdf } from '@/lib/portal-billing';
 import { buildInvoiceData } from '@/lib/invoice-pdf/buildInvoiceData';
 import { InvoicePdfIntegrityError } from '@/lib/invoice-pdf/resolveInvoicePdfBilling';
 import { recordPortalEvent, getOrCreateSessionId } from '@/lib/portal-analytics';
@@ -140,11 +141,11 @@ export async function GET(
     });
   }
 
-  // Fetch project (include billing fields + per-project PDF options used by
-  // the invoice PDF builder)
+  // The whole row, so a billing column this database does not have yet is not
+  // an error. Only the fields named in the answer below ever leave.
   const { data: project } = await supabase
     .from('projects')
-    .select('id, name, color, description, start_date, due_date, status, hourly_tracking, hourly_rate, tax_rate, billing_address, billing_email, invoice_pdf_options')
+    .select('*')
     .eq('id', settings.project_id)
     .is('deleted_at', null)
     .single();
@@ -157,7 +158,8 @@ export async function GET(
     const { data: kept } = await supabase.from('projects').select('status_before_archive').eq('id', project.id).is('deleted_at', null).maybeSingle();
     if (kept?.status_before_archive === 'completed') project.status = 'completed';
   }
-  const currentHourlyRate = project.hourly_tracking && billingOn
+  const hourly = billingOn && billsHourly(project as Project);
+  const currentHourlyRate = hourly
     ? await resolveProjectHourlyRate(supabase, project.id, new Date().toISOString(), project.hourly_rate ?? 0)
     : 0;
 
@@ -186,8 +188,8 @@ export async function GET(
   }
 
   // Fetch invoices once. We need them for the invoices section AND, on hourly
-  // projects, to compute per-entry payment status for the Hours section.
-  const needsInvoices = billingOn && (showInvoices || (showHours && project.hourly_tracking));
+  // projects, to tell which hours are not invoiced yet in the Hours section.
+  const needsInvoices = showInvoices || (showHours && hourly);
   let allInvoices: ProjectInvoice[] = [];
   if (needsInvoices) {
     const { data: invoiceData } = await supabase
@@ -195,6 +197,7 @@ export async function GET(
       .select('*, invoice_time_entry_allocations(*), invoice_payments(*)')
       .eq('project_id', settings.project_id)
       .neq('status', 'draft')
+      .neq('status', 'cancelled')
       .is('deleted_at', null)
       .is('invoice_payments.deleted_at', null)
       .order('date', { ascending: false });
@@ -211,9 +214,9 @@ export async function GET(
   }
 
   // Fetch time entries with member names (exclude running timers)
-  // Always fetch when show_hours OR (show_invoices + hourly_tracking) for billing calculations
-  const needsHours = timeOn && (showHours || (showInvoices && project.hourly_tracking));
-  let hours: PortalData['hours'] = { total_hours: 0, entries: [] };
+  // The invoice PDFs need the sessions they billed even when hours are hidden.
+  const needsHours = timeOn && (showHours || (showInvoices && allInvoices.length > 0));
+  let hours: PortalData['hours'] = { total_hours: 0, not_invoiced: null, entries: [] };
   // Hoisted out of the `needsHours` block so the invoice-PDF builder below can
   // attach the time-log page when the project enables it. The PDF resolves
   // invoiced entries by allocation, so it keeps every stopped entry; the hours
@@ -249,22 +252,16 @@ export async function GET(
       portalTeam = (members || []) as { id: string; name: string }[];
       const memberMap = new Map((members || []).map((m: any) => [m.id, m.name]));
 
-      // FIFO payment status (oldest entry drained first against paid hourly $).
-      // Only meaningful on hourly projects with a rate set (none with billing off).
-      const hourlyRate = currentHourlyRate;
-      const paymentMap = (project.hourly_tracking && hourlyRate > 0)
-        ? fifoPaymentStatuses(
-            [...timeEntries]
-              .sort((a: any, b: any) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime())
-              .map((te: any) => ({ id: te.id, hours: getWorkedHours(te as TimeEntry), hourly_rate: te.hourly_rate })),
-            paidHourlyLineItemTotal(allInvoices),
-            hourlyRate,
-          )
-        : new Map();
+      // Only on projects billed by the hour, and only where the client sees
+      // invoices: whether a session is paid is invoice information.
+      const sessions = hourly && showInvoices
+        ? sessionBilling({ hourly_rate: currentHourlyRate }, allInvoices, timeEntries)
+        : null;
 
-      hours = {
+      if (showHours) hours = {
         total_hours: timeEntries.reduce((sum: number, te: any) => sum + getWorkedHours(te as TimeEntry), 0),
-        entries: showHours ? timeEntries.map((te) => ({
+        not_invoiced: null,
+        entries: timeEntries.map((te) => ({
           id: te.id,
           start_time: te.start_time,
           // Stopped entries only: the query above leaves running timers out.
@@ -274,11 +271,19 @@ export async function GET(
           segments: getPortalSegments(te),
           description: te.description,
           member_name: memberMap.get(te.member_id) || 'Unknown',
-          payment_status: paymentMap.get(te.id) ?? null,
-        })) : [],
+          payment_status: sessions?.get(te.id)?.status ?? null,
+        })),
       };
     }
   }
+
+  // The rate in force today, as the team's screens price unrated hours.
+  const billing = portalBilling({
+    project: { ...project, hourly_rate: currentHourlyRate } as Project,
+    invoices: allInvoices, entries: billableTimeEntries, currency: region.currency, showInvoices,
+    showHours: showHours && billingOn,
+  });
+  hours.not_invoiced = billing.notInvoiced;
 
   // Fetch client-submitted credentials
   let credentials_submitted: PortalData['credentials_submitted'] = [];
@@ -302,24 +307,7 @@ export async function GET(
 
   // Project the already-loaded invoice rows down to what the client needs.
   const invoices: PortalData['invoices'] = showInvoices
-    ? await signFileUrls(supabase, allInvoices.map((i: any) => ({
-        id: i.id,
-        invoice_number: i.invoice_number,
-        amount: i.amount,
-        currency: i.currency ?? null,
-        status: i.status,
-        invoice_type: i.invoice_type,
-        line_items: Array.isArray(i.line_items) ? i.line_items : [],
-        date: i.date,
-        due_date: i.due_date,
-        paid_date: i.paid_date,
-        description: i.description,
-        file_url: i.file_url,
-        file_name: i.file_name,
-        file_size: i.file_size,
-        mime_type: i.mime_type,
-        paid_amount: invoiceAmountPaid(i, project.tax_rate ?? null),
-      })), PORTAL_LINK_SECONDS)
+    ? await signFileUrls(supabase, allInvoices.map(i => portalInvoice(i, project as Project)), PORTAL_LINK_SECONDS)
     : [];
 
   // Pre-build per-invoice PDF data so the portal can render the same preview
@@ -354,7 +342,7 @@ export async function GET(
 
     for (const inv of allInvoices) {
       try {
-        invoice_pdfs[inv.id] = buildInvoiceData({
+        invoice_pdfs[inv.id] = portalInvoicePdf(buildInvoiceData({
           invoice: inv,
           project: project as Project,
           primaryContact,
@@ -369,7 +357,7 @@ export async function GET(
           projectInvoices: allInvoices,
           team: portalTeam,
           tasks: portalTasks,
-        });
+        }));
       } catch (error) {
         invoice_pdf_errors[inv.id] = error instanceof InvoicePdfIntegrityError
           ? error.message
@@ -455,15 +443,7 @@ export async function GET(
     files,
     hours,
     updates,
-    billing: billingOn && project.hourly_tracking ? {
-      hourly_tracking: true,
-      hourly_rate: currentHourlyRate,
-      total_hours: hours.total_hours,
-      billable_total: totalBillableAmount(
-        billableTimeEntries.map(te => ({ id: te.id, hours: getWorkedHours(te), hourly_rate: te.hourly_rate })),
-        currentHourlyRate,
-      ),
-    } : null,
+    balance: billing.balance,
     credentials_submitted_count,
     credentials_submitted,
     invoices,
@@ -526,29 +506,27 @@ function handleDemoMode(token: string, request: NextRequest, brand: Brand, regio
   // Demo invoices are needed both for the invoices section and (on hourly
   // projects) to compute per-entry payment status for the Hours section.
   const demoActiveInvoices = demoProjectInvoices.filter(
-    i => i.project_id === settings.project_id && i.status !== 'draft',
-  ) as ProjectInvoice[];
+    i => i.project_id === settings.project_id && clientSeesInvoice(i),
+  );
+  const hourly = billsHourly(project);
 
   // Build hours from demo data (exclude running timers)
-  // Always compute when show_hours OR (show_invoices + hourly_tracking) for billing calculations
-  const demoNeedsHours = settings.show_hours || (settings.show_invoices && project.hourly_tracking);
-  let hours: PortalData['hours'] = { total_hours: 0, entries: [] };
-  if (demoNeedsHours) {
-    const projectEntries = demoTimeEntries.filter(te => te.project_id === settings.project_id && isClientBillable(te));
-    const hourlyRate = project.hourly_rate ?? 0;
-    const paymentMap = (project.hourly_tracking && hourlyRate > 0)
-      ? fifoPaymentStatuses(
-          [...projectEntries]
-            .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime())
-            .map(te => ({ id: te.id, hours: getWorkedHours(te), hourly_rate: te.hourly_rate })),
-          paidHourlyLineItemTotal(demoActiveInvoices),
-          hourlyRate,
-        )
-      : new Map();
+  const projectEntries = demoTimeEntries.filter(te => te.project_id === settings.project_id && isClientBillable(te))
+    .sort((x, y) => y.start_time.localeCompare(x.start_time));
+  const billing = portalBilling({
+    project, invoices: demoActiveInvoices, entries: projectEntries, currency: region.currency,
+    showInvoices: !!settings.show_invoices, showHours: settings.show_hours,
+  });
+  let hours: PortalData['hours'] = { total_hours: 0, not_invoiced: null, entries: [] };
+  if (settings.show_hours) {
+    const sessions = hourly && settings.show_invoices
+      ? sessionBilling(project, demoActiveInvoices, projectEntries)
+      : null;
 
     hours = {
       total_hours: projectEntries.reduce((sum, te) => sum + getWorkedHours(te), 0),
-      entries: settings.show_hours ? projectEntries.map(te => {
+      not_invoiced: billing.notInvoiced,
+      entries: projectEntries.map(te => {
         const member = demoTeam.find(m => m.id === te.member_id);
         return {
           id: te.id,
@@ -559,9 +537,9 @@ function handleDemoMode(token: string, request: NextRequest, brand: Brand, regio
           segments: getPortalSegments(te),
           description: te.description,
           member_name: member?.name || 'Unknown',
-          payment_status: paymentMap.get(te.id) ?? null,
+          payment_status: sessions?.get(te.id)?.status ?? null,
         };
-      }) : [],
+      }),
     };
   }
 
@@ -590,7 +568,7 @@ function handleDemoMode(token: string, request: NextRequest, brand: Brand, regio
 
   // Project the already-loaded demo invoice rows down to what the client needs.
   const invoices: PortalData['invoices'] = settings.show_invoices
-    ? demoActiveInvoices.map(i => ({ id: i.id, invoice_number: i.invoice_number, amount: i.amount, currency: i.currency ?? null, status: i.status, invoice_type: i.invoice_type, line_items: i.line_items ?? [], date: i.date, due_date: i.due_date, paid_date: i.paid_date, description: i.description, file_url: i.file_url, file_name: i.file_name, file_size: i.file_size, mime_type: i.mime_type }))
+    ? demoActiveInvoices.map(i => portalInvoice(i, project))
     : [];
 
   // Demo-mode invoice_pdfs — empty stub since demo doesn't carry full
@@ -601,7 +579,7 @@ function handleDemoMode(token: string, request: NextRequest, brand: Brand, regio
   if (settings.show_invoices && demoActiveInvoices.length > 0) {
     const origin = request.nextUrl.origin;
     for (const inv of demoActiveInvoices) {
-      invoice_pdfs[inv.id] = buildInvoiceData({
+      invoice_pdfs[inv.id] = portalInvoicePdf(buildInvoiceData({
         invoice: inv,
         project: project as Project,
         primaryContact: undefined,
@@ -611,8 +589,10 @@ function handleDemoMode(token: string, request: NextRequest, brand: Brand, regio
         region,
         portalUrl: `${origin}/portal/${token}?invoice=${encodeURIComponent(inv.invoice_number)}`,
         options: { showSenderName: false },
+        timeEntries: demoTimeEntries.filter((te) => te.project_id === project.id),
+        team: demoTeam,
         projectInvoices: demoActiveInvoices,
-      });
+      }));
     }
   }
 
@@ -639,17 +619,7 @@ function handleDemoMode(token: string, request: NextRequest, brand: Brand, regio
     files,
     hours,
     updates,
-    billing: project.hourly_tracking ? {
-      hourly_tracking: true,
-      hourly_rate: project.hourly_rate ?? 0,
-      total_hours: hours.total_hours,
-      billable_total: totalBillableAmount(
-        demoTimeEntries
-          .filter(te => te.project_id === settings.project_id && isClientBillable(te))
-          .map(te => ({ id: te.id, hours: getWorkedHours(te), hourly_rate: te.hourly_rate })),
-        project.hourly_rate ?? 0,
-      ),
-    } : null,
+    balance: billing.balance,
     credentials_submitted_count: 0,
     credentials_submitted: [],
     invoices,

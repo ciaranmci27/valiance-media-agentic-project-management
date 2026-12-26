@@ -70,8 +70,8 @@ const MEMORY_LABELS: Record<BriefSectionKey, string> = {
 const WHO_EDITS: Record<ScopeRef['scope_type'], string> = {
   workspace: 'Owners and people who manage settings edit company knowledge.',
   group: 'Whoever manages groups, and group members who manage project context, edit this.',
-  project: 'People who manage project context edit the brief.',
-  initiative: 'People who manage project context edit this brief.',
+  project: 'People who manage project context edit this.',
+  initiative: 'People who manage project context edit this.',
   agent: 'The agent and the people who manage it edit these notes.',
   member: 'Only you and your assistant edit this.',
 };
@@ -210,7 +210,7 @@ export function BriefTab({ projectId }: { projectId: string }) {
 
   if (brief.loading) {
     return (
-      <Skeleton label="Loading the brief" className="space-y-8">
+      <Skeleton label="Loading context" className="space-y-8">
         {[0, 1, 2].map((i) => (
           <div key={i} className="space-y-3"><Bone className="h-4 w-40" /><Bone className="h-16 w-full rounded-xl" /></div>
         ))}
@@ -221,7 +221,7 @@ export function BriefTab({ projectId }: { projectId: string }) {
     return (
       <div role="alert" className="flex flex-col items-center gap-3 py-14 text-center">
         <AlertTriangle size={26} className="text-red-400" aria-hidden="true" />
-        <p className="text-sm text-zinc-300">Could not load the brief.</p>
+        <p className="text-sm text-zinc-300">Could not load the context.</p>
         <Button variant="secondary" size="sm" icon={<RefreshCw size={13} aria-hidden="true" />} onClick={brief.reload}>Try again</Button>
       </div>
     );
@@ -236,7 +236,7 @@ export function BriefTab({ projectId }: { projectId: string }) {
 
   return (
     <div className="grid gap-8 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-10">
-      <nav aria-label="Brief sections" className="hidden lg:block">
+      <nav aria-label="Context sections" className="hidden lg:block">
         <div className="sticky top-6 space-y-0.5">
           <a href="#brief-goals" className="flex items-center justify-between rounded-lg px-3 py-1.5 text-sm text-zinc-300 hover:bg-white/[0.04] hover:text-white">
             Goals <span className="text-xs tabular-nums text-zinc-500">{goals.length || ''}</span>
@@ -263,16 +263,16 @@ export function BriefTab({ projectId }: { projectId: string }) {
                 ].filter(Boolean).join(' · ')}
           </p>
           <div className="w-full sm:w-72">
-            <TextInput type="search" aria-label="Search the brief" placeholder="Search the brief" value={q} onChange={setQ} leftIcon={Search} clearable />
+            <TextInput type="search" aria-label="Search context" placeholder="Search context" value={q} onChange={setQ} leftIcon={Search} clearable />
           </div>
         </div>
         {(!canEdit || !canEditGoals) && (
           <p className="mt-2 text-xs text-zinc-500">
             {!canEdit && !canEditGoals
-              ? 'Read only for you. People who manage project context edit the brief; people who manage goals edit Goals.'
+              ? 'Read only for you. People who manage project context edit this; people who manage goals edit Goals.'
               : !canEdit
-                ? 'You can change Goals. People who manage project context edit the rest of the brief.'
-                : isDemoMode ? 'Goals are read only in the demo.' : 'People who manage goals edit Goals; you edit the rest of the brief.'}
+                ? 'You can change Goals. People who manage project context edit the rest.'
+                : isDemoMode ? 'Goals are read only in the demo.' : 'People who manage goals edit Goals; you edit the rest.'}
           </p>
         )}
         {isDemoMode && canEdit && <p className="mt-1 text-xs text-zinc-500">Demo: changes here show at once and last until you reload.</p>}
@@ -306,7 +306,7 @@ export function BriefTab({ projectId }: { projectId: string }) {
         onClose={() => setDeleting(null)}
         onConfirm={() => { if (deleting) actions.onDelete(deleting); setDeleting(null); }}
         title="Archive this entry?"
-        message="Agents stop seeing it, and it leaves the brief. It cannot be brought back."
+        message="Agents stop seeing it, and it leaves this page. It cannot be brought back."
         confirmLabel="Archive"
         variant="danger"
       />

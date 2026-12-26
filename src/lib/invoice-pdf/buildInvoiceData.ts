@@ -9,8 +9,9 @@ import {
   lineItemsTotal,
   paidHourlyLineItemTotal,
 } from '@/lib/invoice-utils';
-import { taxOn } from '@/lib/invoice-payments';
-import { getWorkedHours } from '@/lib/time-entry-utils';
+import { invoiceTaxRate, taxOn } from '@/lib/invoice-payments';
+import { billsHourly } from '@/lib/project-billing';
+import { getWorkedHours, isClientBillable } from '@/lib/time-entry-utils';
 import type { Brand } from '@/lib/brand';
 import { activeRegion, type Region } from '@/lib/region';
 import type { InvoicePdfData, InvoicePdfOptions, InvoicePdfTimeLogEntry } from './types';
@@ -90,7 +91,7 @@ export function buildInvoiceData({
   const taxableSubtotal = lineItems
     .filter(li => li.item_type !== 'reimbursement')
     .reduce((sum, li) => sum + (Number(li.amount) || 0), 0);
-  const taxRate = project?.tax_rate ?? null;
+  const taxRate = invoiceTaxRate(invoice, project?.tax_rate);
   // Rounded as the database totals the invoice (invoice_total), so the PDF,
   // the panel and payments agree to the cent.
   const taxAmount = taxOn(taxableSubtotal, taxRate);
@@ -126,7 +127,7 @@ export function buildInvoiceData({
         lineItems,
         timeEntries: timeEntries ?? [],
         projectInvoices: projectInvoices ?? [],
-        fallbackRate: project?.hourly_tracking ? (project.hourly_rate ?? 0) : 0,
+        fallbackRate: billsHourly(project) ? (project?.hourly_rate ?? 0) : 0,
       });
   const billing = resolveInvoicePdfBilling(
     lineItems,
@@ -268,7 +269,7 @@ function buildLegacyInvoiceAllocations({
   fallbackRate: number;
 }): InvoiceTimeEntryAllocation[] {
   const finalizedEntries = [...timeEntries]
-    .filter((entry): entry is TimeEntry & { end_time: string } => entry.end_time !== null)
+    .filter((entry): entry is TimeEntry & { end_time: string } => isClientBillable(entry))
     .sort((a, b) => a.start_time.localeCompare(b.start_time));
   if (finalizedEntries.length === 0) return [];
 

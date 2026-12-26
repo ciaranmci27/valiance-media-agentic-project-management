@@ -75,3 +75,28 @@ export function dayKeyIn(value: Date, zone: string): string {
 export function yearIn(value: Date, zone: string): number {
   return Number(dayKeyIn(value, zone).slice(0, 4));
 }
+
+/** What a clock on the wall in `zone` reads at a moment, as if that reading were UTC (ms). */
+function wallClock(ms: number, zone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(new Date(ms));
+  const get = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  return Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second')) + (((ms % 1000) + 1000) % 1000);
+}
+
+/**
+ * The moment a clock in `zone` reads `local` ("2026-11-01T01:30", seconds
+ * optional), in ms; NaN when it is no date and time. The other way round from
+ * the formats above. When clocks go back a time comes twice: the first one is
+ * meant. When they go forward a time is skipped: it lands after the gap, as
+ * long after midnight as was typed.
+ */
+export function momentIn(local: string, zone: string): number {
+  const typed = Date.parse(`${local.trim().replace(' ', 'T')}Z`);
+  if (Number.isNaN(typed)) return NaN;
+  const DAY = 86_400_000;
+  const [before, after] = [typed - DAY, typed + DAY].map((ms) => typed - (wallClock(ms, zone) - ms));
+  if (wallClock(before, zone) === typed) return before;
+  return wallClock(after, zone) === typed ? after : before;
+}

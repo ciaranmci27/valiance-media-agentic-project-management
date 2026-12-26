@@ -42,7 +42,7 @@ const COLS = '@2xl:grid-cols-[88px_minmax(0,1.6fr)_minmax(0,1fr)_96px_92px]';
 
 /**
  * Every email sent to the client from this project, newest first, with alerts
- * waiting for approval pinned on top: the Communication tab's Sent view.
+ * waiting for approval pinned on top: the Inbox tab's Sent view.
  */
 export function CommunicationHistory(props: CommunicationHistoryProps) {
   const { access } = useAuth();

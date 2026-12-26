@@ -24,17 +24,17 @@ export const CREDENTIAL_FIELDS: Record<CredentialCategory, CredentialFieldDef[]>
   login: [
     { key: 'username', label: 'Username', placeholder: 'Username or email', half: true },
     { key: 'password', label: 'Password', placeholder: 'Password', sensitive: true, half: true },
-    { key: 'url', label: 'URL', placeholder: 'https://... (optional)' },
+    { key: 'url', label: 'URL', placeholder: 'https://example.com (optional)' },
   ],
   api_key: [
-    { key: 'api_key', label: 'API Key', placeholder: 'Key / token', sensitive: true },
-    { key: 'api_secret', label: 'API Secret', placeholder: 'Secret (optional)', sensitive: true },
-    { key: 'url', label: 'Service URL', placeholder: 'https://... (optional)' },
+    { key: 'api_key', label: 'API key', placeholder: 'Key / token', sensitive: true },
+    { key: 'api_secret', label: 'API secret', placeholder: 'Secret (optional)', sensitive: true },
+    { key: 'url', label: 'Service URL', placeholder: 'https://example.com (optional)' },
   ],
   ssh_key: [
     { key: 'host', label: 'Host', placeholder: 'server.example.com', half: true },
     { key: 'username', label: 'Username', placeholder: 'root', half: true },
-    { key: 'private_key', label: 'Private Key', placeholder: '-----BEGIN OPENSSH PRIVATE KEY-----', sensitive: true, multiline: true },
+    { key: 'private_key', label: 'Private key', placeholder: '-----BEGIN OPENSSH PRIVATE KEY-----', sensitive: true, multiline: true },
     { key: 'passphrase', label: 'Passphrase', placeholder: 'Passphrase (optional)', sensitive: true },
   ],
   database: [
@@ -45,18 +45,18 @@ export const CREDENTIAL_FIELDS: Record<CredentialCategory, CredentialFieldDef[]>
     { key: 'password', label: 'Password', placeholder: 'Password', sensitive: true },
   ],
   credit_card: [
-    { key: 'cardholder', label: 'Name on Card', placeholder: 'Name as it appears on the card' },
-    { key: 'card_number', label: 'Card Number', placeholder: 'Card number', sensitive: true },
+    { key: 'cardholder', label: 'Name on card', placeholder: 'Name as it appears on the card' },
+    { key: 'card_number', label: 'Card number', placeholder: 'Card number', sensitive: true },
     { key: 'expiry', label: 'Expiry', placeholder: 'MM/YY', half: true },
     { key: 'cvc', label: 'CVC', placeholder: 'CVC', sensitive: true, half: true },
     { key: 'billing_zip', label: 'Billing ZIP', placeholder: 'ZIP / postal code (optional)' },
   ],
   ach: [
-    { key: 'account_holder', label: 'Account Holder', placeholder: 'Name on the account' },
-    { key: 'bank_name', label: 'Bank Name', placeholder: 'Bank name (optional)' },
-    { key: 'routing_number', label: 'Routing Number', placeholder: '9-digit routing number', half: true },
-    { key: 'account_number', label: 'Account Number', placeholder: 'Account number', sensitive: true, half: true },
-    { key: 'account_type', label: 'Account Type', placeholder: 'Account type', options: ['Checking', 'Savings'], half: true },
+    { key: 'account_holder', label: 'Account holder', placeholder: 'Name on the account' },
+    { key: 'bank_name', label: 'Bank name', placeholder: 'Bank name (optional)' },
+    { key: 'routing_number', label: 'Routing number', placeholder: '9-digit routing number', half: true },
+    { key: 'account_number', label: 'Account number', placeholder: 'Account number', sensitive: true, half: true },
+    { key: 'account_type', label: 'Account type', placeholder: 'Account type', options: ['Checking', 'Savings'], half: true },
   ],
 };
 
