@@ -1,5 +1,5 @@
 'use client';
-import { fieldChrome, fieldSize } from './_shared';
+import { fieldChrome, fieldSize, phoneText } from './_shared';
 
 import { useState, useId, forwardRef } from 'react';
 import { Lock, Eye, EyeOff } from 'lucide-react';
@@ -93,7 +93,7 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
       setVisible((v) => !v);
     };
 
-    const sizeClasses = fieldSize(size);
+    const sizeClasses = `${fieldSize(size)} ${phoneText}`;
     const iconSizeClasses = size === 'sm' ? 'h-3.5 w-3.5' : size === 'lg' ? 'h-5 w-5' : 'h-4 w-4';
     const wrapperPx = size === 'sm' ? 'px-2.5' : size === 'lg' ? 'px-3.5' : 'px-3';
 

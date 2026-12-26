@@ -1,5 +1,5 @@
 'use client';
-import { fieldChrome, fieldSize } from './_shared';
+import { fieldChrome, fieldSize, phoneText } from './_shared';
 
 import { useRef, useId, forwardRef } from 'react';
 import { X, type LucideIcon } from 'lucide-react';
@@ -120,7 +120,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
   // Padding is 1px lighter than the button equivalent so that, once the input's
   // 1px border is added, the total height matches the borderless Button
   // (sm 28px / default 36px / lg 44px). Keeps inputs and adjacent buttons aligned.
-  const sizeClasses = fieldSize(size);
+  const sizeClasses = `${fieldSize(size)} ${phoneText}`;
 
   const iconSizeClasses = size === 'sm' ? 'h-3.5 w-3.5' : size === 'lg' ? 'h-5 w-5' : 'h-4 w-4';
 
@@ -150,7 +150,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
         )}
         {prefix != null && (
           <span
-            className={`${size === 'sm' ? 'text-xs' : size === 'lg' ? 'text-base' : 'text-sm'} text-input-text-subtle flex-shrink-0 select-none`}
+            className={`${size === 'sm' ? 'text-xs' : size === 'lg' ? 'text-base' : 'text-sm'} ${phoneText} text-input-text-subtle flex-shrink-0 select-none`}
           >
             {prefix}
           </span>
@@ -183,7 +183,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
         />
         {suffix != null && (
           <span
-            className={`${size === 'sm' ? 'text-xs' : size === 'lg' ? 'text-base' : 'text-sm'} text-input-text-subtle flex-shrink-0 select-none`}
+            className={`${size === 'sm' ? 'text-xs' : size === 'lg' ? 'text-base' : 'text-sm'} ${phoneText} text-input-text-subtle flex-shrink-0 select-none`}
           >
             {suffix}
           </span>

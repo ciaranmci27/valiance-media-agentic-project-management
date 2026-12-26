@@ -145,7 +145,7 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
   },
   forwardedRef,
 ) {
-  const { locale, weekStart } = useRegion();
+  const { locale, weekStart, formatDate } = useRegion();
   const [uncontrolledValue, setUncontrolledValue] = useState(defaultValue);
   const value = controlledValue ?? uncontrolledValue;
   const onChange = (next: string) => {
@@ -372,7 +372,7 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
   };
 
   const displayLabel = parsedValue
-    ? compact?.label ?? toDisplay(parsedValue, locale)
+    ? compact?.label ?? formatDate?.(parsedValue) ?? toDisplay(parsedValue, locale)
     : placeholder || 'Select date';
 
   const sizeClasses = `${fieldSize(size)} ${size === 'sm' ? 'px-2.5' : size === 'lg' ? 'px-3.5' : 'px-3'}`;

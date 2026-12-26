@@ -19,13 +19,21 @@ export function fieldChrome(error?: string, disabled?: boolean): string {
   ].join(' ');
 }
 
-/** The 1px border completes the 28px, 36px and 44px control heights. */
+/**
+ * A phone zooms the whole page into a field whose text is under 16px. Tailwind's line height is a share of the text, so
+ * it would grow with it: this keeps the line fieldSize gives the control (16px outside one, as text-xs has). A browser
+ * will not put 16px text on a line shorter than the font's own in an input, so the small and the standard one get their
+ * height as well.
+ */
+export const phoneText = 'max-sm:text-[16px] max-sm:leading-[var(--field-line,1rem)]';
+
+/** The 1px border completes the 28px, 36px and 44px control heights. A small field someone types in adds phoneText. */
 export function fieldSize(size: InputSize): string {
   return size === 'sm'
-    ? 'py-[5px] text-xs'
+    ? 'py-[5px] text-xs [--field-line:1rem] max-sm:[&:is(input:not(.border))]:h-[26px]'
     : size === 'lg'
-      ? 'py-[9px] text-base'
-      : 'py-[7px] text-sm';
+      ? 'py-[9px] text-base [--field-line:1.5rem]'
+      : `py-[7px] text-sm [--field-line:1.25rem] ${phoneText} max-sm:[&:is(input:not(.border))]:h-[34px]`;
 }
 
 /** Shared viewport placement, derived from MultiSelect's portal positioning. */

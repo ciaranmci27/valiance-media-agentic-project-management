@@ -1,5 +1,5 @@
 'use client';
-import { fieldChrome, fieldSize } from './_shared';
+import { fieldChrome, fieldSize, phoneText } from './_shared';
 
 import { useRef, useEffect, useCallback, useId, forwardRef } from 'react';
 import { mergeRefs, labelSizeClass } from './_shared';
@@ -132,7 +132,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
     onChange?.(e.target.value);
   };
 
-  const sizeClasses = `${fieldSize(size)} ${size === 'sm' ? 'px-2.5' : size === 'lg' ? 'px-3.5' : 'px-3'}`;
+  const sizeClasses = `${fieldSize(size)} ${phoneText} ${size === 'sm' ? 'px-2.5' : size === 'lg' ? 'px-3.5' : 'px-3'}`;
 
   const showCounter = showCharCount || maxLength !== undefined;
   const charCount = (value ?? '').length;

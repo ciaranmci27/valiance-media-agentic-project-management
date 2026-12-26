@@ -15,6 +15,8 @@ export interface Region {
   /** BCP 47: "en-US", "de-DE". */
   locale: string;
   weekStart: WeekStart;
+  /** How a chosen date reads in a date field, when that is not simply the locale's way. Unused here: the finance app shares the field and sets it. */
+  formatDate?: (date: Date) => string;
 }
 
 /** What an Owner saves. */

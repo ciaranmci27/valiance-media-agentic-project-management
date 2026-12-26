@@ -1,6 +1,6 @@
 'use client';
 import { popupPosition, popupChrome, useInputPopup } from './_shared';
-import { fieldChrome, fieldSize } from './_shared';
+import { fieldChrome, fieldSize, phoneText } from './_shared';
 
 import {
   useState,
@@ -337,7 +337,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
               setActive(0);
             }}
             onKeyDown={navigate}
-            className="min-w-0 flex-1 bg-transparent text-input-text outline-none placeholder:text-input-text-placeholder"
+            className={`min-w-0 flex-1 bg-transparent text-input-text outline-none placeholder:text-input-text-placeholder ${phoneText}`}
           />
           {showChevron && (
             <ChevronDown

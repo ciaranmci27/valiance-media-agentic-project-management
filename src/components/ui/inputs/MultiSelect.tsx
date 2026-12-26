@@ -1,6 +1,6 @@
 'use client';
 import { popupPosition, popupChrome, useInputPopup } from './_shared';
-import { fieldChrome, fieldSize } from './_shared';
+import { fieldChrome, fieldSize, phoneText } from './_shared';
 
 import { useState, useRef, useEffect, useCallback, useId, forwardRef } from 'react';
 import { createPortal } from 'react-dom';
@@ -394,7 +394,7 @@ export const MultiSelect = forwardRef<HTMLButtonElement, MultiSelectProps>(funct
                     placeholder="Search"
                     aria-activedescendant={highlightedOptionId}
                     aria-controls={listboxId}
-                    className="w-full pl-8 pr-3 py-1.5 text-xs bg-input-bg-hover border border-input-border rounded-input-sm outline-none focus:border-input-border-focus focus:ring-1 focus:ring-input-ring text-input-text placeholder:text-input-text-placeholder"
+                    className={`w-full pl-8 pr-3 py-1.5 text-xs ${phoneText} bg-input-bg-hover border border-input-border rounded-input-sm outline-none focus:border-input-border-focus focus:ring-1 focus:ring-input-ring text-input-text placeholder:text-input-text-placeholder`}
                   />
                 </div>
               </div>

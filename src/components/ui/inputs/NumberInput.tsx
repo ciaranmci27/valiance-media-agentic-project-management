@@ -1,5 +1,5 @@
 'use client';
-import { fieldChrome, fieldSize } from './_shared';
+import { fieldChrome, fieldSize, phoneText } from './_shared';
 
 import { useRef, useId, useState, forwardRef } from 'react';
 import { ChevronUp, ChevronDown } from 'lucide-react';
@@ -233,7 +233,7 @@ export const NumberInput = forwardRef<HTMLInputElement, NumberInputProps>(functi
     e.preventDefault();
   };
 
-  const sizeClasses = fieldSize(size);
+  const sizeClasses = `${fieldSize(size)} ${phoneText}`;
 
   const wrapperPx = size === 'sm' ? 'px-2.5' : size === 'lg' ? 'px-3.5' : 'px-3';
 
@@ -268,7 +268,7 @@ export const NumberInput = forwardRef<HTMLInputElement, NumberInputProps>(functi
         <div className={`flex items-center gap-1.5 flex-1 min-w-0 ${wrapperPx}`}>
           {prefix != null && (
             <span
-              className={`${size === 'sm' ? 'text-xs' : size === 'lg' ? 'text-base' : 'text-sm'} text-input-text-subtle flex-shrink-0 select-none`}
+              className={`${size === 'sm' ? 'text-xs' : size === 'lg' ? 'text-base' : 'text-sm'} ${phoneText} text-input-text-subtle flex-shrink-0 select-none`}
             >
               {prefix}
             </span>
@@ -301,7 +301,7 @@ export const NumberInput = forwardRef<HTMLInputElement, NumberInputProps>(functi
           />
           {suffix != null && (
             <span
-              className={`${size === 'sm' ? 'text-xs' : size === 'lg' ? 'text-base' : 'text-sm'} text-input-text-subtle flex-shrink-0 select-none`}
+              className={`${size === 'sm' ? 'text-xs' : size === 'lg' ? 'text-base' : 'text-sm'} ${phoneText} text-input-text-subtle flex-shrink-0 select-none`}
             >
               {suffix}
             </span>
