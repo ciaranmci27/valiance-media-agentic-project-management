@@ -77,7 +77,7 @@ export async function insertProject(
       suggestions_per_cycle: project.suggestions_per_cycle ?? 2,
       repo_path: project.repo_path ?? null,
       created_by: project.created_by,
-      ...Object.fromEntries((['time_tracking_enabled', 'bills_client', 'fixed_price', 'client_time_billing', 'hourly_rate', 'budget_type', 'budget_value', 'billing_address', 'billing_email', 'tax_rate'] as const)
+      ...Object.fromEntries((['time_tracking_enabled', 'bills_client', 'default_work_type', 'fixed_price', 'client_time_billing', 'hourly_rate', 'budget_type', 'budget_value', 'billing_address', 'billing_email', 'tax_rate'] as const)
         .filter((field) => project[field] !== undefined).map((field) => [field, project[field]])),
     })
     .select()
@@ -240,14 +240,11 @@ export async function fetchTasks(supabase: SupabaseClient) {
   })) as Task[];
 }
 
-export async function insertTask(
-  supabase: SupabaseClient,
-  task: Omit<Task, 'id' | 'created_at' | 'updated_at' | 'assignee_ids' | 'comments' | 'acceptance_criteria' | 'blocked_by_ids'>,
-  assigneeIds: string[],
-  criteria: string[] = [],
-  blockedByIds: string[] = []
-) {
-  const insertPayload: Record<string, any> = {
+type NewTask = Omit<Task, 'id' | 'created_at' | 'updated_at' | 'assignee_ids' | 'comments' | 'acceptance_criteria' | 'blocked_by_ids'>;
+
+/** The columns a new task is saved with (save_task's p_task). */
+export function newTaskColumns(task: NewTask): Record<string, unknown> {
+  const insertPayload: Record<string, unknown> = {
     project_id: task.project_id,
     title: task.title,
     description: task.description,
@@ -279,8 +276,17 @@ export async function insertTask(
     insertPayload.dedupe_key = task.dedupe_key;
     if (task.last_occurred_at) insertPayload.last_occurred_at = task.last_occurred_at;
   }
+  return insertPayload;
+}
 
-  const saved = await saveTaskAtomically(supabase, null, insertPayload, assigneeIds, criteria, blockedByIds);
+export async function insertTask(
+  supabase: SupabaseClient,
+  task: NewTask,
+  assigneeIds: string[],
+  criteria: string[] = [],
+  blockedByIds: string[] = []
+) {
+  const saved = await saveTaskAtomically(supabase, null, newTaskColumns(task), assigneeIds, criteria, blockedByIds);
 
   return {
     ...saved.task,

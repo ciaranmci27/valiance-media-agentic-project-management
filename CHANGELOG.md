@@ -9,6 +9,71 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.150 (2026-12-27)
+
+### Added
+
+- **Templates** has its own place in the sidebar, with every template you can use, a Use button on each, and the schedules that start them.
+- A template opens as a page: where it was used, its steps, and its settings. Set each step's date in words ("2 weeks after Approve the proof") and see it on example dates as you type. Drag steps, or move them with the arrow keys.
+- A template saves as you edit it, with nothing to press. A step you have not named yet waits without holding up the rest, and Use lets your last edit save first.
+- New templates start from a blank page, a ready-made plan or a section you already finished. A section's menu has **Save as template** too. API: `GET /projects/{id}/initiatives/{initiativeId}/template`, MCP `get_initiative_template`.
+- **Settings > Workspace > Working days**: the days you work, your holidays, and what happens to a date that lands on a day off. Projects follow it until they set their own. API: `GET` and `PUT /workspace/working-days`, MCP `get_working_days` and `set_working_days`, and `use_workspace_days` and `day_off` in a project's `schedule_calendar`.
+- Every version of a template is kept, with when and who, and any of them can be brought back. What one person changes on its page within half an hour is one version. API: `GET /task-templates/{id}/versions`, `GET .../versions/{version}` and `POST .../versions/{version}/restore`, and their MCP tools.
+- Template steps can be dated from each other: "one week after Approve the proof", with weeks, working days, calendar days, a lead time each run fills in, and limits ("not before the venue is confirmed plus a week"). The dates follow the project's working days and holidays. API and MCP: `date_rule` on a step, `inputs` and `day_off` on a template, `inputs` on a run, preview, draft and schedule. Templates without them are dated as before.
+- A run's preview says when a key date falls on a day off, a lead time is blank, or a step has no date yet (`date_notes`).
+- Work started from a template stays connected to it. Its section has a **Plan** card: when it finishes and how far that is from the first plan, what is next, and every step with what dates it. Change a date, a lead time or who does what, skip a step, or bring one back, and see what moves before you save. Each change is kept with who made it and why, and the last one can be undone. API: `GET /task-templates/runs/{runId}`, `POST .../change` (with `dry_run`), `GET .../changes` and `POST .../changes/{changeId}/undo`, webhook `template.run_changed`, and MCP `get_template_run`, `change_template_run`, `list_template_run_changes` and `undo_template_run_change`.
+- Finish a step late and the steps after it move at once, wherever you finish it. Finish early and the earlier dates wait for whoever owns the work to accept them. A date you set yourself stays.
+- A finished task says the day it was finished, and you can correct it. API and MCP: `finished_on` on tasks.
+- A task in started work shows what dates it. A task you add beside it can be dated from one of its steps.
+- A task shows what it is blocking, beside what blocks it.
+- Using a template can start partway: say which steps are done, and when, or not needed. **Must finish by** shows the last day you can start. API and MCP: `steps` on a run, `finish_by`, `finish` and `latest_start` on a preview.
+- A template's role can own the work it starts.
+- When a date moves later, say why: a reason from your list, who it waits on, and what happened. Each reason stays with the task and with the change it explains, and putting one right keeps what it said before. **Templates > Template options > Delay reasons** has the list, and whether a reason is asked for each time. API: `/delay-reasons`, `/tasks/{id}/delays`, `/delays/{id}`, `PUT /task-templates/runs/{runId}/changes/{changeId}/delay`, and `delay` on a run's change, with their MCP tools and the webhook `task.delay_recorded`.
+- A late step of started work asks for a new date in My Tasks, and shows what moves before you save. Its people get one reminder a day at most. After two working days without an answer, whoever owns the work is told.
+- A late task without a new date says **Delayed** in lists, on boards and in My Tasks.
+- A permission, **View delays**, for who may read why work is late. Admins and members have it.
+- A template's **In use** tab shows where everything started from it stands: how many are on time, late, waiting for a date or paused, and for each one the next step, who has it, and when it finishes against the first plan. Change its dates or its people from there. API: `GET /task-templates/runs`, MCP `list_all_template_runs`.
+- **Groups** keep templates for the same kind of work together. A group's page shows everything started from any of them in one list. Make one from **Templates > Template options**, or from **Change group** in a template's menu. API: `/template-groups` and `PUT /task-templates/{id}/group`, with their MCP tools.
+- **Delays**, on a template and on a group: how many working days work finishes later than first planned, by reason or by who it waited on. An undone change costs nothing, and days nobody explained are shown as such, so the parts add up to the total. API: `GET /delays` and `GET /delays/report`, MCP `list_delays` and `get_delay_report`.
+- Using a template tells each person once which steps are theirs, however many there are, instead of one notice for each task.
+
+### Changed
+
+- Templates moved from Settings to the sidebar. A project keeps its own list behind Templates on its Tasks toolbar.
+- Changing a template says which schedules can no longer run, and what each one needs.
+- A page with unsaved edits asks before the browser's Back leaves it, as its links do. One that saves by itself finishes saving first.
+- A template's use count covers only the projects you can open, and guests are not shown it.
+- Creating from a template that changed after you previewed it shows you the steps again first.
+- Using a template makes everything or nothing, and pressing the button again after a lost connection finds the run it made. The API takes an `Idempotency-Key` for it.
+- Changing a run's dates moves start dates too, so each task keeps its length. A date conflict the plan already had no longer blocks a change.
+- Changing a run's dates can always be taken back, and moving a run earlier takes its section along.
+- Changing a run's dates is refused when it would move tasks you may not edit, and says who can do it. API and MCP callers that want only their own tasks moved send `allow_partial: true`.
+- When someone else changes a template while you are editing it, you are asked which version to keep. API: send `expected_version` to be refused instead of overwriting.
+- Moving a template to one project says which schedules elsewhere it stops, stops them at once and tells whoever set them up.
+- A step whose role nobody fills goes to whoever owns the work, instead of nobody.
+- A question on a template stays when no task uses its answer yet, and so does the person behind a role.
+- Templates of a project in Trash leave the library until the project is restored.
+- Why a task is late is no longer kept on the task, where anyone who opens it could read it. Guests stop seeing it, and API keys and agents need `delays.view` to read `delay_note`. Without it the field is null, and `delayed_since` still says the task is late. Writing `delay_note` works as before.
+- Moving dates on a project's schedule, by email or with a repeat moves the steps that follow in started work too, and Undo takes them back.
+- A new due date you picked but did not save is asked about before its task closes.
+- A guest hears when a step of theirs can start, as everyone else does.
+- A template whose project is in Trash no longer opens or saves by its address either.
+- Demo mode opens without any Supabase settings, as the README says.
+- On a phone, a page's tabs sit in one row you swipe, in the same order as on a computer. The More button is gone. The open tab moves to the middle, and the last tab in sight is cut and faded to show there are more.
+- The sidebar shows no timer by your profile. A green dot marks a project there while your timer runs on it, and the project's Time tab starts, pauses and stops it.
+- **Project billing** shows how the client pays on one side, and what bills next with the invoice details on the other. The rate schedule moved into **More options**, a fee's Pause and Move to Trash into its menu, and a fee lists the months that need you first.
+- **Track time** and **Budget** moved from a project's Settings into Project billing, for projects that bill nobody too. The home project, and people who cannot change billing, keep them in Settings.
+- **A project's Settings** fit on one screen: the basics on one side, people and dates on the other.
+- **What bills next**, there and on Finances > Billing, follows the same rules as the drafts: limits, the minimum, the last day, and a backlog that makes several drafts at once. A draft too small to make says so.
+- **Finances** shows its totals in one row, on every screen. When they do not all fit, the faded edge moves the row, or a swipe on a phone or tablet.
+- Time is **Billable** or **Non-billable** where it said Client or Internal. The API still says `client` and `internal`.
+- **New time starts as**, beside the rate in a project's billing setup, decides which of the two new time is. It can still change on each session, and time already logged stays as it is. API and MCP: `default_work_type` on projects.
+- You can run timers on several projects at once again. On a phone, one line at the top counts them and opens the list, each with its own Pause and Stop. To hold someone to one timer, set **Run several timers** to Deny for them in Team > Roles & permissions: starting one then pauses the other, over the API too. Owners, Admins and Members have it. A Guest who tracks time does not, until you allow it.
+
+### Database
+
+- `20261226120000_live_templates.sql`
+
 ## 2.0.149 (2026-12-26)
 
 ### Added

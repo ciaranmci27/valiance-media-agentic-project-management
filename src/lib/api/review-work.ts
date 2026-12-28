@@ -5,7 +5,7 @@ import { LEAD_FIELD_DEFINITIONS } from '@/lib/types';
 import { accessAllows, accessAllowsProject } from './access';
 import type { QuestionsContext } from './questions';
 
-export type WorkRef = 'task' | 'criterion' | 'comment' | 'file' | 'subtask' | 'taskTemplate' | 'contact' | 'entityFile'
+export type WorkRef = 'task' | 'criterion' | 'comment' | 'file' | 'subtask' | 'taskTemplate' | 'templateVersion' | 'contact' | 'entityFile'
   | 'lead' | 'leadContact' | 'leadField' | 'interaction' | 'proposal' | 'reminder' | 'schedule' | 'asanaPerson';
 
 type Label = { name: string; parent?: string };
@@ -130,6 +130,9 @@ export async function workNames(ctx: QuestionsContext, kind: WorkRef, ids: strin
       }
       break;
     }
+    case 'templateVersion':
+      for (const version of ids) add(version, version);
+      break;
     case 'taskTemplate':
       for (const row of await templates(ctx, ids)) add(row.id, row.name);
       break;

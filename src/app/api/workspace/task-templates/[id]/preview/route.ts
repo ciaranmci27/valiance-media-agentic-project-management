@@ -1,6 +1,6 @@
 import { previewTemplateRun } from '@/lib/api/task-templates';
 import { readWorkspaceBody, workspaceRoute } from '@/lib/api/workspace-route';
-import { runTaskTemplateSchema } from '@/lib/task-templates';
+import { previewTaskTemplateSchema } from '@/lib/task-templates';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,7 +13,7 @@ type Params = { params: Promise<{ id: string }> };
  */
 export async function POST(request: Request, { params }: Params) {
   return workspaceRoute(request, async ({ service, caller }) => {
-    const body = await readWorkspaceBody(request, runTaskTemplateSchema);
+    const body = await readWorkspaceBody(request, previewTaskTemplateSchema);
     return previewTemplateRun(service, caller, (await params).id, body);
   });
 }

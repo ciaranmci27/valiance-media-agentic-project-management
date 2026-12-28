@@ -64,6 +64,80 @@ async function tabs(page: Page) {
   assert.equal(await agents.count(), 0);
 }
 
+/** Too narrow for every tab, the row reaches the screen's edges, always cuts one to show there are more, and brings the open one to the middle. */
+async function swipe(page: Page) {
+  const size = page.viewportSize()!;
+  if (size.width >= 1440) return;
+  const row = page.getByRole('tablist', { name: 'Project sections' });
+  const tab = (name: string) => row.getByRole('tab', { name, exact: true });
+  const look = () => row.evaluate((node) => {
+    const edge = node.getBoundingClientRect();
+    const screen = document.documentElement.clientWidth;
+    const all = [...node.children].map((item) => { const box = item.getBoundingClientRect(); return { left: box.left, right: box.right, open: !!item.querySelector('[aria-selected="true"]') }; });
+    return { left: edge.left, right: edge.right, screen, wide: node.scrollWidth, room: node.clientWidth, at: node.scrollLeft, faded: node.style.maskImage !== '',
+      cut: all.find((item) => item.left < edge.right && item.right > edge.right), open: all.find((item) => item.open)!, tall: node.scrollHeight - node.clientHeight };
+  });
+  // Waits out the slide to the tab just opened.
+  const settle = async () => { let last = -1; for (let i = 0; i < 40; i += 1) { const { at } = await look(); if (at === last) return; last = at; await page.waitForTimeout(60); } };
+  for (const width of size.width === 390 ? [320, 344, 360, 375, 390, 393, 402, 412, 430, 440] : [size.width]) {
+    await page.setViewportSize({ width, height: size.height });
+    await page.goto(project + '?tab=overview');
+    await row.waitFor();
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    await settle();
+    const start = await look();
+    assert.equal(await row.getByRole('tab').count(), 8, 'Every tab is in the row');
+    assert.equal(await page.getByRole('button', { name: 'More', exact: true }).count(), 0);
+    assert.equal(start.tall, 0, 'The row never scrolls up and down');
+    await fits(page, 'Tabs at ' + width);
+    if (start.wide <= start.room + 1) { assert(!start.faded, 'Nothing fades when every tab fits'); continue; }
+    if (width < 640) assert(start.left === 0 && start.right === start.screen, `The row reaches both edges at ${width}`);
+    assert(start.faded && start.at === 0);
+    assert(start.cut && start.right - start.cut.left >= 29 && start.cut.right - start.right >= 12, `A tab is cut by the edge at ${width}: ${JSON.stringify(start.cut)}`);
+    // Tapping tab after tab walks the whole row, each one landing in full view.
+    for (const name of ['Inbox', 'Time', 'Billing', 'Files', 'Keys', 'Settings', 'Overview']) {
+      if (width !== size.width && name !== 'Settings') continue;
+      await tab(name).click();
+      await settle();
+      const { open, left, right, at, wide, room } = await look();
+      assert(open.left >= left && open.right <= right, `${name} is in full view at ${width}`);
+      const off = Math.abs((open.left + open.right) / 2 - (left + right) / 2);
+      assert(off <= 2 || at <= 1 || at >= wide - room - 1, `${name} sits in the middle, or the row is at its end`);
+    }
+  }
+  await page.setViewportSize(size);
+  await page.goto(project + '?tab=files');
+  await row.waitFor();
+  await settle();
+  await capture(page, 'tabs-middle');
+  if ((await look()).wide <= size.width) return;
+  // Arrow keys move along the row, and a views menu opens from a tab the row had to bring in.
+  await tab('Files').focus();
+  await page.keyboard.press('End');
+  await page.getByRole('tab', { name: 'Settings', exact: true, selected: true }).waitFor();
+  await settle();
+  assert(await tab('Settings').evaluate((node) => node === document.activeElement));
+  await page.keyboard.press('ArrowDown');
+  await page.getByRole('menuitemradio', { name: 'Context' }).waitFor();
+  await capture(page, 'tabs-settings');
+  await page.getByRole('menuitemradio', { name: 'Context' }).click();
+  await page.getByRole('searchbox', { name: 'Search context' }).waitFor();
+  // A row someone swiped stays where they left it, even when a late count widens a tab.
+  await row.dispatchEvent('pointerdown');
+  await row.evaluate((node) => { node.scrollLeft = 0; });
+  await tab('Tasks').evaluate((node) => { node.style.paddingRight = '40px'; });
+  await page.waitForTimeout(200);
+  assert.equal((await look()).at, 0, 'A swiped row is not pulled back');
+  // Hidden and shown again, it is back on the open tab.
+  const node = await row.elementHandle();
+  await node!.evaluate((el) => { (el as HTMLElement).style.display = 'none'; });
+  await page.waitForTimeout(100);
+  await node!.evaluate((el) => { (el as HTMLElement).style.display = ''; });
+  await page.waitForTimeout(200);
+  const back = await look();
+  assert(back.open.left >= back.left && back.open.right <= back.right, 'A row shown again shows the open tab');
+}
+
 async function setup(page: Page) {
   await page.goto(`/ai/agents/${DEMO_IDS.ATLAS}?tab=projects&project=${DEMO_IDS.BLOOMWELL}`);
   const card = page.getByRole('region', { name: 'Project access', exact: true });
@@ -209,7 +283,7 @@ async function main() {
     for (theme of ['light', 'dark']) for (const width of [1440, 834, 390]) {
       if (only && only !== `${width}-${theme}`) continue;
       await page.setViewportSize({ width, height: 900 });
-      for (const [name, scenario] of Object.entries({ tabs, setup, context, keys, installSettings })) {
+      for (const [name, scenario] of Object.entries({ tabs, swipe, setup, context, keys, installSettings })) {
         await scenario(page);
         assert.deepEqual(errors, []);
         console.log('ok', name, width, theme);

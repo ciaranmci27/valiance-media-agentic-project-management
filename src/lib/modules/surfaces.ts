@@ -269,13 +269,15 @@ export const CORE_ROUTES: string[] = [
   // Signing in with Google: leaving for Google (sign-in, an invite, the first Owner, linking) and the sign-in methods switch (Owner).
   'api/auth', 'api/workspace/sign-in-methods',
   // Settings > Workspace > Projects: the home project shown or hidden (Owner changes it; everyone reads it).
-  'api/workspace/projects-mode', 'api/workspace/project-experience', 'api/workspace/project-schedule', 'api/v1/project-experience',
+  'api/workspace/projects-mode', 'api/workspace/working-days', 'api/workspace/project-experience', 'api/workspace/project-schedule', 'api/v1/project-experience',
   // Context at every level (company knowledge, a group's, an agent's notes, a person's memory), as the project brief is core.
   'api/v1/context', 'api/workspace/context',
   // Groups and linked identities (chat accounts) are about people, with AI agents on or off.
   'api/v1/groups', 'api/v1/identities', 'api/v1/members', 'api/workspace/groups', 'api/workspace/identities', '(protected)/link',
   // Task templates make tasks, which are core.
-  'api/v1/task-templates', 'api/workspace/task-templates', '(protected)/templates',
+  'api/v1/task-templates', 'api/workspace/task-templates', 'api/v1/template-groups', 'api/workspace/template-groups', '(protected)/templates',
+  // Why work is late.
+  'api/v1/delays', 'api/workspace/delays', 'api/v1/delay-reasons', 'api/workspace/delay-reasons',
   // Schedules make tasks (a template on a schedule, a task's repeat), and the scheduler that runs them.
   'api/v1/schedules', 'api/workspace/schedules', 'api/internal/schedules',
   // Notification email and chat delivery, and Settings > Notifications (20261127003500).
@@ -305,7 +307,9 @@ export const CORE_TABLES: string[] = [
   'workspace_modules', 'workspace_region', 'app_secrets',
   'groups', 'group_members', 'member_identities', 'identity_link_requests',
   // Task templates, every use of one, which item each task a use made came from, and runs proposed for approval.
-  'task_templates', 'task_template_runs', 'task_template_run_tasks', 'task_template_run_drafts',
+  'task_templates', 'template_groups', 'task_template_versions', 'task_template_runs', 'task_template_run_tasks', 'task_template_run_changes', 'task_template_run_drafts',
+  // Why work is late: the reasons to pick from, what was said, and which late steps someone was asked about.
+  'delay_reasons', 'task_delays', 'overdue_prompts',
   // Schedules (recurring templates and task repeats) and each date they ran for.
   'schedules', 'schedule_occurrences',
   // Sections inside a project and their logs, as tasks are core.

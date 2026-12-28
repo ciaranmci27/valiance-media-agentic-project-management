@@ -84,7 +84,7 @@ function authStandIn() {
       beforeRequest = null;
       await armed.run();
     }
-    if (failNextRunRecord && request.method === 'POST' && url.pathname.endsWith('/rpc/record_task_template_run')) {
+    if (failNextRunRecord && request.method === 'POST' && url.pathname.endsWith('/rpc/create_task_template_run')) {
       failNextRunRecord = false;
       response.writeHead(500, { 'Content-Type': 'application/json' });
       response.end(JSON.stringify({ code: 'XX000', message: 'record failed (test)', details: null, hint: null }));
@@ -247,28 +247,6 @@ async function main() {
   installSession(server.url);
   try {
     const runRoute = await import('../src/app/api/workspace/task-templates/[id]/run/route');
-    const { localReflow } = await import('../src/lib/template-ui');
-    const { demoProjectSectionTemplateRuns, demoTaskTemplates } = await import('../src/lib/demo-data');
-    const launch = demoProjectSectionTemplateRuns.find(r => r.tasks.some(t => t.item_key === 'review'))!;
-    const launchTemplate = demoTaskTemplates.find(t => t.id === launch.run.template_id)!;
-    const demo = localReflow({
-      runId: launch.run.run_id, templateId: launchTemplate.id, projectId: launch.project_id, initiative: null,
-      items: launchTemplate.items, keyDates: launchTemplate.key_dates ?? [], from: { kickoff: '2026-12-01', launch: '2027-01-06' },
-      input: { key_dates: { launch: '2027-01-13' }, dry_run: true }, today: '2026-12-25',
-      links: [
-        { task_id: 'outside', item_key: 'assets', planned_due_date: '2026-12-23' },
-        { task_id: 'review', item_key: 'review', planned_due_date: '2027-01-03' },
-        { task_id: 'ship', item_key: 'ship', planned_due_date: '2027-01-06' },
-      ],
-      tasks: [
-        { id: 'outside', project_id: 'another-project', title: 'Other project title', due_date: '2026-12-23', parent_task_id: null, status: 'todo' },
-        { id: 'review', project_id: launch.project_id, title: 'Review', due_date: '2027-01-03', parent_task_id: null, status: 'todo' },
-        { id: 'ship', project_id: launch.project_id, title: 'Launch', due_date: '2027-01-08', parent_task_id: null, status: 'todo' },
-      ],
-    });
-    check('demo: moved tasks are skipped without details', JSON.stringify(demo.ignored) === '[{"reason":"moved_project"}]'
-      && !JSON.stringify(demo).includes('Other project title'), demo.ignored);
-    check('demo: a January 10 review conflicts with a January 8 launch', demo.date_warnings?.[0]?.message === 'Launch is due Jan 8, 2027 but waits on Review, due Jan 10, 2027', demo.date_warnings);
     const reflowRoute = await import('../src/app/api/workspace/task-templates/runs/[runId]/reflow/route');
     const draftRoute = await import('../src/app/api/workspace/task-templates/[id]/drafts/route');
     const draftOne = await import('../src/app/api/workspace/task-templates/drafts/[draftId]/route');
@@ -692,7 +670,7 @@ async function main() {
     // approval already decided: it never leaves tasks beside a cancelled approval.
     const draft12 = (await v1(v1Draft.POST, 'POST', `/api/v1/task-templates/${T}/drafts`, { id: T }, s.keys.atlas, { ...draftInput, idempotency_key: 'nova-draft-12', values: { product: 'Draco' } })).body?.data;
     beforeRequest = {
-      match: (request, url) => request.method === 'POST' && url.pathname.endsWith('/rpc/record_task_template_run'),
+      match: (request, url) => request.method === 'POST' && url.pathname.endsWith('/rpc/create_task_template_run'),
       run: () => s.q("UPDATE pm.questions SET status = 'cancelled', cancelled_by = asked_by, cancelled_at = now() WHERE id = $1 AND status = 'open'", [draft12?.question_id]),
     };
     const lateCancel = await session(answerRoute.POST, 'POST', `/api/workspace/questions/${draft12?.question_id}/answer`, { id: draft12?.question_id }, { choice: 'approve' });

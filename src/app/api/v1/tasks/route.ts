@@ -1,3 +1,4 @@
+import { withDelayNotes } from '@/lib/api/task-delays';
 import { withApi } from '@/lib/api/middleware';
 import { paginated, success } from '@/lib/api/response';
 import { createApiTaskSchema, TEXT_MAX } from '@/lib/schemas';
@@ -14,7 +15,7 @@ import { recordPilotLookup } from '@/lib/api/assistant-pilot';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export const GET = withApi(async ({ supabase, searchParams, access, principalPersonal, assistantActions, headers, apiKeyId, principalId }) => {
+export const GET = withApi(async ({ supabase, searchParams, access, scopes, teamMemberId, principalPersonal, assistantActions, headers, apiKeyId, principalId }) => {
   const { page, limit, offset } = parsePagination(searchParams);
   const sort = validateSort('tasks', searchParams.get('sort'));
   const order = searchParams.get('order') === 'asc';
@@ -150,7 +151,7 @@ export const GET = withApi(async ({ supabase, searchParams, access, principalPer
     task_assignees: undefined,
   }));
 
-  return list(tasks, count || 0);
+  return list(await withDelayNotes(supabase, { memberId: teamMemberId, access, scopes }, tasks), count || 0);
 }, { permission: 'tasks.read' });
 
 // 201 with the new task; 200 with an open task that already held the

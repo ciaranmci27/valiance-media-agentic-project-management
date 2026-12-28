@@ -6,7 +6,7 @@
  */
 import {
   billingDraftOf, billingErrors, billingRights, billingSave, billingSummary, currentRate, hoursWhen, mayEditBilling, nothingToSave,
-  rateStart, saveProblem, type BillingDraft, type BillingFacts, type BillingState, type PlanDraft,
+  rateStart, saveProblem, setsTimeInBilling, type BillingDraft, type BillingFacts, type BillingState, type PlanDraft,
 } from '@/components/projects/billing/billing-setup';
 import { emptyProjectBasics, newProjectBilling, projectPayload, validateProjectBasics } from '@/lib/project-form';
 import { MODULE_IDS } from '@/lib/modules/registry';
@@ -110,6 +110,9 @@ const owner = billingRights(access(['*']));
   check('someone who manages invoices sets fees and drafts, never the project or its rate', invoicer.fees && invoicer.plan && !invoicer.project && !invoicer.rate && !invoicer.splits && mayEditBilling(invoicer, false));
   check('a plan that cannot be read is never edited', !billingRights(access(['invoices.manage'])).plan);
   const off = billingRights(access(['*'], MODULE_IDS.filter((id) => id !== 'billing')));
+  const here = (rights: string[], home = false) => setsTimeInBilling(billingRights(access(rights)), { is_home: home });
+  check('time and the budget are set in the window by whoever can open it and change the project', here(['*']) && here(['projects.manage', 'billing.manage', 'invoices.read']));
+  check('everyone else keeps them in the project’s Settings', !here(['*'], true) && !setsTimeInBilling(off, {}) && !here(['projects.manage']) && !here(['projects.manage', 'billing.manage']) && !here(['billing.manage', 'invoices.read']));
   check('with Billing switched off, nobody changes anything', !mayEditBilling(off, true) && !off.read);
 }
 
@@ -124,12 +127,17 @@ const owner = billingRights(access(['*']));
   const parts = ({ rate, project: row, plan: schedule, pauseFees }: ReturnType<typeof send>) => ({ rate, project: row, plan: schedule, pauseFees });
   check('nothing changed, nothing sent', nothingToSave(send(project(), {})));
   eq('one field changed sends that field alone', parts(send(project(), { email: ' a@b.co ' })), { rate: null, project: { billing_email: 'a@b.co' }, plan: null, pauseFees: [] });
+  eq('what new time starts as is sent alone', parts(send(project(), { workType: 'internal' })), { rate: null, project: { default_work_type: 'internal' }, plan: null, pauseFees: [] });
+  eq('it shows what is saved, and goes back to billable with the hours', parts(send(project({ default_work_type: 'internal' }), { hours: false })), { rate: null, project: { client_time_billing: 'included', default_work_type: 'client' }, plan: null, pauseFees: [] });
+  check('it stays while something else changes', !('default_work_type' in (send(project({ default_work_type: 'internal' }), { email: 'a@b.co' }).project ?? {})));
+  const feeOnly = project({ client_time_billing: 'included', default_work_type: 'internal' });
+  check('set over the API on a project that bills no hours, it is left alone', nothingToSave(send(feeOnly, {})) && !('default_work_type' in (send(feeOnly, { email: 'a@b.co' }).project ?? {})));
   eq('turning billing off sends only that, whatever else was edited', parts(send(project(), { bills: false, hours: false, rate: 1, fixed: true, fixedPrice: 5, fees: false }, { paused: true }, { activeFeeIds: ['f'] })),
     { rate: null, project: { bills_client: false }, plan: null, pauseFees: [] });
   check('switched on then off again on an unbilled project: nothing sent, so the hours field cannot turn it on', nothingToSave(send(project({ bills_client: false, client_time_billing: 'included' }), { bills: false, hours: true })));
   eq('hours on a new client project: billed, hourly, tracked and the rate, all at once',
     parts(send(project({ bills_client: false, client_time_billing: 'included', hourly_rate: null, time_tracking_enabled: false, hourly_tracking: false }), { bills: true, hours: true, rate: 120 }, {}, { plan: plan({ hours_trigger: 'manual' }) })),
-    { rate: 120, project: { bills_client: true, client_time_billing: 'hourly', time_tracking_enabled: true, hourly_tracking: true, hourly_rate: 120 }, plan: null, pauseFees: [] });
+    { rate: 120, project: { time_tracking_enabled: true, hourly_tracking: true, bills_client: true, client_time_billing: 'hourly', hourly_rate: 120 }, plan: null, pauseFees: [] });
   eq('billing back on with a kept schedule drafts from today, not from a date that passed', parts(send(project({ bills_client: false }), { bills: true })),
     { rate: null, project: { bills_client: true }, plan: { starts_on: TODAY }, pauseFees: [] });
   eq('a new trigger leaves its start to the server', send(project({ bills_client: false }), { bills: true }, { hours_trigger: 'reaches_amount', trigger_amount: 500 }).plan, { hours_trigger: 'reaches_amount', trigger_amount: 500 });
@@ -141,7 +149,29 @@ const owner = billingRights(access(['*']));
   const invoicer = billingRights(access(['invoices.read', 'invoices.manage']));
   eq('without the right to the project, only the plan goes out', parts(send(project(), { email: 'x@y.co', rate: 9 }, { payment_terms_days: 7 }, { rights: invoicer })), { rate: null, project: null, plan: { payment_terms_days: 7 }, pauseFees: [] });
 
+  // Time tracking and the budget belong to a project, billed or not.
+  const unbilled = project({ bills_client: false, client_time_billing: 'included' });
+  const row = (p: Project, edits: Partial<BillingDraft>, over: Partial<BillingState> = {}) => send(p, edits, {}, over).project;
+  eq('time tracking is switched for a project nobody is billed for, and that alone is sent', row(unbilled, { track: false }), { time_tracking_enabled: false, hourly_tracking: false });
+  eq('a budget too', [row(unbilled, { budgetType: 'hours', budgetValue: '40' }), row(project({ budget_type: 'amount', budget_value: 5000 }), { budgetValue: '6000.50' })],
+    [{ budget_type: 'hours', budget_value: 40 }, { budget_type: 'amount', budget_value: 6000.5 }]);
+  eq('taken off, both its parts are cleared', row(project({ budget_type: 'hours', budget_value: 40 }), { budgetType: '' }), { budget_type: null, budget_value: null });
+  eq('billing off and a new budget go out together', row(project(), { bills: false, budgetType: 'amount', budgetValue: '900' }), { budget_type: 'amount', budget_value: 900, bills_client: false });
+  eq('hours cannot start being billed with tracking switched off in the same visit', row(project({ bills_client: false }), { bills: true, track: false }), { bills_client: true });
+  const untracked = project({ time_tracking_enabled: false, hourly_tracking: false });
+  check('hours billed with tracking off stay as they are until someone turns it on', nothingToSave(send(untracked, {})) && send(untracked, { track: true }).project?.time_tracking_enabled === true);
+  check('with the Time module off, tracking is left alone', nothingToSave(send(unbilled, { track: false }, {}, { rights: { ...owner, timeOn: false } })));
+  check('without the right to the project, neither is sent', nothingToSave(send(unbilled, { track: false, budgetType: 'hours', budgetValue: '4' }, {}, { rights: { ...owner, project: false } })));
+  eq('a budget needs its number, unless it was saved without one', [
+    send(unbilled, { budgetType: 'amount' }).errors.budget, send(unbilled, { budgetType: 'amount', budgetValue: '.' }).errors.budget, send(project({ budget_type: 'hours', budget_value: null }), {}).errors.budget,
+  ], ['Enter the budget.', 'Enter the budget.', undefined]);
+  const typed = (budgetValue: string) => { const sent = send(unbilled, { budgetType: 'amount', budgetValue }); return sent.errors.budget ?? sent.project?.budget_value; };
+  eq('it is checked as it is stored: to the cent, and within what a budget can hold', [typed('0.001'), typed('12.345'), typed('9999999999'), typed('99999999999')],
+    ['Enter the budget.', 12.35, 9999999999, 'That is more than a budget can hold.']);
+
   const errors = (edits: Partial<BillingDraft>, planEdits: Partial<PlanDraft> = {}, p = project()) => Object.keys(send(p, edits, planEdits).errors);
+  const small = (over: Partial<ProjectBillingPlan>) => send(project(), {}, { min_amount: 500 }, { plan: plan({ hours_trigger: 'every_weeks', weeks_anchor: TODAY, ends_on: null, cap_mode: 'amount', cap_value: 400, ...over }) }).errors.plan ?? '';
+  check('a limit under the smallest draft would never draft', /nothing would be drafted/.test(small({})) && [small({ cap_value: 500 }), small({ cap_mode: 'none' }), small({ hours_trigger: 'reaches_amount', trigger_amount: 900 })].every((text) => text === ''));
   eq('what is missing is named', [
     errors({ rate: '' }), errors({ fixed: true }), errors({ fees: true }), errors({ email: 'nope' }), errors({ taxRate: 101 }), errors({}, { days_of_month: [] }),
     errors({ bills: true, hours: true }, {}, project({ bills_client: false, client_time_billing: 'included', hourly_rate: null })), errors({ bills: false, email: 'nope' }),

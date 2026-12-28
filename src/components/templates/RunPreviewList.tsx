@@ -37,6 +37,9 @@ export function RunPreviewList({ tasks, roles, pastDue = [], addedBy, dimmed = f
     <ol className={`space-y-1.5 transition-opacity ${dimmed ? 'opacity-60' : ''}`}>
       {tasks.map((task) => {
         const added = task.change === 'added';
+        // Steps that start finished or are left out hold nothing up, and a step left out takes its subtasks with it.
+        const out = !!task.starts?.skipped;
+        const waits = task.starts?.finished_on || out ? [] : task.depends_on.flatMap((key) => { const other = tasks.find((x) => x.key === key); return other?.starts?.skipped || other?.starts?.finished_on ? [] : [other?.title ?? key]; });
         return (
           <li key={task.key ?? task.title} className={`rounded-lg px-3 py-2 ${added ? 'bg-brand-500/[0.08] ring-1 ring-inset ring-brand-500/25' : 'bg-white/[0.03]'}`}>
             {added && (
@@ -45,13 +48,13 @@ export function RunPreviewList({ tasks, roles, pastDue = [], addedBy, dimmed = f
               </p>
             )}
             <PlannedRow task={task} roles={roles} past={past.has(pastKey(task))} />
-            {task.depends_on.length > 0 && (
+            {waits.length > 0 && (
               <p className="mt-1 flex items-start gap-1.5 text-[11px] text-zinc-400">
                 <Link2 size={11} className="mt-0.5 flex-shrink-0" aria-hidden="true" />
-                Waits on {task.depends_on.map((key) => tasks.find((x) => x.key === key)?.title ?? key).join(', ')}
+                Waits on {waits.join(', ')}
               </p>
             )}
-            {task.subtasks.length > 0 && (
+            {!out && task.subtasks.length > 0 && (
               <ul className="mt-1.5 space-y-1 border-t border-white/[0.06] pt-1.5">
                 {task.subtasks.map((subtask) => (
                   <li key={subtask.key ?? subtask.title} className="flex items-start gap-1.5 pl-1">
@@ -71,14 +74,15 @@ export function RunPreviewList({ tasks, roles, pastDue = [], addedBy, dimmed = f
 function PlannedRow({ task, roles, small = false, past = false }: { task: PreviewSubtask; roles: TemplateRunPreview['roles']; small?: boolean; past?: boolean }) {
   const priority = PRIORITY_OPTIONS.find((option) => option.value === task.priority);
   const role = task.role ? roles.find((r) => r.key === task.role) : null;
+  if (task.starts?.skipped) return <p className="min-w-0 flex-1 break-words text-sm text-zinc-500"><s>{task.title}</s><span className="ml-2 text-xs">Left out</span></p>;
   return (
     <div className="min-w-0 flex-1">
       <p className={`break-words text-zinc-100 ${small ? 'text-sm' : 'text-sm font-medium'}`}>{task.title}</p>
       <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-zinc-400">
         <span className={`inline-flex items-center gap-1 ${past ? 'text-amber-300' : ''}`}>
           <CalendarDays size={11} aria-hidden="true" />
-          {task.start_date && `Starts ${shortDate(task.start_date)} · `}
-          {task.due_date ? `Due ${shortDate(task.due_date)}${past ? ', before today' : ''}` : 'No due date'}
+          {task.starts?.finished_on ? `Finished ${shortDate(task.starts.finished_on)}` : task.start_date && `Starts ${shortDate(task.start_date)} · `}
+          {task.starts?.finished_on ? null : task.due_date ? `Due ${shortDate(task.due_date)}${past ? ', before today' : ''}` : 'No due date'}
         </span>
         {task.milestone && <span>Milestone</span>}
         {!!task.buffer_days && <span>{task.buffer_days} {task.buffer_days === 1 ? 'day' : 'days'} of buffer</span>}
@@ -94,13 +98,12 @@ function PlannedRow({ task, roles, small = false, past = false }: { task: Previe
   );
 }
 
-/** One note per planned task due before today, so nobody creates overdue work without seeing it. */
 /**
  * Dates in a run that do not add up (key dates out of order, a task due
  * before what it waits on), said plainly before anyone creates it: the same
  * amber note as past due dates, one line each.
  */
-export function DateWarnings({ items, reflow = false }: { items: readonly TemplateDateWarning[]; reflow?: boolean }) {
+export function DateWarnings({ items }: { items: readonly TemplateDateWarning[] }) {
   if (!items.length) return null;
   const order = items.some((item) => item.code === 'key_dates_out_of_order');
   const late = new Set(items.filter((item) => item.code === 'due_before_dependency').map(item => item.keys[0])).size;
@@ -116,11 +119,12 @@ export function DateWarnings({ items, reflow = false }: { items: readonly Templa
       <ul className="mt-1 space-y-0.5 pl-[19px]">
         {items.map((item) => <li key={`${item.code}:${item.keys.join('>')}`} className="break-words">{item.message}.</li>)}
       </ul>
-      <p className="mt-1 pl-[19px]">{reflow ? 'Resolve the conflicts before applying. Fixed dates can only change on the task.' : 'You can still create it. Change the dates if needed.'}</p>
+      <p className="mt-1 pl-[19px]">You can still create it. Change the dates if needed.</p>
     </div>
   );
 }
 
+/** One note per planned task due before today, so nobody creates overdue work without seeing it. */
 export function PastDueNotes({ items }: { items: readonly TemplatePastDue[] }) {
   if (!items.length) return null;
   return (

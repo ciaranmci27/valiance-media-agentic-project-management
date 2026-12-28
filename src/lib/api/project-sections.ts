@@ -115,7 +115,7 @@ async function requireProject(service: SupabaseClient, caller: AgentCaller, proj
   return data as { id: string; name: string };
 }
 
-async function loadRow(service: SupabaseClient, caller: AgentCaller, projectId: string, initiativeId: string): Promise<Row> {
+export async function loadProjectSectionRow(service: SupabaseClient, caller: AgentCaller, projectId: string, initiativeId: string): Promise<Row> {
   await requireProject(service, caller, projectId);
   if (!UUID.test(initiativeId)) throw notFound('Section');
   const { data, error } = await service.from('initiatives').select(PROJECT_SECTION_COLUMNS)
@@ -173,7 +173,7 @@ function ownerOf(row: Row, named: Map<string, ProjectSectionOwner>): ProjectSect
   return null;
 }
 
-async function idsIn<T>(ids: string[], read: (chunk: string[]) => PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
+export async function idsIn<T>(ids: string[], read: (chunk: string[]) => PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
   const out: T[] = [];
   for (let i = 0; i < ids.length; i += 100) {
     const { data, error } = await read(ids.slice(i, i + 100));
@@ -379,7 +379,7 @@ export async function projectSectionTemplateRun(service: SupabaseClient, initiat
  * made it (null when none did), and what the reader may do. `more` says how many were left out.
  */
 export async function getProjectSection(service: SupabaseClient, caller: AgentCaller, projectId: string, initiativeId: string): Promise<ProjectSectionDetail> {
-  const row = await loadRow(service, caller, projectId, initiativeId);
+  const row = await loadProjectSectionRow(service, caller, projectId, initiativeId);
   const log = canUseLog(caller);
   const brief = readsBrief(caller);
   const [[view], openIssues, recent, pinned, templateRun] = await Promise.all([
@@ -407,7 +407,7 @@ export async function getProjectSection(service: SupabaseClient, caller: AgentCa
 
 /** One section as lists show it (the header alone). */
 export async function getProjectSectionView(service: SupabaseClient, caller: AgentCaller, projectId: string, initiativeId: string): Promise<ProjectSectionView> {
-  const row = await loadRow(service, caller, projectId, initiativeId);
+  const row = await loadProjectSectionRow(service, caller, projectId, initiativeId);
   return (await present(service, caller, [row]))[0];
 }
 
@@ -436,24 +436,14 @@ function checkHealth(status: ProjectSection['status'], health: ProjectSection['h
   }
 }
 
-/**
- * Creates a section in a project (initiatives.manage). Shared by the app, API, MCP and templates.
- * It goes last in the project's order unless sort_order says otherwise.
- */
-export async function createProjectSection(service: SupabaseClient, caller: AgentCaller, projectId: string, input: CreateProjectSectionInput): Promise<ProjectSectionView> {
+/** A new section's columns once the caller may make it and its details check out (its place in the order is the writer's). */
+export async function newProjectSectionRow(service: SupabaseClient, caller: AgentCaller, projectId: string, input: Omit<CreateProjectSectionInput, 'sort_order'>): Promise<Row> {
   await requireProject(service, caller, projectId);
   requireEdit(caller);
   const status = input.status ?? 'planned';
   checkHealth(status, input.health);
   await checkOwner(service, input);
-  let sortOrder = input.sort_order;
-  if (sortOrder === undefined) {
-    const { data, error } = await service.from('initiatives').select('sort_order').eq('project_id', projectId).is('deleted_at', null)
-      .order('sort_order', { ascending: false }).limit(1).maybeSingle();
-    if (error) fail(error);
-    sortOrder = data ? ((data as Row).sort_order ?? 0) + 1 : 0;
-  }
-  const { data, error } = await service.from('initiatives').insert({
+  return {
     project_id: projectId,
     name: input.name,
     description: input.description ?? '',
@@ -463,9 +453,25 @@ export async function createProjectSection(service: SupabaseClient, caller: Agen
     health: input.health ?? null,
     start_date: input.start_date ?? null,
     target_date: input.target_date ?? null,
-    sort_order: sortOrder,
     created_by: caller.memberId,
-  }).select(PROJECT_SECTION_COLUMNS).single();
+  };
+}
+
+/**
+ * Creates a section in a project (initiatives.manage). Shared by the app, API and MCP; a template's run
+ * writes its section with its tasks (newProjectSectionRow).
+ * It goes last in the project's order unless sort_order says otherwise.
+ */
+export async function createProjectSection(service: SupabaseClient, caller: AgentCaller, projectId: string, input: CreateProjectSectionInput): Promise<ProjectSectionView> {
+  const row = await newProjectSectionRow(service, caller, projectId, input);
+  let sortOrder = input.sort_order;
+  if (sortOrder === undefined) {
+    const { data, error } = await service.from('initiatives').select('sort_order').eq('project_id', projectId).is('deleted_at', null)
+      .order('sort_order', { ascending: false }).limit(1).maybeSingle();
+    if (error) fail(error);
+    sortOrder = data ? ((data as Row).sort_order ?? 0) + 1 : 0;
+  }
+  const { data, error } = await service.from('initiatives').insert({ ...row, sort_order: sortOrder }).select(PROJECT_SECTION_COLUMNS).single();
   if (error) fail(error);
   return (await present(service, caller, [data as Row]))[0];
 }
@@ -482,7 +488,7 @@ export async function updateProjectSection(
   initiativeId: string,
   input: UpdateProjectSectionInput,
 ): Promise<{ before: ProjectSectionView; initiative: ProjectSectionView }> {
-  const row = await loadRow(service, caller, projectId, initiativeId);
+  const row = await loadProjectSectionRow(service, caller, projectId, initiativeId);
   requireEdit(caller);
   const status = input.status ?? row.status;
   // Leaving active clears a health nobody resent (the database does the same).
@@ -525,7 +531,7 @@ function requireTrash(caller: AgentCaller, row: Row): void {
  * section until it is restored. Its log goes out of reach with it.
  */
 export async function trashProjectSection(service: SupabaseClient, caller: AgentCaller, projectId: string, initiativeId: string): Promise<ProjectSectionView> {
-  const row = await loadRow(service, caller, projectId, initiativeId);
+  const row = await loadProjectSectionRow(service, caller, projectId, initiativeId);
   requireTrash(caller, row);
   const [view] = await present(service, caller, [row]);
   await trashForApi(service, 'initiatives', initiativeId, caller.memberId, 'Section');
@@ -574,7 +580,7 @@ export async function listEntries(
   initiativeId: string,
   filters: EntryFilters,
 ): Promise<{ rows: ProjectSectionEntryView[]; total: number }> {
-  await loadRow(service, caller, projectId, initiativeId);
+  await loadProjectSectionRow(service, caller, projectId, initiativeId);
   requireLog(caller);
   let query = service.from('initiative_entries').select(ENTRY_COLUMNS, { count: 'exact' }).eq('initiative_id', initiativeId).is('deleted_at', null);
   if (filters.kind) query = query.eq('kind', filters.kind);
@@ -603,7 +609,7 @@ export async function addEntry(
   initiativeId: string,
   input: CreateProjectSectionEntryInput,
 ): Promise<ProjectSectionEntryView> {
-  await loadRow(service, caller, projectId, initiativeId);
+  await loadProjectSectionRow(service, caller, projectId, initiativeId);
   requireLog(caller);
   await checkEntryTask(service, input.task_id, projectId);
   const { data, error } = await service.from('initiative_entries').insert({
@@ -619,7 +625,7 @@ export async function addEntry(
 }
 
 async function loadEntry(service: SupabaseClient, caller: AgentCaller, projectId: string, initiativeId: string, entryId: string): Promise<Row> {
-  await loadRow(service, caller, projectId, initiativeId);
+  await loadProjectSectionRow(service, caller, projectId, initiativeId);
   requireLog(caller);
   if (!UUID.test(entryId)) throw notFound('Log entry');
   const { data, error } = await service.from('initiative_entries').select(ENTRY_COLUMNS)

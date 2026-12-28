@@ -88,15 +88,15 @@ export const TYPED_NARRATION: Readonly<Record<string, string>> = {
 /** The past tense of each progress label's first word: a generic line reads "<Past> <rest>". */
 const PAST: Readonly<Record<string, string>> = {
   Accepting: 'Accepted', Adding: 'Added', Answering: 'Answered', Applying: 'Applied', Approving: 'Approved', Archiving: 'Archived',
-  Asking: 'Asked', Binding: 'Bound', Cancelling: 'Cancelled', Changing: 'Changed', Checking: 'Checked', Claiming: 'Claimed',
+  Asking: 'Asked', Binding: 'Bound', Bringing: 'Brought', Cancelling: 'Cancelled', Changing: 'Changed', Checking: 'Checked', Claiming: 'Claimed',
   Clearing: 'Cleared', Confirming: 'Confirmed', Converting: 'Converted', Correcting: 'Corrected', Creating: 'Created', Deciding: 'Decided', Declining: 'Declined',
   Delegating: 'Delegated', Deleting: 'Deleted', Dismissing: 'Dismissed', Drafting: 'Drafted', Extending: 'Extended', Finishing: 'Finished',
   Forgetting: 'Forgot', Handing: 'Handed', Ignoring: 'Ignored', Importing: 'Imported', Joining: 'Joined',
   Labelling: 'Labelled', Linking: 'Linked', Logging: 'Logged', Making: 'Made', Mapping: 'Mapped', Marking: 'Marked', Moving: 'Moved',
   Notifying: 'Notified', Pausing: 'Paused', Posting: 'Posted', Previewing: 'Previewed', Provisioning: 'Provisioned', Recording: 'Recorded',
-  Reflowing: 'Reflowed', Reopening: 'Reopened', Rejecting: 'Rejected', Releasing: 'Released', Removing: 'Removed', Reordering: 'Reordered', Replying: 'Replied',
+  Reflowing: 'Reflowed', Reopening: 'Reopened', Rejecting: 'Rejected', Releasing: 'Released', Removing: 'Removed', Renaming: 'Renamed', Reordering: 'Reordered', Replying: 'Replied',
   Reporting: 'Reported', Requesting: 'Requested', Requeueing: 'Requeued', Resending: 'Resent', Resolving: 'Resolved', Restoring: 'Restored',
-  Resuming: 'Resumed', Retiring: 'Retired', Reviewing: 'Reviewed', Revoking: 'Revoked', Rotating: 'Rotated', Running: 'Ran', Saving: 'Saved',
+  Resuming: 'Resumed', Retiring: 'Retired', Reviewing: 'Reviewed', Revoking: 'Revoked', Rotating: 'Rotated', Running: 'Ran', Saving: 'Saved', Saying: 'Said',
   Scheduling: 'Scheduled', Sending: 'Sent', Setting: 'Set', Sharing: 'Shared', Showing: 'Showed', Snoozing: 'Snoozed', Starting: 'Started',
   Stopping: 'Stopped', Submitting: 'Submitted', Unarchiving: 'Unarchived', Undoing: 'Undid', Unlinking: 'Unlinked', Unmapping: 'Unmapped',
   Unsnoozing: 'Unsnoozed', Updating: 'Updated', Withdrawing: 'Withdrew', Writing: 'Wrote',

@@ -1,25 +1,40 @@
+import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { projectDays } from '@/lib/working-days';
+import { readWorkspaceDays } from './working-days';
 import {
-  assignTemplateKeys, isCalendarDate, issuesFromZod, keyDatesOf, mainKeyDate, missingValues, pastDueOf, planRun, plannedDateIssues, RUNNER, runDateWarnings, taskCount,
-  TEMPLATE_FIELD_KEY, templateDocumentSchema, templateIssue, templateIssues, templateWarnings, templatePatchSchema, templateScope,
-  type PlannedTask, type RunTaskTemplateInput, type TaskTemplateRunResult, type TaskTemplateRunView, type TaskTemplateSummary,
+  assignTemplateKeys, expectedVersionSchema, isCalendarDate, issuesFromZod, keyDatesOf, mainKeyDate, missingValues, ownerRoleOf, plannedDateIssues, runInputs, RUNNER, runDatesOf, taskCount,
+  TEMPLATE_FIELD_KEY, templateDocumentSchema, templateIssue, templateIssues, templateWarnings, templatePatchSchema, templateScope, withoutSteps,
+  type PlannedTask, type PreviewTaskTemplateInput, type RunTaskTemplateInput, type TaskTemplateRunResult, type TaskTemplateRunView, type TaskTemplateSummary,
   type TaskTemplateView, type TemplateField, type TemplateIssue, type TemplateKeyDate, type TemplateRole,
-  type TemplateDateWarning, type TemplatePastDue, type TemplateRunProjectSection, type TemplateRunVia, type TemplateScope, type TemplateTask,
+  type TemplateDateNote, type TemplateDateWarning, type TemplatePastDue, type TemplateRunProjectSection, type TemplateRunVia, type TemplateScope, type TemplateTask,
+  type RunDates,
 } from '@/lib/task-templates';
+import type { DayOff, TemplateInput } from '@/lib/template-dates';
+import { planStart, startOutlook, workingDayFor, type StartOutlook, type StepStart } from '@/lib/template-run';
+import { MONDAY_TO_FRIDAY, type WorkingDays } from '@/lib/work-calendar';
+import { repeatsLabel } from '@/lib/schedules';
+import type { SchedulesAtRisk, StoppedSchedules } from '@/lib/template-ui';
 import { toLocalDateString } from '@/lib/date-utils';
-import { moveToTrash } from '@/lib/supabase/trash';
-import { accessAllowsProject, resolveMemberAccess } from './access';
+import { deliverDueNotifications } from '@/lib/notification-delivery';
+import { accessAllows, accessAllowsProject, resolveMemberAccess } from './access';
 import { callerChannel, callerHolds, type AgentCaller } from './agent-owners';
 import { agentIdsAmong, mayGiveAgentWork, workGiverOf } from './agent-access';
 import { loadMemberRules } from './agent-rules';
 import { requireAssistantSwitch } from './assistant';
-import { insertTask } from '@/lib/supabase/queries';
+import { newTaskColumns } from '@/lib/supabase/queries';
 import { subtaskRuleError } from './subtasks';
 import { sanitizeSearch } from './pagination';
 import { assertProjectWritable } from './request-gate';
 import { trashForApi } from './trash';
-import { createProjectSection } from './project-sections';
+import { newProjectSectionRow } from './project-sections';
+import { afterResponse } from './after-response';
+import { hasLiveTemplates, liveColumns, liveRow } from './live-templates';
+import { readAll } from './read-all';
+import { isGuestReader } from '@/lib/team/guest-reach';
 import { ApiError, forbidden, notFound } from './errors';
+import { notifyPaused } from './schedules';
 import { readPage } from './pagination';
 
 /**
@@ -44,12 +59,14 @@ import { readPage } from './pagination';
  *   tasks.manage_all (assigning others); assignees and default role members
  *   written in the template stand, since its author chose them. It makes the
  *   run's section when asked (create_initiative true; off by default,
- *   so existing callers see no change), saves every task through save_task (so
- *   activity, task events and task.created webhooks follow as for any task),
- *   carries dependencies into task dependencies, then records the run and
- *   its task links in one transaction. If anything fails, the tasks and the
- *   section go to Trash and nothing is recorded, so a retry never doubles
- *   a playbook. previewTemplateRun is the same plan, writing nothing.
+ *   so existing callers see no change) and saves every task through save_task
+ *   (so activity, task events and task.created webhooks follow as for any
+ *   task) with its dependencies and the run itself, in one transaction: a
+ *   failure leaves nothing, and the same request sent again answers the run
+ *   it made. previewTemplateRun is the same plan, writing nothing.
+ * - Every version of a template is kept (template-versions.ts). A change
+ *   names the version it was made on (expected_version), so a stale save is
+ *   refused instead of wiping someone else's.
  * - A draft (template-drafts.ts) plans from the template as it saw it (its
  *   snapshot) with the steps it adds and removes; approved, it is made here
  *   as the person who approved it, every role map and added step checked
@@ -62,8 +79,8 @@ import { readPage } from './pagination';
 type Row = Record<string, any>;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const SUMMARY_COLUMNS = 'id, name, description, project_id, fields, items, key_dates, roles, guidance, version, created_by, created_at, updated_at';
-export const RUN_COLUMNS = 'id, template_id, template_version, snapshot, project_id, run_by, via, schedule_id, start_date, field_values, task_ids, key_dates, role_members, initiative_id, created_at';
+const SUMMARY_COLUMNS = 'id, name, description, project_id, group_id, fields, items, key_dates, roles, inputs, day_off, guidance, version, created_by, updated_by, created_at, updated_at';
+export const RUN_COLUMNS = 'id, template_id, template_version, snapshot, project_id, run_by, via, schedule_id, start_date, field_values, task_ids, key_dates, inputs, role_members, initiative_id, created_at';
 
 /** A database without the template tables or the templates v2 columns yet (new code before its migration). */
 export const missingTemplatesSchema = (error: { code?: string; message?: string } | null | undefined) =>
@@ -71,7 +88,7 @@ export const missingTemplatesSchema = (error: { code?: string; message?: string 
     || /task_template.*(does not exist|schema cache)|record_task_template_run/i.test(error.message ?? ''));
 
 export const templatesMigrationPending = () => new ApiError(503, 'SERVICE_UNAVAILABLE',
-  'Task templates work once the database updates 20261125000300_task_templates.sql and 20261126000200_templates_v2.sql are applied', { reason: 'migration_pending' });
+  'Task templates need the latest database update. Apply it (npm run db:migrate), then try again.', { reason: 'migration_pending' });
 
 function fail(error: { code?: string; message?: string } | null | undefined): never {
   if (missingTemplatesSchema(error)) throw templatesMigrationPending();
@@ -79,7 +96,7 @@ function fail(error: { code?: string; message?: string } | null | undefined): ne
 }
 
 /** Subtasks saved at once: enough to finish a 200-task playbook in a few seconds, few enough to be gentle on the database. */
-const SUBTASK_BATCH = 10;
+const dayOf = (value: unknown): string | null => (typeof value === 'string' && value.length >= 10 ? value.slice(0, 10) : value instanceof Date ? value.toISOString().slice(0, 10) : null);
 
 const unprocessable = (message: string, details: Record<string, unknown>) => new ApiError(422, 'VALIDATION_ERROR', message, details);
 
@@ -115,8 +132,10 @@ const publicIssues = (errors: TemplateIssue[]) => errors.map(({ segments: _segme
 
 // ── Who may do what ─────────────────────────────────────────────────────
 
-const reaches = (caller: AgentCaller, projectId: string) => accessAllowsProject(caller.access, projectId, callerChannel(caller));
-const readsAllProjects = (caller: AgentCaller) => callerHolds(caller, 'projects.read_all');
+export const reaches = (caller: AgentCaller, projectId: string) => accessAllowsProject(caller.access, projectId, callerChannel(caller));
+/** Every project is in reach, by the same rule as one project and the task list: what a key's owner can open. */
+export const readsAllProjects = (caller: AgentCaller) => accessAllows(caller.access, 'projects.read_all', callerChannel(caller));
+export const reachableProjects = (caller: AgentCaller) => caller.access.project_ids.filter((id) => UUID.test(id) && reaches(caller, id));
 
 /** May manage the company-wide library (and any project's templates it can open). */
 export function canManageTemplates(caller: AgentCaller): boolean {
@@ -160,7 +179,7 @@ function requireWrite(caller: AgentCaller, projectId: string | null): void {
   });
 }
 
-function requireRead(caller: AgentCaller): void {
+export function requireRead(caller: AgentCaller): void {
   if (canManageTemplates(caller) || canRunTemplates(caller)) return;
   throw forbidden('Templates are for members who may create tasks', {
     reason: 'missing_permission', needs: 'tasks.create',
@@ -173,6 +192,7 @@ function requireRead(caller: AgentCaller): void {
 const itemsOf = (row: Row): TemplateTask[] => assignTemplateKeys(Array.isArray(row.items) ? row.items as TemplateTask[] : []);
 const fieldsOf = (row: Row): TemplateField[] => (Array.isArray(row.fields) ? row.fields as TemplateField[] : []);
 const keyDatesOfRow = (row: Row): TemplateKeyDate[] => keyDatesOf(Array.isArray(row.key_dates) ? row.key_dates as TemplateKeyDate[] : null);
+const inputsOf = (row: Row): TemplateInput[] => (Array.isArray(row.inputs) ? row.inputs as TemplateInput[] : []);
 const rolesOf = (row: Row): TemplateRole[] => (Array.isArray(row.roles) ? row.roles as TemplateRole[] : []);
 
 export async function projectNames(service: SupabaseClient, ids: (string | null)[]): Promise<Map<string, string>> {
@@ -181,6 +201,16 @@ export async function projectNames(service: SupabaseClient, ids: (string | null)
   const { data, error } = await service.from('projects').select('id, name').in('id', unique).is('deleted_at', null);
   if (error) throw error;
   return new Map(((data ?? []) as { id: string; name: string }[]).map((p) => [p.id, p.name]));
+}
+
+/** Template groups by id, with their names. One in Trash groups nothing. */
+export async function groupNamesOf(service: SupabaseClient, ids: (string | null | undefined)[]): Promise<Map<string, string>> {
+  const unique = [...new Set(ids.filter((id): id is string => !!id))];
+  if (!unique.length) return new Map();
+  const { data, error } = await service.from('template_groups').select('id, name').in('id', unique).is('deleted_at', null);
+  // Before the database update no template is in one.
+  if (error) { if (missingTemplatesSchema(error)) return new Map(); throw error; }
+  return new Map(((data ?? []) as { id: string; name: string }[]).map((group) => [group.id, group.name]));
 }
 
 export async function memberNames(service: SupabaseClient, ids: (string | null)[]): Promise<Map<string, string>> {
@@ -201,16 +231,27 @@ export async function activeMembers(service: SupabaseClient, ids: (string | null
     .filter((m) => (m.status ?? 'active') === 'active').map((m) => [m.id, m.name]));
 }
 
-async function runStats(service: SupabaseClient, ids: string[]): Promise<Map<string, { runs: number; last_run_at: string | null }>> {
+/** How often each template was used, in the projects the caller can open. A guest is never told. */
+async function runStats(service: SupabaseClient, caller: AgentCaller, ids: string[]): Promise<Map<string, { runs: number; last_run_at: string | null }>> {
   const out = new Map<string, { runs: number; last_run_at: string | null }>();
-  if (!ids.length) return out;
-  const { data, error } = await service.from('task_template_run_stats').select('template_id, runs, last_run_at').in('template_id', ids);
-  if (error) fail(error);
-  for (const row of (data ?? []) as Row[]) out.set(row.template_id, { runs: row.runs, last_run_at: row.last_run_at ?? null });
+  if (!ids.length || isGuestReader(caller.access)) return out;
+  // Until the database is updated there is only the count over every project.
+  const byProject = await hasLiveTemplates(service);
+  const reachable = byProject && !readsAllProjects(caller) ? reachableProjects(caller) : null;
+  if (reachable && !reachable.length) return out;
+  const rows = await readAll<Row>((from, to) => {
+    if (!byProject) return service.from('task_template_run_stats').select('template_id, runs, last_run_at').in('template_id', ids).order('template_id').range(from, to);
+    const query = service.from('task_template_project_run_stats').select('template_id, runs, last_run_at').in('template_id', ids);
+    return (reachable ? query.in('project_id', reachable) : query).order('template_id').order('project_id').range(from, to);
+  });
+  for (const row of rows) {
+    const seen = out.get(row.template_id);
+    out.set(row.template_id, { runs: (seen?.runs ?? 0) + row.runs, last_run_at: [seen?.last_run_at, row.last_run_at].filter(Boolean).sort().at(-1) ?? null });
+  }
   return out;
 }
 
-function summary(caller: AgentCaller, row: Row, projects: Map<string, string>, stats: { runs: number; last_run_at: string | null } | undefined): TaskTemplateSummary {
+function summary(caller: AgentCaller, row: Row, projects: Map<string, string>, groups: Map<string, string>, stats: { runs: number; last_run_at: string | null } | undefined): TaskTemplateSummary {
   const items = Array.isArray(row.items) ? row.items as TemplateTask[] : [];
   const projectId = (row.project_id as string | null) ?? null;
   return {
@@ -219,10 +260,13 @@ function summary(caller: AgentCaller, row: Row, projects: Map<string, string>, s
     description: row.description ?? '',
     project_id: projectId,
     project_name: projectId ? projects.get(projectId) ?? null : null,
+    group: groups.has(row.group_id) ? { id: row.group_id, name: groups.get(row.group_id)! } : null,
     scope: templateScope(projectId),
     can_edit: canWriteTemplate(caller, projectId),
     key_dates: keyDatesOfRow(row),
     roles: rolesOf(row),
+    inputs: inputsOf(row),
+    day_off: (row.day_off as DayOff | null) ?? null,
     fields: fieldsOf(row),
     item_count: items.length,
     task_count: taskCount(items),
@@ -243,6 +287,8 @@ export interface TemplateFilters {
   project_id?: string | null;
   /** project: only templates that belong to a project; workspace: only company-wide ones. */
   scope?: TemplateScope | null;
+  /** Only templates in this group. */
+  group_id?: string | null;
   offset: number;
   limit: number;
 }
@@ -252,19 +298,20 @@ export function templateFiltersFrom(searchParams: URLSearchParams): Omit<Templat
   if (projectId && !UUID.test(projectId)) {
     throw unprocessable('project_id must be a uuid', { reason: 'invalid_filter' });
   }
+  const groupId = searchParams.get('group_id');
+  if (groupId && !UUID.test(groupId)) throw unprocessable('group_id must be a uuid', { reason: 'invalid_filter' });
   const scope = searchParams.get('scope');
   if (scope && scope !== 'project' && scope !== 'workspace') {
     throw unprocessable('scope is project or workspace', { reason: 'invalid_filter', fields: { scope: 'Use project or workspace.' } });
   }
-  return { search: searchParams.get('search'), project_id: projectId, scope: (scope as TemplateScope | null) ?? null };
+  return { search: searchParams.get('search'), project_id: projectId, group_id: groupId, scope: (scope as TemplateScope | null) ?? null };
 }
 
-/** The templates the caller may read, by name, paged (without their tasks). */
-export async function listTemplates(service: SupabaseClient, caller: AgentCaller, filters: TemplateFilters): Promise<{ rows: TaskTemplateSummary[]; total: number }> {
-  requireRead(caller);
-  let query = service.from('task_templates').select(SUMMARY_COLUMNS, { count: 'exact' }).is('deleted_at', null);
+/** The templates a caller may read, as a query to go on with. Null: none. */
+async function readableTemplates(service: SupabaseClient, caller: AgentCaller, columns: string, filters: Pick<TemplateFilters, 'project_id' | 'scope'>) {
+  let query = service.from('task_templates').select(columns, { count: 'exact' }).is('deleted_at', null);
   if (filters.project_id) {
-    if (!reaches(caller, filters.project_id)) return { rows: [], total: 0 };
+    if (!reaches(caller, filters.project_id)) return null;
     if (filters.scope === 'project') query = query.eq('project_id', filters.project_id);
     else if (filters.scope === 'workspace') query = query.is('project_id', null);
     else query = query.or(`project_id.is.null,project_id.eq.${filters.project_id}`);
@@ -273,15 +320,35 @@ export async function listTemplates(service: SupabaseClient, caller: AgentCaller
     else if (filters.scope === 'project') query = query.not('project_id', 'is', null);
     if (!readsAllProjects(caller) && filters.scope !== 'workspace') {
       // A project's template shows only to whoever can open its project.
-      const reachable = caller.access.project_ids.filter((id) => UUID.test(id) && reaches(caller, id));
+      const reachable = reachableProjects(caller);
       if (filters.scope === 'project') {
-        if (!reachable.length) return { rows: [], total: 0 };
+        if (!reachable.length) return null;
         query = query.in('project_id', reachable);
       } else {
         query = reachable.length ? query.or(`project_id.is.null,project_id.in.(${reachable.join(',')})`) : query.is('project_id', null);
       }
     }
   }
+  // A project in Trash takes its templates with it; restoring it brings them back.
+  const { data: hidden, error: hiddenError } = await service.from('task_templates').select('id, project:projects!inner(id)')
+    .is('deleted_at', null).not('project.deleted_at', 'is', null); // includes-deleted: finds the ones to leave out
+  if (hiddenError) fail(hiddenError);
+  return { query: hidden?.length ? query.not('id', 'in', `(${(hidden as Row[]).map((row) => row.id).join(',')})`) : query };
+}
+
+/** The group each template a caller may read is in, for those in one. */
+export async function groupedTemplates(service: SupabaseClient, caller: AgentCaller): Promise<{ id: string; group_id: string }[]> {
+  const readable = await readableTemplates(service, caller, 'id, group_id', {});
+  return readable ? readAll((from, to) => readable.query.not('group_id', 'is', null).order('id').range(from, to)) : [];
+}
+
+/** The templates the caller may read, by name, paged (without their tasks). */
+export async function listTemplates(service: SupabaseClient, caller: AgentCaller, filters: TemplateFilters): Promise<{ rows: TaskTemplateSummary[]; total: number }> {
+  requireRead(caller);
+  const readable = await readableTemplates(service, caller, await liveColumns(service, SUMMARY_COLUMNS), filters);
+  if (!readable || (filters.group_id && !(await groupNamesOf(service, [filters.group_id])).size)) return { rows: [], total: 0 };
+  let { query } = readable;
+  if (filters.group_id) query = query.eq('group_id', filters.group_id);
   const search = filters.search ? sanitizeSearch(filters.search.trim()) : '';
   if (search) query = query.ilike('name', `%${search}%`);
   // In a project, its own templates come first, then the company's.
@@ -289,19 +356,23 @@ export async function listTemplates(service: SupabaseClient, caller: AgentCaller
   const { data, count, error } = await readPage(query.order('name').order('id'), filters);
   if (error) fail(error);
   const rows = (data ?? []) as Row[];
-  const [projects, stats] = await Promise.all([projectNames(service, rows.map((r) => r.project_id)), runStats(service, rows.map((r) => r.id))]);
-  return { rows: rows.map((row) => summary(caller, row, projects, stats.get(row.id))), total: count ?? rows.length };
+  const [projects, groups, stats] = await Promise.all([projectNames(service, rows.map((r) => r.project_id)), groupNamesOf(service, rows.map((r) => r.group_id)), runStats(service, caller, rows.map((r) => r.id))]);
+  return { rows: rows.map((row) => summary(caller, row, projects, groups, stats.get(row.id))), total: count ?? rows.length };
 }
 
 export async function loadTemplateRow(service: SupabaseClient, caller: AgentCaller, templateId: string): Promise<Row> {
   requireRead(caller);
   if (!UUID.test(templateId)) throw notFound('Template');
-  const { data, error } = await service.from('task_templates').select(SUMMARY_COLUMNS).eq('id', templateId).is('deleted_at', null).maybeSingle();
+  const { data, error } = await service.from('task_templates').select(await liveColumns(service, SUMMARY_COLUMNS)).eq('id', templateId).is('deleted_at', null).maybeSingle();
   if (error) fail(error);
   // In Trash, in a project out of reach, and missing read the same.
   if (!data) throw notFound('Template');
   const row = data as Row;
   if (row.project_id && !reaches(caller, row.project_id)) throw notFound('Template');
+  // It left the library with its project, so it does not open, save or run either.
+  if (row.project_id && !(await projectNames(service, [row.project_id])).has(row.project_id)) {
+    throw new ApiError(404, 'NOT_FOUND', 'This template\'s project is in Trash. Restore the project to use the template again.', { reason: 'project_in_trash' });
+  }
   return row;
 }
 
@@ -311,11 +382,11 @@ export async function getTemplate(service: SupabaseClient, caller: AgentCaller, 
 }
 
 async function viewOf(service: SupabaseClient, caller: AgentCaller, row: Row): Promise<TaskTemplateView> {
-  const [projects, stats, names] = await Promise.all([
-    projectNames(service, [row.project_id]), runStats(service, [row.id]), memberNames(service, [row.created_by]),
+  const [projects, groups, stats, names] = await Promise.all([
+    projectNames(service, [row.project_id]), groupNamesOf(service, [row.group_id]), runStats(service, caller, [row.id]), memberNames(service, [row.created_by]),
   ]);
   return {
-    ...summary(caller, row, projects, stats.get(row.id)),
+    ...summary(caller, row, projects, groups, stats.get(row.id)),
     items: itemsOf(row),
     guidance: row.guidance ?? '',
     created_by_name: row.created_by ? names.get(row.created_by) ?? null : null,
@@ -332,6 +403,8 @@ export interface TemplateContent {
   guidance: string;
   key_dates: TemplateKeyDate[];
   roles: TemplateRole[];
+  inputs: TemplateInput[];
+  day_off: DayOff | null;
   fields: TemplateField[];
   items: TemplateTask[];
 }
@@ -346,7 +419,7 @@ export interface TemplateCheck {
 
 const contentOfView = (view: TaskTemplateView): TemplateContent => ({
   name: view.name, description: view.description, project_id: view.project_id, guidance: view.guidance ?? '',
-  key_dates: view.key_dates ?? keyDatesOf(null), roles: view.roles ?? [], fields: view.fields, items: view.items,
+  key_dates: view.key_dates ?? keyDatesOf(null), roles: view.roles ?? [], inputs: view.inputs ?? [], day_off: view.day_off ?? null, fields: view.fields, items: view.items,
 });
 
 /**
@@ -368,7 +441,7 @@ export async function checkTemplate(service: SupabaseClient, caller: AgentCaller
     const parsed = templatePatchSchema.safeParse(body);
     if (!parsed.success) errors.push(...issuesFromZod(parsed.error));
     if (!Object.values(body).some((value) => value !== undefined)) {
-      errors.push(templateIssue([], 'required', 'Send at least one field to change', 'Send only what changes: name, description, project_id, guidance, key_dates, roles, fields or items.'));
+      errors.push(templateIssue([], 'required', 'Send at least one field to change', 'Send only what changes: name, description, project_id, guidance, key_dates, roles, inputs, day_off, fields or items.'));
     }
     const current = contentOfView(before);
     // The rules read the template as it would be once changed.
@@ -387,7 +460,7 @@ export async function checkTemplate(service: SupabaseClient, caller: AgentCaller
       const value = parsed.data;
       content = {
         name: value.name, description: value.description ?? '', project_id: value.project_id ?? null, guidance: value.guidance ?? '',
-        key_dates: keyDatesOf(value.key_dates), roles: value.roles ?? [], fields: value.fields ?? [], items: assignTemplateKeys(value.items),
+        key_dates: keyDatesOf(value.key_dates), roles: value.roles ?? [], inputs: value.inputs ?? [], day_off: value.day_off ?? null, fields: value.fields ?? [], items: assignTemplateKeys(value.items),
       };
       changes = content;
     }
@@ -436,6 +509,10 @@ export interface TemplateValidation {
   template: (TemplateContent & { scope: TemplateScope; task_count: number }) | null;
   /** Whether the caller may save it where it is scoped. */
   can_save: boolean;
+  /** Moving it to one project stops its live schedules elsewhere: which ones (null when it does not move, or stops none). */
+  stops_schedules: StoppedSchedules | null;
+  /** Live schedules that could no longer run after this change, each with what it would miss (null when none). */
+  schedules_at_risk: SchedulesAtRisk | null;
 }
 
 /**
@@ -445,18 +522,36 @@ export interface TemplateValidation {
 export async function validateTemplate(service: SupabaseClient, caller: AgentCaller, raw: unknown, templateId?: string | null): Promise<TemplateValidation> {
   requireSomeWrite(caller);
   const before = templateId ? await getTemplate(service, caller, templateId) : null;
-  const check = await checkTemplate(service, caller, raw, before);
+  const { change } = splitExpectedVersion(raw);
+  const check = await checkTemplate(service, caller, change, before);
   const content = check.content;
+  const moves = before && content?.project_id && content.project_id !== before.project_id;
+  const risk = before && content ? await schedulesAtRisk(service, caller, before, content) : null;
+  const stops = moves ? await stoppedSchedules(service, caller, before.id, content.project_id as string) : null;
   return {
     valid: check.errors.length === 0,
     errors: publicIssues(check.errors),
-    warnings: publicIssues(templateWarnings(content ?? (before ? { ...contentOfView(before), ...(raw as object) } : raw))),
+    warnings: publicIssues(templateWarnings(content ?? (before ? { ...contentOfView(before), ...(change as object) } : change))),
     template: content ? { ...content, scope: templateScope(content.project_id), task_count: taskCount(content.items) } : null,
     can_save: !!content && canWriteTemplate(caller, content.project_id) && (!before || canWriteTemplate(caller, before.project_id)),
+    stops_schedules: stops?.total ? stops : null,
+    schedules_at_risk: risk,
   };
 }
 
 // ── Writing ─────────────────────────────────────────────────────────────
+
+/** A change and the version it was made on (expected_version is not part of the template). */
+function splitExpectedVersion(raw: unknown): { change: unknown; expected: number | undefined } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !('expected_version' in raw)) return { change: raw, expected: undefined };
+  const { expected_version: given, ...change } = raw as Record<string, unknown>;
+  if (given === undefined) return { change, expected: undefined };
+  const parsed = expectedVersionSchema.safeParse(given);
+  if (!parsed.success) {
+    throw templateErrors([templateIssue(['expected_version'], 'invalid_value', 'expected_version is the version number you read', 'Send the version the template had when you read it, or leave it out.')]);
+  }
+  return { change, expected: parsed.data };
+}
 
 /** Creates a template: the request is checked whole; every error comes back at once. */
 export async function createTemplate(service: SupabaseClient, caller: AgentCaller, raw: unknown): Promise<TaskTemplateView> {
@@ -465,7 +560,7 @@ export async function createTemplate(service: SupabaseClient, caller: AgentCalle
   if (!check.content) throw templateErrors(check.errors);
   const content = check.content;
   requireWrite(caller, content.project_id);
-  const { data, error } = await service.from('task_templates').insert({
+  const { data, error } = await service.from('task_templates').insert(await liveRow(service, {
     name: content.name,
     description: content.description,
     project_id: content.project_id,
@@ -473,28 +568,138 @@ export async function createTemplate(service: SupabaseClient, caller: AgentCalle
     items: content.items,
     key_dates: content.key_dates,
     roles: content.roles,
+    inputs: content.inputs,
+    day_off: content.day_off,
     guidance: content.guidance,
     created_by: caller.memberId,
     updated_by: caller.memberId,
-  }).select('id').single();
+  })).select('id').single();
   if (error) fail(error);
   return getTemplate(service, caller, (data as Row).id);
 }
 
 /**
  * Changes a template: only what is sent; arrays are replaced whole. Sending
- * the same change again changes nothing (same keys, same version).
+ * the same change again changes nothing (same keys, same version). With
+ * expected_version (the version the change was made on), a template someone
+ * changed since is 409 template_changed and stays as it is.
  */
-export async function updateTemplate(service: SupabaseClient, caller: AgentCaller, templateId: string, raw: unknown): Promise<{ before: TaskTemplateView; template: TaskTemplateView }> {
+export async function updateTemplate(service: SupabaseClient, caller: AgentCaller, templateId: string, raw: unknown, { autosaved = false }: { /** The template's page saved it by itself: with the ones around it, it is one version. */ autosaved?: boolean } = {}): Promise<{ before: TaskTemplateView; template: TaskTemplateView }> {
   requireSomeWrite(caller);
+  const { change, expected } = splitExpectedVersion(raw);
   const before = await getTemplate(service, caller, templateId);
   requireWrite(caller, before.project_id);
-  const check = await checkTemplate(service, caller, raw, before);
+  if (expected !== undefined && expected !== before.version) {
+    // Saved, and the answer was lost: the same save again finds its own work there, not a conflict.
+    if (before.version === expected + 1 && await alreadySaved(service, caller, before, change)) return { before, template: before };
+    throw await templateChanged(service, caller, templateId);
+  }
+  const check = await checkTemplate(service, caller, change, before);
   if (!check.content || !check.changes) throw templateErrors(check.errors);
   if (check.changes.project_id !== undefined) requireWrite(caller, check.changes.project_id ?? null);
-  const { error } = await service.from('task_templates').update({ ...check.changes, updated_by: caller.memberId }).eq('id', templateId).is('deleted_at', null);
+  const stopping = check.changes.project_id && check.changes.project_id !== before.project_id
+    ? await schedulesOutside(service, templateId, check.changes.project_id) : [];
+  let write = service.from('task_templates').update(await liveRow(service, { ...check.changes, updated_by: caller.memberId, autosaved })).eq('id', templateId).is('deleted_at', null);
+  // Compared as it is written, so of two saves of one version only the first counts.
+  if (expected !== undefined) write = write.eq('version', expected);
+  const { data, error } = await write.select('id');
   if (error) fail(error);
+  if (expected !== undefined && !(data ?? []).length) throw await templateChanged(service, caller, templateId);
+  // The database paused them with the move; whoever runs them hears why.
+  await Promise.all(stopping.map((schedule) => notifyPaused(service, schedule, 'template_moved', caller.memberId)));
   return { before, template: await getTemplate(service, caller, templateId) };
+}
+
+/** Whether the template is already exactly what this change makes it, by the caller's own last save. */
+async function alreadySaved(service: SupabaseClient, caller: AgentCaller, now: TaskTemplateView, change: unknown): Promise<boolean> {
+  // includes-deleted: `now` was just read by getTemplate, which leaves the trash out; this only asks who saved it last.
+  const { data, error } = await service.from('task_templates').select('updated_by').eq('id', now.id).maybeSingle();
+  if (error) throw error;
+  if ((data as Row | null)?.updated_by !== caller.memberId) return false;
+  const check = await checkTemplate(service, caller, change, now);
+  return !!check.content && isDeepStrictEqual(JSON.parse(JSON.stringify(check.content)), JSON.parse(JSON.stringify(contentOfView(now))));
+}
+
+/** Someone saved the template since the version a change was made on: what it is at now, so both can be offered. */
+async function templateChanged(service: SupabaseClient, caller: AgentCaller, templateId: string): Promise<ApiError> {
+  const current = await loadTemplateRow(service, caller, templateId);
+  const names = await memberNames(service, [current.updated_by]);
+  const who = current.updated_by ? names.get(current.updated_by) ?? null : null;
+  return new ApiError(409, 'CONFLICT', `${who ?? 'Someone'} changed this template after you opened it`, {
+    reason: 'template_changed',
+    current: { version: current.version, updated_at: current.updated_at, updated_by: current.updated_by ?? null, updated_by_name: who },
+    hint: 'Read the template again, make your change on it, and send its version as expected_version.',
+  });
+}
+
+/** Live schedules that run a template outside one project: they stop once it belongs there. */
+async function schedulesOutside(service: SupabaseClient, templateId: string, projectId: string): Promise<Row[]> {
+  const { data, error } = await service.from('schedules').select('id, kind, template_id, task_id, project_id, run_as, created_by, recurrence, next_on')
+    .eq('template_id', templateId).neq('project_id', projectId).eq('status', 'active').is('deleted_at', null).order('next_on').order('id');
+  if (error) throw error;
+  return (data ?? []) as Row[];
+}
+
+/** What moving a template to one project would stop: the schedules in projects the caller can open, and how many there are in all. */
+async function stoppedSchedules(service: SupabaseClient, caller: AgentCaller, templateId: string, projectId: string): Promise<StoppedSchedules> {
+  const all = await schedulesOutside(service, templateId, projectId);
+  const open = all.filter((row) => reaches(caller, row.project_id));
+  const names = await projectNames(service, open.map((row) => row.project_id));
+  return {
+    total: all.length,
+    hidden: all.length - open.length,
+    schedules: open.slice(0, 20).map((row) => ({
+      id: row.id, project_id: row.project_id, project_name: names.get(row.project_id) ?? null, repeats_label: repeatsLabel(row.recurrence), next_on: dayOf(row.next_on),
+    })),
+  };
+}
+
+/** What a schedule's stored choices miss for this content: a required role, detail or lead time nobody set. What it stores for something gone does not count (schedules.ts stillInTemplate). */
+function missingForSchedule(row: Row, content: Pick<TemplateContent, 'roles' | 'fields' | 'inputs'>): string[] {
+  const of = <T,>(value: unknown) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, T>;
+  const members = of<string | null>(row.role_members);
+  const values = of<string>(row.field_values);
+  const leads = of<number | null>(row.inputs);
+  const out: string[] = [];
+  for (const role of content.roles ?? []) {
+    const member = role.key in members ? members[role.key] : role.default_member_id;
+    if (role.required && !member) out.push(`${role.label} needs someone.`);
+  }
+  // date and month are filled in on each run.
+  for (const field of content.fields) {
+    if (field.key === 'date' || field.key === 'month') continue;
+    const value = (values[field.key] ?? '').trim();
+    if (!value ? field.required !== false : field.type === 'choice' && !(field.options ?? []).includes(value)) out.push(value ? `${field.label} no longer offers ${value}.` : `Fill in ${field.label}.`);
+  }
+  const known = new Set((content.inputs ?? []).map((lead) => lead.key));
+  out.push(...runInputs(content.inputs, Object.fromEntries(Object.entries(leads).filter(([key]) => known.has(key)))).errors.map((issue) => issue.message));
+  return out;
+}
+
+/** Live schedules this change would leave unable to run, by what it adds to what they already miss. */
+async function schedulesAtRisk(service: SupabaseClient, caller: AgentCaller, before: TaskTemplateView, content: TemplateContent): Promise<SchedulesAtRisk | null> {
+  const { data, error } = await service.from('schedules').select(await liveColumns(service, 'id, project_id, recurrence, next_on, role_members, field_values, inputs'))
+    .eq('template_id', before.id).eq('kind', 'template').eq('status', 'active').is('deleted_at', null).order('next_on').order('id');
+  if (error) throw error;
+  const now = contentOfView(before);
+  const rows = ((data ?? []) as unknown as Row[])
+    // One in another project than the template moves to stops anyway (stops_schedules).
+    .filter((row) => !content.project_id || row.project_id === content.project_id)
+    .flatMap((row) => {
+      const already = new Set(missingForSchedule(row, now));
+      const problems = missingForSchedule(row, content).filter((problem) => !already.has(problem));
+      return problems.length ? [{ row, problems }] : [];
+    });
+  if (!rows.length) return null;
+  const open = rows.filter(({ row }) => reaches(caller, row.project_id));
+  const names = await projectNames(service, open.map(({ row }) => row.project_id));
+  return {
+    total: rows.length,
+    hidden: rows.length - open.length,
+    schedules: open.slice(0, 20).map(({ row, problems }) => ({
+      id: row.id, project_id: row.project_id, project_name: names.get(row.project_id) ?? null, repeats_label: repeatsLabel(row.recurrence), next_on: dayOf(row.next_on), problems,
+    })),
+  };
 }
 
 /**
@@ -511,6 +716,7 @@ export async function trashTemplate(service: SupabaseClient, caller: AgentCaller
 
 // ── Runs ────────────────────────────────────────────────────────────────
 
+const numbersOf = (value: unknown): Record<string, number | null> => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, number | null> : {});
 const objectOf = (value: unknown): Record<string, string> => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, string> : {});
 
 export function presentRun(row: Row, projects: Map<string, string>, names: Map<string, string>): TaskTemplateRunView {
@@ -540,6 +746,7 @@ export function presentRun(row: Row, projects: Map<string, string>, names: Map<s
     created_at: row.created_at,
     // A run recorded before key dates: its start date was its one key date.
     key_dates: Object.keys(keyDates).length ? keyDates : (startDate ? { start: startDate } : {}),
+    inputs: numbersOf(row.inputs),
     role_members: objectOf(row.role_members),
     initiative_id: row.initiative_id ?? null,
     draft_id: (row.snapshot?.draft?.id as string | undefined) ?? null,
@@ -551,9 +758,10 @@ export function presentRun(row: Row, projects: Map<string, string>, names: Map<s
 /** A template's runs, newest first, paged: on the projects the caller can open. */
 export async function listRuns(service: SupabaseClient, caller: AgentCaller, templateId: string, page: { offset: number; limit: number }): Promise<{ rows: TaskTemplateRunView[]; total: number }> {
   await loadTemplateRow(service, caller, templateId);
-  let query = service.from('task_template_runs').select(RUN_COLUMNS, { count: 'exact' }).eq('template_id', templateId);
+  if (isGuestReader(caller.access)) return { rows: [], total: 0 };
+  let query = service.from('task_template_runs').select(await liveColumns(service, RUN_COLUMNS), { count: 'exact' }).eq('template_id', templateId);
   if (!readsAllProjects(caller)) {
-    const reachable = caller.access.project_ids.filter((id) => UUID.test(id) && reaches(caller, id));
+    const reachable = reachableProjects(caller);
     if (!reachable.length) return { rows: [], total: 0 };
     query = query.in('project_id', reachable);
   }
@@ -639,6 +847,8 @@ export interface TemplateSnapshot {
   items: TemplateTask[];
   key_dates: TemplateKeyDate[];
   roles: TemplateRole[];
+  inputs: TemplateInput[];
+  day_off: DayOff | null;
   guidance: string;
 }
 
@@ -664,16 +874,10 @@ export interface PrepareOptions {
   proposing?: boolean;
 }
 
-/** The template's tasks with a draft's steps left out and added: dependencies on a removed step are dropped. */
-export function draftItems(base: TemplateTask[], draft: Pick<DraftSource, 'extra' | 'removed'> | undefined): TemplateTask[] {
+/** The template's tasks with a draft's steps left out and added: nothing waits on a removed step, and what counted from it counts from what it counted from. */
+export function draftItems(base: TemplateTask[], draft: Pick<DraftSource, 'extra' | 'removed'> | undefined, defaultAnchor: string): TemplateTask[] {
   if (!draft) return base;
-  const removed = new Set(draft.removed);
-  const kept = base.filter((task) => !removed.has(task.key as string)).map((task) => ({
-    ...task,
-    ...(task.depends_on ? { depends_on: task.depends_on.filter((key) => !removed.has(key)) } : {}),
-    subtasks: (task.subtasks ?? []).filter((subtask) => !removed.has(subtask.key as string)),
-  }));
-  return assignTemplateKeys([...kept, ...draft.extra]);
+  return assignTemplateKeys([...withoutSteps(base, new Set(draft.removed), defaultAnchor), ...draft.extra]);
 }
 
 /**
@@ -708,6 +912,40 @@ async function draftStepIssues(service: SupabaseClient, caller: AgentCaller, dra
   return issues;
 }
 
+/** The steps a run starts another way (already finished, on a date of their own, left out), checked. */
+function stepStarts(caller: AgentCaller, input: RunTaskTemplateInput, items: readonly TemplateTask[], today: string, dates: RunDates): { starts: Map<string, StepStart>; errors: TemplateIssue[] } {
+  const starts = new Map<string, StepStart>();
+  const errors: TemplateIssue[] = [];
+  if ((input.steps?.length || input.notify === false) && !callerHolds(caller, 'tasks.manage_all')) {
+    throw forbidden(input.steps?.length ? 'Starting with steps already done, dated or left out needs Manage all tasks' : 'Telling nobody needs Manage all tasks', { reason: 'missing_permission', needs: 'tasks.manage_all' });
+  }
+  const parents = new Map(items.flatMap((task) => [[task.key as string, null], ...(task.subtasks ?? []).map((subtask): [string, string] => [subtask.key as string, task.key as string])] as [string, string | null][]));
+  (input.steps ?? []).forEach(({ step, ...start }, i) => {
+    const at = ['steps', i];
+    if (!parents.has(step)) errors.push(templateIssue([...at, 'step'], 'unknown_step', `"${step}" is not one of the template's steps`, 'Use the key of a task or subtask in the template (get_task_template lists them).'));
+    else if (starts.has(step)) errors.push(templateIssue([...at, 'step'], 'duplicate_key', `"${step}" is there twice`, 'Say everything about a step once.'));
+    else if ([start.finished_on !== undefined, start.due_date !== undefined, start.skipped === true].filter(Boolean).length > 1) {
+      errors.push(templateIssue(at, 'invalid_value', 'A step starts finished, on its own date, or left out: one of them', 'Send one of finished_on, due_date or skipped.'));
+    } else {
+      for (const field of ['finished_on', 'due_date'] as const) {
+        if (start[field] !== undefined && !isCalendarDate(start[field])) errors.push(templateIssue([...at, field], 'invalid_date', `${start[field]} is not a real date`, 'Use a real calendar date, YYYY-MM-DD.'));
+      }
+      if (start.finished_on && start.finished_on > today) errors.push(templateIssue([...at, 'finished_on'], 'invalid_date', `${start.finished_on} is still to come`, 'Use the day it was finished, today at the latest.'));
+      const better = start.due_date && isCalendarDate(start.due_date) ? workingDayFor(start.due_date, { calendar: dates.calendar ?? MONDAY_TO_FRIDAY, day_off: dates.dayOff ?? 'keep' }) : null;
+      if (better) errors.push(templateIssue([...at, 'due_date'], 'invalid_date', `${start.due_date} is a day off`, `Use ${better}.`));
+      starts.set(step, start);
+    }
+  });
+  // A step that is left out takes its subtasks with it.
+  for (const [key, parent] of parents) {
+    if (!parent || !starts.get(parent)?.skipped) continue;
+    if (starts.has(key) && !starts.get(key)!.skipped) errors.push(templateIssue(['steps'], 'invalid_value', `"${key}" belongs to a step that is left out`, 'Leave both out, or neither.'));
+    starts.set(key, { skipped: true });
+  }
+  if (parents.size && [...parents.keys()].every((key) => starts.get(key)?.skipped)) errors.push(templateIssue(['steps'], 'invalid_value', 'That leaves out every step', 'Keep at least one.'));
+  return { starts, errors };
+}
+
 /** A run worked out, before anything is written: what preview shows and run makes. */
 export interface PreparedRun {
   row: Row;
@@ -722,6 +960,8 @@ export interface PreparedRun {
   mainKey: string;
   values: Record<string, string>;
   display: Record<string, string>;
+  /** Its lead times, the project's working days, and where a date on a day off goes. */
+  dates: ReturnType<typeof runDatesOf>['dates'];
   roles: RunRole[];
   roleMembers: Record<string, string>;
   plan: PlannedTask[];
@@ -729,6 +969,10 @@ export interface PreparedRun {
   notes: string[];
   errors: TemplateIssue[];
   existingSection: { id: string; name: string } | null;
+  /** Steps that start another way, by key. */
+  starts: Map<string, StepStart>;
+  /** The finish it promises: its last date, counting what is already done. */
+  finish: string | null;
   initiative: (PlannedProjectSection & { owner_member_id: string | null; owner_group_id: string | null; description: string }) | null;
   /** Who it is worked out for: their time zone says what today is (past_due). */
   callerId: string;
@@ -746,7 +990,7 @@ export async function prepareRun(service: SupabaseClient, caller: AgentCaller, t
   const snapshot = options.draft?.snapshot;
   const row: Row = snapshot ? {
     ...current, name: snapshot.name, description: snapshot.description, version: snapshot.version, fields: snapshot.fields,
-    items: snapshot.items, key_dates: snapshot.key_dates, roles: snapshot.roles, guidance: snapshot.guidance,
+    items: snapshot.items, key_dates: snapshot.key_dates, roles: snapshot.roles, inputs: snapshot.inputs, day_off: snapshot.day_off, guidance: snapshot.guidance,
   } : current;
   if (!canRunTemplates(caller)) {
     throw forbidden('Using a template creates tasks, which needs tasks.create', {
@@ -763,16 +1007,18 @@ export async function prepareRun(service: SupabaseClient, caller: AgentCaller, t
   }
   const projectId = lockedTo ?? input.project_id ?? null;
   let projectName: string | null = null;
+  let calendar: (WorkingDays & { day_off?: DayOff | null }) | null = null;
   if (!projectId) {
     errors.push(templateIssue(['project_id'], 'project_required', 'Pick the project the tasks go in', 'Send project_id: a project you can open.'));
   } else {
-    const { data: project, error: projectError } = await service.from('projects').select('id, name').eq('id', projectId).is('deleted_at', null).maybeSingle();
+    const { data: project, error: projectError } = await service.from('projects').select('id, name, schedule_calendar').eq('id', projectId).is('deleted_at', null).maybeSingle();
     if (projectError) throw projectError;
     if (!project) throw notFound('Project');
     if (!accessAllowsProject(caller.access, projectId, callerChannel(caller))) {
       throw forbidden('Project scope denied', { reason: 'project_scope', project_id: projectId, hint: 'You can use templates only in projects you can open.' });
     }
     projectName = (project as { name: string }).name;
+    calendar = projectDays((project as Row).schedule_calendar, (await readWorkspaceDays(service)).calendar);
   }
 
   // Key dates: one date each; "start" defaults to today.
@@ -918,8 +1164,9 @@ export async function prepareRun(service: SupabaseClient, caller: AgentCaller, t
       if (!data) errors.push(templateIssue(['initiative', 'owner_group_id'], 'owner_not_found', 'The owner group is not there or is in Trash', 'Use a live group id.'));
       else { ownerGroup = asks.owner_group_id; ownerName = (data as Row).name ?? null; }
     } else {
-      ownerMember = caller.memberId;
-      ownerName = active.get(caller.memberId) ?? null;
+      // The template's own choice, else whoever starts it.
+      ownerMember = roleMembers[ownerRoleOf(roleList)?.key ?? ''] ?? caller.memberId;
+      ownerName = active.get(ownerMember) ?? null;
     }
     const dates = Object.values(keyDates).sort();
     const shown = Object.values(display).filter(Boolean);
@@ -937,11 +1184,19 @@ export async function prepareRun(service: SupabaseClient, caller: AgentCaller, t
     };
   }
 
-  const items = draftItems(itemsOf(row), options.draft);
+  const items = draftItems(itemsOf(row), options.draft, keyDateList[0].key);
   if (options.draft) errors.push(...await draftStepIssues(service, caller, options.draft, assignsOthers, !!options.proposing));
-  const plan = planRun(items, {
-    keyDates, defaultAnchor: keyDateList[0].key, values: display, runnerId: caller.memberId, roleMembers,
+  // Lead times (the run's, else the template's default), the project's working days, and the day-off setting.
+  const { dates, errors: leadErrors } = runDatesOf({ inputs: inputsOf(row), day_off: row.day_off, items }, input.inputs, calendar);
+  errors.push(...leadErrors);
+  const { starts, errors: startErrors } = stepStarts(caller, input, items, input.steps?.some((step) => step.finished_on) ? await runnerToday(service, caller.memberId) : '', dates);
+  errors.push(...startErrors);
+  // A step for a role nobody fills goes to whoever answers for the work.
+  const owner = initiative?.owner_member_id ?? null;
+  const { plan, finish, target } = planStart(items, keyDateList, {
+    keyDates, values: display, runnerId: caller.memberId, roleMembers, ...dates, starts, owner: owner === caller.memberId || assignsOthers || options.proposing ? owner : null,
   });
+  if (initiative) initiative.target_date = target;
   errors.push(...plannedDateIssues(plan));
   let allowed: Set<string> | null = null;
   if (projectId && projectName) {
@@ -950,8 +1205,8 @@ export async function prepareRun(service: SupabaseClient, caller: AgentCaller, t
     notes.push(...resolved.notes);
   }
   return {
-    row, items, fields, keyDateList, roleList, projectId, projectName, keyDates, startDate, mainKey, values, display, roles, roleMembers,
-    plan, allowed, notes, errors, initiative, existingSection, callerId: caller.memberId,
+    row, items, fields, keyDateList, roleList, projectId, projectName, keyDates, startDate, mainKey, values, display, dates, roles, roleMembers,
+    plan, allowed, notes, errors, initiative, existingSection, starts, finish, callerId: caller.memberId,
   };
 }
 
@@ -971,11 +1226,16 @@ function previewTask(task: Omit<PlannedTask, 'subtasks'>, allowed: Set<string> |
     buffer_days: task.buffer_days ?? 0,
     anchor: task.anchor ?? null,
     due_in_days: task.due_in_days ?? null,
+    date_rule: task.date_rule ?? null,
+    dated: task.dated ?? null,
     role: task.role ?? null,
     assignee_id: assignee,
     assignee_name: assignee ? names.get(assignee) ?? null : null,
   };
 }
+
+/** starts: how it begins, when it is not simply to do. */
+type PreviewStep = ReturnType<typeof previewTask> & { starts: StepStart | null };
 
 /** What a preview answers: exactly what the run would make, or every reason it would not. */
 export interface TemplateRunPreview {
@@ -987,7 +1247,10 @@ export interface TemplateRunPreview {
   main_key_date: string;
   roles: RunRole[];
   values: Record<string, string>;
-  tasks: (ReturnType<typeof previewTask> & { depends_on: string[]; subtasks: ReturnType<typeof previewTask>[] })[];
+  /** Each lead time as the run would use it (null: blank, counts as 0), and where a date on a day off goes. */
+  inputs: Record<string, number | null>;
+  day_off: DayOff;
+  tasks: (PreviewStep & { depends_on: string[]; subtasks: PreviewStep[] })[];
   dependencies: { task: string; waits_on: string }[];
   initiative: PlannedProjectSection | null;
   existing_initiative?: { id: string; name: string } | null;
@@ -997,6 +1260,10 @@ export interface TemplateRunPreview {
   past_due: TemplatePastDue[];
   /** Dates that do not add up: key dates out of order, a task due before a task it waits on. Warnings; the run still works. */
   date_warnings: TemplateDateWarning[];
+  /** What is worth knowing about the dates and needs nothing done: a key date on a day off, a blank lead time, a step with no date yet. */
+  date_notes: TemplateDateNote[];
+  finish: StartOutlook['finish'];
+  latest_start: StartOutlook['latest_start'];
 }
 
 /**
@@ -1004,21 +1271,18 @@ export interface TemplateRunPreview {
  * section a run with this input would make. Writes nothing. An agent's
  * rules (paused, approval) are checked only by the run itself.
  */
-export async function previewTemplateRun(service: SupabaseClient, caller: AgentCaller, templateId: string, input: RunTaskTemplateInput): Promise<TemplateRunPreview> {
-  return previewOfPrepared(service, await prepareRun(service, caller, templateId, input));
+export async function previewTemplateRun(service: SupabaseClient, caller: AgentCaller, templateId: string, { finish_by, ...input }: PreviewTaskTemplateInput): Promise<TemplateRunPreview> {
+  return previewOfPrepared(service, await prepareRun(service, caller, templateId, input), finish_by);
 }
 
 /** The preview of a run already worked out (prepareRun). */
-export async function previewOfPrepared(service: SupabaseClient, prepared: PreparedRun): Promise<TemplateRunPreview> {
+export async function previewOfPrepared(service: SupabaseClient, prepared: PreparedRun, finishBy?: string): Promise<TemplateRunPreview> {
   const [names, today] = await Promise.all([
     memberNames(service, prepared.plan.flatMap((task) => [task.assignee_id, ...task.subtasks.map((s) => s.assignee_id)])),
     runnerToday(service, prepared.callerId),
   ]);
-  const tasks = prepared.plan.map((task) => ({
-    ...previewTask(task, prepared.allowed, names),
-    depends_on: task.depends_on ?? [],
-    subtasks: task.subtasks.map((subtask) => previewTask(subtask, prepared.allowed, names)),
-  }));
+  const view = (task: Omit<PlannedTask, 'subtasks'>) => ({ ...previewTask(task, prepared.allowed, names), starts: prepared.starts.get(task.key as string) ?? null });
+  const tasks = prepared.plan.map((task) => ({ ...view(task), depends_on: task.depends_on ?? [], subtasks: task.subtasks.map(view) }));
   return {
     ok: prepared.errors.length === 0,
     errors: publicIssues(prepared.errors),
@@ -1028,6 +1292,8 @@ export async function previewOfPrepared(service: SupabaseClient, prepared: Prepa
     main_key_date: prepared.mainKey,
     roles: prepared.roles,
     values: prepared.display,
+    inputs: prepared.dates.inputValues,
+    day_off: prepared.dates.dayOff,
     tasks,
     dependencies: tasks.flatMap((task) => task.depends_on.map((waitsOn) => ({ task: task.key as string, waits_on: waitsOn }))),
     existing_initiative: prepared.existingSection,
@@ -1037,8 +1303,7 @@ export async function previewOfPrepared(service: SupabaseClient, prepared: Prepa
     } : null,
     task_count: taskCount(prepared.items),
     notes: prepared.notes,
-    past_due: pastDueOf(tasks, today),
-    date_warnings: runDateWarnings(tasks, prepared.keyDateList, prepared.keyDates),
+    ...startOutlook(prepared, { ...prepared, today, finishBy }),
   };
 }
 
@@ -1047,16 +1312,21 @@ export interface CreateRunOptions {
   scheduleId?: string | null;
   /** The draft a person approved: planned from its snapshot and steps, noted as drafted by its proposer. */
   draft?: DraftSource;
+  /**
+   * What makes this one logical request (who, their idempotency key, what
+   * they asked): sent again within a day it answers the run it made. A
+   * schedule's date and a draft are requests too.
+   */
+  requestKey?: readonly string[] | null;
 }
 
 /**
  * Uses a template: the one way a run is made (by hand, API, MCP, and later
- * reflow, drafts and schedules). The run's section first (when asked),
- * then every task (and subtask) through the task service (save_task), then
- * dependencies, then the run and its task links in one transaction. via says
- * where the use came from. If anything fails, the tasks and the section
- * go to Trash and no run is recorded. A 200-task playbook is about 70 round
- * trips in a row.
+ * reflow, drafts and schedules). The database writes all of it in one
+ * transaction (pm.create_task_template_run): the run's section, every task
+ * and subtask, what waits on what, the run with its links, and one notice
+ * for each person who got steps. If anything fails, nothing was written. via
+ * says where the use came from.
  */
 export async function createTemplateRun(
   service: SupabaseClient,
@@ -1085,134 +1355,113 @@ export async function createTemplateRun(
 
   // The template's author (or the runner, within their rights) chose who
   // does each task; nobody named is nobody, never the runner. Everything
-  // createTaskAs checks per task was checked once above, so each task is one
-  // save_task call, the same one every task goes through: activity, task
-  // events and task.created webhooks fire as for any task.
+  // createTaskAs checks per task was checked once above, so the database
+  // saves each one through save_task, the way every task is saved: activity,
+  // task events and task.created webhooks fire as for any task.
   const draftedBy = options.draft ? options.draft.draftedByName || 'an agent' : null;
   const sourceNote = `From the template "${row.name}"${draftedBy ? `, drafted by ${draftedBy}` : ''}`.slice(0, 200);
-  type Saved = Awaited<ReturnType<typeof insertTask>>;
-  let initiative: TemplateRunProjectSection | null = null;
-  const save = (task: Omit<PlannedTask, 'subtasks'>, parent: { id: string; order: number } | null): Promise<Saved> => insertTask(
-    service,
-    {
+  const section = prepared.initiative ? await newProjectSectionRow(service, caller, projectId, {
+    name: prepared.initiative.name,
+    description: prepared.initiative.description,
+    status: 'active',
+    start_date: prepared.initiative.start_date,
+    target_date: prepared.initiative.target_date,
+    ...(prepared.initiative.owner_member_id ? { owner_member_id: prepared.initiative.owner_member_id } : {}),
+    ...(prepared.initiative.owner_group_id ? { owner_group_id: prepared.initiative.owner_group_id } : {}),
+  }) : null;
+  const step = (task: Omit<PlannedTask, 'subtasks'>, order: number | null) => {
+    const start = prepared.starts.get(task.key as string);
+    const columns = newTaskColumns({
       project_id: projectId,
       title: task.title,
       description: task.description,
-      status: 'todo',
+      status: start?.finished_on ? 'done' : 'todo',
       priority: task.priority,
       due_date: task.due_date,
-      start_date: task.start_date,
-      milestone: task.milestone,
-      buffer_days: task.buffer_days,
+      start_date: task.start_date ?? null,
+      milestone: task.milestone ?? false,
+      buffer_days: task.buffer_days ?? 0,
       tags: task.tags,
       created_by: caller.memberId,
       created_note: sourceNote,
       // A subtask takes its parent's section in the database.
-      ...(!parent ? { initiative_id: initiative?.id ?? prepared.existingSection?.id } : {}),
-      ...(parent ? { parent_task_id: parent.id, sort_order: parent.order } : {}),
-    } as Parameters<typeof insertTask>[1],
-    task.assignee_id && allowed.has(task.assignee_id) ? [task.assignee_id] : [],
-  ).catch((error: unknown) => { throw subtaskRuleError(error); });
-
-  const parents: Saved[] = [];
-  const subtasks = new Map<string, Saved[]>();
-  let runId: string;
-  let created: Saved[];
-  try {
-    if (prepared.initiative) {
-      const made = await createProjectSection(service, caller, projectId, {
-        name: prepared.initiative.name,
-        description: prepared.initiative.description,
-        status: 'active',
-        start_date: prepared.initiative.start_date,
-        target_date: prepared.initiative.target_date,
-        ...(prepared.initiative.owner_member_id ? { owner_member_id: prepared.initiative.owner_member_id } : {}),
-        ...(prepared.initiative.owner_group_id ? { owner_group_id: prepared.initiative.owner_group_id } : {}),
-      });
-      initiative = {
-        id: made.id, project_id: made.project_id, name: made.name, status: made.status, start_date: made.start_date,
-        target_date: made.target_date, owner_member_id: made.owner_member_id, owner_group_id: made.owner_group_id,
-      };
-    }
-    // Top-level tasks in order, so they land on the board as listed; then
-    // every subtask, a batch at a time (each carries its place under its parent).
-    for (const task of plan) parents.push(await save(task, null));
-    const pending = plan.flatMap((task, i) => task.subtasks.map((subtask, order) => ({ subtask, order, parent: parents[i] })));
-    for (let start = 0; start < pending.length; start += SUBTASK_BATCH) {
-      const batch = pending.slice(start, start + SUBTASK_BATCH);
-      const settled = await Promise.allSettled(batch.map(({ subtask, order, parent }) => save(subtask, { id: parent.id, order })));
-      settled.forEach((result, i) => {
-        if (result.status === 'fulfilled') {
-          const parentId = batch[i].parent.id;
-          subtasks.set(parentId, [...(subtasks.get(parentId) ?? []), result.value]);
-        }
-      });
-      const failed = settled.find((result): result is PromiseRejectedResult => result.status === 'rejected');
-      if (failed) throw failed.reason;
-    }
-    // Dependencies between top-level tasks, as real task dependencies.
-    const taskByKey = new Map(plan.map((task, i) => [task.key as string, parents[i].id]));
-    const dependencyRows = plan.flatMap((task, i) => (task.depends_on ?? [])
-      .filter((key) => taskByKey.has(key))
-      .map((key) => ({ task_id: parents[i].id, blocked_by_task_id: taskByKey.get(key) as string })));
-    if (dependencyRows.length) {
-      const { error } = await service.from('task_dependencies').insert(dependencyRows);
-      if (error) throw error;
-    }
-    // Each subtask after its parent, in their order; each with the item it came from.
-    const links: { task_id: string; item_key: string; planned_due_date: string | null }[] = [];
-    created = parents.flatMap((parent, i) => {
-      const kids = (subtasks.get(parent.id) ?? []).sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
-      links.push({ task_id: parent.id, item_key: plan[i].key as string, planned_due_date: plan[i].due_date });
-      kids.forEach((kid, j) => links.push({ task_id: kid.id, item_key: plan[i].subtasks[j]?.key as string, planned_due_date: plan[i].subtasks[j]?.due_date ?? null }));
-      return [parent, ...kids];
-    });
-    const { data: recordedId, error: runError } = await service.rpc('record_task_template_run', {
-      p_run: {
-        template_id: row.id,
-        template_version: row.version,
-        snapshot: {
-          name: row.name, description: row.description ?? '', fields: prepared.fields, items: prepared.items,
-          key_dates: prepared.keyDateList, roles: prepared.roleList, guidance: row.guidance ?? '',
-          run_name: initiative?.name ?? [row.name, ...Object.values(prepared.display).filter(Boolean)].join(' · ').slice(0, 120),
-          ...(prepared.existingSection ? { existing_initiative_id: prepared.existingSection.id } : {}),
-          ...(options.draft?.id ? { draft: { id: options.draft.id, drafted_by: options.draft.draftedBy ?? null, drafted_by_name: options.draft.draftedByName ?? null } } : {}),
-        },
-        project_id: projectId,
-        run_by: caller.memberId,
-        via,
-        schedule_id: options.scheduleId ?? null,
-        start_date: prepared.startDate,
-        field_values: prepared.values,
-        task_ids: created.map((task) => task.id),
-        key_dates: prepared.keyDates,
-        role_members: prepared.roleMembers,
-        initiative_id: initiative?.id ?? null,
+      ...(order === null && prepared.existingSection ? { initiative_id: prepared.existingSection.id } : {}),
+    } as Parameters<typeof newTaskColumns>[0]);
+    return {
+      key: task.key as string,
+      ...(start?.skipped ? { skipped: true } : {}),
+      // The date the template gives it, where someone gave it another.
+      ...(start?.due_date ? { planned_due_date: task.dated?.rule_date ?? null } : {}),
+      columns: { ...columns, ...(start?.finished_on ? { finished_on: start.finished_on, completed_at: `${start.finished_on}T12:00:00Z` } : {}) },
+      assignee_ids: task.assignee_id && allowed.has(task.assignee_id) ? [task.assignee_id] : [],
+    };
+  };
+  const steps = plan.map((task) => ({
+    ...step(task, null),
+    depends_on: task.depends_on ?? [],
+    subtasks: task.subtasks.map((subtask, order) => {
+      const made = step(subtask, order);
+      return { ...made, columns: { ...made.columns, sort_order: order } };
+    }),
+  }));
+  const runName = prepared.initiative?.name ?? [row.name, ...Object.values(prepared.display).filter(Boolean)].join(' · ').slice(0, 120);
+  const { data: written, error: writeError } = await service.rpc('create_task_template_run', {
+    p_run: {
+      template_id: row.id,
+      template_version: row.version,
+      snapshot: {
+        name: row.name, description: row.description ?? '', fields: prepared.fields, items: prepared.items,
+        key_dates: prepared.keyDateList, roles: prepared.roleList, guidance: row.guidance ?? '', run_name: runName,
+        inputs: prepared.dates.inputs, day_off: prepared.dates.dayOff,
+        // The working days it started with, so a later change to them can be told apart from a delay.
+        calendar: { weekdays: prepared.dates.calendar.weekdays, holidays: prepared.dates.calendar.holidays },
+        ...(prepared.existingSection ? { existing_initiative_id: prepared.existingSection.id } : {}),
+        ...(options.draft?.id ? { draft: { id: options.draft.id, drafted_by: options.draft.draftedBy ?? null, drafted_by_name: options.draft.draftedByName ?? null } } : {}),
       },
-      p_tasks: links,
-    });
-    if (runError) fail(runError);
-    runId = recordedId as string;
-  } catch (error) {
-    // Nothing half made, and nothing a retry would double: the tasks
-    // already created (their subtasks go with them) and the section go to Trash.
-    await Promise.all(parents.map((parent) => moveToTrash(service, 'tasks', parent.id, caller.memberId).catch((trashError: unknown) => {
-      console.error('[task-templates] could not move a partly made task to Trash', parent.id, trashError);
-    })));
-    if (initiative) {
-      await moveToTrash(service, 'initiatives', initiative.id, caller.memberId).catch((trashError: unknown) => {
-        console.error('[task-templates] could not move a partly made section to Trash', initiative?.id, trashError);
-      });
-    }
-    throw error;
+      project_id: projectId,
+      run_by: caller.memberId,
+      via,
+      schedule_id: options.scheduleId ?? null,
+      start_date: prepared.startDate,
+      field_values: prepared.values,
+      key_dates: prepared.keyDates,
+      inputs: prepared.dates.inputValues,
+      role_members: prepared.roleMembers,
+      request_key: requestKeyOf(options.requestKey),
+      original_finish: prepared.finish,
+      ...(input.notify === false ? {} : { notice: { name: runName, project: projectName } }),
+    },
+    p_section: section,
+    p_tasks: steps,
+  });
+  if (writeError) {
+    if (missingTemplatesSchema(writeError)) fail(writeError);
+    throw subtaskRuleError(writeError);
   }
-  // Recorded: from here nothing is rolled back. A failed read is an error to
-  // retry reading, never a reason to send a recorded run's tasks to Trash.
+  const made = written as { run_id: string; replayed: boolean; initiative: Row | null; tasks: Row[] };
+
+  // Written: from here nothing is undone. A failed read is an error to retry
+  // reading, never a reason to undo a recorded run.
   const [{ data: run, error: readError }, names] = await Promise.all([
-    service.from('task_template_runs').select(RUN_COLUMNS).eq('id', runId).single(),
+    service.from('task_template_runs').select(await liveColumns(service, RUN_COLUMNS)).eq('id', made.run_id).single(),
     memberNames(service, [caller.memberId]),
   ]);
   if (readError) fail(readError);
+  const recorded = run as Row;
+  const view = presentRun(recorded, new Map([[projectId, projectName]]), names);
+  if (made.replayed) return { run: view, tasks: await tasksOfRun(service, recorded), notes: [], initiative: await sectionOfRun(service, recorded) };
+
+  const blockers = new Map(plan.map((task, i) => [task.key as string, i]));
+  const parents = made.tasks.filter((task) => !task.parent_task_id);
+  const tasks = made.tasks.map((task) => {
+    const index = task.parent_task_id ? -1 : parents.indexOf(task);
+    return {
+      ...task, comments: [], acceptance_criteria: [],
+      blocked_by_ids: index < 0 ? [] : (plan[index].depends_on ?? []).flatMap((key) => (blockers.has(key) ? [parents[blockers.get(key) as number].id] : [])),
+    };
+  });
+  const initiative: TemplateRunProjectSection | null = made.initiative ? sectionView(made.initiative) : null;
+  if (input.notify !== false) afterResponse('template run notices', () => deliverDueNotifications(service, { memberIds: [...new Set(made.tasks.flatMap((task) => task.assignee_ids as string[]))] }));
   if (options.draft && initiative) {
     // The section says where it came from. A note that cannot be written never undoes a recorded run.
     const { error: noteError } = await service.from('initiative_entries').insert({
@@ -1222,12 +1471,41 @@ export async function createTemplateRun(
     });
     if (noteError) console.error('[task-templates] could not note the draft on the section', initiative.id, noteError);
   }
-  return {
-    run: presentRun(run as Row, new Map([[projectId, projectName]]), names),
-    tasks: created as unknown as Row[],
-    notes: prepared.notes,
-    initiative,
-  };
+  return { run: view, tasks, notes: prepared.notes, initiative };
+}
+
+/** One logical request, as the database remembers it for a day: never the key itself. */
+const requestKeyOf = (parts: readonly string[] | null | undefined) => (parts?.length ? createHash('sha256').update(JSON.stringify(parts)).digest('hex') : null);
+
+const sectionView = (row: Row): TemplateRunProjectSection => ({
+  id: row.id, project_id: row.project_id, name: row.name, status: row.status, start_date: dayOf(row.start_date), target_date: dayOf(row.target_date),
+  owner_member_id: row.owner_member_id ?? null, owner_group_id: row.owner_group_id ?? null,
+});
+
+/** The section a run made, for a request answered again. */
+async function sectionOfRun(service: SupabaseClient, run: Row): Promise<TemplateRunProjectSection | null> {
+  if (!run.initiative_id) return null;
+  const { data, error } = await service.from('initiatives').select('id, project_id, name, status, start_date, target_date, owner_member_id, owner_group_id')
+    .eq('id', run.initiative_id).is('deleted_at', null).maybeSingle();
+  if (error) throw error;
+  return data ? sectionView(data as Row) : null;
+}
+
+/** A run's tasks as they are now, in the order it made them, for a request answered again. */
+async function tasksOfRun(service: SupabaseClient, run: Row): Promise<Row[]> {
+  const ids = (run.task_ids ?? []) as string[];
+  const rows: Row[] = [];
+  for (let start = 0; start < ids.length; start += 100) {
+    const { data, error } = await service.from('tasks').select('*, task_assignees(member_id), task_dependencies!task_dependencies_task_id_fkey(blocked_by_task_id)')
+      .in('id', ids.slice(start, start + 100)).is('deleted_at', null);
+    if (error) throw error;
+    rows.push(...((data ?? []) as Row[]));
+  }
+  const place = new Map(ids.map((id, i) => [id, i]));
+  return rows.sort((a, b) => (place.get(a.id) ?? 0) - (place.get(b.id) ?? 0)).map(({ task_assignees: people, task_dependencies: waits, ...task }) => ({
+    ...task, comments: [], acceptance_criteria: [],
+    assignee_ids: ((people ?? []) as Row[]).map((p) => p.member_id), blocked_by_ids: ((waits ?? []) as Row[]).map((d) => d.blocked_by_task_id),
+  }));
 }
 
 /** Uses a template by hand, over the API or MCP (createTemplateRun). */
@@ -1237,6 +1515,9 @@ export function runTemplate(
   templateId: string,
   input: RunTaskTemplateInput,
   via: Exclude<TemplateRunVia, 'schedule'>,
+  idempotencyKey?: string | null,
 ): Promise<TaskTemplateRunResult> {
-  return createTemplateRun(service, caller, templateId, input, via);
+  return createTemplateRun(service, caller, templateId, input, via, {
+    requestKey: idempotencyKey ? [caller.memberId, templateId, idempotencyKey, JSON.stringify(input)] : null,
+  });
 }

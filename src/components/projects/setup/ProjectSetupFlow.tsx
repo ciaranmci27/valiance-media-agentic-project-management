@@ -2,6 +2,7 @@
 
 import { UseTemplateButton } from '@/components/templates/UseTemplateButton';
 import { addMonthlyFee, ProjectBillingChoice } from '@/components/projects/billing/ProjectBillingChoice';
+import { BudgetFields } from '@/components/projects/BudgetFields';
 import { ProjectColorPicker } from '@/components/projects/ProjectColorPicker';
 import { useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -357,17 +358,7 @@ export function ProjectSetupFlow() {
               />
             )}
             {rights.manageBilling && (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Select
-                  label="Budget"
-                  value={basics.budgetType}
-                  onChange={(v) => set({ budgetType: v as ProjectBasics['budgetType'] })}
-                  options={[{ value: '', label: 'No budget' }, { value: 'hours', label: 'Hours' }, { value: 'amount', label: 'Amount' }]}
-                />
-                {basics.budgetType && (
-                  <TextInput label={basics.budgetType === 'hours' ? 'Budget hours' : 'Budget amount'} value={basics.budgetValue} onChange={(v) => set({ budgetValue: v.replace(/[^0-9.]/g, '') })} inputMode="decimal" />
-                )}
-              </div>
+              <BudgetFields type={basics.budgetType} value={basics.budgetValue} onChange={set} />
             )}
           </div>
           <StepFooter

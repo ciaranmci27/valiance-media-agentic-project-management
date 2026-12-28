@@ -21,6 +21,7 @@ import {
   Wallet,
   Inbox,
   Search,
+  LayoutTemplate,
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { ICONS } from '@/lib/icons';
@@ -44,13 +45,13 @@ import { useBrand } from '@/lib/brand/context';
 import { canOpenInbox, hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { financeViews, type FinanceEntryKind } from '@/lib/finance/finance-views';
 import { placeNavItems } from '@/lib/extensions/registry';
-import { navActive } from '@/lib/nav';
+import { navActive, sidebarProjects } from '@/lib/nav';
+import { canSeeTemplates } from '@/lib/template-ui';
 import { activeHomeNavTab, homeNavTabs, type ProjectView } from '@/lib/project-tabs';
 import { useProjectExperience, useProjectIntent } from '@/components/projects/useProjectExperience';
 import { projectDestination, resolveExperience } from '@/lib/project-experience';
 import { useProjectViews } from '@/components/projects/use-project-views';
 import { AiNudgeCard } from './AiNudge';
-import { SidebarTimer } from '@/components/time/OwnTimer';
 import { openQuickSearch } from './QuickSearch';
 import { useCustomNavItems } from '@/lib/extensions/hooks';
 import type { InboxAttention } from '@/lib/communications/inbox-view';
@@ -89,6 +90,7 @@ export function Sidebar() {
     }
     return ids;
   }, [timeEntries, teamMemberId, isTimeEnabled]);
+  const listedProjects = useMemo(() => sidebarProjects(activeProjects, myRunningProjectIds), [activeProjects, myRunningProjectIds]);
   const { isEnvForcedDemo, isDemoMode } = useDemo();
   const [isOpen, setIsOpen] = useState(false);
   // With projects as a menu (Settings > Workspace > Sidebar), the Projects item
@@ -197,6 +199,8 @@ export function Sidebar() {
       count: needsYou.loading || needsYou.failed ? undefined : { value: myTasksCount, label: `${myTasksCount} ${myTasksCount === 1 ? 'thing needs' : 'things need'} you`, tone: 'brand' } },
     ...(canReadInbox ? [{ href: '/inbox', icon: Inbox, label: 'Inbox', count: inboxCount(inboxAttention) }] : []),
     ...projectsEntries,
+    // Right after the work it starts: whoever uses templates (Create tasks) or writes them.
+    ...(canSeeTemplates(access) ? [{ href: '/templates', icon: LayoutTemplate, label: 'Templates' }] : []),
     ...(hasPermission(access, 'leads.read') || hasPermission(access, 'leads.read_all') || hasPermission(access, 'leads.manage')
       ? [{ href: '/leads', icon: Target, label: 'Leads' }] : []),
     ...(hasPermission(access, 'contacts.read') || hasPermission(access, 'contacts.read_all')
@@ -421,7 +425,7 @@ export function Sidebar() {
                 </>
               ) : (
                 <>
-                  {activeProjects.slice(0, 5).map((project) => {
+                  {listedProjects.map((project) => {
                     const isClockedIn = myRunningProjectIds.has(project.id);
                     return (
                       <Link
@@ -450,13 +454,13 @@ export function Sidebar() {
                     );
                   })}
 
-                  {activeProjects.length > 5 && (
+                  {activeProjects.length > listedProjects.length && (
                     <Link
                       href="/projects"
                       onClick={closeSidebar}
                       className="flex items-center gap-2.5 px-3 py-2 text-sm text-zinc-500 hover:text-zinc-300 transition-colors"
                     >
-                      <span>+{activeProjects.length - 5} more</span>
+                      <span>+{activeProjects.length - listedProjects.length} more</span>
                     </Link>
                   )}
                 </>
@@ -471,7 +475,6 @@ export function Sidebar() {
 
         {/* User section */}
         <div className="p-3 border-t border-white/5">
-          {!loading && <SidebarTimer onNavigate={closeSidebar} />}
           {loading ? (
             <div className="flex items-center gap-3 px-2 py-2">
               <div className="w-8 h-8 rounded-full bg-white/10 animate-pulse flex-shrink-0" />

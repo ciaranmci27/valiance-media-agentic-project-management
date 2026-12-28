@@ -1,10 +1,14 @@
-import { redirect } from 'next/navigation';
+'use client';
 
-/**
- * Templates live with the work now: company-wide and project templates in
- * Settings > Templates, a project's own from its Tasks toolbar. Old links
- * and bookmarks land there.
- */
-export default function TemplatesRedirect() {
-  redirect('/settings/templates');
+import { Suspense } from 'react';
+import { useAuth } from '@/lib/auth-context';
+import { canSeeTemplates } from '@/lib/template-ui';
+import { TemplatesPage } from '@/components/templates/TemplatesPage';
+import { NoTemplateAccess } from '@/components/templates/NoTemplateAccess';
+
+export default function Page() {
+  const { access } = useAuth();
+  if (!canSeeTemplates(access)) return <NoTemplateAccess />;
+  // The filters and a linked schedule come from the address.
+  return <Suspense fallback={null}><TemplatesPage /></Suspense>;
 }

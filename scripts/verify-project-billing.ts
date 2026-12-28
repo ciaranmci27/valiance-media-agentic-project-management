@@ -190,7 +190,8 @@ async function main() {
     check('home: never billed, however it is written', !(await billed(home)));
     check('home: asking is refused', /HOME_PROJECT/.test(await fails(set(home, 'bills_client = true'))));
 
-    for (const [id, name] of [[r, 'off'], [await hourly('Work type'), 'hourly'], [home, 'home']] as const) {
+    const starts = async (name: string, fields: Record<string, unknown>) => project(name, { client_time_billing: 'hourly', time_tracking_enabled: true, default_work_type: 'internal', ...fields });
+    for (const [id, name] of [[r, 'off'], [await hourly('Work type'), 'hourly'], [home, 'home'], [await starts('Starts internal', {}), 'its own choice'], [await starts('Off, own choice', { bills_client: false, default_work_type: 'client' }), 'off with a choice']] as const) {
       const [row] = await q<Project>('SELECT * FROM projects WHERE id = $1', [id]);
       const [{ t }] = await q<{ t: 'client' | 'internal' }>('SELECT default_work_type($1) t', [id]);
       check(`work type: the database and the app agree (${name})`, t === defaultWorkType(row) && t === (name === 'hourly' ? 'client' : 'internal'), t);
@@ -209,6 +210,9 @@ async function main() {
     };
     check('guard: bills_client needs billing.manage', /Billing permission/.test(await asAdmin('UPDATE pm.projects SET bills_client = true WHERE id = $1', [guarded])));
     check('guard: fixed_price needs billing.manage', /Billing permission/.test(await asAdmin('UPDATE pm.projects SET fixed_price = 9 WHERE id = $1', [guarded])));
+    check('guard: what new time starts as needs billing.manage', /Billing permission/.test(await asAdmin("UPDATE pm.projects SET default_work_type = 'internal' WHERE id = $1", [guarded]))
+      && /Billing permission/.test(await asAdmin("INSERT INTO pm.projects(name, default_work_type) VALUES ('Nope', 'internal')")));
+    check('guard: it is one of the two', /check constraint/.test(await fails(q("UPDATE projects SET default_work_type = 'free' WHERE id = $1", [guarded]))));
     check('guard: so does creating with them', /Billing permission/.test(await asAdmin("INSERT INTO pm.projects(name, fixed_price) VALUES ('Nope', 5)")));
     check('guard: a plain create still works', (await asAdmin("INSERT INTO pm.projects(name) VALUES ('Plain')")) === '');
     const added = await asAdmin('SELECT pm.save_project_retainer(NULL, $1::jsonb)', [JSON.stringify({ project_id: guarded, name: 'R', start_date: '2027-06-01', amount: 10 })]);
@@ -338,6 +342,116 @@ async function main() {
     }
     await runJobs(next);
     same('jobs: its next date drafts', await drafted(back), [['draft', 300]]);
+  }
+
+  // -- The forecast is what the job then drafts ------------------------------
+  {
+    interface Ahead { date: string; status: string; estimated: number; lines: { note: string | null }[] }
+    const [{ today, end }] = await q<{ today: string; end: string }>("SELECT workspace_today()::text today, (workspace_today() + 90)::text end");
+    const at = (days: number) => new Date(Date.parse(`${today}T10:00:00Z`) + days * 86_400_000).toISOString();
+    const ahead = async (id: string) => (await q<{ f: Ahead[] }>('SELECT billing_forecast_internal($1, $2, $3) f', [id, today, end]))[0].f;
+    const weeks = { hours_trigger: 'every_weeks', every_weeks: 2, weeks_anchor: today };
+    const blocks = { hours_trigger: 'fixed_blocks', trigger_amount: 1000 }, reaches = { hours_trigger: 'reaches_amount', trigger_amount: 1000 };
+    const amount = { cap_mode: 'amount', cap_value: 500 }, hours = { cap_mode: 'hours', cap_value: 5 };
+    // $2,400 unbilled, in sessions at two rates. A second draft limited to hours is priced at their average, so there they are at one.
+    const cases: [string, Record<string, unknown>, number[], number?][] = [
+      ['every 2 weeks', weeks, [2400]], ['every 2 weeks, up to $500', { ...weeks, ...amount }, [500]], ['every 2 weeks, up to 5 hours', { ...weeks, ...hours }, [500]],
+      ['every 2 weeks, not under $5,000', { ...weeks, min_amount: 5000 }, []], ['every 2 weeks, not under $2,400', { ...weeks, min_amount: 2400 }, [2400]],
+      ['blocks of $1,000', blocks, [1000, 1000]], ['blocks of $3,000', { ...blocks, trigger_amount: 3000 }, []], ['blocks, all of it old', blocks, [1000, 1000], -120],
+      ['at $1,000', reaches, [2400]], ['at $1,000, up to $500', { ...reaches, ...amount }, [500, 500, 500]], ['at $1,000, up to 5 hours', { ...reaches, ...hours }, [500, 500, 500]],
+      ['at $1,000, all of it old', reaches, [2400], -120], ['at $1,000, ended', { ...reaches, ends_on: at(-1).slice(0, 10) }, []], ['at $1,000, starting later', { ...reaches, starts_on: at(5).slice(0, 10) }, []],
+    ];
+    for (const [name, settings, expected, from = -10] of cases) {
+      const id = await hourly(`Ahead: ${name}`);
+      await plan(id, { starts_on: at(-200).slice(0, 10), ...settings });
+      await work(id, at(from), 8); await work(id, at(from + 1), 8); await (settings.cap_mode === 'hours' && settings.trigger_amount ? work(id, at(from + 2), 8) : work(id, at(from + 2), 4, 'approved', 200));
+      const promised = (await ahead(id)).filter((item) => item.date === today && item.status === 'upcoming').map((item) => Number(item.estimated));
+      for (let hour = 0; hour < 6; hour++) await q('SELECT generate_billing_drafts($1::date)', [today]);
+      same(`ahead: ${name}: the job drafts it`, (await drafted(id)).map((row) => row[1]), expected);
+      same(`ahead: ${name}: the forecast says so first`, promised, expected);
+    }
+    const next = async (name: string, settings: Record<string, unknown>) => {
+      const id = await hourly(`Ahead: ${name}`);
+      await plan(id, { starts_on: at(-200).slice(0, 10), ...settings });
+      await work(id, at(-9), 9); await work(id, at(-8), 9);
+      return ahead(id);
+    };
+    // $1,800 in 90 days is $20 a day.
+    const rolled = await next('rolls over', { ...weeks, ...amount });
+    same('ahead: what a limit leaves goes on the next drafts', rolled.slice(0, 6).map((item) => Number(item.estimated)), [500, 500, 500, 500, 500, 500]);
+    check('ahead: and it says what was left', /\$1,300/.test(rolled[1].lines[0].note ?? ''), rolled[1]);
+    same('ahead: once that is used up, only the pace', (await next('runs out', { ...weeks, cap_mode: 'amount', cap_value: 1700 })).slice(0, 3).map((item) => Number(item.estimated)), [1700, 380, 280]);
+    const wait = await next('under the minimum', { ...weeks, min_amount: 2000 });
+    same('ahead: too small says so, and the hours wait for the next', wait.slice(0, 2).map((item) => [item.status, Number(item.estimated)]), [['below_minimum', 1800], ['upcoming', 2080]]);
+    same('ahead: blocks come as the pace fills them', (await next('fills', blocks)).slice(0, 3).map((item) => item.date), [today, at(10).slice(0, 10), at(60).slice(0, 10)]);
+    same('ahead: none after the last day', (await next('ends', { ...blocks, ends_on: at(12).slice(0, 10) })).map((item) => item.date), [today, at(10).slice(0, 10)]);
+
+    // A date that passed while drafts were paused is drafted first after a resume, for the hours before it.
+    const day = (days: number) => at(days).slice(0, 10);
+    const firsts = (list: Ahead[], count: number) => list.slice(0, count).map((item) => [item.date, item.status, Number(item.estimated)]);
+    const seen = async (id: string, edits: Record<string, unknown> | null) => (await q<{ f: Ahead[] }>('SELECT billing_forecast_internal($1, $2, $3, $4::jsonb) f', [id, today, end, edits && JSON.stringify(edits)]))[0].f;
+    const passed = async (name: string, settings: Record<string, unknown>) => {
+      const id = await hourly(`Ahead: ${name}`);
+      await plan(id, { ...weeks, weeks_anchor: day(-5), starts_on: day(-60), paused: true, ...settings });
+      await work(id, at(-9), 6); await work(id, at(-3), 3);
+      return id;
+    };
+    // Set days are 1 to 28 (or the last), so near the end of a month an earlier one stands in.
+    const back = [5, 6, 7, 8].find((days) => Number(day(-days).slice(8)) <= 28)!;
+    for (const [name, settings, amount, status = 'upcoming'] of [
+      ['every 2 weeks', {}, 600], ['a set day', { hours_trigger: 'days_of_month', days_of_month: [Number(day(-back).slice(8))] }, 600], ['every 2 weeks, up to $400', { cap_mode: 'amount', cap_value: 400 }, 400],
+      ['every 2 weeks, not under $700', { min_amount: 700 }, 600, 'below_minimum'],
+    ] as [string, Record<string, unknown>, number, string?][]) {
+      const id = await passed(`resume, ${name}`, settings);
+      const rows = await q<{ v: Record<string, unknown> }>('SELECT to_jsonb(p) v FROM project_billing_plans p WHERE project_id = $1', [id]);
+      check(`resume: ${name}: nothing is owed while it is paused`, (await seen(id, null)).every((item) => item.date >= today && item.status === 'paused'));
+      const shown = await seen(id, { ...rows[0].v, paused: false });
+      same(`resume: ${name}: the window shows the date that passed first`, firsts(shown, 1), [[day('days_of_month' in settings ? -back : -5), status, amount]]);
+      await plan(id, { paused: false });
+      const saved = await seen(id, null);
+      const eastern = (await q<{ f: Ahead[] }>('SELECT billing_forecast_internal($1, $2, $3) f', [id, day(1), end]))[0].f;
+      same(`resume: ${name}: also where it is already tomorrow`, firsts(eastern, 1), firsts(saved, 1));
+      same(`resume: ${name}: and so once it is saved`, firsts(saved, 3), firsts(shown, 3));
+      // $900 in 90 days is $10 a day: what the first draft leaves, and the days until the next.
+      const until = (Date.parse(saved[1].date) - Date.parse(today)) / 86_400_000;
+      const left = 900 - (status === 'upcoming' ? amount : 0) + 10 * until;
+      same(`resume: ${name}: the next holds only the rest`, Number(saved[1].estimated), 'cap_value' in settings ? 400 : left);
+      for (let hour = 0; hour < 3; hour++) await q('SELECT generate_billing_drafts($1::date)', [today]);
+      same(`resume: ${name}: the job drafts just that`, (await drafted(id)).map((row) => row[1]), status === 'upcoming' ? [amount] : []);
+      check(`resume: ${name}: and then it is no longer ahead`, (await seen(id, null)).every((item) => item.date > today));
+    }
+    const early = await passed('resume, nothing before it', { weeks_anchor: day(-10) });
+    await plan(early, { paused: false });
+    check('resume: no draft for a date with no hours before it', (await ahead(early))[0].date === day(4) && /9\.00 h unbilled/.test((await ahead(early))[0].lines[0].note ?? ''), (await ahead(early))[0]);
+    // Another trigger starts today, in the window as in the save, whatever start date the window sends along.
+    const other = await passed('another trigger', { paused: false, hours_trigger: 'reaches_amount', trigger_amount: 5000 });
+    const [{ v: whole }] = await q<{ v: Record<string, unknown> }>('SELECT to_jsonb(p) v FROM project_billing_plans p WHERE project_id = $1', [other]);
+    const switched = await seen(other, { ...whole, hours_trigger: 'every_weeks' });
+    await plan(other, { hours_trigger: 'every_weeks' });
+    check('resume: another trigger never drafts a date that passed', switched[0].date > today && JSON.stringify(switched) === JSON.stringify(await ahead(other)), switched[0]);
+    const again = await passed('hours again', { paused: false });
+    await set(again, "client_time_billing = 'included'");
+    const returned = await seen(again, { client_time_billing: 'hourly' });
+    await set(again, "client_time_billing = 'hourly'");
+    check('resume: nor do hours that are billed again', returned[0].date > today && JSON.stringify(returned) === JSON.stringify(await ahead(again)), returned[0]);
+    // Someone whose own day is one ahead of the workspace's asks from tomorrow: what is made today is still ahead.
+    for (const [name, id] of [['an amount', await passed('amount, tomorrow', { ...reaches, trigger_amount: 100, paused: false })],
+      ['a paused date', await passed('paused, tomorrow', { weeks_anchor: today })]] as const) {
+      same(`ahead: ${name}: the same where it is already tomorrow`, (await q('SELECT billing_forecast_internal($1, $2, $3) f', [id, day(1), end]))[0], (await q('SELECT billing_forecast_internal($1, $2, $3) f', [id, today, end]))[0]);
+    }
+    // A half-typed form may send anything: it must answer.
+    check('ahead: every 0 weeks answers as every week', (await seen(other, { every_weeks: 0 })).length > 5);
+    check('ahead: no days picked shows no dates', (await seen(other, { hours_trigger: 'days_of_month', days_of_month: null })).length === 0);
+
+    // A fee that started before today: the months owed are on one draft, today.
+    const fee = await project('Ahead: a fee from before');
+    await retainer(fee, { start_date: `${day(-70).slice(0, 7)}-01`, amount: 1000, lead_days: 0 });
+    const owedNow = (await seen(fee, null)).filter((item) => item.date === today) as unknown as { exact: number; lines: unknown[] }[];
+    const eastern = (await q<{ f: Ahead[] }>('SELECT billing_forecast_internal($1, $2, $3) f', [fee, day(1), end]))[0].f;
+    check('fee: also where it is already tomorrow', eastern[0]?.date === today, eastern[0]);
+    await q('SELECT generate_retainer_drafts($1::date)', [today]);
+    same('fee: what is owed is one draft today, as the job makes it', owedNow.map((item) => Number(item.exact)), (await drafted(fee)).map((row) => row[1]));
+    check('fee: it holds each month', (owedNow[0]?.lines.length ?? 0) >= 2, owedNow);
   }
 
   // -- Hours approved late ----------------------------------------------------

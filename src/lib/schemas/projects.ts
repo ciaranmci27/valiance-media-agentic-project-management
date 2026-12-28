@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { calendarDate, clearableDate, longText, nameText } from './shared';
+import { dayOffSchema } from '../template-dates';
+import { holidaysSchema, weekdaysSchema } from '../working-days';
+import { clearableDate, longText, nameText } from './shared';
 
 export const PROJECT_DATE_ERROR = 'The due date is before the start date.';
 const dateIssue = { path: ['due_date'], message: PROJECT_DATE_ERROR };
@@ -8,9 +10,11 @@ function orderedDates({ start_date, due_date }: { start_date?: string | null; du
 }
 
 export const calendarSchema = z.object({
-  weekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7).refine(days => new Set(days).size === days.length),
-  holidays: z.array(calendarDate).max(366),
+  weekdays: weekdaysSchema,
+  holidays: holidaysSchema,
   policy: z.enum(['warn', 'consume', 'preserve']),
+  day_off: dayOffSchema.nullable().optional(),
+  use_workspace_days: z.boolean().optional(),
 }).strict();
 export const deliverySchema = z.object({
   lead_id: z.string().uuid().nullable().optional(),
@@ -31,6 +35,7 @@ const patchOnly = z.never({ error: DELIVERY_CREATE_ERROR }).optional();
 const projectBilling = {
   // Left out, turning on hourly billing, a fixed price or a retainer turns it on (pm.apply_project_billing).
   bills_client: z.boolean().optional(),
+  default_work_type: z.enum(['client', 'internal']).optional(),
   fixed_price: z.number().min(0).max(9_999_999_999).nullable().optional(),
   hourly_rate: z.number().min(0).max(99_999_999).nullable().optional(),
   budget_type: z.enum(['hours', 'amount']).nullable().optional(),

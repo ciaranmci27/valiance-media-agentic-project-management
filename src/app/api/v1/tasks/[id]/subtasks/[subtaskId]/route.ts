@@ -1,11 +1,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { withApi } from '@/lib/api/middleware';
+import { currentActorVia } from '@/lib/api/request-context';
 import { success } from '@/lib/api/response';
 import { updateSubtaskSchema } from '@/lib/schemas';
 import { notFound } from '@/lib/api/errors';
 import { logAudit } from '@/lib/api/audit';
 import { trashForApi } from '@/lib/api/trash';
 import { patchTask } from '@/lib/supabase/queries';
+import { settleTemplateStep } from '@/lib/api/template-runs';
 import { applyClosePolicy, commentSentToReview, loadMemberRules, sentToReviewNote } from '@/lib/api/agent-rules';
 
 // Kept for callers of the old text subtasks (see ../route.ts): title and
@@ -20,10 +22,10 @@ async function subtaskOf(supabase: SupabaseClient, parentId: string, subtaskId: 
     .is('deleted_at', null)
     .maybeSingle();
   if (!data) throw notFound('Subtask');
-  return data as { id: string; title: string; status: string; sort_order: number };
+  return data as { id: string; title: string; status: string; sort_order: number; template_run_id?: string | null };
 }
 
-export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemberId, access }) => {
+export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemberId, access, scopes }) => {
   const { id, subtaskId } = params as { id: string; subtaskId: string };
   const before = await subtaskOf(supabase, id, subtaskId);
   const { title, completed } = body as { title?: string; completed?: boolean };
@@ -38,9 +40,13 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
   if (close?.sentToReview) updates.status = close.status;
   const row = Object.keys(updates).length > 0 ? await patchTask(supabase, subtaskId, updates) : before;
   if (close?.sentToReview && member) await commentSentToReview(supabase, subtaskId, member);
+  // A step of work started from a template: what follows it moves with it.
+  const settled = updates.status !== undefined
+    ? await settleTemplateStep(supabase, { memberId: teamMemberId, access, scopes }, { id: subtaskId, template_run_id: before.template_run_id }, currentActorVia() === 'mcp' ? 'mcp' : 'api') : null;
   const data = {
     id: row.id, task_id: id, title: row.title, status: row.status, completed: row.status === 'done', sort_order: row.sort_order,
     ...(close?.sentToReview && member ? { sent_to_review: true, note: sentToReviewNote(member) } : {}),
+    ...(settled ? { template_change: settled } : {}),
   };
   logAudit(supabase, { method: 'PATCH', endpoint: `/api/v1/tasks/${id}/subtasks/${subtaskId}`, entityType: 'task', entityId: subtaskId, apiKeyId, teamMemberId, requestBody: body, beforeSnapshot: before, afterSnapshot: data, statusCode: 200 });
   return success(data);

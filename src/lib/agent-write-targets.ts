@@ -12,11 +12,11 @@ export const targetLabels = {
   goal: 'Goal', rate: 'Hourly rate', initiative: 'Section', entry: 'Entry', invoice: 'Invoice',
   payment: 'Payment', update: 'Portal update', attachment: 'Attachment', time: 'Time entry', retainer: 'Retainer',
   task: 'Task', criterion: 'Acceptance criterion', comment: 'Comment', file: 'Task file', subtask: 'Subtask',
-  taskTemplate: 'Task template', contact: 'Contact', entityFile: 'File', lead: 'Lead', leadContact: 'Contact',
+  taskTemplate: 'Task template', templateVersion: 'Version', contact: 'Contact', entityFile: 'File', lead: 'Lead', leadContact: 'Contact',
   leadField: 'Field', interaction: 'Interaction', proposal: 'Proposal', reminder: 'Reminder', schedule: 'Schedule',
   asanaPerson: 'Asana match', message: 'Email', conversation: 'Email conversation', emailFile: 'Email attachment', sorted: 'Sorted email', planItem: 'Earlier step',
   replyPoint: 'Reply owed', replyDraft: 'Reply to', senderRule: 'Sender rule', chatMessage: 'Chat message', activity: 'Agent event',
-  communication: 'Client email', suggestion: 'Task suggestion', templateDraft: 'Template draft', templateRun: 'Template run',
+  communication: 'Client email', suggestion: 'Task suggestion', templateDraft: 'Template draft', templateRun: 'Template run', templateRunChange: 'Change', delay: 'Delay', delayReason: 'Reason', templateGroup: 'Template group',
   importJob: 'Import', trash: 'In Trash', dateChange: 'Date change',
 } as const;
 export type ReviewReference = keyof typeof targetLabels;
@@ -79,6 +79,7 @@ const actions = {
   'DELETE /reminders/:reminder': 'move a reminder to Trash',
   'DELETE /schedules/:schedule': 'delete a schedule',
   'DELETE /task-templates/:taskTemplate': 'move a task template to Trash',
+  'DELETE /template-groups/:templateGroup': 'delete a template group',
   'DELETE /tasks/:task': 'delete a task',
   'DELETE /tasks/:task/acceptance-criteria/:criterion': 'remove a task’s acceptance criterion',
   'DELETE /tasks/:task/comments/:comment': 'remove a task comment',
@@ -185,6 +186,8 @@ const everyday = {
   'DELETE /leads/:lead/archive': 'unarchive a lead',
   'DELETE /projects/:project/archive': 'unarchive a project',
   'PATCH /contacts/:contact': 'edit a contact',
+  'PATCH /delay-reasons/:delayReason': 'change a reason for late work',
+  'PATCH /delay-reasons/settings': 'change how delays are asked about',
   'PATCH /entity-files/:entityFile': 'edit a file',
   'PATCH /inbound-emails/:message/attachments/:emailFile': 'label an email attachment',
   'PATCH /inbox/messages/:message/attachments/:emailFile': 'label an email attachment',
@@ -207,6 +210,7 @@ const everyday = {
   'PATCH /schedules/:schedule': 'edit a schedule',
   'PATCH /task-suggestions/:suggestion': 'edit a task suggestion',
   'PATCH /task-templates/:taskTemplate': 'edit a task template',
+  'PATCH /template-groups/:templateGroup': 'rename a template group',
   'PATCH /tasks/:task': 'edit a task',
   'PATCH /tasks/:task/acceptance-criteria/:criterion': 'edit a task’s acceptance criterion',
   'PATCH /tasks/:task/comments/:comment': 'edit a task comment',
@@ -221,6 +225,8 @@ const everyday = {
   'POST /chat/messages/:chatMessage/reply': 'reply in chat',
   'POST /contacts': 'add a contact',
   'POST /contacts/:contact/photo': 'change a contact’s photo',
+  'POST /delay-reasons': 'add a reason for late work',
+  'POST /delays/:delay/correct': 'put right what was said about a delay',
   'POST /entity-files': 'add a file',
   'POST /imports/asana/jobs': 'import projects from Asana',
   'POST /imports/asana/jobs/:importJob/cancel': 'cancel an Asana import',
@@ -274,11 +280,15 @@ const everyday = {
   'POST /task-templates': 'create a task template',
   'POST /task-templates/drafts/:templateDraft/approve': 'approve a template draft',
   'POST /task-templates/drafts/:templateDraft/reject': 'reject a template draft',
+  'POST /task-templates/runs/:templateRun/change': 'change work started from a template',
+  'POST /task-templates/runs/:templateRun/changes/:templateRunChange/undo': 'undo a change to work started from a template',
   'POST /task-templates/runs/:templateRun/reflow': 'move the dates of a template run',
   'POST /task-templates/:taskTemplate/drafts': 'draft a template run',
   'POST /task-templates/:taskTemplate/run': 'run a task template',
   'POST /task-templates/:taskTemplate/schedules': 'schedule a task template',
+  'POST /task-templates/:taskTemplate/versions/:templateVersion/restore': 'bring back an earlier version of a task template',
   'POST /tasks': 'create a task',
+  'POST /tasks/:task/delays': 'say why a task is late',
   'POST /tasks/reorder': 'reorder tasks',
   'POST /tasks/:task/acceptance-criteria': 'add an acceptance criterion to a task',
   'POST /tasks/:task/comments': 'comment on a task',
@@ -287,6 +297,8 @@ const everyday = {
   'POST /tasks/:task/files/uploads': 'start a file upload for a task',
   'POST /tasks/:task/reviews': 'review a task',
   'POST /tasks/:task/subtasks': 'add a subtask',
+  'POST /template-groups': 'add a template group',
+  'POST /template-groups/:templateGroup/restore': 'bring back a template group',
   'POST /team-members/:member/avatar': 'change a team member’s photo',
   'POST /trash/:trash/restore': 'restore something from Trash',
   'PUT /contacts/:contact/emails': 'change a contact’s email addresses',
@@ -295,6 +307,8 @@ const everyday = {
   'PUT /inbox/reply-drafts/:replyDraft': 'write a reply draft',
   'PUT /leads/:lead/fields': 'change a lead’s fields',
   'PUT /projects/:project/portal': 'change a project’s client portal',
+  'PUT /task-templates/:taskTemplate/group': 'change the group a task template is in',
+  'PUT /task-templates/runs/:templateRun/changes/:templateRunChange/delay': 'say why work started from a template got later',
   'PUT /tasks/:task/repeat': 'make a task repeat',
   'PUT /tasks/:task/subtasks/reorder': 'reorder subtasks',
 };
@@ -307,6 +321,7 @@ const routes = [...Object.entries(actions), ...Object.entries(everyday)].map(([r
     if (name === 'profile') return '([a-z][a-z0-9-]{0,39})';
     if (name === 'agentTemplate') return '([a-z0-9][a-z0-9-]{0,99})';
     if (name === 'asanaPerson') return '([0-9]{1,40})';
+    if (name === 'templateVersion') return '([0-9]{1,10})';
     const uuid = '[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}';
     // A record in Trash is its type and id together.
     return name === 'trash' ? `([a-z_]{1,40}/${uuid})` : `(${uuid})`;

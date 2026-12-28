@@ -1,4 +1,4 @@
-import { Bell, CircleArrowUp, Code2, Database, Globe, LayoutGrid, LayoutTemplate, Mail, Receipt, ShieldCheck, User, type LucideIcon } from 'lucide-react';
+import { Bell, CircleArrowUp, Code2, Database, Globe, LayoutGrid, Mail, Receipt, ShieldCheck, User, type LucideIcon } from 'lucide-react';
 import { AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, PROVIDER_PLANS_HREF } from '@/lib/ai-home';
 import { hourApprovalsExist } from '@/lib/finance/finance-views';
 import { useAuth } from '@/lib/auth-context';
@@ -15,7 +15,7 @@ import { ownKeysInSettings, seesDevelopers, webhooksSectionState } from '@/lib/d
  */
 
 /** Core groups, then the install's own Settings sections (src/custom), keyed `custom:<key>`. */
-export type SettingsGroupKey = 'workspace' | 'templates' | 'updates' | 'account' | 'notifications' | 'billing' | 'portal' | 'email' | 'developers' | 'security' | 'data' | `custom:${string}`;
+export type SettingsGroupKey = 'workspace' | 'updates' | 'account' | 'notifications' | 'billing' | 'portal' | 'email' | 'developers' | 'security' | 'data' | `custom:${string}`;
 
 export interface SettingsGroup {
   key: SettingsGroupKey;
@@ -61,10 +61,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   // AI provider plans moved to AI Agents > Analytics, beside the estimate they feed; sign-in methods and
   // the encryption key moved to Security. Old /settings/workspace#<id> links move on (movedSections).
   { key: 'workspace', href: '/settings/workspace', label: 'Workspace', icon: LayoutGrid,
-    subtitle: 'Choose which features your team uses and how the workspace looks.', sectionIds: ['features', 'projects-mode', 'project-experience', 'sidebar', 'brand', 'region', 'company-knowledge'] },
-  // Playbooks for repeat work: company-wide ones and every project's own. Anyone who uses or writes templates.
-  { key: 'templates', href: '/settings/templates', label: 'Templates', icon: LayoutTemplate,
-    subtitle: 'Browse reusable task templates for projects and recurring work.', sectionIds: ['templates'] },
+    subtitle: 'Choose which features your team uses and how the workspace looks.', sectionIds: ['features', 'projects-mode', 'project-experience', 'working-days', 'sidebar', 'brand', 'region', 'company-knowledge'] },
   { key: 'notifications', href: '/settings/notifications', label: 'Notifications', icon: Bell,
     subtitle: 'Choose which updates you receive and how they reach you.', sectionIds: ['notifications'] },
   // Invoice details (Client invoicing) and hour approvals (either money
@@ -267,8 +264,6 @@ export function useSettingsAccess() {
     signIn: true,
     // The exclusions filter portal analytics, so they go with the portal.
     analyticsExclusions: canManageSettings && isModuleEnabled(access, 'portal'),
-    // Templates: whoever uses them (Create tasks) or writes them. The demo shows them to review, with saving off.
-    templates: hasPermission(access, 'tasks.create') || hasPermission(access, 'templates.manage'),
     // Import from Asana: whoever holds Import data (Owners by default). The demo workspace has no database.
     asanaImport: hasPermission(access, 'data.import') && !isDemoMode,
     // Hidden when the environment forces demo mode on.
@@ -282,7 +277,7 @@ export function useSettingsAccess() {
     dataRetention: isOwner,
     // Email and password, Google or both (Security): Owners only. The demo workspace shows it, with nothing to change.
     signInMethods: isOwner,
-    // Projects + home project, Projects only or Home project only: Owners only. The demo workspace shows it, with nothing to change.
+    // Working days too. Projects + home project, Projects only or Home project only: Owners only. The demo workspace shows it, with nothing to change.
     projectsMode: isOwner,
     // Whether people may connect AI tools at all: Owners only.
     connectAiSetting: isOwner && !isDemoMode,
@@ -291,7 +286,6 @@ export function useSettingsAccess() {
   // A group shows in the menu while at least one of its sections does.
   const visibleGroups: Record<SettingsGroupKey, boolean> = {
     workspace: show.features || show.projectsMode || show.sidebar || show.brand || show.region || show.companyKnowledge,
-    templates: show.templates,
     updates: show.updates,
     account: true,
     notifications: true,

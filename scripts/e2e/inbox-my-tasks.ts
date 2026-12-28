@@ -708,7 +708,7 @@ async function invoicePanel(page: Page) {
   // Reading is not changing, and a payment is not an edit.
   await open('read');
   assert.equal(await button('New invoice').count(), 0);
-  assert.equal(await page.getByRole('button', { name: /^(Edit how this project bills|Set up billing)$/ }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Edit how this project bills' }).count(), 0);
   assert.deepEqual(await menu(), ['Preview PDF']);
   await button('Show details for INV-101').click();
   await button('Hide details for INV-101').waitFor();

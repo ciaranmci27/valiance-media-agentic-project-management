@@ -25,6 +25,7 @@ import { accessAllows, accessAllowsProject, resolveMemberAccess } from '@/lib/ap
 import { ApiError, moduleOff, notFound } from '@/lib/api/errors';
 import { createTaskAs } from '@/lib/api/create-task';
 import { createReminder } from '@/lib/api/reminders';
+import { settleTemplateTasks, takeBackFollowers } from '@/lib/api/template-runs';
 import { assistantJobOrigin, checkAssistantJob } from '@/lib/api/assistant-jobs';
 import { withRequestMemo } from '@/lib/api/request-memo';
 import { callerHolds, type AgentCaller } from '@/lib/api/agent-owners';
@@ -505,6 +506,8 @@ function filesContext(actor: PlanActor, assistant: AgentCaller | null): TaskFile
   };
 }
 
+const callerOf = (actor: PlanActor, assistant: AgentCaller | null): AgentCaller => assistant ?? { memberId: actor.memberId, access: actor.access, scopes: actor.channel === 'app' ? null : actor.scopes ?? [] };
+
 async function link(actor: PlanActor, message: PlanMessage, taskId: string, relation: 'created' | 'updated' | 'related') {
   const { data, error } = await comms(actor.db).rpc('link_message_task', {
     p_message_id: message.id, p_task_id: taskId, p_relation: relation, p_member_id: actor.memberId, p_as_person: actor.asPerson,
@@ -621,8 +624,9 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
       }
       const previous = Object.fromEntries(Object.keys(changes).map((key) => [key, (before as Row)[key] ?? null]));
       await patchTask(db, item.task_id, changes);
+      const followed = 'due_date' in changes || 'status' in changes ? await settleTemplateTasks(db, callerOf(actor, assistant), [item.task_id]) : [];
       await link(actor, message, item.task_id, 'updated');
-      return { task_id: item.task_id, before: previous, after: changes };
+      return { task_id: item.task_id, before: previous, after: changes, ...(followed.length ? { followed } : {}) };
     }
     case 'comment': {
       const { data: same } = existing.id
@@ -845,7 +849,11 @@ export async function undoItem(actor: PlanActor, itemId: string): Promise<Row> {
         notes.changed_since = true;
         break;
       }
+      // What moved with it goes back first. Anything changed again since is left for the run's own dates to sort out.
+      const caller = callerOf(actor, null);
+      await takeBackFollowers(db, caller, (result.followed ?? []) as { run_id: string; change_id: string }[]);
       await patchTask(db, result.task_id as string, result.before as Row);
+      if ('due_date' in after || 'status' in after) await settleTemplateTasks(db, caller, [result.task_id as string]);
       break;
     }
     case 'link_task': {

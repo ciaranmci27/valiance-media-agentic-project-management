@@ -12,7 +12,12 @@ An agent can write templates and run them over MCP or REST. The rules are strict
 4. **Preview a run**: `preview_task_template_run` (`POST /api/v1/task-templates/{id}/preview`). The exact dated, assigned task list, dependencies and section. Nothing is written.
 5. **Run** it with the same input: `run_task_template` (`POST /api/v1/task-templates/{id}/run`), with an `idempotency_key`.
 
-To change a template: `update_task_template` (`PATCH /api/v1/task-templates/{id}`). Validate a change first by sending it with `template_id`.
+To change a template: `update_task_template` (`PATCH /api/v1/task-templates/{id}`). Validate a change first by sending it with `template_id`:
+
+- Send `expected_version`, the version you read. If someone saved since, the answer is 409 `template_changed` and nothing is overwritten. Every version is kept (`list_task_template_versions`, `restore_task_template_version`).
+- `schedules_at_risk` names the schedules the change would leave without something a run needs, such as a new required lead time without a default, and `stops_schedules` those a move to one project stops. Each names up to 20 of `total`, and `hidden` counts those in projects you cannot open. Tell the person, then save, and fix those schedules.
+
+To turn finished work into a template: `get_initiative_template` (`GET /api/v1/projects/{id}/initiatives/{initiativeId}/template`) answers a section as the template it would make, with `notes` on what it could not keep. Nothing is saved. Swap names for roles, add fields for what changes each time, validate, create.
 
 ## The template
 
@@ -24,6 +29,8 @@ To change a template: `update_task_template` (`PATCH /api/v1/task-templates/{id}
 | `guidance` | One note for whoever fills it in, a person or an agent: what to look at, how to pick dates. |
 | `key_dates` | Named anchors: `[{ "key": "launch", "label": "Launch date", "main": true }]`, 1 to 10. Left out, one: `start`. `main` is the date a run's section targets (default the first). |
 | `roles` | `[{ "key": "designer", "label": "Designer", "default_member_id": null, "required": true }]`, up to 20. A run maps each role to one member, a person or an agent. |
+| `inputs` | Lead times a run fills in: `[{ "key": "print_lead", "label": "Print lead time", "unit": "weeks", "default": 3 }]`, up to 20. `unit` is `weeks` (default) or `days`. `required` defaults to true: a run needs a value or the default. With `false`, blank counts as 0 and the preview says so. |
+| `day_off` | Where a calculated date that lands on a day off goes: `next` working day, `previous`, or `keep`. `null`: the project's setting, then the workspace's, else `next` for a template with date rules and `keep` for one without. |
 | `fields` | Fill-ins: `[{ "key": "product", "label": "Product", "type": "text" }]`, up to 10. `type` is `text` (default), `date` (YYYY-MM-DD), `member` (a member id; fills in their name) or `choice` (with `options`). `required` defaults to true. |
 | `items` | The tasks in order, 1 to 50 (200 with subtasks). |
 
@@ -36,10 +43,59 @@ Each task in `items`:
 | `priority`, `tags` | `low`, `medium` (default), `high`, `urgent`; up to 20 tags. |
 | `anchor` | The key date its due date counts from. Default: the first key date. |
 | `due_in_days` | Days from the anchor, -3650 to 3650. Negative is before it. `null`: no due date. |
+| `date_rule` | Dates the task from another task or a key date instead, in place of `anchor`, `start_in_days` and `due_in_days`. See below. |
 | `role` | Assigned to the member the run maps this role to. |
 | `assignee` | Used when no role is mapped: `"runner"` (whoever runs it), a member id, or `null`. |
 | `depends_on` | Keys of other top-level tasks it waits on. Top-level tasks only, no loops. A run makes them real task dependencies. |
 | `subtasks` | Up to 30, one level, the same properties except `depends_on`. |
+
+## Steps dated from each other
+
+A long process rarely hangs off one key date. With `date_rule`, a step counts from another step, so a longer lead time or a moved date carries through to everything after it.
+
+```json
+{
+  "name": "Craft fair stand",
+  "inputs": [{ "key": "print_lead", "label": "Print lead time", "unit": "weeks", "default": 3 }],
+  "day_off": "next",
+  "items": [
+    { "key": "proof", "title": "Approve the print proof", "anchor": "start", "due_in_days": 10 },
+    { "key": "venue", "title": "Confirm the venue", "anchor": "start", "due_in_days": 5 },
+    { "key": "delivery", "title": "Prints delivered", "depends_on": ["proof"],
+      "date_rule": { "from": "proof", "days": 1, "input": { "key": "print_lead", "sign": 1 }, "not_before": [{ "from": "venue", "weeks": 1 }] } },
+    { "key": "courier", "title": "Book the courier", "date_rule": { "from": "delivery", "weeks": -1 } },
+    { "key": "stand", "title": "Build the stand", "depends_on": ["delivery"], "date_rule": { "from": "delivery", "days": 5, "work_days": 3 } }
+  ]
+}
+```
+
+Run it with `"inputs": { "print_lead": 5 }` to use five weeks this time.
+
+| In `date_rule` | What it is |
+|---|---|
+| `from` | The key of a top-level task or a key date. No loops, limits included. |
+| `weeks` | Calendar weeks, two decimals at most, negative for before. |
+| `days` | Working days, counted after the weeks. Negative for before. |
+| `calendar_days` | Every day counts, weekends and holidays too. Never together with `weeks` or `days`. |
+| `input` | A lead time added (`sign: 1`) or taken off (`sign: -1`). With `calendar_days` its unit must be `days`. |
+| `not_before` | Up to 10 limits of the same form. The latest of the rule and its limits is the date. |
+| `work_days` | How many working days the step takes, its due date included. It sets the start date and never changes the due date. |
+
+How a date is worked out:
+
+1. The template's weeks and a lead time in weeks are added first, and move on the calendar. Part weeks round down to whole days: 2.5 weeks is 17 days, -2.5 is -18.
+2. The result lands on a working day, then `days` are counted from there.
+3. When the weeks come to less than one, they count as that part of a working week instead: 0.4 weeks is 2 working days, Monday to Friday.
+4. No lag at all is the same date.
+5. `day_off` moves a date that lands on a day off. A limit never moves back, weeks never stay on a day off, and key dates stay as entered.
+
+Working days are the project's own (`schedule_calendar`), else the workspace's, else Monday to Friday. See [Working days](#working-days). `date_rule` and `depends_on` are separate: waiting never sets a date, and a date never blocks. A step counted back from a later one (`courier` above) happens before it.
+
+The preview shows each step's `dated`: the date its rule gives, `moved_from` when a day off moved it, which `limit` won, and `waiting_on` when what it counts from has no date yet.
+
+### Working days
+
+`get_working_days` (`GET /api/v1/workspace/working-days`) answers the workspace's: `weekdays` (0 Sunday to 6 Saturday), `holidays` and `day_off`. A project follows them until its `schedule_calendar` sets its own; `use_workspace_days: true` there goes back to them. Only the Owner's own key may change them (`set_working_days`), never an agent.
 
 ## Worked example: a product launch
 
@@ -125,6 +181,47 @@ Send the same input to `run_task_template`. The run makes the section (because t
 - **Older clients**: a client that replaces `items` without the newer item properties drops them for those tasks, and the tasks get new keys. Keep each task's `key` when you edit.
 - **Idempotency**: create, update and run take an idempotency key; the same update sent twice also leaves one version.
 
+## Work already started: read it, change it, undo it
+
+`list_template_runs` or a section's `template_run` gives the `run_id`. `get_template_run` (`GET /api/v1/task-templates/runs/:runId`) answers every step with its date, what dates it, what it waits on, the finish and what you may change.
+
+`change_template_run` (`POST /api/v1/task-templates/runs/:runId/change`) moves a step, says when it was finished, skips it, moves a key date or a lead time, or changes who fills a role. What counts from a step moves with it. Look first with `dry_run: true`, then send the same with `expected_revision` from the answer:
+
+```json
+{ "run_id": "<run id>", "dry_run": true, "steps": [{ "step": "artwork", "due_date": "2027-01-15" }] }
+```
+
+- **Your own steps** need `tasks.manage_assigned`. Dates that would move earlier then come back in `waiting`: the work's owner decides on those. The finish stays on the dates the tasks have until then, so time is won only once the earlier dates are taken (`update_dates`).
+- **A date set by hand stays.** It comes back in `kept`, and later steps count from it.
+- **`late`** in the answer says what gets later, from when to when and by how many working days. Say why in the same call (below).
+- `list_template_run_changes` is the history; `undo_template_run_change` takes one change back, exactly.
+
+### Everything in progress
+
+`list_all_template_runs` (`GET /api/v1/task-templates/runs`) lists started work across projects, what needs someone first: its status, its next step and who has it, when it finishes and how many working days that is from the first plan. Filter with `status` (`late`, `needs_date`, `paused`, `finished`), `template_id`, `group_id` or `project_id`. `meta.counts` answers "how many are late?" without reading them all.
+
+Templates for the same kind of work can sit in a group: `list_template_groups`, and `set_template_group` to move one (needs Manage templates). A group changes where a template is listed, never what it makes.
+
+## Say why something is late
+
+A delay has a reason from the workspace's list, who it waits on, and details. Send at least one of them.
+
+1. **Read the list**: `list_delay_reasons` (`GET /api/v1/delay-reasons`). Never pick an archived one. `needs_details` means details are required with it, and `settings.reason_required` that the two tools below refuse a later date without a reason. A plain `update_task` still saves one: say why afterwards, or use `report_task_delay` instead.
+2. **With a new date**: `change_template_run` takes `delay`, or `report_task_delay` (`POST /api/v1/tasks/:id/delays`) with `due_date` for any task. Both move what follows a step of template work.
+3. **No new date yet**: `report_task_delay` without `due_date`. The task shows as delayed until it gets one.
+4. **Afterwards**: `explain_template_run_change` for an entry in the history with `late` and no `delay`.
+
+```json
+{ "task_id": "<task id>", "due_date": "2027-01-20", "reason_id": "<reason id>", "waiting_on": { "name": "Northwind Labels" }, "details": "The proof came back with the wrong size" }
+```
+
+- **`waiting_on`** is exactly one of `{ "member_id" }`, `{ "role" }` (a role of the template work) or `{ "name" }`. It never changes who has the task.
+- **One delay for a change.** Steps that only moved along are not late by themselves.
+- **Reading why** needs `delays.view`, which keys and agents do not have until someone gives it to them. Saying why does not. A guest with it reads the reason, who and the days, never the details.
+- **Getting it wrong is fine**: `correct_delay` replaces what a delay says and keeps what it said before.
+- **What delays cost**: `get_delay_report` (`GET /api/v1/delays/report`) adds up the working days that started work finishes later, by reason and by who it waited on. Only what moved the finish counts. Undone delays cost nothing, a corrected one counts once, and "the first date was wrong" is in `corrected`, not in `lost`. `list_delays` has the delays themselves. Both need View tasks beside `delays.view`.
+- `delay_note` on `update_task` still works. It is kept as a delay with details, and reads back only with `delays.view`.
+
 ## Change a live run's dates (reflow)
 
 A run that made a section stays live: when a key date moves, its tasks can move with it. `reflow_template_run` (`POST /api/v1/task-templates/runs/:runId/reflow`) takes the run's id (`run.id` from the run), `key_dates` with only the dates that change, optional `include_task_ids`, and `dry_run`.
@@ -133,19 +230,20 @@ A run that made a section stays live: when a key date moves, its tasks can move 
 { "run_id": "<run id>", "key_dates": { "launch": "2027-01-22" }, "dry_run": true }
 ```
 
-- **Dates come from key date plus offset**, from the run's own copy of the template. Dependencies never move dates.
+- **Dates come from key date plus offset, or each step's `date_rule`**, from the run's own copy of the template. Dependencies never move dates.
 - **Only untouched tasks move**: not done, not in Trash, and still due on the date the run planned. A task someone changed by hand comes back in `kept` with `reason: "hand_changed"`; send its id in `include_task_ids` to move it anyway. Done and trashed tasks come back in `ignored`.
 - **Only what you may edit moves**: `tasks.manage_all`, or `tasks.manage_assigned` for your own tasks and their subtasks. The rest comes back in `kept` with `reason: "cannot_edit"`. Using it needs `tasks.create` on the project.
-- **The section's target date** follows the main key date under the same rule: only while it still is the old main key date.
+- **The section's dates** follow under the same rule: its target the main key date, its start the earliest one, each only while it still is the old date. `held` names the one that stays because the other was set by hand and is in its way.
+- **A step with `work_days`** keeps its working days: its start is counted again from its new due date.
 - **Warnings** name every new key date or due date before today.
-- `dry_run: true` answers the plan and writes nothing. Without it, everything changes in one transaction: the tasks, their planned dates, the run's key dates and the section's target. A person's change is logged in the team activity log (`initiative.key_dates`).
+- `dry_run: true` answers the plan and writes nothing. Without it, everything changes in one transaction: the tasks, their planned dates, the run's key dates and the section's dates. A person's change is logged in the team activity log (`initiative.key_dates`).
 - 409 `run_not_live`: the run made no section. 409 `run_changed`: someone changed the dates a moment ago; dry run again.
 
 ## Draft a run for a person to approve
 
 An agent can propose a run from real data, and a person approves it. Nothing is created until they do. It is how an agent whose new tasks need approval uses templates.
 
-1. **Draft**: `draft_template_run` (`POST /api/v1/task-templates/:id/drafts`) takes what `run_task_template` takes, plus `extra_steps` (whole tasks to add, as template items), `removed_steps` (keys of the template's tasks or subtasks to leave out), `note` (why, for the person deciding), and an `idempotency_key`. It is checked like a run, every error with its path. Role maps and added steps are not limited by your own rights: the approver's are checked when they decide.
+1. **Draft**: `draft_template_run` (`POST /api/v1/task-templates/:id/drafts`) takes what `run_task_template` takes, plus `extra_steps` (whole tasks to add, as template items), `removed_steps` (keys of the template's tasks or subtasks to leave out; a step dated from one counts from what that one counted from), `note` (why, for the person deciding), and an `idempotency_key`. It is checked like a run, every error with its path. Role maps and added steps are not limited by your own rights: the approver's are checked when they decide.
 2. **The approval**: the draft asks through the approvals primitive: a question of kind `approval`, action type `template_run`, `details.draft_id`. It goes to the template's owner when they may create tasks in the project, else a person who manages the project, unless you name `asked_to` or `asked_to_group`. It expires in 14 days unless `expires_at` says otherwise. The approval appears in My Tasks and `question.created` fires.
 3. **Wait**: `get_template_run_draft` answers `status`: `pending`, `approved` (with `run_id`), `rejected`, or `expired` (its approval expired or was withdrawn). Or wait for `question.answered`.
 
@@ -185,7 +283,7 @@ While it is pending, the draft carries `preview`: the run it would make, each ta
 - **recurrence**: `freq` daily, weekly or monthly, `interval` (every N), `weekdays` for weekly (0 Sunday to 6 Saturday), and for monthly either `month_day` (1 to 31; the 31st is each month's last day) or `month_week` (1 to 4, -1 for the last) with `month_weekday` (the first Monday, the last Friday).
 - **When**: each run happens at the start of its date in `timezone` (an IANA zone, default the workspace's), from `start_date` (default today) to `end_date` (optional).
 - **Key dates**: every key date is the run date plus `key_date_offsets[key]` days (default 0).
-- **Fill-ins**: a field keyed `date` or `month` is filled on each run (`2026-12-01`, `December 2026`); the rest come from `values`.
+- **Fill-ins**: a field keyed `date` or `month` is filled on each run (`2026-12-01`, `December 2026`); the rest come from `values`. Lead times come from `inputs`, else the template's defaults.
 - **skip_if_open** (default true): while the previous run still has a task not done, the run is skipped and recorded with reason `previous_run_open`.
 - **Who runs it**: the schedule runs as `run_as`, whoever set it up or last changed what it makes, with their rights checked on each run. Losing them, or the template or project going to Trash, pauses the schedule and notifies them (`paused_reason`).
 - **Checked like a run**: setting it up previews its first date, so a refusal lists every error with its path, as `preview_task_template_run` does.

@@ -1,4 +1,5 @@
 import { runTemplate } from '@/lib/api/task-templates';
+import { IDEMPOTENCY_HEADER } from '@/lib/api/idempotency';
 import { readWorkspaceBody, workspaceRoute } from '@/lib/api/workspace-route';
 import { runTaskTemplateSchema } from '@/lib/task-templates';
 
@@ -11,11 +12,12 @@ type Params = { params: Promise<{ id: string }> };
 
 /**
  * Uses a template as the signed-in member: every task created at once in
- * the project, then the run recorded. Answers { run, tasks, notes }.
+ * the project, then the run recorded. Answers { run, tasks, notes }. Takes an
+ * Idempotency-Key: the same request sent again answers the run it made.
  */
 export async function POST(request: Request, { params }: Params) {
   return workspaceRoute(request, async ({ service, caller }) => {
     const body = await readWorkspaceBody(request, runTaskTemplateSchema);
-    return runTemplate(service, caller, (await params).id, body, 'app');
-  }, { status: 201 });
+    return runTemplate(service, caller, (await params).id, body, 'app', request.headers.get(IDEMPOTENCY_HEADER));
+  }, { status: 201, idempotent: true });
 }

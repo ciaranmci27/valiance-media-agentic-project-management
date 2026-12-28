@@ -1,6 +1,7 @@
-import { addDays, daysBetween, weekdayOf } from './schedules';
-import { DATE_YEAR_MAX, isApiDate as isDate } from './schemas/shared';
+import { isApiDate as isDate } from './schemas/shared';
+import type { DayOff } from './template-dates';
 import type { Task } from './types';
+import { workCalendar } from './work-calendar';
 
 export type ScheduleTask = Pick<Task, 'id' | 'title' | 'status' | 'due_date' | 'blocked_by_ids' | 'start_date' | 'fixed_date' | 'buffer_days' | 'milestone'>;
 export interface ScheduleCalendar {
@@ -8,6 +9,10 @@ export interface ScheduleCalendar {
   weekdays: number[];
   holidays: string[];
   policy: 'warn' | 'consume' | 'preserve';
+  /** Where a date a template works out goes when it lands on a day off. Null: the workspace's setting. */
+  day_off?: DayOff | null;
+  /** The days and day_off come from the workspace; the ones here are not used. */
+  use_workspace_days?: boolean;
 }
 
 export const defaultCalendar: ScheduleCalendar = { weekdays: [1, 2, 3, 4, 5], holidays: [], policy: 'warn' };
@@ -31,57 +36,10 @@ export function taskReadiness(task: ScheduleTask, tasks: ScheduleTask[], today: 
   return task.start_date && task.start_date > today ? 'waiting' : 'ready';
 }
 
-// Calendar arithmetic uses date-only UTC days. Whole weeks and a holiday index
-// keep even a very distant deadline from requiring a walk through every day.
-function workCalendar({ weekdays, holidays }: ScheduleCalendar) {
-  const week = new Set(weekdays);
-  const daysOff = [...new Set(holidays)].filter(date => week.has(weekdayOf(date))).sort();
-  function holidaysBefore(date: string) {
-    let low = 0;
-    let high = daysOff.length;
-    while (low < high) {
-      const mid = Math.floor((low + high) / 2);
-      if (daysOff[mid] < date) low = mid + 1;
-      else high = mid;
-    }
-    return low;
-  }
-
-  // Working days in [start, end). Used for both planned gaps and durations.
-  function count(start: string, end: string) {
-    const span = daysBetween(start, end);
-    if (span <= 0) return 0;
-    let days = Math.floor(span / 7) * week.size;
-    const first = weekdayOf(start);
-    for (let i = 0; i < span % 7; i++) if (week.has((first + i) % 7)) days++;
-    return days - holidaysBefore(end) + holidaysBefore(start);
-  }
-
-  // Return the nth working day strictly after the supplied date.
-  function after(date: string, n: number) {
-    const limit = daysBetween(date, `${DATE_YEAR_MAX}-12-31`);
-    let low = n;
-    let high = Math.min(limit, Math.ceil((n + daysOff.length) / week.size) * 7);
-    const through = (offset: number) => {
-      const end = addDays(date, offset);
-      return count(date, end) + Number(isWorkday(end)) - Number(isWorkday(date));
-    };
-    if (low > high || through(high) < n) return null;
-    while (low < high) {
-      const mid = Math.floor((low + high) / 2);
-      if (through(mid) >= n) high = mid;
-      else low = mid + 1;
-    }
-    return addDays(date, low);
-  }
-
-  const off = new Set(daysOff);
-  const isWorkday = (date: string) => week.has(weekdayOf(date)) && !off.has(date);
-  function duration(task: ScheduleTask) {
-    return task.start_date && task.due_date
-      ? count(task.start_date, task.due_date) + Number(isWorkday(task.due_date)) : 1;
-  }
-  return { after, count, isWorkday, duration };
+// Working days a task takes; one when either date is missing.
+function durationOf(work: ReturnType<typeof workCalendar>, task: ScheduleTask) {
+  return task.start_date && task.due_date
+    ? work.count(task.start_date, task.due_date) + Number(work.isWorkday(task.due_date)) : 1;
 }
 
 function validRange({ start_date: start, due_date: end }: Pick<ScheduleTask, 'start_date' | 'due_date'>) {
@@ -95,7 +53,7 @@ export function shiftTaskDates(task: ScheduleTask, target: string, calendar: Sch
   if (!task.start_date) return { start_date: null, due_date: target };
   if (!task.due_date) return { start_date: target, due_date: null };
   const work = workCalendar(calendar);
-  const duration = work.duration(task);
+  const duration = durationOf(work, task);
   if (!duration && task.start_date !== task.due_date) return null;
   const remaining = duration - Number(work.isWorkday(target));
   const due = remaining > 0 ? work.after(target, remaining) : target;
@@ -198,7 +156,7 @@ export function previewSchedule(tasks: ScheduleTask[], change: Dates, calendar: 
     }
 
     // One-sided dates stay one-sided. A deadline alone sets no task duration.
-    const duration = work.duration(task);
+    const duration = durationOf(work, task);
     if (!duration && task.start_date !== task.due_date) {
       conflict('This range contains no working days. Check the intended duration.');
       continue;

@@ -194,7 +194,7 @@ const PHOTO_ROUTES = new Set(['POST /api/v1/workspace/brand/logo', 'POST /api/v1
 /** A real path for a route pattern, each parameter as `ids` hands them out. */
 function concrete(pattern: string, ids: string[] = []) {
   const path = pattern.replace(/\{[^}]+\}/g, token => {
-    const part = token === '{key}' || token === '{value}' ? 'writer' : token === '{type}' ? 'tasks' : pattern.includes('/asana/people/') ? '123456' : id(ids.length + 1);
+    const part = token === '{key}' || token === '{value}' ? 'writer' : token === '{type}' ? 'tasks' : pattern.includes('/asana/people/') ? '123456' : token === '{version}' ? '3' : id(ids.length + 1);
     ids.push(part);
     return part;
   });

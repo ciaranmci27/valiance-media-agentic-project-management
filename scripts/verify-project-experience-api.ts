@@ -175,8 +175,8 @@ async function main() {
     assert.equal((await editTask(false, { reviewer_id: ownerId })).status, 403);
     assert.equal((await editTask(true, { reviewer_id: memberId })).status, 400);
     assert.equal((await editTask(true, { reviewer_id: ownerId, start_date: '2026-12-05', buffer_days: 2, fixed_date: true, milestone: true, delay_note: 'Waiting' })).status, 200);
-    const assigned = (await db.query('SELECT reviewer_id, buffer_days, fixed_date, milestone, delay_note FROM pm.tasks WHERE id=$1', [taskId])).rows[0];
-    assert.deepEqual(assigned, { reviewer_id: ownerId, buffer_days: 2, fixed_date: true, milestone: true, delay_note: 'Waiting' });
+    const assigned = (await db.query('SELECT reviewer_id, buffer_days, fixed_date, milestone, delay_note, delayed_since IS NOT NULL AS late, (SELECT details FROM pm.task_delays WHERE task_id = tasks.id) AS why FROM pm.tasks WHERE id=$1', [taskId])).rows[0];
+    assert.deepEqual(assigned, { reviewer_id: ownerId, buffer_days: 2, fixed_date: true, milestone: true, delay_note: null, late: true, why: 'Waiting' });
     assert.equal((await editTask(true, { due_date: '2026-12-01' })).status, 400);
     assert.equal((await editTask(true, { reviewer_id: ownerId, assignee_ids: [] })).status, 400);
     assert.equal((await editTask(true, { reviewer_id: null })).status, 200);

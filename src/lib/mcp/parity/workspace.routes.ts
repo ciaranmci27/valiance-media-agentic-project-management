@@ -15,6 +15,7 @@ import * as workspaceRetentionPreview from '@/app/api/v1/workspace/retention-pre
 import * as workspaceKeySettings from '@/app/api/v1/workspace/key-settings/route';
 import * as workspacePersonalKeySettings from '@/app/api/v1/workspace/key-settings/personal/route';
 import * as workspaceWebhookRetries from '@/app/api/v1/workspace/webhook-retries/route';
+import * as workspaceWorkingDays from '@/app/api/v1/workspace/working-days/route';
 import * as auditLog from '@/app/api/v1/audit-log/route';
 import * as auditLogEntity from '@/app/api/v1/audit-log/[entityType]/[entityId]/route';
 import * as search from '@/app/api/v1/search/route';
@@ -36,6 +37,7 @@ export const WORKSPACE_ROUTE_MODULES: Record<string, Partial<Record<HttpMethod, 
   '/api/v1/workspace/key-settings': workspaceKeySettings,
   '/api/v1/workspace/key-settings/personal': workspacePersonalKeySettings,
   '/api/v1/workspace/webhook-retries': workspaceWebhookRetries,
+  '/api/v1/workspace/working-days': workspaceWorkingDays,
   // Existing routes no tool called before.
   '/api/v1/audit-log': auditLog,
   '/api/v1/audit-log/{entityType}/{entityId}': auditLogEntity,

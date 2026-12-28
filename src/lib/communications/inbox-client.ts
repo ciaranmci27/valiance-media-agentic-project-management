@@ -21,8 +21,8 @@ import { patchThreadItems, type PlanItemPatch } from './inbox-optimistic';
  * with its `error` message.
  */
 
-/** What a request that never reached the server says, instead of the browser's "Failed to fetch". */
-export const OFFLINE_MESSAGE = "Couldn't reach the server. Check your connection and try again.";
+import { OFFLINE_MESSAGE } from '@/lib/agent-workspace';
+export { OFFLINE_MESSAGE };
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;

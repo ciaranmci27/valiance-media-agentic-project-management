@@ -394,6 +394,8 @@ async function routeChecks() {
       return { status: response.status, body, answer: JSON.stringify(answer), documents: JSON.stringify(documents ?? {}) };
     };
 
+    // The digits of an id or a time are no amount.
+    const figures = (answer: string) => answer.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, '').replace(/\d{4}-\d\d-\d\dT[\d:.]+/g, '');
     const both = await open({ hours: true, invoices: true });
     check('portal: owes the sent invoice with tax, less the part payment', both.status === 200 && same(both.body.balance, { unpaid: 500, overdue: 0, excluded: 0 }), both.body.balance);
     check('portal: hours not invoiced yet, a draft unsaid', same(both.body.hours?.not_invoiced, { hours: 4, amount: 548 }), both.body.hours?.not_invoiced);
@@ -405,18 +407,18 @@ async function routeChecks() {
 
     const hoursHidden = await open({ hours: false, invoices: true });
     check('portal, hours hidden: no session, hour count, rate or billable amount', same(hoursHidden.body.hours, { total_hours: 0, not_invoiced: null, entries: [] })
-      && !/137|548|hourly_rate|total_hours":[1-9]|billable/.test(hoursHidden.answer) && !/Build week|Testing|Early sketches/.test(hoursHidden.answer + hoursHidden.documents), hoursHidden.answer);
+      && !/137|548|hourly_rate|total_hours":[1-9]|billable/.test(figures(hoursHidden.answer)) && !/Build week|Testing|Early sketches/.test(hoursHidden.answer + hoursHidden.documents), hoursHidden.answer);
     const invoicesHidden = await open({ hours: true, invoices: false });
     check('portal, invoices hidden: no money, no invoice and no paid mark', invoicesHidden.body.balance === null && same(invoicesHidden.body.hours?.not_invoiced, { hours: 4, amount: null })
       && invoicesHidden.body.invoices?.length === 0 && Object.keys(invoicesHidden.body.invoice_pdfs ?? {}).length === 0
-      && invoicesHidden.body.hours.entries.every((one: Loose) => one.payment_status === null) && !/137|548|A-1|A-2|hourly_rate/.test(invoicesHidden.answer), invoicesHidden.answer);
+      && invoicesHidden.body.hours.entries.every((one: Loose) => one.payment_status === null) && !/137|548|A-1|A-2|hourly_rate/.test(figures(invoicesHidden.answer)), invoicesHidden.answer);
     for (const [name, one] of Object.entries({ both, hoursHidden, invoicesHidden })) {
       check(`portal, ${name}: no draft, cancelled invoice, internal or waiting time anywhere`, !/SECRET/.test(one.answer + one.documents), one.answer);
     }
     await q("UPDATE pm.workspace_modules SET enabled = false WHERE module_id = 'billing'");
     const billingOff = await open({ hours: true, invoices: true });
     check('portal, Client invoicing off: hours, and no money at all', billingOff.body.balance === null && billingOff.body.hours?.not_invoiced === null && billingOff.body.hours.entries.length === 5
-      && billingOff.body.invoices?.length === 0 && !/137|548/.test(billingOff.answer), billingOff.answer);
+      && billingOff.body.invoices?.length === 0 && !/137|548/.test(figures(billingOff.answer)), billingOff.answer);
     await q('UPDATE pm.workspace_modules SET enabled = true');
     await open({ hours: true, invoices: true });
 

@@ -7,6 +7,7 @@ import * as projectContext from '@/app/api/v1/projects/[id]/context/route';
 import * as projectGoals from '@/app/api/v1/projects/[id]/goals/route';
 import * as projectSections from '@/app/api/v1/projects/[id]/initiatives/route';
 import * as projectSection from '@/app/api/v1/projects/[id]/initiatives/[initiativeId]/route';
+import * as projectSectionTemplate from '@/app/api/v1/projects/[id]/initiatives/[initiativeId]/template/route';
 import * as projectSectionEntries from '@/app/api/v1/projects/[id]/initiatives/[initiativeId]/entries/route';
 import * as projectSectionEntry from '@/app/api/v1/projects/[id]/initiatives/[initiativeId]/entries/[entryId]/route';
 import * as projectTime from '@/app/api/v1/projects/[id]/time-entries/route';
@@ -149,6 +150,9 @@ import * as taskTemplates from '@/app/api/v1/task-templates/route';
 import * as taskTemplate from '@/app/api/v1/task-templates/[id]/route';
 import * as taskTemplateRun from '@/app/api/v1/task-templates/[id]/run/route';
 import * as taskTemplateRuns from '@/app/api/v1/task-templates/[id]/runs/route';
+import * as taskTemplateVersions from '@/app/api/v1/task-templates/[id]/versions/route';
+import * as taskTemplateVersion from '@/app/api/v1/task-templates/[id]/versions/[version]/route';
+import * as taskTemplateRestore from '@/app/api/v1/task-templates/[id]/versions/[version]/restore/route';
 import * as taskTemplateSchema from '@/app/api/v1/task-templates/schema/route';
 import * as taskTemplateValidate from '@/app/api/v1/task-templates/validate/route';
 import * as taskTemplatePreview from '@/app/api/v1/task-templates/[id]/preview/route';
@@ -190,6 +194,7 @@ export const ROUTE_MODULES: Record<string, RouteModule> = {
   '/api/v1/projects/{id}/goals': projectGoals,
   '/api/v1/projects/{id}/initiatives': projectSections,
   '/api/v1/projects/{id}/initiatives/{initiativeId}': projectSection,
+  '/api/v1/projects/{id}/initiatives/{initiativeId}/template': projectSectionTemplate,
   '/api/v1/projects/{id}/initiatives/{initiativeId}/entries': projectSectionEntries,
   '/api/v1/projects/{id}/initiatives/{initiativeId}/entries/{entryId}': projectSectionEntry,
   '/api/v1/projects/{id}/time-entries': projectTime,
@@ -330,6 +335,9 @@ export const ROUTE_MODULES: Record<string, RouteModule> = {
   '/api/v1/task-templates/{id}': taskTemplate,
   '/api/v1/task-templates/{id}/run': taskTemplateRun,
   '/api/v1/task-templates/{id}/runs': taskTemplateRuns,
+  '/api/v1/task-templates/{id}/versions': taskTemplateVersions,
+  '/api/v1/task-templates/{id}/versions/{version}': taskTemplateVersion,
+  '/api/v1/task-templates/{id}/versions/{version}/restore': taskTemplateRestore,
   '/api/v1/task-templates/schema': taskTemplateSchema,
   '/api/v1/task-templates/validate': taskTemplateValidate,
   '/api/v1/task-templates/{id}/preview': taskTemplatePreview,

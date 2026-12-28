@@ -55,7 +55,7 @@ export function TimeTrackingPanel({ projectId }: { projectId: string }) {
   const own = open.filter((entry) => entry.member_id === teamMemberId && !entry.instance_id);
   const timer = own.find(isRunning) ?? own[0];
   const others = open.filter((entry) => !own.includes(entry));
-  const elsewhere = timeEntries.find((entry) => entry.member_id === teamMemberId && entry.project_id !== projectId && !entry.instance_id && isRunning(entry));
+  const elsewhere = hasPermission(access, 'time.run_several') ? undefined : timeEntries.find((entry) => entry.member_id === teamMemberId && entry.project_id !== projectId && !entry.instance_id && isRunning(entry));
 
   const taskTitles = useMemo(() => new Map(tasks.filter((task) => task.project_id === projectId).map((task) => [task.id, task.title])), [tasks, projectId]);
   const taskChoices = useMemo(() => timeTaskChoices(tasks.filter((task) => task.project_id === projectId), entries, teamMemberId, openedAt), [tasks, projectId, entries, teamMemberId, openedAt]);
@@ -92,12 +92,12 @@ export function TimeTrackingPanel({ projectId }: { projectId: string }) {
 
   const viewer = useMemo(() => ({ memberId: teamMemberId, managesOwn, managesAll, moneyOn: !!access && approvedEntryLocked(access) }), [teamMemberId, managesOwn, managesAll, access]);
 
-  // Client and Internal once the project has both; one that is not billed only has hours.
+  // Billable and non-billable once the project has both; one that is not billed only has hours.
   const billed = billsClient(project);
   const totals = useMemo(() => {
     const hours = clientInternalHours(shown);
-    if (billed ? hours.internal > 0 : hours.client > 0) return [{ hours: hours.client, label: 'client' }, { hours: hours.internal, label: 'internal' }];
-    return [{ hours: hours.total, label: billed ? 'client' : 'in total' }];
+    if (billed ? hours.internal > 0 : hours.client > 0) return [{ hours: hours.client, label: 'billable' }, { hours: hours.internal, label: 'non-billable' }];
+    return [{ hours: hours.total, label: billed ? 'billable' : 'in total' }];
   }, [shown, billed]);
   // Whose time it is, once it is not all their own.
   const named = finished.some((entry) => entry.member_id !== teamMemberId);

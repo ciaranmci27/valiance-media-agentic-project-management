@@ -5,7 +5,7 @@ import type { Project, ProjectBillingPlan, ProjectInvoice, ProjectRetainer, Task
 
 const params = new URLSearchParams(location.search);
 const has = (key: string) => params.has(key);
-const rights = has('reader') ? ['projects.read', 'invoices.read', 'finance.company.read'] : has('invoicer') ? ['projects.read', 'invoices.read', 'invoices.manage'] : has('viewer') ? ['projects.read'] : ['*'];
+const rights = has('reader') ? ['projects.read', 'invoices.read', 'finance.company.read'] : has('invoicer') ? ['projects.read', 'invoices.read', 'invoices.manage'] : has('viewer') ? ['projects.read'] : has('one-timer') ? ['projects.read', 'time.manage_own'] : ['*'];
 const access = {
   member_id: 'owner', role: 'owner', status: 'active', project_ids: ['sample'], app_permissions: rights, api_permissions: rights,
   modules: MODULE_IDS.filter((id) => id !== 'billing' || !has('module-off')),
@@ -15,8 +15,8 @@ let project = {
   id: 'sample', name: 'Harbor website', status: has('closed') ? 'completed' : 'active', color: '#4f827b', member_ids: ['owner'], is_home: has('home'),
   bills_client: !has('off') && !has('new'), client_time_billing: has('hours') || has('mix') || has('off') ? 'hourly' : 'included',
   hourly_rate: has('new') || has('warn') ? null : 150, fixed_price: has('mix') ? 12000 : null,
-  hourly_tracking: !has('new'), time_tracking_enabled: !has('new'), billing_email: has('warn') || has('new') ? null : 'accounts@example.test',
-  billing_address: null, tax_rate: null,
+  hourly_tracking: !has('new'), time_tracking_enabled: !has('new'), budget_type: has('budget') ? 'amount' : null, budget_value: has('budget') ? 20000 : null, billing_email: has('warn') || has('new') ? null : 'accounts@example.test',
+  billing_address: null, tax_rate: null, default_work_type: has('unbilled-first') ? 'internal' : 'client',
 } as unknown as Project;
 let plan = {
   project_id: 'sample', payment_terms_days: 15, hours_trigger: has('new') ? 'manual' : 'days_of_month', days_of_month: [1, 16], every_weeks: 2, weeks_anchor: null,
@@ -59,6 +59,11 @@ let timeEntries: TimeEntry[] = has('empty') ? [] : [
     session('s1', [[at(24, '09:00'), at(24, '10:00')]], { member_id: 'sam', description: 'Checked the staff list', task_ids: ['dates'], approval_status: 'rejected', rejection_reason: 'This belongs on the other project.' }),
     session('s2', [[at(25, '10:12'), null]], { member_id: 'sam', description: 'Testing the reminder emails' }),
   ] : []),
+  // Open timers on other projects: `timers=4` running, `rested` paused earlier today, `old` paused another day.
+  ...Array.from({ length: Number(params.get('timers') ?? 0) }, (_, i) => session('open' + (i + 1), [[at(25, `0${8 - i}:12`), null]], { project_id: 'p' + (i + 1) })),
+  ...(has('forgotten') ? [session('forgotten', [[at(25, '00:30'), null]], { project_id: 'p5' })] : []),
+  ...(has('rested') ? [session('rested', [[at(25, '08:40'), at(25, '10:15')]], { project_id: 'p5', end_time: null })] : []),
+  ...(has('old') ? [session('old', [[at(23, '09:00'), at(23, '10:00')]], { project_id: 'p6', end_time: null })] : []),
   ...(has('running') ? [session('now', [[at(25, '09:05'), at(25, '09:50')], [at(25, '10:10'), null]], { description: 'Reminder emails', task_ids: ['chat'] })] : []),
 ];
 const task = (id: string, title: string, more: Partial<Task> = {}) => ({ id, title, project_id: 'sample', status: 'todo', assignee_ids: [], ...more }) as Task;
@@ -77,6 +82,9 @@ const editTime = async (what: string, id: string, change: (entry: TimeEntry) => 
 const now = () => new Date().toISOString();
 const lastPart = (entry: TimeEntry, end: string) => entry.segments.map((part) => (part.end ? part : { ...part, end }));
 
+const OTHERS = ['Bakery ordering site', 'Clinic intake forms and appointment reminders', 'Studio rebrand', 'Warehouse labels', 'Museum tour app', 'Old archive']
+  .map((name, i) => ({ id: 'p' + (i + 1), name, color: ['#c2703d', '#3d6fc2', '#a23dc2', '#3dc27a', '#c23d5e', '#888888'][i] }) as unknown as Project);
+
 let store = {
   timeEntries, tasks, visibleProjects: [] as Project[], projectInvoices: (has('invoiced') ? [{ ...invoice, time_allocations: [{ time_entry_id: 't7', start_offset_hours: 0, allocated_hours: 4 }] }] : []) as unknown as ProjectInvoice[],
   businessSettings: { auto_approve_human_hours: false },
@@ -90,6 +98,7 @@ let store = {
   pauseTimer: (id: string) => editTime('pause', id, (entry) => ({ ...entry, segments: lastPart(entry, now()) })),
   resumeTimer: (id: string) => editTime('resume', id, (entry) => ({ ...entry, segments: [...entry.segments, { start: now(), end: null }] })),
   resumeStoppedTimer: (id: string) => editTime('resume-stopped', id, (entry) => ({ ...entry, end_time: null, segments: [...entry.segments, { start: now(), end: null }] })),
+  stopTimerAt: (id: string, end: string) => editTime('stop-at', id, (entry) => ({ ...entry, end_time: end, segments: lastPart(entry, end) })),
   stopTimer: (id: string) => editTime('stop', id, (entry) => ({ ...entry, end_time: now(), segments: lastPart(entry, now()) })),
   updateTimeEntry: (id: string, body: Partial<TimeEntry>) => editTime('time', id, (entry) => ({ ...entry, ...body }), body),
   deleteTimeEntry: (id: string) => editTime('trash', id, () => null),
@@ -102,8 +111,8 @@ let store = {
     writes.push({ what: 'create', body });
     return { ...body, id: 'made-' + body.name };
   },
-  getProject: () => project,
-  getInvoicesByProject: () => (has('mix') ? [invoice] : []),
+  getProject: (id: string) => OTHERS.find((other) => other.id === id) ?? project,
+  getInvoicesByProject: () => (has('mix') || has('history') ? [invoice] : []),
   getPrimaryClient: () => undefined,
   refreshData: async () => {},
   updateProject: async (_id: string, patch: Partial<Project>) => {
@@ -124,6 +133,10 @@ export const useAuth = () => ({ user: { id: 'u' }, teamMemberId: 'owner', access
 export const useDemo = () => ({ isDemoMode: has('demo') });
 
 window.fetch = async (url, init) => {
+  if (String(url).endsWith('/budget-history')) {
+    const row = (id: string, from: number | null, to: number, on: string) => ({ id, old_type: from && 'amount', old_value: from, new_type: 'amount', new_value: to, changed_by: 'owner', created_at: on });
+    return Response.json({ entries: has('budget') ? [row('b2', 15000, 20000, '2026-11-20T17:00:00Z'), row('b1', null, 15000, '2026-10-01T17:00:00Z')] : [] });
+  }
   const body = JSON.parse(String(init?.body ?? '{}'));
   writes.push({ what: String(url), body });
   await wait();
@@ -150,12 +163,15 @@ function forecast(input: { p_plan: (Partial<ProjectBillingPlan> & Partial<Projec
   ]);
 }
 
+/** Five months of the fee: four billed, one skipped. */
+const months = ['06-30', '07-31', '08-31', '09-30', '10-31'].map((end, index) => ({ id: 'm' + end, retainer_id: 'fee', period_start: `2026-${end.slice(0, 2)}-01`, period_end: `2026-${end}`,
+  status: index === 2 ? 'skipped' : 'invoiced', invoice_id: index === 2 ? null : 'one' }));
 async function answer(table: string) {
   await wait();
   if (has('loading')) await new Promise(() => {});
   if (has('failed') && !performance.getEntriesByName('recover').length && ['project_billing_plans', 'project_retainers'].includes(table)) return { data: null, error: new Error('Unavailable') };
   const rows: Record<string, unknown> = {
-    project_billing_plans: plan, project_retainers: fees, project_retainer_shares: [], project_retainer_periods: [],
+    project_billing_plans: plan, project_retainers: fees, project_retainer_shares: [], project_retainer_periods: has('history') ? months : [],
     project_retainer_amounts: fees.map((fee) => ({ id: 'a-' + fee.id, retainer_id: fee.id, amount: 2000, effective_date: fee.start_date })),
     project_billing_runs: has('warn') ? [] : has('run-failed') ? [{ id: 'run', project_id: 'sample', run_date: '2026-12-16', outcome: 'failed', hours: null, amount: null, pending_hours: 0, pending_amount: 0, invoice_id: null }] : [],
     project_hourly_rates: has('new') || has('warn') ? [] : [{ id: 'rate', project_id: 'sample', hourly_rate: 150, effective_at: '2026-10-01T07:00:00Z' }],
@@ -174,7 +190,7 @@ export const createClient = () => ({
       if (name !== 'billing_forecast' && name !== 'retainer_due_periods') writes.push({ what: name, body: input });
       await wait(name === 'save_project_billing_plan' ? 300 : 60);
       if (name === 'billing_forecast') return { data: forecast(input as never), error: null };
-      if (name === 'retainer_due_periods') return { data: [], error: null };
+      if (name === 'retainer_due_periods') return { data: has('history') ? [{ retainer_id: 'fee', period_start: '2026-11-01', period_end: '2026-11-30', amount: 2000, prorated: false, skipped: false }] : [], error: null };
       if (name === 'save_project_billing_plan') {
         if (refused('plan')) return { data: null, error: { message: 'Not allowed to change billing on this project' } };
         plan = { ...plan, ...input.p_plan as object };

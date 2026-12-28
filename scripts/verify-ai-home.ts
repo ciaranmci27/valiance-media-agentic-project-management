@@ -193,7 +193,7 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
 {
   const ids = (key: string) => SETTINGS_GROUPS.find((g) => g.key === key)?.sectionIds ?? [];
   check('Settings > Workspace keeps the workspace-wide sections only',
-    ids('workspace').join() === 'features,projects-mode,project-experience,sidebar,brand,region,company-knowledge', ids('workspace'));
+    ids('workspace').join() === 'features,projects-mode,project-experience,working-days,sidebar,brand,region,company-knowledge', ids('workspace'));
   const preview = (defaults: WorkspaceDefaults, viewer = 'member', phone = false) =>
     renderToStaticMarkup(createElement(SampleTasks, { defaults, viewer, phone }));
   check('Project experience shows unassigned work on the team Board', preview(presets.board).includes('Unassigned'));

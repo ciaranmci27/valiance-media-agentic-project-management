@@ -29,8 +29,8 @@ const actionTools: Record<string, string[]> = {
   'tasks.assign': ['create_task', 'update_task', 'delegate_task'],
   'subtasks.edit': ['add_subtask', 'update_subtask', 'reorder_subtasks', 'set_task_parent'],
   'recurring.edit': ['set_task_repeat'],
-  'templates.read': ['list_task_templates', 'get_task_template', 'preview_task_template_run'],
-  'templates.edit': ['create_task_template', 'update_task_template'],
+  'templates.read': ['list_task_templates', 'get_task_template', 'preview_task_template_run', 'list_task_template_versions', 'get_task_template_version'],
+  'templates.edit': ['create_task_template', 'update_task_template', 'restore_task_template_version'],
   'schedules.read': ['list_schedules', 'get_schedule', 'list_schedule_occurrences', 'get_task_repeat'],
   'schedules.edit': ['create_template_schedule', 'update_schedule', 'plan_project_schedule'],
   'files.read': ['list_task_files', 'get_task_file_link', 'list_entity_files', 'get_entity_file'],
@@ -71,7 +71,9 @@ const actionTools: Record<string, string[]> = {
 
 const personalTools = new Set([
   ...Object.values(actionTools).flat(),
-  'get_task_template_schema', 'validate_task_template', 'run_task_template', 'reflow_template_run',
+  'get_task_template_schema', 'get_initiative_template', 'validate_task_template', 'run_task_template', 'reflow_template_run',
+  'list_all_template_runs', 'get_template_run', 'change_template_run', 'list_template_run_changes', 'undo_template_run_change',
+  'list_delay_reasons', 'report_task_delay', 'list_task_delays',
   'draft_template_run', 'get_template_run_draft', 'list_template_run_drafts', 'list_template_runs',
   'pause_schedule', 'resume_schedule', 'get_task_schedule_history',
   'attach_chat_file', 'get_assistant_receipt', 'withdraw_request', 'list_inbox_questions', 'list_sender_rules', 'list_inbox_senders',

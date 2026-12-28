@@ -8,6 +8,7 @@ import { FeaturesSection } from '@/components/settings/workspace/FeaturesSection
 import { RegionSection } from '@/components/settings/workspace/RegionSection';
 import { ProjectExperienceSection } from '@/components/settings/workspace/ProjectExperienceSection';
 import { ProjectsModeSection } from '@/components/settings/workspace/ProjectsModeSection';
+import { WorkingDaysSection } from '@/components/settings/workspace/WorkingDaysSection';
 import { SidebarSection } from '@/components/settings/workspace/SidebarSection';
 import { CompanyKnowledge } from '@/components/ai/CompanyKnowledge';
 import { useSettingsAccess } from '@/components/settings/settings-groups';
@@ -24,7 +25,8 @@ export default function WorkspaceSettingsPage() {
   const { show } = useSettingsAccess();
   const [dirtyBrand, setDirtyBrand] = useState(false);
   const [dirtyRegion, setDirtyRegion] = useState(false);
-  const edits = [dirtyBrand && 'Brand', dirtyRegion && 'Region'].filter(Boolean);
+  const [dirtyDays, setDirtyDays] = useState(false);
+  const edits = [dirtyDays && 'Working days', dirtyBrand && 'Brand', dirtyRegion && 'Region'].filter(Boolean);
   const guard = useDiscardGuard(edits.length > 0, () => {}, `You have unsaved edits in ${edits.join(' and ')}. Leaving discards them.`, { links: true, autoSave: true });
   return (
     <>
@@ -42,6 +44,11 @@ export default function WorkspaceSettingsPage() {
       {show.projectsMode && (
         <div id="project-experience" className="scroll-mt-6">
           <ProjectExperienceSection />
+        </div>
+      )}
+      {show.projectsMode && (
+        <div id="working-days" className="scroll-mt-6">
+          <WorkingDaysSection onDirty={setDirtyDays} />
         </div>
       )}
       {show.sidebar && (

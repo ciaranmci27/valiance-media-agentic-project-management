@@ -4,10 +4,10 @@
  * synthetic data in an in-memory database.
  * - Start then Stop at once, a create sent twice, a create that fails: no
  *   minute is lost and none is counted twice.
- * - One running timer per person, across projects, tabs and the API; agents
- *   keep their own rules.
+ * - Several timers at once for whoever may run them, one across projects, tabs
+ *   and the API for whoever may not; agents keep their own rules.
  * - A late or repeated press never undoes a newer one.
- * - New time is Client or Internal as the project says; old time never moves.
+ * - New time is billable or not as the project says; old time never moves.
  * - People correct their own time until it is on an invoice or paid out.
  * - Times are read and shown in the person's own zone, also when clocks change.
  *
@@ -115,6 +115,9 @@ function typeWithoutRates() {
     [{ bills_client: true, client_time_billing: 'hourly' }, 'client'],
     [{ bills_client: true, client_time_billing: 'included' }, 'client'],
     [{ bills_client: false, client_time_billing: 'hourly' }, 'internal'],
+    // The project's own choice, while it is billed.
+    [{ bills_client: true, client_time_billing: 'hourly', default_work_type: 'internal' }, 'internal'],
+    [{ bills_client: false, client_time_billing: 'hourly', default_work_type: 'client' }, 'internal'],
     // A database before bills_client.
     [{ client_time_billing: 'hourly' }, 'client'],
     [{ client_time_billing: 'included' }, 'internal'],
@@ -311,6 +314,12 @@ async function main() {
     }) as TimeEntry;
     const start = (entry: TimeEntry) => createTime(entry, { typed: false, alone: true, others: shown().filter((one) => one.member_id === ana && isRunning(one)).map((one) => one.id), label: 'Start' });
 
+    // Ana is held to one timer until the section on several.
+    const holdToOne = (person: string, one = true) => (one
+      ? q("INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect) VALUES ($1, 'time.run_several', 'app', 'deny') ON CONFLICT DO NOTHING", [person])
+      : q("DELETE FROM pm.team_member_permissions WHERE member_id = $1 AND permission_key = 'time.run_several'", [person]));
+    await holdToOne(ana);
+
     // Start then Stop at once: the Stop waits for the start, with the moment it was pressed.
     const t0 = Date.now() - 40 * MIN;
     const quick = fresh(site, t0, { description: 'Typed first' });
@@ -391,6 +400,48 @@ async function main() {
     assert.equal(late.status, 201, JSON.stringify(late.json));
     assert.equal(Date.parse(late.json.data.end_time), Date.parse(tabs[0].json.data.start_time), 'it ends where the newer one on its project began');
     assert.deepEqual(await runningOf(ana), [tabs[1].json.data.id]);
+    await clear();
+
+    // Several at once, as every member may by default: starting, resuming and the API pause nothing, and each keeps its own clock.
+    await holdToOne(ana, false);
+    screen = (await app_('GET')).json.data;
+    const uno = fresh(site, Date.now() - 15 * MIN), dos = fresh(app, Date.now() - 10 * MIN);
+    for (const one of [uno, dos]) assert.equal((await createTime(one, { typed: false, alone: false, label: 'Start' })).status, 'done');
+    const third = await api(anas, v1.list.POST, 'POST', ours, { member_id: ana });
+    assert.equal(third.status, 201, JSON.stringify(third.json));
+    assert.equal(third.json.data.paused_timers, undefined, 'the API pauses nothing either');
+    assert.deepEqual((await runningOf(ana)).sort(), [uno.id, dos.id, third.json.data.id].sort());
+    assert.deepEqual(shown().filter(isRunning).map((one) => one.id).sort(), [uno.id, dos.id].sort());
+    assert.equal((await timerWrite(dos.id, 'pause', iso(Date.now() - 5 * MIN))).status, 'done');
+    assert.equal((await timerWrite(dos.id, 'resume', iso(Date.now() - 4 * MIN))).status, 'done');
+    assert.equal((await runningOf(ana)).length, 3, 'Resume pauses nothing');
+    assert.equal((await timerWrite(dos.id, 'stop', iso(Date.now()))).status, 'done');
+    assert.deepEqual((await runningOf(ana)).sort(), [uno.id, third.json.data.id].sort(), 'Stop ends only its own');
+    // A second start on the same project still finishes the first there.
+    const sameProject = await app_('POST', { id: randomUUID(), project_id: site, start_time: iso(Date.now() - MIN) });
+    assert.equal(sameProject.status, 201, JSON.stringify(sameProject.json));
+    assert.ok((await row(uno.id)).end_time);
+    assert.equal((await runningOf(ana)).length, 2);
+    // Taken away while two run: neither is touched, and the next start leaves one.
+    await holdToOne(ana);
+    assert.equal((await runningOf(ana)).length, 2);
+    const next = await app_('POST', { id: randomUUID(), project_id: app, start_time: iso(Date.now()) });
+    assert.equal(next.json.data.paused_timers.length, 2, JSON.stringify(next.json));
+    assert.deepEqual(await runningOf(ana), [next.json.data.id]);
+    await clear();
+    // Someone else starting Ana's: Ana's rule holds, not theirs.
+    signedIn = LOGINS.owner;
+    for (const one of [site, app]) assert.equal((await app_('POST', { id: randomUUID(), project_id: one, member_id: ana, start_time: iso(Date.now() - (one === site ? 2 : 1) * MIN) })).status, 201);
+    assert.equal((await runningOf(ana)).length, 1);
+    await clear();
+    // Their access cannot be read just then: nothing of theirs is paused.
+    const reads = globalThis.fetch;
+    globalThis.fetch = async (input, init) => (String(input instanceof Request ? input.url : input).includes('/team_member_permissions') && String(input instanceof Request ? input.url : input).includes(ana)
+      ? Response.json({ message: 'down', code: '57014' }, { status: 500 }) : reads(input, init));
+    for (const one of [site, app]) assert.equal((await app_('POST', { id: randomUUID(), project_id: one, member_id: ana, start_time: iso(Date.now() - (one === site ? 2 : 1) * MIN) })).status, 201);
+    globalThis.fetch = reads;
+    assert.equal((await runningOf(ana)).length, 2);
+    signedIn = LOGINS.ana;
     await clear();
 
     // Agents keep their rules: a timer per project and copy, never paused by another start.

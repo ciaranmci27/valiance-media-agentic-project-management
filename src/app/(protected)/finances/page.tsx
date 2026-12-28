@@ -188,7 +188,7 @@ type EarningsSource = 'company' | 'business' | 'owner' | 'human' | 'agent' | 'me
 const SOURCE_OPTIONS: { value: Exclude<EarningsSource, 'member'>; label: string; hint: string }[] = [
   { value: 'company', label: 'Company', hint: 'Every contributor plus business revenue' },
   { value: 'business', label: 'Business', hint: 'Fixed and recurring accrued revenue' },
-  { value: 'owner', label: 'Owner', hint: 'Owner client time' },
+  { value: 'owner', label: 'Owner', hint: 'Owner billable time' },
   { value: 'human', label: 'Human team', hint: 'Approved client value minus compensation' },
   { value: 'agent', label: 'AI agents', hint: 'Client value minus tracked model cost' },
 ];
@@ -640,16 +640,6 @@ function TotalsTitle() {
       <DollarSign size={16} aria-hidden="true" className="text-zinc-400" />
       <h2 className="text-sm font-semibold text-white">Totals</h2>
     </>
-  );
-}
-
-/** One set of totals and what it covers: a period, or now. */
-function TotalsGroup({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="border-t border-white/[0.06] px-4 pb-4 pt-3 first-of-type:border-t-0 lg:px-5">
-      <p className="mb-3 text-xs text-zinc-400">{title}</p>
-      {children}
-    </div>
   );
 }
 
@@ -1542,8 +1532,8 @@ function CompanyOverview() {
             /* Source view: the contributor lens. Invoice metrics are
                company money, so they only render in the company view. */
             <StatStrip
-              bare
-              className="px-4 py-4 lg:px-5"
+              flush
+              layout="scroll"
               label="Contributor totals"
               stats={[
                 { label: 'Earned', value: money(sourceData.totalEarned) },
@@ -1561,25 +1551,9 @@ function CompanyOverview() {
               ]}
             />
           ) : (
-            <>
-            {/* Balances do not follow the period, so they sit apart from it. */}
-            <TotalsGroup title="As of now">
-              <StatStrip
-                bare
-                label="Balances as of now"
-                stats={[
-                  {
-                    label: 'Invoiced, unpaid',
-                    value: money(data.unpaid),
-                    context: data.overdue > 0 ? <span className="text-red-300">Overdue {money(data.overdue)}</span> : undefined,
-                  },
-                  { label: 'Not invoiced yet', value: money(data.notInvoiced), context: 'Drafts, approved hours and fixed prices' },
-                ]}
-              />
-            </TotalsGroup>
-            <TotalsGroup title={rangeLabel}>
             <StatStrip
-              bare
+              flush
+              layout="scroll"
               label={`Totals, ${rangeLabel}`}
               stats={[
                 { label: 'Earned', value: money(data.totalEarned) },
@@ -1587,25 +1561,31 @@ function CompanyOverview() {
                 // Earned so reviewing a session can only ever move this number
                 // into Earned, never make Earned fall.
                 data.totalPendingEarned > 0.005 && {
-                  id: 'pending',
-                  label: (
-                    <Tooltip content="Worked time awaiting your approval. It becomes Earned once approved.">
-                      <span className="cursor-help">Pending</span>
-                    </Tooltip>
-                  ),
+                  label: 'Pending',
+                  hint: 'Worked time awaiting your approval. It becomes Earned once approved.',
                   value: money(data.totalPendingEarned),
-                  context: 'Awaiting approval',
                 },
                 { label: 'Invoiced', value: money(data.totalInvoiced) },
                 { label: 'Received', value: money(data.totalPaymentsReceived) },
+                // One line each, so the row stays short: what a figure leaves out or adds is in its hint.
+                // The next two are what is open today: they do not follow the period.
+                {
+                  label: 'Invoiced, unpaid',
+                  hint: `${data.overdue > 0 ? `${money(data.overdue)} is overdue. ` : ''}Everything clients still owe on sent invoices, whatever the period.`,
+                  value: money(data.unpaid),
+                  tone: data.overdue > 0 ? 'danger' : 'default',
+                },
+                {
+                  label: 'Not invoiced yet',
+                  hint: 'Drafts, approved hours and fixed prices not on a sent invoice yet, whatever the period.',
+                  value: money(data.notInvoiced),
+                },
                 { label: 'Total hours', value: formatHours(data.totalHours) },
                 // Every currency counts here; the money totals add the workspace
                 // currency only, so this is where the strip says what they leave out.
-                { label: 'Invoices', value: data.activeInvoicesCount, context: excludedNote(data.excludedInvoices, 'invoice', true) || undefined },
+                { label: 'Invoices', value: data.activeInvoicesCount, hint: excludedNote(data.excludedInvoices, 'invoice', true) || undefined },
               ]}
             />
-            </TotalsGroup>
-            </>
           )}
         </div>
 
@@ -1649,7 +1629,7 @@ function CompanyOverview() {
                 drillLevel={isHourView ? 2 : isBucketView ? 1 : 0}
                 drillLabel={isBucketView || chartData.granularity === 'day' ? 'View hours' : 'View days'}
                 icon={<TrendingUp />}
-                empty={{ title: 'No earnings in this range', description: 'Try a different date range or log some client time.' }}
+                empty={{ title: 'No earnings in this range', description: 'Try a different date range or log some billable time.' }}
                 noneSelected={{ title: 'No data series selected', description: 'Toggle a legend below to view earnings data.' }}
                 bars={chartBars}
                 barKey={(day) => day.dateKey}
@@ -1947,14 +1927,8 @@ function OverviewLoading() {
             <Bone className="h-9 rounded-lg sm:w-28" />
           </div>
         </div>
-        <TotalsGroup title="As of now">
-          <StatStrip bare loading label="Balances as of now"
-            stats={['Invoiced, unpaid', 'Not invoiced yet'].map(label => ({ label, value: null }))} />
-        </TotalsGroup>
-        <TotalsGroup title="Last 30 days">
-          <StatStrip bare loading label="Totals"
-            stats={['Earned', 'Invoiced', 'Received', 'Total hours', 'Invoices'].map(label => ({ label, value: null }))} />
-        </TotalsGroup>
+        <StatStrip flush layout="scroll" loading label="Totals"
+          stats={['Earned', 'Invoiced', 'Received', 'Invoiced, unpaid', 'Not invoiced yet', 'Total hours', 'Invoices'].map(label => ({ label, value: null }))} />
       </div>
       <div className="card-row lg:grid-cols-3">
         <div className="glass-card flex min-h-[500px] flex-col overflow-hidden rounded-xl lg:col-span-2">

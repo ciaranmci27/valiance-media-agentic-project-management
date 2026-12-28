@@ -5,13 +5,13 @@ import { peekReadBase, readSettled, warmRead, type Read } from './query-cache';
 // extension or a record detail stays behind its data until explicitly checked.
 const independent = new Set([
   '/ai', '/dashboard', '/my-tasks', '/projects', '/inbox', '/notifications',
-  '/team', '/contacts', '/leads', '/guides',
+  '/team', '/contacts', '/leads', '/guides', '/templates',
   // Finances gates its invoice-dependent overview inside the tab panel.
   '/finances', '/time',
 ]);
 
 export function requiresInvoiceData(path: string) {
-  return !independent.has(path) && !path.startsWith('/ai/') && !path.startsWith('/guides/');
+  return !independent.has(path) && !path.startsWith('/ai/') && !path.startsWith('/templates/') && !path.startsWith('/guides/');
 }
 
 /** A personal or project start view overrides the workspace default. Join

@@ -174,7 +174,7 @@ export function visibleNavItems(access: AccessContext | null | undefined, extens
 /**
  * Core sidebar entries that moved elsewhere, each to the entry it sat after,
  * so an install's `after` naming one keeps its place. Templates moved to
- * Settings > Templates.
+ * the Templates page.
  */
 const RETIRED_NAV_ANCHORS: Record<string, string> = { '/templates': '/projects' };
 

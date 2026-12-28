@@ -20,6 +20,15 @@ export const TEMPLATE_ERROR_CODES: Record<TemplateIssueCode, string> = {
   dependency_not_top_level: 'depends_on names a subtask; tasks wait only on top-level tasks.',
   dependency_cycle: 'Tasks wait on each other in a loop; the error lists the loop in cycle.',
   dependency_due_before: 'A warning, never an error: a task counts from the same key date as a task it waits on but is due before it.',
+  date_rule_conflict: 'A task has a date_rule and also due_in_days, start_in_days or anchor. The rule dates it alone.',
+  lag_units_conflict: 'calendar_days together with weeks or days in one rule or limit.',
+  unknown_date_source: 'A date rule or limit counts from a key no top-level task or key date has.',
+  date_source_not_top_level: 'A date rule or limit counts from a subtask; steps count only from top-level tasks and key dates.',
+  ambiguous_date_source: 'A date rule counts from a key that is both a task and a key date. Give one of them another key.',
+  date_rule_cycle: 'Tasks are dated from each other in a loop, limits included; the error lists the loop in cycle.',
+  date_source_undated: 'A warning, never an error: a task counts from one with no due date, so it has none until that one gets one.',
+  unknown_input: 'A date rule or a run names a lead time the template does not declare.',
+  input_unit_conflict: 'A lead time in weeks added to calendar_days. Give it the unit days.',
   undeclared_field: 'A {key} in a title or description has no field.',
   too_many_tasks: 'More than 200 tasks, subtasks included.',
   main_key_date: 'More than one key date is marked main.',
@@ -31,6 +40,7 @@ export const TEMPLATE_ERROR_CODES: Record<TemplateIssueCode, string> = {
   project_required: 'A run of a company-wide template needs project_id.',
   locked_to_project: "A run of a project's template named another project.",
   missing_values: 'A required fill-in field has no value.',
+  missing_inputs: 'A required lead time has no value and no default.',
   missing_key_date: 'A key date has no date (only "start" defaults to today).',
   unknown_key_date: 'A date for a key date the template does not declare.',
   invalid_date: 'A date that is not a real calendar date.',
@@ -72,6 +82,24 @@ export const PRODUCT_LAUNCH_EXAMPLE: TemplateDocumentInput = {
   ],
 };
 
+/** A second example: steps dated from each other, with a lead time and a limit. */
+export const CRAFT_FAIR_EXAMPLE: TemplateDocumentInput = {
+  name: 'Craft fair stand',
+  description: 'A stand at a craft fair, dated step by step from the day the design starts.',
+  inputs: [{ key: 'print_lead', label: 'Print lead time', unit: 'weeks', default: 3 }],
+  day_off: 'next',
+  items: [
+    { key: 'proof', title: 'Approve the print proof', anchor: 'start', due_in_days: 10 },
+    { key: 'venue', title: 'Confirm the venue', anchor: 'start', due_in_days: 5 },
+    {
+      key: 'delivery', title: 'Prints delivered', depends_on: ['proof'],
+      date_rule: { from: 'proof', days: 1, input: { key: 'print_lead', sign: 1 }, not_before: [{ from: 'venue', weeks: 1 }] },
+    },
+    { key: 'courier', title: 'Book the courier', date_rule: { from: 'delivery', weeks: -1 } },
+    { key: 'stand', title: 'Build the stand', depends_on: ['delivery'], date_rule: { from: 'delivery', days: 5, work_days: 3 } },
+  ],
+};
+
 export function templateSchemaDocument() {
   return {
     schema_version: TEMPLATE_SCHEMA_VERSION,
@@ -80,6 +108,9 @@ export function templateSchemaDocument() {
       'Every task and subtask has a key; the server gives t1, t2, t1.1 ... to any without one. Set your own keys for tasks others depend on.',
       'start_in_days counts from the same anchor as due_in_days. Either can be omitted. When both are present, start must be on or before due. milestone is a boolean and buffer_days is a whole number from 0 to 365.',
       'due_in_days counts from the task\'s anchor (a key date key; default the first key date). Negative is before it; null is no due date.',
+      'date_rule dates a task from another top-level task or a key date, in place of anchor, start_in_days and due_in_days. The template\'s weeks and a lead time in weeks are added first and move on the calendar (part weeks round down to whole days), then land on a working day; days are working days counted from there. Under one week in total, weeks become that part of a working week in working days, rounded towards zero. No lag is the same date. calendar_days counts every day and never goes with weeks or days. Negative is before.',
+      'not_before gives limits of the same form: the latest of the rule and its limits is the date. A rule can count back from a later task, so date_rule and depends_on are separate: waiting never sets a date, and a date never blocks.',
+      'day_off says where a date that lands on a day off goes: next, previous or keep. A limit never moves back, and weeks never stay on a day off. Key dates stay as entered. Working days are the project\'s (schedule_calendar), Monday to Friday when it has none.',
       'depends_on lists keys of other top-level tasks; subtasks never depend. No loops.',
       'A task with a role is assigned to the member the run maps the role to (else its default member, else the task\'s own assignee).',
       'Every {key} in a title or description needs a field with that key.',
@@ -88,5 +119,6 @@ export function templateSchemaDocument() {
     ],
     error_codes: TEMPLATE_ERROR_CODES,
     example: PRODUCT_LAUNCH_EXAMPLE,
+    date_rule_example: CRAFT_FAIR_EXAMPLE,
   };
 }

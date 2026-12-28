@@ -665,8 +665,8 @@ async function main() {
     await s.q('DROP TRIGGER test_fail_v2_run ON pm.task_template_runs');
     const ghostProjectSection = await s.q<Loose>("SELECT id, deleted_at FROM pm.initiatives WHERE name = 'Product launch: Ghost, Small'");
     const ghostTops = await s.q<Loose>("SELECT deleted_at FROM pm.tasks WHERE title LIKE '%Ghost%' AND parent_task_id IS NULL");
-    check('rollback: a run with create_initiative true failing as it is recorded sends the initiative and every task to Trash, and records no run', ghost.status >= 500
-      && ghostProjectSection.length === 1 && !!ghostProjectSection[0].deleted_at && ghostTops.length === 6 && ghostTops.every((t) => !!t.deleted_at)
+    check('rollback: a run with create_initiative true failing as it is recorded leaves no initiative, no task and no run', ghost.status >= 500
+      && ghostProjectSection.length === 0 && ghostTops.length === 0
       && await count('SELECT count(*)::int AS n FROM pm.task_template_runs') === runsBeforeGhost
       && await count('SELECT count(*)::int AS n FROM pm.task_template_run_tasks t JOIN pm.tasks x ON x.id = t.task_id WHERE x.title LIKE $1', ['%Ghost%']) === 0,
     { status: ghost.status, ghostProjectSection, ghostTops: ghostTops.length });

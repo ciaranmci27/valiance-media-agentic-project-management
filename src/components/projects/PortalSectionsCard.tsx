@@ -131,7 +131,7 @@ export function PortalSectionsCard({ projectId }: { projectId: string }) {
       case 'show_hours':
         return loggedHours > 0
           ? { text: `Showing ${plural(loggedHours, 'session')}`, showing: true }
-          : { text: 'Hidden until client hours are approved', showing: false };
+          : { text: 'Hidden until billable hours are approved', showing: false };
       case 'show_updates':
         return updates > 0
           ? { text: `Showing ${plural(updates, 'update')}`, showing: true }

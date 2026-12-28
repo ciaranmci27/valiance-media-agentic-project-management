@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { BookOpen, Calendar, CalendarCog, CircleAlert, Edit, Layers, Trash2, Users } from 'lucide-react';
+import { BookOpen, Calendar, CircleAlert, Edit, Layers, LayoutTemplate, Trash2, Users } from 'lucide-react';
 import { useApp, defaultFilters } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -15,7 +15,6 @@ import { useTaskUrlParam } from '@/lib/use-task-url';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Header, HeaderBack } from '@/components/layout/Header';
 import { Avatar } from '@/components/ui/Avatar';
-import { Button } from '@/components/ui/Button';
 import { useTrashTask } from '@/components/tasks/useTrashTask';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { toast } from '@/components/ui/Toast';
@@ -27,8 +26,9 @@ import { ProjectTaskViews } from '@/components/projects/ProjectTaskViews';
 import { ContextBrief } from '@/components/projects/BriefTab';
 import { ProjectSectionPanel } from '@/components/project-sections/ProjectSectionPanel';
 import { ProjectSectionLog } from '@/components/project-sections/ProjectSectionLog';
-import { ProjectSectionTemplateStrip } from '@/components/project-sections/ProjectSectionTemplateStrip';
-import { ChangeDatesPanel } from '@/components/templates/ChangeDatesPanel';
+import { RunCard } from '@/components/templates/run/RunCard';
+import { fromSectionHref } from '@/components/templates/FromSectionDialog';
+import { canWriteTemplateIn } from '@/lib/template-ui';
 import { ProjectSectionProgressBar, ProjectSectionStatusPill, projectSectionDatesLabel } from '@/components/project-sections/ProjectSectionBits';
 import { leaveTrashNotice, trashProjectSection, writeError } from '@/components/project-sections/project-section-actions';
 
@@ -60,7 +60,6 @@ export default function ProjectSectionPage() {
   const { getProject, tasks, team, setFilters } = useApp();
   const read = useRead(projectSectionRead(projectId, sectionId, isDemoMode));
   const [editing, setEditing] = useState(false);
-  const [changingDates, setChangingDates] = useState(false);
   const trashTask = useTrashTask();
 
   useEffect(() => { setFilters(defaultFilters); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -154,6 +153,8 @@ export default function ProjectSectionPage() {
 
   const menu = [
     ...(detail.can.edit ? [{ label: `Edit ${PROJECT_SECTION_LABEL.lower}`, icon: <Edit size={14} />, onClick: () => setEditing(true) }] : []),
+    ...(isDemoMode || (canWriteTemplateIn(access, projectId) && hasPermission(access, 'tasks.read'))
+      ? [{ label: 'Save as template', icon: <LayoutTemplate size={14} />, onClick: () => router.push(fromSectionHref(projectId, live.id)) }] : []),
     ...(detail.can.trash ? [{ label: 'Move to Trash', icon: <Trash2 size={14} />, variant: 'danger' as const, divider: detail.can.edit, onClick: () => void doTrash() }] : []),
   ];
 
@@ -177,27 +178,6 @@ export default function ProjectSectionPage() {
       />
 
       <div className="px-4 lg:px-6 pt-4 space-y-6 pb-4 lg:pb-6">
-        {/* A template run made it: which template, the run's key dates, and Change dates for whoever may create tasks here. */}
-        {detail.template_run && (
-          <ProjectSectionTemplateStrip
-            run={detail.template_run}
-            action={detail.can.edit ? (
-              <Button variant="ghost" size="sm" icon={<CalendarCog size={14} aria-hidden="true" />} onClick={() => setChangingDates(true)}>
-                Change dates
-              </Button>
-            ) : undefined}
-          />
-        )}
-        {changingDates && detail.can.edit && detail.template_run && (
-          <ChangeDatesPanel
-            run={detail.template_run}
-            sectionId={live.id}
-            projectSectionName={live.name}
-            onClose={() => setChangingDates(false)}
-            onRefresh={read.reload}
-          />
-        )}
-
         {/* What it is and where it stands. */}
         <section className="glass-card rounded-xl px-4 py-4 sm:px-5" aria-label={`About this ${PROJECT_SECTION_LABEL.lower}`}>
           <div className="flex flex-wrap items-center gap-2">
@@ -237,6 +217,9 @@ export default function ProjectSectionPage() {
           ) : null}
           <ProjectSectionProgressBar progress={progress} done={live.status === 'done'} className="mt-4 max-w-md" />
         </section>
+
+        {/* A template started it: where that work stands, and changing it. */}
+        {detail.template_run && <RunCard runId={detail.template_run.run_id} onOpenTask={openTask} />}
 
         {segments.length > 1 && (
           <Tabs

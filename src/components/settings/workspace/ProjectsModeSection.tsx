@@ -60,7 +60,7 @@ export function ProjectsModeSection() {
   };
 
   const DESCRIPTIONS: Record<SelectableProjectsMode, string> = {
-    projects_and_home: `Your home project comes first in Projects and in every project picker. It has no client portal or invoices, and time on it is internal. The Inbox files work with no matching project there.`,
+    projects_and_home: `Your home project comes first in Projects and in every project picker. It has no client portal or invoices, and time on it is non-billable. The Inbox files work with no matching project there.`,
     projects_only: 'Only your projects. The home project is hidden, not deleted.',
     home_only: `Only your home project. The sidebar lists its tabs in place of Projects, and every project picker offers it alone. Your other projects are hidden, not deleted.`,
   };

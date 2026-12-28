@@ -427,6 +427,7 @@ function PromptBox({ projectName }: { projectName: string | null }) {
   return (
     <div className="space-y-3">
       <Tabs
+        inset
         label="Start from an example"
         idPrefix="ai-example"
         tabs={examples.map((e) => ({ key: e.id, label: e.label }))}

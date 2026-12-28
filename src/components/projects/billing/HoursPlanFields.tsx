@@ -1,5 +1,6 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import { ModalAdvanced } from '@/components/ui/Modal';
 import { DateInput } from '@/components/ui/inputs/DateInput';
 import { MultiSelect } from '@/components/ui/inputs/MultiSelect';
@@ -11,11 +12,11 @@ import type { HoursCapMode, HoursTrigger } from '@/lib/types';
 import { ordinal, type PlanDraft } from './billing-setup';
 
 const TRIGGERS: Array<{ value: HoursTrigger; label: string; help: string }> = [
-  { value: 'manual', label: 'By hand', help: 'You add tracked time to an invoice yourself.' },
-  { value: 'days_of_month', label: 'On set days of the month', help: 'Approved hours through the day before go on a draft. You send it.' },
-  { value: 'every_weeks', label: 'Every few weeks', help: 'Approved hours through the day before go on a draft. You send it.' },
-  { value: 'reaches_amount', label: 'When they reach an amount', help: 'Checked every hour. The draft holds all unbilled hours at that moment.' },
-  { value: 'fixed_blocks', label: 'In fixed blocks', help: 'Each draft is exactly this amount. The rest rolls into the next one.' },
+  { value: 'manual', label: 'By hand', help: 'You add hours to an invoice yourself.' },
+  { value: 'days_of_month', label: 'On set days', help: 'Holds approved hours up to the day before.' },
+  { value: 'every_weeks', label: 'Every few weeks', help: 'Holds approved hours up to the day before.' },
+  { value: 'reaches_amount', label: 'At a set amount', help: 'Checked every hour. Holds all unbilled hours.' },
+  { value: 'fixed_blocks', label: 'In fixed blocks', help: 'Exactly this amount. The rest rolls over.' },
 ];
 
 const DAY_OPTIONS = [
@@ -24,7 +25,7 @@ const DAY_OPTIONS = [
 ];
 
 /** When tracked hours are drafted. The window holds the values and saves them. */
-export function HoursPlanFields({ plan, onChange, hasFee, today, currency, error, disabled }: {
+export function HoursPlanFields({ plan, onChange, hasFee, today, currency, error, disabled, rateSchedule }: {
   plan: PlanDraft;
   onChange: (patch: Partial<PlanDraft>) => void;
   /** A retainer bills too: the two can share an invoice. */
@@ -33,6 +34,8 @@ export function HoursPlanFields({ plan, onChange, hasFee, today, currency, error
   currency?: string;
   error?: string;
   disabled: boolean;
+  /** What the client pays per hour by date, with the other things set once. */
+  rateSchedule?: ReactNode;
 }) {
   const trigger = plan.hours_trigger;
   const scheduled = trigger === 'days_of_month' || trigger === 'every_weeks';
@@ -40,11 +43,11 @@ export function HoursPlanFields({ plan, onChange, hasFee, today, currency, error
   const affix = moneyAffix({ currency });
   const money = affix.position === 'prefix' ? { prefix: affix.symbol } : { suffix: affix.symbol };
   // Open while it holds something other than the usual, so nothing set there is out of sight.
-  const unusual = plan.cap_mode !== 'none' || plan.min_amount > 0 || plan.paused || Boolean(plan.ends_on);
+  const unusual = plan.cap_mode !== 'none' || (scheduled && plan.min_amount > 0) || plan.paused || Boolean(plan.ends_on);
 
   return (
     <div className="space-y-4">
-      <div className="grid items-start gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
         <Select
           label="When drafts are made"
           value={trigger}
@@ -56,7 +59,7 @@ export function HoursPlanFields({ plan, onChange, hasFee, today, currency, error
         {trigger === 'days_of_month' && (
           <MultiSelect
             label="Days of the month"
-            description="Up to four. Short months use their last day."
+            description="Up to four."
             options={DAY_OPTIONS}
             value={plan.days_of_month.map(String)}
             onChange={(values) => onChange({ days_of_month: values.map(Number).sort((a, b) => a - b) })}
@@ -65,9 +68,9 @@ export function HoursPlanFields({ plan, onChange, hasFee, today, currency, error
           />
         )}
         {trigger === 'every_weeks' && (
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 min-[360px]:grid-cols-[5.75rem_minmax(0,1fr)] sm:gap-3">
             <NumberInput
-              label="Weeks between"
+              label="Weeks apart"
               value={plan.every_weeks}
               min={1}
               max={12}
@@ -99,9 +102,10 @@ export function HoursPlanFields({ plan, onChange, hasFee, today, currency, error
       </div>
       {error && <p role="alert" className="text-xs text-input-error">{error}</p>}
 
-      {trigger !== 'manual' && (
-        <ModalAdvanced label="More options" defaultOpen={unusual}>
-          <div className="grid items-start gap-4 sm:grid-cols-2">
+      {(trigger !== 'manual' || rateSchedule) && (
+        <ModalAdvanced label="More options" defaultOpen={trigger !== 'manual' && unusual}>
+          {trigger !== 'manual' && (<>
+          <div className={`grid grid-cols-1 items-start gap-4 ${scheduled && plan.cap_mode === 'none' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
             {trigger !== 'fixed_blocks' && (
               <Select
                 label="Each draft holds"
@@ -110,7 +114,7 @@ export function HoursPlanFields({ plan, onChange, hasFee, today, currency, error
                 options={[
                   { value: 'none', label: 'All unbilled hours' },
                   { value: 'amount', label: 'Up to an amount' },
-                  { value: 'hours', label: 'Up to a number of hours' },
+                  { value: 'hours', label: 'Up to an hours limit' },
                 ]}
                 disabled={disabled}
               />
@@ -128,17 +132,19 @@ export function HoursPlanFields({ plan, onChange, hasFee, today, currency, error
                 disabled={disabled}
               />
             )}
-            <NumberInput
-              label="Skip a draft under"
-              description="Small amounts wait for the next draft."
-              {...money}
-              value={plan.min_amount}
-              min={0}
-              step={50}
-              precision={2}
-              onChange={(value) => onChange({ min_amount: value === '' ? 0 : value })}
-              disabled={disabled}
-            />
+            {scheduled && (
+              <NumberInput
+                label="Skip a draft under"
+                description="Smaller amounts wait."
+                {...money}
+                value={plan.min_amount}
+                min={0}
+                step={50}
+                precision={2}
+                onChange={(value) => onChange({ min_amount: value === '' ? 0 : value })}
+                disabled={disabled}
+              />
+            )}
             <DateInput
               label="Stop drafting after"
               value={plan.ends_on ?? ''}
@@ -164,6 +170,13 @@ export function HoursPlanFields({ plan, onChange, hasFee, today, currency, error
             description="Hours keep adding up and are billed after you resume."
             disabled={disabled}
           />
+          </>)}
+          {rateSchedule && (
+            <div role="group" aria-label="Rate schedule" className={trigger !== 'manual' ? 'border-t border-white/[0.06] pt-4' : ''}>
+              <h4 className="mb-3 text-sm font-medium text-input-text">Rate schedule</h4>
+              {rateSchedule}
+            </div>
+          )}
         </ModalAdvanced>
       )}
     </div>

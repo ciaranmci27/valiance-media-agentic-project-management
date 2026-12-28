@@ -1,12 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { AccessContext } from '@/lib/access-control';
+import { hasPermission, type AccessContext } from '@/lib/access-control';
 import type { Project, TimeSegment } from '@/lib/types';
 import { fetchAllRows } from '@/lib/supabase/fetch-all';
 import { withBillsClient } from '@/lib/api/bills-client';
 import { defaultWorkType } from '@/lib/project-billing';
 import { applyTimerAction, resegmentEntry, runningSince } from '@/lib/time-entry-utils';
 import { entryHold, type EntryHold, type EntryHoldRows } from '@/lib/time-entry-lock';
-import { apiKeyAllows } from './access';
+import { apiKeyAllows, resolveMemberAccess } from './access';
 import { badRequest, conflict } from './errors';
 import { standingPerson } from './reminders';
 
@@ -115,11 +115,13 @@ type TimerRow = Record<string, unknown> & {
 };
 
 /**
- * One running timer per person. Called after a write that starts the clock:
- * every other running timer of theirs is paused at the moment the newest one
- * began, so no minute counts twice. Two starts at once (two tabs, a phone)
- * each look after their own write, so both agree which one is newest. Agents
- * keep their own rules (a timer per project and copy). Answers what it paused.
+ * One running timer for a person without "Run several timers" (time.run_several,
+ * the person's own, whoever or whatever started it). Called after a write that
+ * starts the clock: every other running timer of theirs is paused at the moment
+ * the newest one began, so no minute counts twice. Two starts at once (two
+ * tabs, a phone) each look after their own write, so both agree which one is
+ * newest. Agents keep their own rules (a timer per project and copy). Answers
+ * what it paused.
  */
 export async function keepOneRunning(service: SupabaseClient, memberId: string, now: number = Date.now()): Promise<TimerRow[]> {
   const { data: member, error: memberError } = await service.from('team_members').select('role').eq('id', memberId).maybeSingle();
@@ -132,6 +134,11 @@ export async function keepOneRunning(service: SupabaseClient, memberId: string, 
     const running = ((data ?? []) as TimerRow[]).filter((row) => !row.instance_id && runningSince(row) !== null)
       .sort((a, b) => runningSince(b)! - runningSince(a)! || (a.id < b.id ? 1 : -1));
     if (running.length < 2) break;
+    if (attempt === 0) {
+      const access = await resolveMemberAccess(service, memberId);
+      // When their access cannot be read, nobody's timer is touched.
+      if (!access || hasPermission(access, 'time.run_several')) break;
+    }
     const startedAt = Math.min(runningSince(running[0])!, now);
     for (const row of running.slice(1)) {
       const { segments } = applyTimerAction(row, 'pause', iso(Math.max(startedAt, runningSince(row)!)));

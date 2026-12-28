@@ -25,7 +25,7 @@ export interface TimeTracking {
   retryTimeEntry: (id: string) => void;
   /** Lets an entry that was never saved go. */
   discardTimeEntry: (id: string) => void;
-  /** Starts the person's own timer; their other one pauses. An open timer on the project resumes instead. */
+  /** Starts the person's own timer; their other one pauses unless they run several. An open timer on the project resumes instead. */
   startTimer: (projectId: string, options?: { description?: string; taskIds?: string[]; workType?: 'client' | 'internal' }) => void;
   pauseTimer: (id: string, description?: string) => void;
   resumeTimer: (id: string) => void;
@@ -47,6 +47,8 @@ interface Workspace {
   projects: Project[];
   team: TeamMember[];
   memberId: string | null | undefined;
+  /** The signed-in person keeps timers on several projects running at once. */
+  runsSeveral: boolean;
   demo: boolean;
   refresh: () => void;
   /** Tells the team in their bell. */
@@ -118,6 +120,8 @@ export function useTimeTracking(workspace: Workspace): TimeTracking {
   /** The entries at this moment, not at the last render: two quick presses see each other. */
   const current = () => (demo ? workspace.rowsRef.current : overlayTime(workspace.rowsRef.current, outboxEntries()));
   const find = (id: string) => current().find((entry) => entry.id === id);
+  /** Starting pauses their other timer. Someone else's rule is not known here: the answer says what it paused. */
+  const runsOne = (memberId: string) => memberId === workspace.memberId && !workspace.runsSeveral;
   const runningBesides = (memberId: string, id?: string) =>
     current().filter((entry) => entry.id !== id && entry.member_id === memberId && !entry.instance_id && isRunning(entry));
   const inDemo = (meta: TimeWriteMeta) => workspace.setRows((list) => applyTimeWrite(list, meta));
@@ -125,10 +129,11 @@ export function useTimeTracking(workspace: Workspace): TimeTracking {
 
   /** Saves an entry and says so once the server has it. False when it did not take it. */
   const create = async (entry: TimeEntry, typed: boolean, live: boolean): Promise<boolean> => {
-    const others = live ? runningBesides(entry.member_id, entry.id) : [];
-    if (demo) inDemo({ id: entry.id, write: { op: 'create', entry: { ...entry, approval_status: undefined }, typed }, alone: live });
+    const alone = live && runsOne(entry.member_id);
+    const others = alone ? runningBesides(entry.member_id, entry.id) : [];
+    if (demo) inDemo({ id: entry.id, write: { op: 'create', entry: { ...entry, approval_status: undefined }, typed }, alone });
     else {
-      const outcome = await createTime(entry, { typed, alone: live, others: others.map((other) => other.id), label: live ? 'Start' : 'Your time' });
+      const outcome = await createTime(entry, { typed, alone, others: others.map((other) => other.id), label: live ? 'Start' : 'Your time' });
       if (outcome.status !== 'done') return false;
     }
     toast('success', live ? `Timer started.${pausedWords(others)}` : 'Time added');
@@ -138,13 +143,13 @@ export function useTimeTracking(workspace: Workspace): TimeTracking {
   const press = async (id: string, action: TimerAction, options: { at?: string; description?: string } = {}): Promise<boolean> => {
     const entry = find(id);
     if (!entry) return false;
-    const starts = action === 'resume' || action === 'reopen';
-    const others = starts ? runningBesides(entry.member_id, id) : [];
+    const alone = (action === 'resume' || action === 'reopen') && runsOne(entry.member_id);
+    const others = alone ? runningBesides(entry.member_id, id) : [];
     const at = options.at ?? new Date().toISOString();
     const description = options.description === entry.description ? undefined : options.description;
-    if (demo) inDemo({ id, write: { op: 'action', action, at, ...(description === undefined ? {} : { description }) }, alone: starts });
+    if (demo) inDemo({ id, write: { op: 'action', action, at, ...(description === undefined ? {} : { description }) }, alone });
     else {
-      const outcome = await timerWrite(id, action, at, { description, alone: starts, others: others.map((other) => other.id) });
+      const outcome = await timerWrite(id, action, at, { description, alone, others: others.map((other) => other.id) });
       if (outcome.status !== 'done') return false;
     }
     if (others.length) toast('success', `Timer resumed.${pausedWords(others)}`);

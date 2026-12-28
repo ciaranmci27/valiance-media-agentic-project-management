@@ -3,6 +3,7 @@ import { isModuleEnabled, type AccessContext, type PermissionKey } from '@/lib/a
 import { accessAllows, sanitizeProjectForAccess } from './access';
 import { permissionAlternatives } from './middleware';
 import { readTaskInFull } from './task-read';
+import { withDelayNotes } from './task-delays';
 import { BRIEF_CONTEXT_COLUMNS, readProjectContext } from './project-context';
 import { ownAssignment } from './project-agents';
 import { escalationRecipient, loadMemberRules } from './agent-rules';
@@ -108,11 +109,12 @@ async function briefRules(caller: BriefCaller) {
 
 export async function buildTaskBrief(caller: BriefCaller, taskId: string): Promise<Row> {
   const { supabase } = caller;
-  const full = await readTaskInFull(supabase, taskId, {
+  const read = await readTaskInFull(supabase, taskId, {
     agentsOn: isModuleEnabled(caller.access, 'agents'),
     // A guest's brief carries only a question addressed to them, as their task read does.
     guestId: caller.access.role === 'guest' ? caller.teamMemberId : null,
   });
+  const [full] = await withDelayNotes(supabase, { memberId: caller.teamMemberId, access: caller.access, scopes: caller.scopes }, [read]);
   const omitted: { part: string; reason: string; needs: PermissionKey }[] = [];
 
   const seeProject = keyHolds(caller, 'projects.read');

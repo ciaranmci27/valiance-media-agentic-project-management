@@ -30,6 +30,11 @@ export function usePendingSave(active: boolean) {
   useLayoutEffect(() => (active ? hold() : undefined), [active]);
 }
 
+/** Going somewhere else is leaving the box someone types in, also where a tap or Back does not take the focus: what waited for that can save. */
+export function leaveField() {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+}
+
 /** Let the last response commit, including any edit queued behind it. */
 export function whenSavesSettle(done: () => void) {
   let frame: number;

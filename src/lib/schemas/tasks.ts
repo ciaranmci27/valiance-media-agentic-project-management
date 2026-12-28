@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AI_READINESS } from '@/lib/types';
-import { clearableDate, commentText, criterionText, longText, tagList, titleText } from './shared';
+import { calendarDate, clearableDate, commentText, criterionText, longText, tagList, titleText } from './shared';
 
 const taskTypeEnum = z.enum(['engineering', 'research', 'audit', 'marketing', 'copywriting', 'operations', 'general']);
 const aiReadinessEnum = z.enum(AI_READINESS);
@@ -59,6 +59,8 @@ export const updateTaskSchema = z.object({
   reviewer_id: z.string().uuid().nullable().optional(),
   ...planFields,
   delay_note: z.string().trim().min(1).max(1000).nullable().optional(),
+  // The day a finished task was really finished. The day it was marked done unless someone says otherwise.
+  finished_on: calendarDate.optional(),
   title: titleText().optional(),
   description: longText().optional(),
   status: z.enum(['backlog', 'todo', 'in_progress', 'in_review', 'done']).optional(),

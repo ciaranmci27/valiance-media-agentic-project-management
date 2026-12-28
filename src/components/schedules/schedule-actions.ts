@@ -44,6 +44,7 @@ export function templateScheduleBody(schedule: ScheduleView): TemplateScheduleIn
     roles: schedule.roles,
     values: schedule.values,
     key_date_offsets: schedule.key_date_offsets,
+    inputs: schedule.inputs ?? {},
     create_initiative: schedule.create_initiative,
     skip_if_open: schedule.skip_if_open,
   };

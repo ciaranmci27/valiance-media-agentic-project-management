@@ -31,7 +31,7 @@ interface ModalProps {
   /** Two to four words, sentence case: "Edit contact", "Record payment" (Rule 15). Never a subtitle under it. */
   title: string;
   children: ReactNode;
-  size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '4xl' | '6xl' | 'full';
+  size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '4xl' | '5xl' | '6xl' | 'full';
   /**
    * The dialog's one primary button, pinned in the footer on the right with
    * Cancel beside it. Leave out for a dialog that only shows something (a
@@ -87,6 +87,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', p
     xl: 'max-w-xl',
     '2xl': 'max-w-2xl',
     '4xl': 'max-w-4xl',
+    '5xl': 'max-w-5xl',
     '6xl': 'max-w-6xl',
     full: 'max-w-[90vw]',
   };
@@ -107,7 +108,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', p
           toolbars, so a tall dialog (Discord's setup) overflowed the screen and its header was cut off. */}
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} className={`
         relative w-full ${sizes[size]} max-h-[85dvh] bg-surface-raised border border-white/10 rounded-xl
-        shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)] transform animate-scaleIn flex flex-col
+        shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)] transform transition-[max-width] duration-200 motion-reduce:transition-none animate-scaleIn flex flex-col
       `}>
         {/* Header */}
         <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-white/[0.08] flex-shrink-0">

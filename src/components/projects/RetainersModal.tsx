@@ -3,11 +3,14 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { invalidateTables, useRead, warmRead, type ReadState } from '@/lib/query-cache';
 import { projectRetainersRead } from '@/lib/reads';
-import { ArrowLeft, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react';
+import { Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useUndoTrash } from './useUndoTrash';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { SkeletonRows } from '@/components/ui/Skeleton';
+import { ModalAdvanced } from '@/components/ui/Modal';
+import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
+import { ShowMore } from '@/components/ui/ShowMore';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { toast } from '@/components/ui/Toast';
@@ -58,6 +61,8 @@ interface SplitRow {
   percent: number | '';
 }
 
+/** Billed months shown before the rest are asked for. */
+const PERIODS = 2;
 const EMPTY_BUNDLE: ProjectRetainerBundle = { retainers: [], amounts: [], periods: [], shares: [] };
 
 const TIMING_OPTIONS: Array<{ value: RetainerBillingTiming; label: string; detail: string }> = [
@@ -83,7 +88,11 @@ function shortDate(value: string): string {
   });
 }
 
+/** "Oct 2026"; the days when it is only part of a month. */
 function periodLabel(start: string, end: string): string {
+  const [year, month, day] = start.split('-').map(Number);
+  const last = `${start.slice(0, 8)}${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`;
+  if (day === 1 && end === last) return new Date(year, month - 1, 1).toLocaleDateString(appLocale(), { month: 'short', year: 'numeric' });
   return `${shortDate(start)} to ${shortDate(end)}`;
 }
 
@@ -116,7 +125,7 @@ export default function RetainersModal({
   const [view, setView] = useState<'list' | 'form'>('list');
   const [editing, setEditing] = useState<ProjectRetainer | null>(null);
   const undoTrash = useUndoTrash();
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [periodsShown, setPeriodsShown] = useState<Record<string, number>>({});
 
   // Form state
   const [name, setName] = useState('');
@@ -236,7 +245,6 @@ export default function RetainersModal({
     setLinkedLines(new Set());
     setNewAmount('');
     setOpened(JSON.stringify(['', '', 'advance', today, '', 1, [], [], '']));
-    setShowAdvanced(false);
     setView('form');
   };
 
@@ -264,7 +272,6 @@ export default function RetainersModal({
     setNewAmountDate(today);
     setOpened(JSON.stringify([retainer.name, currentAmount(retainer.id), retainer.billing_timing, retainer.start_date,
       retainer.end_date ?? '', retainer.lead_days, splits, [], '']));
-    setShowAdvanced(false);
     setView('form');
   };
 
@@ -412,23 +419,41 @@ export default function RetainersModal({
   const renderPeriods = (retainer: ProjectRetainer) => {
     const handled = bundle.periods.filter((period) => period.retainer_id === retainer.id);
     const due = canManage ? duePeriods?.filter(period => period.retainer_id === retainer.id && !period.skipped) ?? [] : [];
-    if (handled.length === 0 && due.length === 0) {
-      if (canManage && !duePeriods) return dueFailed ? null : <SkeletonRows label="Checking billing periods" rows={1} />;
-      return <p className="px-3 py-2.5 text-xs text-zinc-400">No billing periods to show.</p>;
-    }
+    if (handled.length === 0 && due.length === 0) return null;
+    // What still needs an answer first, then the latest months; the rest on request.
+    const waiting = handled.filter((period) => period.status === 'skipped' || !period.invoice_id || !invoiceById.has(period.invoice_id));
+    const billed = handled.filter((period) => !waiting.includes(period)).reverse();
+    const shown = periodsShown[retainer.id] ?? PERIODS;
     return (
-      <ul className="divide-y divide-white/[0.08]">
-        {handled.map((period) => {
+      <>
+      <ul className="mt-2 rounded-lg bg-white/[0.02] px-3 py-1">
+        {due.map((period) => (
+          <li key={`due:${period.period_start}`} className="flex items-center justify-between gap-3 py-1.5">
+            <p className="flex min-w-0 flex-wrap gap-x-2 text-xs text-zinc-400">
+              <span className="font-medium text-zinc-200">{periodLabel(period.period_start, period.period_end)}</span>
+              <span>{money(period.amount, retainer.currency)}{period.prorated ? ', prorated' : ''}</span>
+            </p>
+            <div className="flex shrink-0 items-center gap-2">
+              <Badge variant="warning">Due</Badge>
+              {canManage ? (
+                <Button size="sm" variant="secondary" disabled={busy} onClick={() => void generateNow(retainer.id, period.period_start)}>
+                  Generate now
+                </Button>
+              ) : null}
+            </div>
+          </li>
+        ))}
+        {[...waiting, ...billed.slice(0, shown)].map((period) => {
           const invoice = period.invoice_id ? invoiceById.get(period.invoice_id) : undefined;
           const skipped = period.status === 'skipped' || !invoice;
           return (
-            <li key={period.id} className="flex items-center justify-between gap-3 px-3 py-2">
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-zinc-200">{periodLabel(period.period_start, period.period_end)}</p>
-                {invoice ? <p className="text-[11px] text-zinc-400">{invoice.invoice_number}</p> : null}
-              </div>
+            <li key={period.id} className="flex items-center justify-between gap-3 py-1.5">
+              <p className="flex min-w-0 flex-wrap gap-x-2 text-xs text-zinc-400">
+                <span className="font-medium text-zinc-200">{periodLabel(period.period_start, period.period_end)}</span>
+                {invoice?.invoice_number}
+              </p>
               {skipped ? (
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2">
                   <Badge variant="default">Skipped</Badge>
                   {canManage ? (
                     <Button size="sm" variant="secondary" disabled={busy} onClick={() => void generateNow(retainer.id, period.period_start)}>
@@ -444,39 +469,21 @@ export default function RetainersModal({
             </li>
           );
         })}
-        {due.map((period) => (
-          <li key={`due:${period.period_start}`} className="flex items-center justify-between gap-3 px-3 py-2">
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-zinc-200">{periodLabel(period.period_start, period.period_end)}</p>
-              <p className="text-[11px] text-zinc-400">{money(period.amount, retainer.currency)}{period.prorated ? ', prorated' : ''}</p>
-            </div>
-            <div className="flex items-center gap-2">
-              <Badge variant="warning">Due</Badge>
-              {canManage ? (
-                <Button size="sm" variant="secondary" disabled={busy} onClick={() => void generateNow(retainer.id, period.period_start)}>
-                  Generate now
-                </Button>
-              ) : null}
-            </div>
-          </li>
-        ))}
       </ul>
+      <ShowMore shown={Math.min(shown, billed.length)} total={billed.length} step={12} noun="months"
+        onMore={() => setPeriodsShown((current) => ({ ...current, [retainer.id]: shown + 12 }))} />
+      </>
     );
   };
 
-  const renderList = () => (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-xs text-zinc-400">
-          A draft invoice is created before each bill date. It is never sent automatically.
-        </p>
-        {canManage ? (
-          <Button size="sm" variant="secondary" onClick={openCreate} icon={<Plus size={14} />}>
-            Add a fee
-          </Button>
-        ) : null}
-      </div>
+  const addFee = canManage ? (
+    <Button size="sm" variant="secondary" onClick={openCreate} icon={<Plus size={14} />}>
+      Add a fee
+    </Button>
+  ) : null;
 
+  const renderList = () => (
+    <div>
       {read.failed || read.refreshFailed ? (
         <EmptyState compact variant="error" title={read.failed ? 'Could not load regular fees' : 'Could not refresh regular fees'}
           description={bundle.retainers.length ? 'Showing the last answer.' : undefined}
@@ -484,67 +491,70 @@ export default function RetainersModal({
       ) : read.loading || (read.revalidating && !bundle.retainers.length) ? (
         <SkeletonRows label="Loading regular fees" action={canManage} />
       ) : bundle.retainers.length === 0 ? (
-        <EmptyState compact title="No regular fees yet"
-          description={canManage ? 'Add one to draft an invoice every month.' : 'Monthly fees appear here once they are set up.'} />
+        <div className="flex items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
+          <p className="text-sm text-zinc-400">No regular fees yet.</p>
+          {addFee}
+        </div>
       ) : null}
       {canManage && dueFailed && bundle.retainers.length > 0 && (
         <EmptyState compact variant="error" title="Could not check billing periods" onRetry={loadDue} />
       )}
       {bundle.retainers.length > 0 && (
-        bundle.retainers.map((retainer) => {
-          const shares = currentShares(retainer.id);
-          const ended = !!retainer.end_date && retainer.end_date < today;
-          return (
-            <section key={retainer.id} className="rounded-xl border border-white/[0.08] bg-white/[0.03]">
-              <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-sm font-semibold text-white">{retainer.name}</h3>
-                    {ended ? <Badge variant="default">Ended</Badge>
-                      : retainer.status === 'paused' ? <Badge variant="warning">Paused</Badge>
-                      : <Badge variant="success">Active</Badge>}
-                  </div>
-                  <p className="mt-1 text-xs text-zinc-400">
-                    {money(currentAmount(retainer.id), retainer.currency)} per month, billed {retainer.billing_timing === 'advance' ? 'in advance' : 'in arrears'}.
-                    {' '}Started {shortDate(retainer.start_date)}{retainer.end_date ? `, ends ${shortDate(retainer.end_date)}` : ''}.
-                  </p>
-                  {canManageSplits && shares.length > 0 ? (
-                    <p className="mt-1 text-xs text-zinc-400">
-                      Split: {shares.map((share) => `${memberName(share.member_id)} ${share.percent}%`).join(', ')}
-                    </p>
-                  ) : null}
-                </div>
-                {canManage ? (
-                  <div className="flex flex-shrink-0 items-center gap-1.5">
-                    <Button size="sm" variant="secondary" onClick={() => openEdit(retainer)} icon={<Pencil size={13} />}>
-                      Edit
-                    </Button>
-                    {!ended ? (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={() => void togglePause(retainer)}
-                        icon={retainer.status === 'active' ? <Pause size={13} /> : <Play size={13} />}
-                      >
-                        {retainer.status === 'active' ? 'Pause' : 'Resume'}
-                      </Button>
+        <>
+          <ul className="divide-y divide-white/[0.06] border-y border-white/[0.06]">
+            {bundle.retainers.map((retainer) => {
+              const shares = currentShares(retainer.id);
+              const ended = !!retainer.end_date && retainer.end_date < today;
+              const active = retainer.status === 'active';
+              return (
+                <li key={retainer.id} className="py-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h4 className="min-w-0 break-words text-sm font-medium text-white">{retainer.name}</h4>
+                        {ended ? <Badge variant="default">Ended</Badge>
+                          : active ? <Badge variant="success">Active</Badge>
+                          : <Badge variant="warning">Paused</Badge>}
+                      </div>
+                      <p className="mt-1 text-xs text-zinc-400">
+                        {money(currentAmount(retainer.id), retainer.currency)} per month, billed {retainer.billing_timing === 'advance' ? 'in advance' : 'in arrears'}.
+                        {' '}Started {shortDate(retainer.start_date)}{retainer.end_date ? `, ends ${shortDate(retainer.end_date)}` : ''}.
+                      </p>
+                      {canManageSplits && shares.length > 0 ? (
+                        <p className="mt-1 text-xs text-zinc-400">
+                          Split: {shares.map((share) => `${memberName(share.member_id)} ${share.percent}%`).join(', ')}
+                        </p>
+                      ) : null}
+                    </div>
+                    {canManage ? (
+                      <div className="flex flex-shrink-0 items-center gap-1.5">
+                        {!ended && !active ? (
+                          <Button size="sm" variant="secondary" disabled={busy} onClick={() => void togglePause(retainer)} icon={<Play size={13} />}>
+                            Resume
+                          </Button>
+                        ) : (
+                          <Button size="sm" variant="secondary" onClick={() => openEdit(retainer)} icon={<Pencil size={13} />}>
+                            Edit
+                          </Button>
+                        )}
+                        <RowActionsMenu
+                          label={`Actions for ${retainer.name}`}
+                          actions={[
+                            ...(!ended && !active ? [{ label: 'Edit', icon: <Pencil size={14} />, onClick: () => openEdit(retainer) }] : []),
+                            ...(!ended && active ? [{ label: 'Pause', icon: <Pause size={14} />, onClick: () => void togglePause(retainer), disabled: busy }] : []),
+                            { label: 'Move to Trash', icon: <Trash2 size={14} />, variant: 'danger', onClick: () => void trashRetainer(retainer), disabled: busy },
+                          ]}
+                        />
+                      </div>
                     ) : null}
-                    <button
-                      type="button"
-                      onClick={() => void trashRetainer(retainer)}
-                      className="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-red-500/15 hover:text-red-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400"
-                      aria-label={`Move ${retainer.name} to Trash`}
-                    >
-                      <Trash2 size={14} aria-hidden="true" />
-                    </button>
                   </div>
-                ) : null}
-              </div>
-              <div className="border-t border-white/[0.08]">{renderPeriods(retainer)}</div>
-            </section>
-          );
-        })
+                  {renderPeriods(retainer)}
+                </li>
+              );
+            })}
+          </ul>
+          {addFee && <div className="mt-3">{addFee}</div>}
+        </>
       )}
     </div>
   );
@@ -553,23 +563,14 @@ export default function RetainersModal({
     const history = editing ? bundle.amounts.filter((row) => row.retainer_id === editing.id) : [];
     return (
       <div className="space-y-5">
-        <button
-          type="button"
-          onClick={() => setView('list')}
-          className="inline-flex items-center gap-1.5 rounded-md text-xs font-medium text-zinc-400 transition-colors hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400"
-        >
-          <ArrowLeft size={13} aria-hidden="true" />
-          All fees
-        </button>
-
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className={`grid grid-cols-1 gap-4 ${editing ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
           <TextInput
             label="Name"
             value={name}
             onChange={setName}
             placeholder="Monthly marketing"
             description="Printed as the invoice line."
-            className="sm:col-span-2"
+            className="sm:col-span-full"
           />
           {editing ? null : (
             <NumberInput label="Monthly amount" value={amount} onChange={setAmount} min={0} step={50} {...moneyAdornment()} />
@@ -584,14 +585,14 @@ export default function RetainersModal({
           <DateInput label="End date (optional)" value={endDate} onChange={setEndDate} />
         </div>
         <p className="text-xs text-zinc-400">
-          Periods are calendar months. A partial first or last month is prorated by days, and you can change the amount on the draft.
+          Billed by calendar month. A partial first or last month is prorated by days.
         </p>
 
         {canManageSplits ? (
           <fieldset className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-4">
             <legend className="px-1 text-[11px] font-semibold text-zinc-400">Revenue split</legend>
             <p className="text-xs text-zinc-400">
-              A percent of each line, earned by the member when the client pays. Only people who manage compensation see this.
+              Earned when the client pays. Only people who manage compensation see this.
             </p>
             <div className="mt-3 space-y-2">
               {splitRows.map((row, index) => (
@@ -681,16 +682,7 @@ export default function RetainersModal({
         ) : null}
 
         <div>
-          <button
-            type="button"
-            onClick={() => setShowAdvanced((open) => !open)}
-            aria-expanded={showAdvanced}
-            className="rounded-md text-xs font-medium text-zinc-400 transition-colors hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400"
-          >
-            {showAdvanced ? 'Hide advanced' : 'Advanced'}
-          </button>
-          {showAdvanced ? (
-            <div className="mt-3 space-y-4">
+          <ModalAdvanced>
               <NumberInput
                 label="Draft lead time"
                 value={leadDays}
@@ -698,7 +690,7 @@ export default function RetainersModal({
                 min={0}
                 max={28}
                 suffix="days"
-                description="How long before the bill date the draft appears."
+                description="Before the bill date."
                 className="sm:w-56"
               />
               {editing ? (
@@ -735,8 +727,7 @@ export default function RetainersModal({
                   </ul>
                 </div>
               ) : null}
-            </div>
-          ) : null}
+          </ModalAdvanced>
         </div>
 
         <div className="flex justify-end gap-2 border-t border-white/[0.08] pt-4">
@@ -750,8 +741,8 @@ export default function RetainersModal({
   };
 
   return canManage && formOpen ? (
-    <div>
-      <h3 className="mb-3 text-sm font-semibold text-white">{editing ? 'Edit fee' : 'New fee'}</h3>
+    <div className="border-t border-white/[0.06] pt-4">
+      <h4 className="mb-3 text-sm font-semibold text-white">{editing ? 'Edit fee' : 'New fee'}</h4>
       {renderForm()}
     </div>
   ) : renderList();

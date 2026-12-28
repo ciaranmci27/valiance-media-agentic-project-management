@@ -43,26 +43,26 @@ const writes = (page: Page) => page.evaluate(() => (window as unknown as { write
 async function capture(page: Page, name: string) {
   if (!shots) return;
   await page.evaluate(() => document.fonts.ready.then(() => true));
-  await page.screenshot({ path: `.playwright/billing/${name}-${page.viewportSize()!.width === 390 ? 'phone' : 'desktop'}-${theme}.png` });
+  await page.screenshot({ path: `.playwright/billing/${name}-${({ 320: 'phone', 390: 'phone', 834: 'tablet' } as Record<number, string>)[page.viewportSize()!.width] ?? 'desktop'}-${theme}.png` });
 }
 async function open(page: Page, state: string) {
   await page.goto('/?' + state, { waitUntil: 'domcontentloaded' });
 }
-async function openWindow(page: Page, state: string, button = 'Edit how this project bills') {
+async function openWindow(page: Page, state: string) {
   await open(page, state);
-  await page.getByRole('button', { name: button, exact: true }).click();
+  await page.getByRole('button', { name: 'Edit how this project bills', exact: true }).click();
   await dialog(page).waitFor();
 }
 
 async function cards(page: Page) {
   for (const [state, text] of [
     ['hours', '$150/hr, drafted on the 1st and 16th'], ['mix', '$12,000, $4,000 left to invoice'], ['fee', '$2,000 on the 1st'],
-    ['new', 'Not billed. Time on it is internal.'], ['reader&mix', '$150/hr'], ['hours&warn', 'rate'], ['hours&run-failed', 'fail'], ['closed&hours', 'Hours'],
+    ['new', 'Not billed. Time tracking is off.'], ['reader&mix', '$150/hr'], ['hours&warn', 'rate'], ['hours&run-failed', 'fail'], ['closed&hours', 'Hours'],
     ['mix&budget&foreign', '$12,000, $4,000 left to invoice'],
   ]) {
     await open(page, state);
     await page.getByText(text, { exact: false }).first().waitFor();
-    assert.equal(await page.getByRole('button', { name: /^(Edit how|Set up billing)/ }).count(), state.startsWith('reader') ? 0 : 1, state);
+    assert.equal(await page.getByRole('button', { name: /^Edit how/ }).count(), state.startsWith('reader') ? 0 : 1, state);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), state + ' scrolls sideways');
     await capture(page, 'card-' + state.replace('&', '-'));
   }
@@ -86,19 +86,78 @@ async function windows(page: Page) {
   await openWindow(page, 'mix');
   await dialog(page).getByText('What bills next').waitFor();
   await page.waitForTimeout(500);
+  // No card's contents reach past it.
+  const wide = () => dialog(page).evaluate((box) => [...box.querySelectorAll('section')].filter((card) => card.scrollWidth > card.clientWidth).map((card) => card.ariaLabel));
+  assert.deepEqual(await wide(), []);
   await capture(page, 'window-mix');
   await dialog(page).getByText('What bills next').scrollIntoViewIfNeeded();
   await capture(page, 'window-mix-end');
   await dialog(page).getByRole('button', { name: 'More options' }).click();
+  assert.deepEqual(await wide(), []);
   await dialog(page).getByRole('button', { name: 'More options' }).scrollIntoViewIfNeeded();
   await capture(page, 'window-more-options');
-  await openWindow(page, 'new', 'Set up billing');
+  await dialog(page).getByRole('group', { name: 'Rate schedule' }).scrollIntoViewIfNeeded();
+  await capture(page, 'window-rate-schedule');
+  // The narrowest screen of each kind still holds every field, and the terms can be read.
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width === 390 ? 320 : size.width === 1440 ? 1024 : size.width, height: size.height });
+  assert.deepEqual(await wide(), []);
+  assert(await dialog(page).getByRole('combobox', { name: 'Payment terms' }).evaluate((field) => [field, ...field.querySelectorAll('*')].every((part) => part.scrollWidth <= part.clientWidth + 1 || !part.clientWidth)), 'Payment terms are cut');
+  await capture(page, 'window-narrow');
+  // Nor is anything cut in the settings with the most beside each other, at either width.
+  const choose = async (field: string, option: string) => {
+    await dialog(page).getByRole('combobox', { name: field }).click();
+    await page.getByRole('option', { name: option }).click();
+  };
+  const cut = () => dialog(page).evaluate((box) => [...box.querySelectorAll('input, button, button *')]
+    .filter((part) => part.clientWidth && part.scrollWidth > part.clientWidth + 1 && getComputedStyle(part).overflowX !== 'visible')
+    .map((part) => (part as HTMLInputElement).value || part.textContent));
+  for (const width of [page.viewportSize()!.width, size.width]) {
+    await page.setViewportSize({ width, height: size.height });
+    await choose('When drafts are made', 'On set days');
+    assert.deepEqual(await cut(), [], `set days at ${width}`);
+    await choose('When drafts are made', 'Every few weeks');
+    const first = dialog(page).getByRole('combobox', { name: 'First draft' });
+    if (width !== size.width) {
+      await first.click();
+      await page.getByRole('dialog', { name: 'Date picker' }).getByRole('button', { name: 'Next month' }).click();
+      await page.getByRole('dialog', { name: 'Date picker' }).getByRole('gridcell').or(page.getByRole('grid').getByRole('button')).filter({ hasText: /^28$/ }).last().click();
+    }
+    await first.scrollIntoViewIfNeeded();
+    assert.deepEqual(await cut(), [], `every few weeks at ${width}`);
+    await capture(page, `window-weeks-${width}`);
+    await choose('When drafts are made', 'At a set amount');
+    await choose('Each draft holds', 'Up to an hours limit');
+    assert.deepEqual(await cut(), [], `hours limit at ${width}`);
+    await capture(page, `window-limit-${width}`);
+    await choose('Each draft holds', 'All unbilled hours');
+  }
+  await page.setViewportSize(size);
+  // A fee's skipped month and the one due come first; older months wait.
+  await openWindow(page, 'fee&history');
+  const fee = dialog(page).getByRole('region', { name: 'Regular fee' });
+  await fee.getByText('Due', { exact: true }).waitFor();
+  assert.equal(await fee.getByRole('button', { name: 'Generate now' }).count(), 2);
+  assert.match((await fee.locator('ul ul li').allInnerTexts()).join(), /^Nov 2026[\s\S]*Aug 2026[\s\S]*Oct 2026[\s\S]*Sep 2026/);
+  await fee.getByRole('button', { name: /^Show 2 more months/ }).click();
+  assert.equal(await fee.getByRole('button', { name: /^Show/ }).count(), 0);
+  await capture(page, 'window-fee');
+  await fee.getByRole('button', { name: 'Edit' }).click();
+  await fee.getByRole('button', { name: 'Advanced' }).click();
+  await capture(page, 'window-fee-edit');
+  await openWindow(page, 'new');
   await capture(page, 'window-new');
+  // A project nobody is billed for still tracks time and has a budget.
+  await dialog(page).getByRole('switch', { name: 'Budget' }).click();
+  await capture(page, 'window-new-budget');
+  await dialog(page).getByRole('switch', { name: 'Budget' }).click();
   await dialog(page).getByRole('switch', { name: 'Bill a client for this project' }).click();
   await capture(page, 'window-new-on');
   await dialog(page).getByRole('switch', { name: 'Regular fee' }).click();
   await page.waitForTimeout(200);
   await capture(page, 'window-fee-editor');
+  await dialog(page).getByRole('button', { name: 'Add a fee' }).click();
+  await capture(page, 'window-fee-new');
   await openWindow(page, 'demo&mix');
   await capture(page, 'window-demo');
 }
@@ -112,9 +171,50 @@ async function saves(page: Page) {
   await dialog(page).getByText('Drafts stop. Rates and fees are kept.').waitFor();
   await capture(page, 'window-off');
   await save.click();
-  await page.getByText('Not billed. Time on it is internal.').waitFor({ timeout: 250 });
+  await page.getByText('Not billed. Time on it is non-billable.').waitFor({ timeout: 250 });
   await page.waitForTimeout(500);
   assert.deepEqual(await writes(page), [{ what: 'project', body: { bills_client: false } }]);
+  // What new time starts as sits by the rate and saves alone.
+  await openWindow(page, 'hours');
+  const starts = dialog(page).getByRole('group', { name: 'New time starts as' });
+  assert.equal(await starts.getByRole('button', { name: 'Billable', exact: true }).getAttribute('aria-pressed'), 'true');
+  const [track, rate] = [await starts.boundingBox(), await dialog(page).getByRole('spinbutton', { name: 'Client rate per hour' }).locator('xpath=ancestor::div[contains(@class,"border")][1]').boundingBox()];
+  assert.equal(Math.round(track!.height), Math.round(rate!.height), 'As tall as the rate');
+  await starts.getByRole('button', { name: 'Non-billable' }).click();
+  await capture(page, 'window-starts-as');
+  await save.click();
+  await page.waitForTimeout(300);
+  assert.deepEqual(await writes(page), [{ what: 'project', body: { default_work_type: 'internal' } }]);
+  // Time tracking and the budget need no client, and a budget asks for its number.
+  await openWindow(page, 'new');
+  await dialog(page).getByRole('switch', { name: 'Track time' }).click();
+  await dialog(page).getByRole('switch', { name: 'Budget' }).click();
+  await save.click();
+  await dialog(page).getByText('Enter the budget.').waitFor();
+  assert.deepEqual(await writes(page), []);
+  await dialog(page).getByRole('combobox', { name: 'Counted in' }).click();
+  await page.getByRole('option', { name: 'Hours' }).click();
+  await dialog(page).getByLabel('Budget hours').fill('1200');
+  await capture(page, 'window-budget');
+  await save.click();
+  await page.getByText('Not billed. Time on it is non-billable.').waitFor({ timeout: 250 });
+  await page.waitForTimeout(500);
+  assert.deepEqual(await writes(page), [{ what: 'project', body: { time_tracking_enabled: true, hourly_tracking: true, budget_type: 'hours', budget_value: 1200 } }]);
+  // A saved budget shows with its past ones, and turning it off clears it.
+  await openWindow(page, 'mix&budget');
+  await dialog(page).getByRole('button', { name: 'View budget history' }).click();
+  await dialog(page).getByText('$15,000').first().waitFor();
+  await dialog(page).getByRole('button', { name: 'Hide budget history' }).scrollIntoViewIfNeeded();
+  await capture(page, 'window-budget-history');
+  await dialog(page).getByRole('switch', { name: 'Budget' }).click();
+  await save.click();
+  await page.waitForTimeout(500);
+  assert.deepEqual(await writes(page), [{ what: 'project', body: { budget_type: null, budget_value: null } }]);
+  // Hours that are billed are tracked, so there is no switch for it.
+  await openWindow(page, 'hours');
+  assert.equal(await dialog(page).getByRole('switch', { name: 'Track time' }).count(), 0);
+  await dialog(page).getByRole('switch', { name: 'Tracked hours' }).click();
+  await dialog(page).getByRole('switch', { name: 'Track time' }).waitFor();
   // Refused: the card is back as it was and the window returns with the edit and the reason.
   await openWindow(page, 'hours&refuse=project');
   await bills.click();
@@ -250,6 +350,83 @@ async function time(page: Page) {
   await window.getByRole('button', { name: 'Unlink Tidy help article 1', exact: true }).waitFor();
 }
 
+/** On a phone, one line at the top counts the open timers and opens them, and each button acts on its own. */
+async function timers(page: Page) {
+  const phone = page.viewportSize()!.width < 1024;
+  const at = async (state: string) => {
+    await page.goto('/timers?' + state, { waitUntil: 'domcontentloaded' });
+    return page.getByRole('region', { name: /^Your timers?$/ }).locator('visible=true');
+  };
+  const names = (region: Locator) => region.getByRole('link').evaluateAll((links) => links.map((link) => link.querySelector('.text-sm')!.textContent));
+  const last = async () => (await writes(page)).at(-1);
+
+  if (phone) {
+    let region = await at('timers=4&rested&old');
+    await region.waitFor();
+    const order = ['Museum tour app', 'Bakery ordering site', 'Clinic intake forms and appointment reminders', 'Studio rebrand', 'Warehouse labels'];
+    assert.deepEqual(await names(region), []);
+    await capture(page, 'timers');
+    await region.getByRole('button', { name: '4 timers running, 1 paused' }).click();
+    assert.deepEqual(await names(region), order, 'Newest first; a timer paused another day stays out');
+    await capture(page, 'timers-all');
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'It fits the width');
+    // Pausing one leaves the others running and every row where it was.
+    const row = (name: string) => region.getByRole('listitem').filter({ hasText: name });
+    await row('Clinic intake').getByRole('button', { name: 'Pause Clinic intake forms and appointment reminders', exact: true }).click();
+    assert.deepEqual(await last(), { what: 'pause', body: { id: 'open2' } });
+    await row('Clinic intake').getByRole('button', { name: /^Resume/ }).waitFor();
+    assert.deepEqual(await names(region), order);
+    assert.equal(await region.getByRole('button', { name: /^Pause/ }).count(), 3);
+    await row('Museum').getByRole('button', { name: /^Resume/ }).click();
+    assert.deepEqual(await last(), { what: 'resume', body: { id: 'rested' } });
+    await row('Studio').getByRole('button', { name: /^Stop/ }).focus();
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await last(), { what: 'stop', body: { id: 'open3' } });
+    assert.deepEqual(await names(region), order.filter((name) => name !== 'Studio rebrand'));
+    const focused = () => page.evaluate(() => document.activeElement?.textContent ?? '');
+    await page.waitForFunction(() => document.activeElement !== document.body);
+    assert.match(await focused(), /^Warehouse labels/, 'Focus goes to the row in its place');
+    await region.getByRole('button', { name: '3 timers running, 1 paused' }).click();
+    assert.equal((await names(region)).length, 0);
+
+    // The closed line says when one is likely forgotten.
+    region = await at('timers=4&forgotten');
+    await region.getByRole('button', { name: /^5 timers running ?, 1 over 8 hours$/ }).click();
+    await capture(page, 'timers-forgotten');
+    await region.getByRole('button', { name: 'Stop at a time, Museum tour app' }).click();
+    const ending = page.getByRole('dialog', { name: 'Stop timer' });
+    await ending.getByText('Set when you finished on Museum tour app.').waitFor();
+    await capture(page, 'timers-stop-at');
+    await ending.getByRole('combobox', { name: 'Finished at' }).click();
+    await page.getByRole('dialog', { name: 'Time picker' }).getByRole('button', { name: '9:00 AM' }).click();
+    await ending.getByRole('heading', { name: 'Stop timer' }).click();
+    await ending.getByText('Saves 8h 30m').waitFor();
+    await ending.getByRole('button', { name: 'Stop timer' }).click();
+    assert.deepEqual(await last(), { what: 'stop-at', body: { id: 'forgotten' } });
+    await page.waitForFunction(() => !!document.activeElement?.closest('[role=region]'));
+
+    region = await at('old');
+    assert.deepEqual(await names(region), ['Old archive'], 'With nothing else, the last one paused can still go on');
+    region = await at('one-timer&timers=1&rested');
+    assert.deepEqual(await names(region), ['Bakery ordering site'], 'Held to one timer: only that one');
+    await capture(page, 'timers-one');
+    assert.equal(await region.getByRole('button', { name: /more/ }).count(), 0);
+    assert.equal(await (await at('')).count(), 0);
+
+    // The one its own Time tab shows is not counted again.
+    await page.goto('/projects/p1?tab=time&timers=3', { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: '2 other timers running' }).waitFor();
+  }
+
+  // The Time tab says that starting pauses the other one only when it will.
+  const pauses = page.getByText('Your timer runs on Bakery ordering site. Starting here pauses it.');
+  await page.goto('/time?hours&one-timer&timers=1', { waitUntil: 'domcontentloaded' });
+  await pauses.waitFor();
+  await page.goto('/time?hours&timers=1', { waitUntil: 'domcontentloaded' });
+  await page.getByRole('button', { name: 'Start timer' }).waitFor();
+  assert.equal(await pauses.count(), 0);
+}
+
 async function main() {
   const found = findBrowser();
   assert(found.path, 'No browser');
@@ -277,12 +454,13 @@ async function main() {
     await page.clock.setFixedTime(new Date('2026-12-25T18:00:00Z'));
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const only = process.argv.find((arg) => arg.startsWith('--only='))?.slice(7);
-    for (theme of ['light', 'dark']) for (const width of [1440, 390]) {
+    for (theme of ['light', 'dark']) for (const width of [1440, 834, 390]) {
       if (only && only !== `${width}-${theme}`) continue;
       await page.setViewportSize({ width, height: 900 });
       const part = process.argv.find((arg) => arg.startsWith('--part='))?.slice(7);
-      for (const [name, scenario] of Object.entries({ cards, windows, saves, firstProjects, time })) {
+      for (const [name, scenario] of Object.entries({ cards, windows, saves, firstProjects, time, timers })) {
         if (part && part !== name) continue;
+        if (width === 834 && name !== 'windows') continue;
         await scenario(page);
         assert.deepEqual(errors, []);
         console.log('ok', name, width, theme);

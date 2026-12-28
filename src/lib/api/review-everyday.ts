@@ -7,10 +7,11 @@ import { formatInZone } from '@/lib/time-format';
 import { accessAllowsProject } from './access';
 import { callerHolds } from './agent-owners';
 import type { QuestionsContext } from './questions';
+import { listTemplateGroups } from './template-groups';
 import { listTrashForApi } from './trash-api';
 
 export type EverydayRef = 'message' | 'conversation' | 'emailFile' | 'sorted' | 'planItem' | 'replyPoint' | 'replyDraft' | 'senderRule' | 'chatMessage'
-  | 'activity' | 'communication' | 'suggestion' | 'templateDraft' | 'templateRun' | 'importJob' | 'trash' | 'dateChange';
+  | 'activity' | 'communication' | 'suggestion' | 'templateDraft' | 'templateRun' | 'templateRunChange' | 'delay' | 'delayReason' | 'templateGroup' | 'importJob' | 'trash' | 'dateChange';
 
 type Label = { name: string; parent?: string };
 type Row = Record<string, unknown> & { id: string };
@@ -132,6 +133,32 @@ export async function everydayNames(ctx: QuestionsContext, kind: EverydayRef, id
       }
       break;
     }
+    case 'templateRunChange': {
+      if (!has('tasks.read', 'tasks.manage_all')) break;
+      const changes = await rows(db.from('task_template_run_changes').select('id, summary, created_at, run:task_template_runs(project_id)').in('id', ids));
+      for (const row of await inProjects(changes.map((row) => ({ ...row, project_id: (row.run as { project_id?: string } | null)?.project_id })))) {
+        names.set(row.id, { name: `${text(row.summary)} · ${at(row.created_at)}` });
+      }
+      break;
+    }
+    case 'delayReason':
+      if (!has('tasks.manage_assigned', 'tasks.manage_all', 'delays.view', 'templates.manage')) break;
+      for (const row of await rows(db.from('delay_reasons').select('id, name').in('id', ids))) names.set(row.id, { name: text(row.name) });
+      break;
+    case 'templateGroup':
+      if (!has('tasks.create', 'templates.manage')) break;
+      // A deleted one is named too for whoever may bring it back.
+      for (const group of has('templates.manage') ? await rows(db.from('template_groups').select('id, name').in('id', ids)) : await listTemplateGroups(db, caller)) {
+        if (ids.includes(group.id)) names.set(group.id, { name: text(group.name) });
+      }
+      break;
+    case 'delay':
+      // Why something was late takes View delays; without it the reviewer sees when it was said.
+      for (const row of await inProjects(await rows(db.from('task_delays').select('id, project_id, created_at, reason:delay_reasons(name)').in('id', ids)))) {
+        const reason = has('delays.view') ? text((row.reason as { name?: unknown } | null)?.name) : '';
+        names.set(row.id, { name: `${reason || 'Said'} · ${at(row.created_at)}` });
+      }
+      break;
     case 'importJob':
       if (!has('data.import')) break;
       for (const row of await rows(db.from('import_jobs').select('id, workspace_name, started_at').in('id', ids))) {

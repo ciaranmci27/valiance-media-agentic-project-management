@@ -151,8 +151,8 @@ export function TimesheetView() {
 // Your hours
 // ---------------------------------------------------------------------------
 
-/** "12h Client, 3h Internal", once some of the hours are internal. */
-const splitWords = (total: number, internal: number) => (internal > 0 ? `${fmtHours(total - internal)} Client, ${fmtHours(internal)} Internal` : undefined);
+/** "12h billable, 3h non-billable", once some of the hours are non-billable. */
+const splitWords = (total: number, internal: number) => (internal > 0 ? `${fmtHours(total - internal)} billable, ${fmtHours(internal)} non-billable` : undefined);
 
 type ProjectRow = {
   project: Project | null;
@@ -183,7 +183,6 @@ function OwnHours({
   // Picking a day narrows the project rows to it; picking it again clears it.
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const dayKeys = days.map(dayKey);
-  const todayKey = dayKeyIn(new Date(), appTimeZone());
   const activeDay = selectedDay && dayKeys.includes(selectedDay) ? selectedDay : null;
 
   const { byDay, rows, total, internal } = useMemo(() => {
@@ -298,7 +297,6 @@ function OwnHours({
             label: day.toLocaleDateString(locale, { weekday: 'short', day: 'numeric' }),
             value: hours > 0 ? fmtHours(hours) : null,
             empty: '-',
-            context: key === todayKey ? 'Today' : undefined,
             onSelect: hours > 0 ? () => setSelectedDay((current) => (current === key ? null : key)) : undefined,
             selected: activeDay === key,
           };

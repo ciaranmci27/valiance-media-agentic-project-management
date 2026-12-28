@@ -23,6 +23,7 @@ import { Select, type SelectOption } from '@/components/ui/inputs/Select';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Toggle } from '@/components/ui/inputs/Toggle';
 import { toast } from '@/components/ui/Toast';
+import { LeadTimeFields, leadTimeProblems, leadTimesOf, leadTimesToSend } from '@/components/templates/LeadTimeFields';
 import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
 import { TaskPanelShell } from '@/components/tasks/TaskPanelShell';
 import { PanelHeader } from '@/components/ui/PanelHeader';
@@ -63,7 +64,7 @@ export function SchedulePanel({ templateId: givenTemplate = null, scheduleId: gi
         {failed ? (
           <div role="alert" className="flex flex-col items-center gap-3 px-5 py-12 text-center">
             <p className="text-sm text-zinc-300">{scheduleId && schedule.data && !templateId ? 'Its template is gone, so this schedule cannot run.' : 'Could not open this schedule. It may have been removed.'}</p>
-            <Button variant="secondary" size="sm" icon={<RefreshCw size={13} aria-hidden="true" />} onClick={() => { schedule.reload(); template.reload(); }}>Try again</Button>
+            <Button variant="secondary" icon={<RefreshCw size={13} aria-hidden="true" />} onClick={() => { schedule.reload(); template.reload(); }}>Try again</Button>
           </div>
         ) : <div role="status" className="px-5 py-12 text-center text-sm text-zinc-400">Loading schedule</div>}
       </TaskPanelShell>
@@ -145,6 +146,7 @@ function ScheduleForm({ template: t, schedule, onOpen, onClose }: {
     return [r.key, r.default_member_id ?? (r.required ? RUNNER : '')];
   })));
   const [values, setValues] = useState<Record<string, string>>(() => ({ ...(schedule?.values ?? {}) }));
+  const [leads, setLeads] = useState(() => leadTimesOf(t.inputs, schedule?.inputs));
   const [offsets, setOffsets] = useState<Record<string, number>>(() => Object.fromEntries(keyDateList.slice(1).map((k) => [k.key, schedule?.key_date_offsets[k.key] ?? 0])));
   const [createProjectSection, setCreateProjectSection] = useState(schedule?.create_initiative ?? false);
   const [skipIfOpen, setSkipIfOpen] = useState(schedule?.skip_if_open ?? true);
@@ -169,10 +171,11 @@ function ScheduleForm({ template: t, schedule, onOpen, onClose }: {
     roles: Object.fromEntries(roles.map((r) => [r.key, roleMap[r.key] || null])),
     values: Object.fromEntries(askFields.map((f) => [f.key, (values[f.key] ?? '').trim()]).filter(([, v]) => v)),
     key_date_offsets: Object.fromEntries(keyDateList.slice(1).map((k) => [k.key, offsets[k.key] ?? 0])),
+    inputs: leadTimesToSend(t.inputs, leads),
     create_initiative: createProjectSection,
     skip_if_open: skipIfOpen,
   // eslint-disable-next-line react-hooks/exhaustive-deps -- askFields and keyDateList follow the template
-  }), [lockedTo, projectId, recurrence, timezone, startDate, endDate, roles, roleMap, values, offsets, createProjectSection, skipIfOpen, t]);
+  }), [lockedTo, projectId, recurrence, timezone, startDate, endDate, roles, roleMap, values, offsets, leads, createProjectSection, skipIfOpen, t]);
   const bodyKey = JSON.stringify(body);
   const [baseline] = useState(bodyKey);
   const dirty = editable && !isDemoMode && !isRemoved && (!schedule || bodyKey !== baseline);
@@ -186,9 +189,10 @@ function ScheduleForm({ template: t, schedule, onOpen, onClose }: {
   if (endDate && startDate && endDate < startDate) problems.end_date = 'The end date is before the start date.';
   for (const role of roles) if (role.required && !roleMap[role.key]) problems[`roles.${role.key}`] = `${role.label} needs someone.`;
   for (const field of askFields) if (field.required !== false && !(values[field.key] ?? '').trim()) problems[`values.${field.key}`] = `Fill in ${field.label}.`;
+  for (const [key, message] of Object.entries(leadTimeProblems(t.inputs, leads))) problems[`inputs.${key}`] = message;
   const fromServer = serverIssues?.key === bodyKey ? serverIssues.issues : [];
   const fieldError = (path: string) => (attempted ? problems[path] : undefined) ?? fromServer.find((i) => pathOf(i) === path || pathOf(i).startsWith(`${path}.`))?.message;
-  const placedPaths = /^(recurrence|project_id|start_date|end_date|timezone|roles\.[^.]+|values\.[^.]+|key_date_offsets\.[^.]+)/;
+  const placedPaths = /^(recurrence|project_id|start_date|end_date|timezone|roles\.[^.]+|values\.[^.]+|key_date_offsets\.[^.]+|inputs\.[^.]+)/;
   const strayIssues = fromServer.filter((i) => !placedPaths.test(pathOf(i)));
   const problemCount = Object.keys(problems).length;
 
@@ -302,8 +306,8 @@ function ScheduleForm({ template: t, schedule, onOpen, onClose }: {
           <p className="text-sm font-medium text-zinc-100">Schedule removed</p>
           <p className="max-w-xs text-xs text-zinc-400">It will not run again. Tasks and {PROJECT_SECTION_LABEL.lowerPlural} it already made stay as they are.</p>
           <div className="mt-1 flex gap-2">
-            <Button variant="secondary" size="sm" icon={<Undo2 size={14} aria-hidden="true" />} onClick={() => void undo()}>Undo</Button>
-            <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
+            <Button variant="secondary" icon={<Undo2 size={14} aria-hidden="true" />} onClick={() => void undo()}>Undo</Button>
+            <Button variant="ghost" onClick={onClose}>Close</Button>
           </div>
         </div>
       </TaskPanelShell>
@@ -333,7 +337,7 @@ function ScheduleForm({ template: t, schedule, onOpen, onClose }: {
               <p role="status" className={`truncate text-xs ${attempted && problemCount ? 'text-red-300' : 'text-zinc-400'}`}>{footerStatus}</p>
             </div>
             {editable && (
-              <Button size="sm" onClick={() => void save()} disabled={busy || isDemoMode || (!!schedule && !dirty)}>{saveLabel}</Button>
+              <Button onClick={() => void save()} disabled={busy || isDemoMode || (!!schedule && !dirty)}>{saveLabel}</Button>
             )}
           </div>
         </div>
@@ -357,7 +361,6 @@ function ScheduleForm({ template: t, schedule, onOpen, onClose }: {
             {editable && schedule.status !== 'ended' && (
               <Button
                 variant="secondary"
-                size="sm"
                 icon={schedule.status === 'paused' ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
                 onClick={() => void togglePaused()}
                 disabled={statusBusy || isDemoMode}
@@ -471,6 +474,14 @@ function ScheduleForm({ template: t, schedule, onOpen, onClose }: {
             </Section>
           )}
 
+          {!!t.inputs?.length && (
+            <Section id="schedule-lead-times" title="Lead times" description="The same on every run.">
+              <div className="space-y-4">
+                <LeadTimeFields inputs={t.inputs} values={leads} onChange={setLeads} errorOf={(key) => fieldError(`inputs.${key}`)} />
+              </div>
+            </Section>
+          )}
+
           {keyDateList.length > 1 && (
             <Section id="schedule-key-dates" title="Key dates" description={`${keyDateList[0].label} is the run's date. Set how many days after it each other key date falls (a negative number is before it).`}>
               <div className="space-y-3">
@@ -550,7 +561,7 @@ function ScheduleHistory({ schedule, templateId }: { schedule: ScheduleView; tem
       {occurrences.failed && !occurrences.data ? (
         <div role="alert" className="flex items-center justify-between gap-3 rounded-lg bg-white/[0.03] px-3 py-2.5 text-sm text-zinc-300">
           Could not load its history.
-          <Button variant="ghost" size="sm" icon={<RefreshCw size={13} aria-hidden="true" />} onClick={occurrences.reload}>Try again</Button>
+          <Button variant="ghost" icon={<RefreshCw size={13} aria-hidden="true" />} onClick={occurrences.reload}>Try again</Button>
         </div>
       ) : !occurrences.data ? (
         <div role="status" aria-label="Loading history" className="space-y-1.5">

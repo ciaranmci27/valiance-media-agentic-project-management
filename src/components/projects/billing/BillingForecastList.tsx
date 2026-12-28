@@ -2,7 +2,7 @@
 
 import { EmptyState } from '@/components/ui/EmptyState';
 import { GroupLabel } from '@/components/ui/GroupLabel';
-import { CalendarClock, Infinity as Endless } from 'lucide-react';
+import { CalendarClock } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { forecastKey, forecastTotals } from '@/lib/finance/billing-forecast';
 import { formatMoneyExact } from '@/lib/format';
@@ -13,7 +13,7 @@ import type { BillingForecastItem } from '@/lib/types';
 /**
  * Invoices ahead, grouped by month: what each will hold, which amounts are
  * exact (fees) and which are estimates (hours, marked "est."), and what
- * is already drafted. Used by the Billing window and the billing calendar.
+ * is already drafted. Used by the billing calendar.
  */
 
 /** An exact amount in a billing plan's currency (left out, the workspace's). */
@@ -56,16 +56,13 @@ interface Props {
   items: BillingForecastItem[];
   /** Show each item's project (the cross-project calendar). */
   showProject?: boolean;
-  /** Open-ended billing continues past the last item shown. */
-  continues?: boolean;
-  onShowMore?: () => void;
   emptyText?: string;
   onOpenProject?: (projectId: string) => void;
   /** Only needed when the database still returns forecasts without currency. */
   currency?: string | null;
 }
 
-export function BillingForecastList({ items, showProject = false, continues = false, onShowMore, emptyText, onOpenProject, currency }: Props) {
+export function BillingForecastList({ items, showProject = false, emptyText, onOpenProject, currency }: Props) {
   const format = useMoney();
   const fallback = currency || format.currency;
   if (items.length === 0) {
@@ -105,9 +102,9 @@ export function BillingForecastList({ items, showProject = false, continues = fa
               )}
             </div>
             <ul className="space-y-2">
-              {monthItems.map((item) => (
+              {monthItems.map((item, index) => (
                 <li
-                  key={forecastKey(item)}
+                  key={`${forecastKey(item)}:${index}`}
                   className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-3.5 py-3"
                 >
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -157,23 +154,6 @@ export function BillingForecastList({ items, showProject = false, continues = fa
           </section>
         );
       })}
-      {continues && (
-        <div className="flex items-center justify-between gap-3 rounded-lg bg-white/[0.02] px-3.5 py-2.5">
-          <p className="flex items-center gap-2 text-xs text-zinc-400">
-            <Endless size={14} aria-hidden="true" />
-            Continues with no end date.
-          </p>
-          {onShowMore && (
-            <button
-              type="button"
-              onClick={onShowMore}
-              className="text-xs font-medium text-brand-300 hover:text-brand-200 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400"
-            >
-              Show more
-            </button>
-          )}
-        </div>
-      )}
     </div>
   );
 }

@@ -119,8 +119,8 @@ function pureChecks() {
   check('plan: runner is whoever uses it; a named person stays; nobody is nobody', plan[0].assignee_id === runner && plan[0].subtasks[0].assignee_id === named && plan[1].assignee_id === null);
   check('dates: calendar arithmetic, leap day included', addDays('2028-02-28', 1) === '2028-02-29' && addDays('2026-03-08', 0) === '2026-03-08' && isCalendarDate('2027-02-29') === false && isCalendarDate('2028-02-29'));
   check('fill-in: an undeclared key stays as written', fillIn('Hello {client} and {other}', { client: 'Acme' }) === 'Hello Acme and {other}');
-  check('fields: kept in step with the fill-ins, labels kept', JSON.stringify(syncFields([{ key: 'product', label: 'Product name' }, { key: 'gone', label: 'Gone' }], playbook))
-    === JSON.stringify([{ key: 'product', label: 'Product name' }, { key: 'owner_name', label: 'Owner name' }]));
+  check('fields: a new fill-in becomes a question; one no task uses stays, labels kept', JSON.stringify(syncFields([{ key: 'product', label: 'Product name' }, { key: 'gone', label: 'Gone' }], playbook))
+    === JSON.stringify([{ key: 'product', label: 'Product name' }, { key: 'gone', label: 'Gone' }, { key: 'owner_name', label: 'Owner name' }]));
   check('labels and keys', labelForKey('client_name') === 'Client name' && keyFromLabel('Client name!') === 'client_name' && keyFromLabel('2nd step') === 'nd_step');
   check('size: counts subtasks', taskCount(playbook) === 3 && templateSizeLabel({ item_count: 2, task_count: 3 }) === 'Playbook, 3 tasks'
     && templateSizeLabel({ item_count: 1, task_count: 1 }) === '1 task' && templateSizeLabel({ item_count: 1, task_count: 3 }) === '1 task, 2 subtasks');
@@ -469,7 +469,7 @@ async function main() {
     const midway = await session(runRoute.POST, 'POST', `/api/workspace/task-templates/${launchId}/run`, { id: launchId }, { project_id: s.launches, values: { product: 'Boomer' } });
     await s.q('DROP TRIGGER test_fail_launch ON pm.tasks');
     const boomer = await leftOver('Boomer');
-    check('all or nothing: a task failing part way sends the ones already made to Trash, and no run is recorded', midway.status === 500 && boomer.top >= 2 && boomer.live === 0
+    check('all or nothing: a task failing part way leaves none of them, not even in Trash, and no run', midway.status === 500 && boomer.made === 0 && boomer.top === 0
       && await count('SELECT count(*)::int AS n FROM pm.task_template_runs') === runsBefore, { status: midway.status, boomer });
     await s.q(`CREATE FUNCTION pm.test_fail_run() RETURNS trigger LANGUAGE plpgsql AS $f$
       BEGIN IF NEW.field_values ->> 'product' = 'Ghostrun' THEN RAISE EXCEPTION 'No room for the run'; END IF; RETURN NEW; END $f$`);
@@ -477,7 +477,7 @@ async function main() {
     const noRun = await session(runRoute.POST, 'POST', `/api/workspace/task-templates/${launchId}/run`, { id: launchId }, { project_id: s.launches, values: { product: 'Ghostrun' } });
     await s.q('DROP TRIGGER test_fail_run ON pm.task_template_runs');
     const ghost = await leftOver('Ghostrun');
-    check('all or nothing: when the run cannot be recorded, every task it made goes to Trash (a retry never doubles it)', noRun.status >= 500 && ghost.made === 4 && ghost.live === 0
+    check('all or nothing: when the run cannot be recorded, no task is made (a retry never doubles it)', noRun.status >= 500 && ghost.made === 0
       && await count('SELECT count(*)::int AS n FROM pm.task_template_runs') === runsBefore, { status: noRun.status, ghost });
 
     // ── A full-size playbook finishes in good time ─────────────────────

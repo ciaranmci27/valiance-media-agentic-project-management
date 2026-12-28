@@ -1,5 +1,6 @@
 import { assertDeliveryPerson } from '@/lib/api/delivery-people';
 import { withApi } from '@/lib/api/middleware';
+import { currentActorVia } from '@/lib/api/request-context';
 import { success } from '@/lib/api/response';
 import { updateTaskSchema } from '@/lib/schemas';
 import { badRequest, forbidden, notFound } from '@/lib/api/errors';
@@ -10,6 +11,8 @@ import { accessAllows, accessAllowsProject } from '@/lib/api/access';
 import { assertAssigneesCanOpenProject, assertBlockersInProject, assertGoalInProject } from '@/lib/api/task-guards';
 import { loadParentTask, setTaskParentAs, subtaskRuleError } from '@/lib/api/subtasks';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { withDelayNotes } from '@/lib/api/task-delays';
+import { settleTemplateStep } from '@/lib/api/template-runs';
 import { applyClosePolicy, commentSentToReview, loadMemberRules, sentToReviewNote } from '@/lib/api/agent-rules';
 import { readTaskInFull } from '@/lib/api/task-read';
 import { finishTaskMove, lostAccessError, movingIds, planTaskMove, prepareTaskMove, resolveLostAccess, type LostAccessChoice } from '@/lib/api/task-move';
@@ -26,11 +29,12 @@ async function currentAssigneeIds(supabase: SupabaseClient, taskId: string): Pro
   return (data || []).map((row: { member_id: string }) => row.member_id);
 }
 
-export const GET = withApi(async ({ supabase, params, access, teamMemberId }) => {
-  return success(await readTaskInFull(supabase, params.id, {
+export const GET = withApi(async ({ supabase, params, access, scopes, teamMemberId }) => {
+  const task = await readTaskInFull(supabase, params.id, {
     agentsOn: isModuleEnabled(access, 'agents'),
     guestId: access.role === 'guest' ? teamMemberId : null,
-  }));
+  });
+  return success((await withDelayNotes(supabase, { memberId: teamMemberId, access, scopes }, [task]))[0]);
 }, { permission: 'tasks.read' });
 
 export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemberId, access, scopes }) => {
@@ -43,6 +47,7 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
   const start = updates.start_date === undefined ? before.start_date : updates.start_date;
   const due = updates.due_date === undefined ? before.due_date : updates.due_date;
   if (start && due && start > due) throw badRequest('The due date is before the start date.');
+  if (updates.finished_on && (updates.status ?? before.status) !== 'done') throw badRequest('Only a finished task has the day it was finished. Send status done with it.');
   if (updates.reviewer_id !== undefined) {
     if (!canManageAll) throw forbidden('Choosing a reviewer requires the tasks.manage_all API scope');
     if (updates.reviewer_id) await assertDeliveryPerson(supabase, 'reviewer', id, updates.reviewer_id, assignee_ids);
@@ -197,12 +202,17 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
     await finishTaskMove(mover, [id, ...moveSubtasks], targetProjectId);
     if (moved.removed.length || moved.added.length) data = { ...data, removed: moved.removed, added_to_project: moved.added };
   }
+  // A step of work started from a template: what follows it moves with it.
+  if (!isMove && ['status', 'due_date', 'finished_on'].some((field) => updates[field] !== undefined && updates[field] !== before[field])) {
+    const settled = await settleTemplateStep(supabase, { memberId: teamMemberId, access, scopes }, { id, template_run_id: before.template_run_id }, currentActorVia() === 'mcp' ? 'mcp' : 'api');
+    if (settled) data = { ...data, template_change: settled };
+  }
   if (close.sentToReview && member) {
     await commentSentToReview(supabase, id, member);
     data = { ...data, sent_to_review: true, note: sentToReviewNote(member) };
   }
   logAudit(supabase, { method: 'PATCH', endpoint: `/api/v1/tasks/${id}`, entityType: 'task', entityId: id, apiKeyId, teamMemberId, requestBody: body, beforeSnapshot: before, afterSnapshot: data, statusCode: 200 });
-  return success(data);
+  return success((await withDelayNotes(supabase, { memberId: teamMemberId, access, scopes }, [data]))[0]);
 }, { schema: updateTaskSchema, permission: 'tasks.manage_assigned' });
 
 export const DELETE = withApi(async ({ supabase, params, apiKeyId, teamMemberId }) => {

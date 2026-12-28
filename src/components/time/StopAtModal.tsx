@@ -12,8 +12,9 @@ import type { TimeEntry } from '@/lib/types';
 import { dateOf, formatHM } from './time-form';
 
 /** Ends a forgotten timer when the work really ended. Mounted while open. */
-export function StopAtModal({ entry, onClose }: { entry: TimeEntry; onClose: () => void }) {
-  const { stopTimerAt } = useApp();
+export function StopAtModal({ entry, onStop, onClose }: { entry: TimeEntry; onStop?: () => void; onClose: () => void }) {
+  const { stopTimerAt, getProject } = useApp();
+  const project = getProject(entry.project_id)?.name;
   const zone = appTimeZone();
   const [openedAt] = useState(() => Date.now());
   const [date, setDate] = useState(() => dateOf(entry.start_time, zone));
@@ -29,10 +30,10 @@ export function StopAtModal({ entry, onClose }: { entry: TimeEntry; onClose: () 
       onClose={onClose}
       title="Stop timer"
       size="sm"
-      primaryAction={{ label: 'Stop timer', disabled: !time || !!problem, onClick: () => { stopTimerAt(entry.id, new Date(at).toISOString()); onClose(); } }}
+      primaryAction={{ label: 'Stop timer', disabled: !time || !!problem, onClick: () => { onStop?.(); stopTimerAt(entry.id, new Date(at).toISOString()); onClose(); } }}
     >
       <div className="space-y-3">
-        <p className="text-sm text-zinc-300">Set when you finished. Time after that is taken off.</p>
+        <p className="text-sm text-zinc-300">Set when you finished{project ? ` on ${project}` : ''}. Time after that is taken off.</p>
         <div className="grid grid-cols-2 gap-2">
           <DateInput label="Day" value={date} onChange={setDate} />
           <TimeInput label="Finished at" value={time} onChange={setTime} />

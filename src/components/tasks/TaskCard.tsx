@@ -1,5 +1,6 @@
 'use client';
 
+import { DelayedPill, isDelayed } from '@/components/delays/DelayedPill';
 import { Pill } from '@/components/ui/Pill';
 import { useId, useState } from 'react';
 import { Task } from '@/lib/types';
@@ -151,7 +152,7 @@ export function TaskCard({ task, showTags = true, showSection = true, onView, on
   const repeats = occurrenceLabel(task);
   const claim = liveClaim(task, team);
   const claimByAgent = !!claim && team.find(m => m.id === claim.memberId)?.role === 'agent';
-  const hasBadges = unread || loudPriority || needsSpec || !!repeats || doneWithOpen > 0;
+  const hasBadges = unread || loudPriority || isDelayed(task) || needsSpec || !!repeats || doneWithOpen > 0;
   const linkCounts = useTaskLinkCounts(task.id);
   const fileCount = useTaskFileCount(task.id);
   const warmTask = useTaskWarmer();
@@ -258,6 +259,7 @@ export function TaskCard({ task, showTags = true, showSection = true, onView, on
             </Tooltip>
           )}
           {loudPriority && <PriorityBadge priority={task.priority} />}
+          <DelayedPill task={task} />
           {needsSpec && (
             <Tooltip content="Meant for an agent; needs a spec before it can start">
               <Pill tone="info" icon={<FileQuestion />}>Needs spec</Pill>

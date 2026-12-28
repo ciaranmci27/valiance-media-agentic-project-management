@@ -49,6 +49,7 @@ export const GRID_AREAS = [
   { id: 'team', label: 'Team' },
   { id: 'agents', label: 'Agents' },
   { id: 'templates', label: 'Templates' },
+  { id: 'delays', label: 'Delays' },
   { id: 'initiatives', label: 'Sections' },
   { id: 'time', label: 'Time' },
   { id: 'files', label: 'Files' },
@@ -103,6 +104,7 @@ export const PERMISSION_PLACEMENT: Record<PermissionKey, GridPlacement> = {
   'team.manage': cell('team', 'manage'),
   'agents.manage': cell('agents', 'manage'),
   'templates.manage': cell('templates', 'manage'),
+  'delays.view': cell('delays', 'view'),
   'time.manage_own': cell('time', 'view'),
   'time.read_all': cell('time', 'view_all'),
   'time.manage_all': cell('time', 'manage'),
@@ -161,6 +163,7 @@ export const PERMISSION_PLACEMENT: Record<PermissionKey, GridPlacement> = {
   'agents.budgets': { power: 23 },
   'agents.autonomy': { power: 24 },
   'invoices.draft': { power: 25 },
+  'time.run_several': { power: 26 },
 };
 
 const DESCRIPTIONS = new Map<string, string>(PERMISSION_GROUPS.flatMap((group) => group.permissions.map((p) => [p.key, p.description] as const)));

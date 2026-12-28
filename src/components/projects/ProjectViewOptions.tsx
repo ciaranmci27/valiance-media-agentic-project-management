@@ -2,7 +2,7 @@
 
 import { useId, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { BookMarked, CalendarDays, ChartNoAxesGantt, ChevronDown, Columns3, Copy, Layers, LayoutTemplate, List, Plus, Trash2 } from 'lucide-react';
+import { BookMarked, CalendarDays, ChartNoAxesGantt, ChevronDown, Columns3, Copy, Layers, List, Plus, Trash2 } from 'lucide-react';
 import { TaskPanelShell } from '@/components/tasks/TaskPanelShell';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -37,7 +37,6 @@ interface Props {
   onOpenView?: (id: string | null) => void;
   onSections?: () => void;
   onAddSection: () => void;
-  onTemplates?: () => void;
 }
 
 const layouts = {
@@ -78,7 +77,6 @@ export function ProjectViewOptions(props: Props) {
       { label: 'Section progress', icon: <Layers size={14} />, divider: true, onClick: onSections },
     );
     if (hasPermission(access, 'initiatives.manage')) actions.push({ label: 'New section', icon: <Plus size={14} />, onClick: props.onAddSection });
-    if (props.onTemplates) actions.push({ label: 'Manage templates', icon: <LayoutTemplate size={14} />, divider: true, onClick: props.onTemplates });
   }
   return (
     <div data-task-view="" className="flex">

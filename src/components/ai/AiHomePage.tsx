@@ -295,7 +295,7 @@ export function AiHomePage() {
       />
 
       <div className="space-y-6 p-4 lg:p-6">
-        {!personal && <Tabs label="AI" idPrefix="ai" scrollable tabs={tabs} active={active} onChange={(next) => setPlace(next)} />}
+        {!personal && <Tabs label="AI" idPrefix="ai" tabs={tabs} active={active} onChange={(next) => setPlace(next)} />}
 
         {panel('agents', (
           <div className="space-y-6">

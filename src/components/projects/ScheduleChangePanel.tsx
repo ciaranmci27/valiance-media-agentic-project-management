@@ -12,6 +12,8 @@ import { useDemo } from '@/lib/demo-context';
 import { clientUuid } from '@/lib/client-uuid';
 import { scheduleSummary, scheduleExplanation } from '@/components/tasks/task-schedule-details';
 import { presentPlan, type PlanRequest, type PresentedPlan } from '@/lib/project-plan';
+import { useRead } from '@/lib/query-cache';
+import { workspaceDaysRead } from '@/lib/reads';
 import type { Task } from '@/lib/types';
 
 type Dates = { start_date: string | null; due_date: string | null };
@@ -29,6 +31,7 @@ async function send<T>(body: PlanRequest): Promise<T> {
 export function ScheduleChangePanel({ target, close }: { target: ScheduleTarget; close: () => void }) {
   const { isDemoMode } = useDemo();
   const { tasks, getProject, updateTask, refreshData } = useApp();
+  const workspaceDays = useRead(isDemoMode ? workspaceDaysRead(true) : null).data?.calendar ?? null;
   const title = useId();
   const [task] = useState(target.task);
   const project = task.project_id;
@@ -47,7 +50,7 @@ export function ScheduleChangePanel({ target, close }: { target: ScheduleTarget;
   const reset = () => { setPreview(undefined); setError(''); };
   const demoPlan = () => {
     const state = { tasks: tasks.filter(t => t.project_id === project), calendar: getProject(project)?.schedule_calendar ?? null };
-    return { ...presentPlan(state, input.change), version: JSON.stringify(state) };
+    return { ...presentPlan(state, input.change, workspaceDays), version: JSON.stringify(state) };
   };
   async function run(action: 'preview' | 'apply' | 'undo') {
     if (writing.current) return;

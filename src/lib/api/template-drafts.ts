@@ -8,16 +8,18 @@ import {
   type DraftTemplateRunInput, type RunTaskTemplateInput, type TaskTemplateRunResult, type TemplateDraftStatus,
   type TemplateField, type TemplateIssue, type TemplateKeyDate, type TemplateRole, type TemplateRunProjectSection, type TemplateTask,
 } from '@/lib/task-templates';
+import type { DayOff, TemplateInput } from '@/lib/template-dates';
 import { accessAllows, accessAllowsProject, resolveMemberAccess } from './access';
-import { callerChannel, callerHolds, type AgentCaller } from './agent-owners';
+import { callerChannel, type AgentCaller } from './agent-owners';
 import { assistantJobOrigin, checkAssistantJob } from './assistant-jobs';
 import { currentActorVia } from './request-context';
 import { ApiError, forbidden, notFound } from './errors';
 import { answerQuestion, expireDueQuestions, requestApproval, type QuestionsContext } from './questions';
 import { readPage } from './pagination';
+import { liveColumns } from './live-templates';
 import {
   activeMembers, canManageTemplates, canRunTemplates, createTemplateRun, draftItems, loadTemplateRow, memberNames, prepareRun,
-  presentRun, previewOfPrepared, projectNames, RUN_COLUMNS, templateErrors, type DraftSource, type TemplateRunPreview, type TemplateSnapshot,
+  presentRun, previewOfPrepared, projectNames, RUN_COLUMNS, templateErrors, type DraftSource, type TemplateRunPreview, type TemplateSnapshot, reachableProjects, readsAllProjects,
 } from './task-templates';
 
 /**
@@ -85,6 +87,8 @@ interface Proposal {
   key_dates: Record<string, string>;
   roles: Record<string, string | null>;
   values: Record<string, string>;
+  /** Its lead times by key (a draft from before 2.0.150 has none). */
+  inputs?: Record<string, number | null>;
   create_initiative: boolean;
   initiative_id?: string;
   initiative: RunTaskTemplateInput['initiative'] | null;
@@ -112,6 +116,8 @@ export interface TemplateDraftView {
   key_date_labels: Record<string, string>;
   roles: Record<string, string | null>;
   values: Record<string, string>;
+  /** Its lead times by key (a draft from before 2.0.150 has none). */
+  inputs?: Record<string, number | null>;
   create_initiative: boolean;
   initiative_id?: string;
   initiative: RunTaskTemplateInput['initiative'] | null;
@@ -173,6 +179,7 @@ function proposalOf(row: Row): Proposal {
     key_dates: objectOf(raw.key_dates),
     roles: objectOf<string | null>(raw.roles),
     values: objectOf(raw.values),
+    ...(raw.inputs ? { inputs: objectOf<number | null>(raw.inputs) } : {}),
     create_initiative: raw.create_initiative === true,
     ...(typeof raw.initiative_id === 'string' ? { initiative_id: raw.initiative_id } : {}),
     initiative: (raw.initiative as Proposal['initiative']) ?? null,
@@ -191,6 +198,8 @@ function snapshotOf(row: Row): TemplateSnapshot {
     items: assignTemplateKeys(Array.isArray(snap.items) ? snap.items as TemplateTask[] : []),
     key_dates: keyDatesOf(Array.isArray(snap.key_dates) ? snap.key_dates as TemplateKeyDate[] : null),
     roles: Array.isArray(snap.roles) ? snap.roles as TemplateRole[] : [],
+    inputs: Array.isArray(snap.inputs) ? snap.inputs as TemplateInput[] : [],
+    day_off: (snap.day_off as DayOff | null | undefined) ?? null,
     guidance: String(snap.guidance ?? ''),
   };
 }
@@ -212,6 +221,7 @@ const runInputOf = (row: Row): RunTaskTemplateInput => {
   return {
     project_id: row.project_id,
     values: proposal.values,
+    ...(proposal.inputs ? { inputs: proposal.inputs } : {}),
     key_dates: proposal.key_dates,
     roles: proposal.roles,
     ...(proposal.initiative_id ? { initiative_id: proposal.initiative_id } : {}),
@@ -351,8 +361,8 @@ export async function listTemplateDrafts(service: SupabaseClient, caller: AgentC
   if (filters.project_id) {
     if (!reaches(caller, filters.project_id)) return { rows: [], total: 0 };
     query = query.eq('project_id', filters.project_id);
-  } else if (!callerHolds(caller, 'projects.read_all')) {
-    const reachable = caller.access.project_ids.filter((id) => UUID.test(id) && reaches(caller, id));
+  } else if (!readsAllProjects(caller)) {
+    const reachable = reachableProjects(caller);
     if (!reachable.length) return { rows: [], total: 0 };
     query = query.in('project_id', reachable);
   }
@@ -393,7 +403,7 @@ async function defaultApprover(service: SupabaseClient, ownerId: string | null, 
 
 /** The checks templateIssues makes, on the template with the draft's steps, at the draft's own paths. */
 function stepIssues(snapshot: TemplateSnapshot, combined: TemplateTask[], extraFrom: number): TemplateIssue[] {
-  const issues = templateIssues({ key_dates: snapshot.key_dates, roles: snapshot.roles, fields: snapshot.fields, items: combined });
+  const issues = templateIssues({ key_dates: snapshot.key_dates, roles: snapshot.roles, fields: snapshot.fields, inputs: snapshot.inputs, items: combined });
   return issues.flatMap((issue) => {
     const [head, index, ...rest] = issue.segments;
     if (head !== 'items' || typeof index !== 'number') return [];
@@ -436,16 +446,18 @@ export async function draftTemplateRun(service: SupabaseClient, caller: AgentCal
     items: assignTemplateKeys(Array.isArray(current.items) ? current.items : []),
     key_dates: keyDatesOf(Array.isArray(current.key_dates) ? current.key_dates : null),
     roles: Array.isArray(current.roles) ? current.roles : [],
+    inputs: Array.isArray(current.inputs) ? current.inputs : [],
+    day_off: current.day_off ?? null,
     guidance: current.guidance ?? '',
   };
   const removed = [...new Set(input.removed_steps ?? [])];
   // The added steps get their keys among the template's: given keys stay, the rest take the next free ones.
-  const keptCount = draftItems(base.items, { extra: [], removed }).length;
-  const combined = draftItems(base.items, { extra: input.extra_steps ?? [], removed });
+  const keptCount = draftItems(base.items, { extra: [], removed }, base.key_dates[0].key).length;
+  const combined = draftItems(base.items, { extra: input.extra_steps ?? [], removed }, base.key_dates[0].key);
   const extra = combined.slice(keptCount);
   const source: DraftSource = { snapshot: base, extra, removed };
   const runInput: RunTaskTemplateInput = {
-    project_id: input.project_id, start_date: input.start_date, values: input.values, key_dates: input.key_dates, roles: input.roles,
+    project_id: input.project_id, start_date: input.start_date, values: input.values, key_dates: input.key_dates, inputs: input.inputs, roles: input.roles,
     create_initiative: input.create_initiative, initiative_id: input.initiative_id, initiative: input.initiative,
   };
   const prepared = await prepareRun(service, caller, templateId, runInput, { draft: source, proposing: true });
@@ -466,13 +478,14 @@ export async function draftTemplateRun(service: SupabaseClient, caller: AgentCal
     project: projectName,
     tasks: String(total),
     key_dates: base.key_dates.filter((keyDate) => prepared.keyDates[keyDate.key]).map((keyDate) => `${keyDate.label} ${prepared.keyDates[keyDate.key]}`).join(', '),
+    ...(prepared.dates.inputs.length ? { lead_times: prepared.dates.inputs.map((lead) => `${lead.label} ${prepared.dates.inputValues[lead.key] ?? 0} ${lead.unit}`).join(', ') } : {}),
     ...(extra.length ? { added: extra.map((task) => task.title).join('; ') } : {}),
     ...(removed.length ? { removed: removed.join(', ') } : {}),
     ...(prepared.existingSection ? { initiative: prepared.existingSection.name } : {}),
     ...(prepared.initiative ? { initiative: prepared.initiative.name } : {}),
     draft_id: draftId,
   };
-  for (const key of ['added', 'removed']) {
+  for (const key of ['lead_times', 'added', 'removed']) {
     if (details[key] && details[key].length > 400) details[key] = `${details[key].slice(0, 399)}…`;
   }
   const qctx: QuestionsContext = { db: service, access: caller.access, memberId: caller.memberId, channel: callerChannel(caller), scopes: caller.scopes ?? undefined };
@@ -494,6 +507,7 @@ export async function draftTemplateRun(service: SupabaseClient, caller: AgentCal
     key_dates: prepared.keyDates,
     roles: input.roles ?? {},
     values: prepared.values,
+    inputs: prepared.dates.inputValues,
     ...(prepared.existingSection ? { initiative_id: prepared.existingSection.id } : {}),
     create_initiative: input.create_initiative === true,
     initiative: input.create_initiative === true ? input.initiative ?? null : null,
@@ -506,7 +520,7 @@ export async function draftTemplateRun(service: SupabaseClient, caller: AgentCal
     template_version: base.version,
     snapshot: {
       name: base.name, description: base.description, fields: base.fields, items: base.items,
-      key_dates: base.key_dates, roles: base.roles, guidance: base.guidance,
+      key_dates: base.key_dates, roles: base.roles, inputs: base.inputs, day_off: base.day_off, guidance: base.guidance,
     },
     project_id: projectId,
     proposal,
@@ -616,7 +630,7 @@ export async function decideDraftForApproval(ctx: QuestionsContext, questionId: 
   if (claimError || !claimed) await claimFailed(claimError);
   let run: TaskTemplateRunResult;
   try {
-    run = await createTemplateRun(service, caller, row.template_id, input, ctx.channel === 'app' ? 'app' : currentActorVia() === 'mcp' ? 'mcp' : 'api', { draft: source });
+    run = await createTemplateRun(service, caller, row.template_id, input, ctx.channel === 'app' ? 'app' : currentActorVia() === 'mcp' ? 'mcp' : 'api', { draft: source, requestKey: ['draft', row.id] });
   } catch (runError) {
     // A run fails after it is recorded only on the read back (createTemplateRun
     // never rolls a recorded run back): then the draft made it, and stays approved.
@@ -661,7 +675,7 @@ async function reread(service: SupabaseClient, draftId: string): Promise<string 
  * can be; a failed read lists none rather than failing the approval again.
  */
 async function recordedRunOf(service: SupabaseClient, row: Row): Promise<TaskTemplateRunResult | null> {
-  const { data, error } = await service.from('task_template_runs').select(RUN_COLUMNS)
+  const { data, error } = await service.from('task_template_runs').select(await liveColumns(service, RUN_COLUMNS))
     .eq('template_id', row.template_id).eq('project_id', row.project_id).filter('snapshot->draft->>id', 'eq', row.id)
     .order('created_at').limit(1).maybeSingle();
   if (error) throw error;

@@ -5,26 +5,30 @@ import { useId, useRef, useState } from 'react';
 import { CalendarClock, ChevronDown, History } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
-import Modal from '@/components/ui/Modal';
 import { Pill, sentenceCase } from '@/components/ui/Pill';
 import { ShowMore, SHOW_MORE_STEP } from '@/components/ui/ShowMore';
 import { Checkbox } from '@/components/ui/inputs/Checkbox';
 import { DateInput } from '@/components/ui/inputs/DateInput';
 import { NumberInput } from '@/components/ui/inputs/NumberInput';
-import { Textarea } from '@/components/ui/inputs/Textarea';
-import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
-import { canManageAllTasks } from '@/lib/access-control';
+import { toast } from '@/components/ui/Toast';
+import { DelayDialog } from '@/components/delays/DelayDialog';
+import { DelayNote } from '@/components/delays/DelayNote';
+import { useTemplateRun } from '@/components/templates/run/useTemplateRun';
+import { canManageAllTasks, hasPermission } from '@/lib/access-control';
 import { useAuth } from '@/lib/auth-context';
 import { toLocalDateString } from '@/lib/date-utils';
 import { useDemo } from '@/lib/demo-context';
 import { taskReadiness } from '@/lib/project-scheduling';
 import { invalidateTables, useRead } from '@/lib/query-cache';
 import { useApp } from '@/lib/store';
-import { createClient } from '@/lib/supabase/client';
+import { TASK_DATES_PAGE, taskDateHistoryRead, taskDelaysRead } from '@/lib/reads';
 import { formatCalendarDay, formatDateTime } from '@/lib/time-format';
 import type { Task } from '@/lib/types';
 import { DetailRow } from './TaskFields';
-import { relatedTasks, scheduleNote, scheduleSummary } from './task-schedule-details';
+import { relatedTasks, scheduleSummary } from './task-schedule-details';
+
+/** What a refused save says beside its button. */
+const sayWhy = (error: unknown) => (error instanceof Error && error.message ? error.message : 'Could not save this. Try again.');
 
 interface ScheduleProps {
   task: Task;
@@ -42,7 +46,7 @@ export function TaskSchedule(props: ScheduleProps) {
 }
 
 function Schedule({ task, canEdit, onOpen, onPlan }: ScheduleProps) {
-  const { tasks, updateTask } = useApp();
+  const { tasks, updateTask, reportTaskDelay } = useApp();
   const { access } = useAuth();
   const [open, setOpen] = useState(false);
   const [history, setHistory] = useState(false);
@@ -51,11 +55,16 @@ function Schedule({ task, canEdit, onOpen, onPlan }: ScheduleProps) {
   const [error, setError] = useState('');
   const pending = useRef(false);
   const id = useId();
+  const { isDemoMode } = useDemo();
+  // Its roles can be waited on.
+  const run = useTemplateRun(open ? task.template_run_id : null).data?.run;
+  const mayRead = isDemoMode || hasPermission(access, 'delays.view');
   const links = open ? relatedTasks(task, tasks) : null;
   const readiness = taskReadiness(task, links?.before ?? tasks, toLocalDateString());
   const canPlan = canEdit && canManageAllTasks(access) && task.status !== 'done' && !task.fixed_date;
+  const late = !!task.delayed_since;
   const preview = [
-    task.delay_note && 'Delayed',
+    late && 'Delayed',
     task.start_date && 'Starts ' + formatCalendarDay(task.start_date),
     task.milestone && 'Milestone',
     task.fixed_date && 'Fixed',
@@ -102,7 +111,7 @@ function Schedule({ task, canEdit, onOpen, onPlan }: ScheduleProps) {
         {open && links && <>
           {canEdit ? (
             <>
-              <div className="grid grid-cols-2 items-start gap-3">
+              <div className="grid grid-cols-1 min-[420px]:grid-cols-2 items-start gap-3">
                 <DateInput label="Starts" value={task.start_date ?? ''} disabled={saving} clearable
                   maxDate={task.due_date || undefined} placeholder="No start"
                   onChange={value => void save({ start_date: value || null })} />
@@ -129,23 +138,19 @@ function Schedule({ task, canEdit, onOpen, onPlan }: ScheduleProps) {
           {links.unavailable && <p className="text-xs text-zinc-400">A prerequisite is unavailable. Check with the project lead before starting.</p>}
           <LinkedTasks label="Depends on" items={links.before} onOpen={onOpen} />
           <LinkedTasks label="Blocking" items={links.after} onOpen={onOpen} />
-          {task.delay_note && (
-            <div className="space-y-1">
-              <p className="text-xs text-zinc-400">{task.delayed_since ? 'Delayed since ' + formatDateTime(task.delayed_since) : 'Delay reported'}</p>
-              <p className="whitespace-pre-wrap break-words text-sm text-zinc-200">{task.delay_note}</p>
-            </div>
-          )}
+          {task.delayed_since && <p className="text-xs text-zinc-400">Delayed since {formatDateTime(task.delayed_since)}, without a new date yet.</p>}
+          {mayRead && <TaskDelays task={task} canEdit={canEdit} />}
           {canEdit && (
             <div className="flex flex-wrap gap-2">
               {canPlan && <Button type="button" size="sm" variant="secondary" disabled={saving} onClick={onPlan}>Preview date changes</Button>}
               <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => setReporting(true)}>
-                {task.delay_note ? 'Update delay' : 'Report delay'}
+                Report delay
               </Button>
-              {task.delay_note && <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => void save({ delay_note: null })}>Resolve delay</Button>}
+              {late && <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => void save({ delay_note: null })}>Resolve delay</Button>}
             </div>
           )}
           {saving && <p role="status" className="text-xs text-zinc-400">Saving</p>}
-          {error && !reporting && <p role="alert" className="text-xs text-red-300">{error}</p>}
+          {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
           <div>
             <Button type="button" size="sm" variant="ghost" aria-expanded={history} icon={<History size={14} aria-hidden="true" />}
               onClick={() => setHistory(!history)}>Schedule history</Button>
@@ -153,9 +158,10 @@ function Schedule({ task, canEdit, onOpen, onPlan }: ScheduleProps) {
           </div>
         </>}
       </dd>
-      {reporting && canEdit && <DelayDialog task={task} saving={saving} error={error}
-        close={() => { setReporting(false); setError(''); }}
-        submit={async note => { if (await save({ delay_note: note })) setReporting(false); }} />}
+      {reporting && canEdit && (
+        <DelayDialog title="Report delay" run={run} newDate={task.status === 'done' ? undefined : { due: task.due_date?.slice(0, 10) ?? null }} onClose={() => setReporting(false)}
+          onSave={(delay, due) => reportTaskDelay(task.id, delay, due).then(() => { toast('success', due ? 'New date saved' : 'Delay reported'); return null; }, sayWhy)} />
+      )}
     </>
   );
 }
@@ -189,77 +195,68 @@ function LinkedTasks({ items, label, onOpen }: { items: Task[]; label: string; o
   );
 }
 
-function DelayDialog({ task, saving, error, submit, close }: {
-  task: Task; saving: boolean; error: string; submit: (note: string) => Promise<void>; close: () => void;
-}) {
-  const [original] = useState(task.delay_note ?? '');
-  const [draft, setDraft] = useState(original);
-  const value = scheduleNote(draft);
-  const stale = !saving && original !== (task.delay_note ?? '');
-  const { dialog, requestClose } = useDiscardGuard(draft !== original, close, 'Your delay note has not been saved.', { links: true });
+/** What was said about it being late, newest first. A reason can be put right; what it said before is kept. */
+function TaskDelays({ task, canEdit }: { task: Task; canEdit: boolean }) {
+  const { correctDelay } = useApp();
+  const { isDemoMode } = useDemo();
+  const read = useRead(taskDelaysRead(task.id, isDemoMode));
+  const run = useTemplateRun(task.template_run_id).data?.run;
+  const [fixing, setFixing] = useState<string | null>(null);
+  const [shown, setShown] = useState(3);
+  if (read.failed && !read.data) return <EmptyState compact variant="error" title="Could not load the delays" onRetry={read.reload} />;
+  if (!read.data?.length) return null;
+  const delays = read.data;
+  const open = delays.find(delay => delay.id === fixing);
   return (
-    <>
-      <Modal isOpen title={original ? 'Update delay' : 'Report delay'} onClose={() => { if (!saving) requestClose(); }}
-        primaryAction={{ label: original ? 'Update delay' : 'Log delay', busy: saving, disabled: !value || value === original || stale,
-          onClick: () => { if (value && !stale) void submit(value); } }}>
-        <Textarea label="Reason for delay" value={draft} onChange={setDraft} maxLength={1000} rows={4}
-          required autoFocus disabled={saving} description="This adds a note to the task history. All dates stay the same."
-          error={stale ? 'This note changed. Reopen the delay to see the latest version.' : error || undefined} />
-      </Modal>
-      {dialog}
-    </>
+    <div>
+      <p className="text-xs font-medium text-zinc-300">Delays</p>
+      <ul className="divide-y divide-white/[0.06]">
+        {delays.slice(0, shown).map(delay => (
+          <li key={delay.id} className="flex items-start gap-3 py-2">
+            <div className="min-w-0 flex-1">
+              <DelayNote delay={delay} />
+              <p className="mt-0.5 text-xs text-zinc-400">
+                {[delay.days ? `${delay.days} working ${delay.days === 1 ? 'day' : 'days'}` : null, delay.by?.name, formatDateTime(delay.first_said_at ?? delay.created_at)].filter(Boolean).join(' · ')}
+              </p>
+            </div>
+            {canEdit && <Button type="button" size="sm" variant="ghost" onClick={() => setFixing(delay.id)} aria-label="Change this reason">Change</Button>}
+          </li>
+        ))}
+      </ul>
+      <ShowMore shown={shown} total={delays.length} onMore={() => setShown(shown + SHOW_MORE_STEP)} noun="delays" />
+      {open && (
+        <DelayDialog key={open.id} title="Change the reason" delay={open} run={run} onClose={() => setFixing(null)}
+          onSave={delay => correctDelay(open.id, delay).then(() => { toast('success', 'Reason saved'); return null; }, sayWhy)} />
+      )}
+    </div>
   );
 }
 
-interface ScheduleEvent {
-  id: string;
-  recorded_at: string;
-  kind: 'dates' | 'delay' | 'resolved';
-  note: string | null;
-  previous_start: string | null;
-  previous_due: string | null;
-  start_date: string | null;
-  due_date: string | null;
-}
-
-function ScheduleHistory({ task, offset = 0 }: { task: Task; offset?: number }) {
-  const { teamMemberId, access } = useAuth();
+function ScheduleHistory({ task, page = 1 }: { task: Task; page?: number }) {
   const { isDemoMode } = useDemo();
   const [more, setMore] = useState(false);
-  const read = useRead(!teamMemberId || isDemoMode ? null : {
-    key: JSON.stringify(['task-schedule-history', teamMemberId, access?.role, task.project_id, task.id, task.updated_at, offset]),
-    tables: ['task_schedule_events', 'tasks'],
-    load: async () => {
-      const { data, error, count } = await createClient().from('task_schedule_events')
-        .select('id, recorded_at, previous_start, previous_due, start_date, due_date, note, kind', { count: 'exact' })
-        .eq('task_id', task.id).eq('project_id', task.project_id)
-        .order('recorded_at', { ascending: false }).order('id', { ascending: false })
-        .range(offset, offset + SHOW_MORE_STEP - 1);
-      if (error) throw error;
-      return { entries: (data ?? []) as ScheduleEvent[], total: count ?? 0 };
-    },
-  });
-  if (isDemoMode) return <p className="mt-2 text-xs text-zinc-400">The demo keeps only the latest dates and delay note.</p>;
-  if (read.failed) return <EmptyState compact variant="error" title="Could not load schedule history" onRetry={read.reload} />;
+  const read = useRead(isDemoMode ? null : taskDateHistoryRead(task.id, page));
+  if (isDemoMode) return <p className="mt-2 text-xs text-zinc-400">The demo keeps only the latest dates.</p>;
+  if (read.failed && !read.data) return <EmptyState compact variant="error" title="Could not load schedule history" onRetry={read.reload} />;
   if (!read.data) return <p role="status" className="mt-2 text-xs text-zinc-400">Loading history</p>;
   const { entries, total } = read.data;
-  if (!entries.length) return offset ? null : <EmptyState compact title="No schedule changes" description="Date changes and delay notes appear here." />;
-  const shown = offset + entries.length;
+  if (!entries.length) return page > 1 ? null : <EmptyState compact title="No schedule changes" description="Date changes and delays appear here." />;
+  const shown = (page - 1) * TASK_DATES_PAGE + entries.length;
   return (
     <>
       <ol className="divide-y divide-white/[0.06] text-xs text-zinc-400">
         {entries.map(event => (
           <li key={event.id} className="space-y-1 py-2">
             <p>{event.kind === 'dates' ? 'Dates changed' : event.kind === 'delay' ? 'Delay reported' : 'Delay resolved'} · {formatDateTime(event.recorded_at)}</p>
-            {event.note && <p className="whitespace-pre-wrap break-words text-zinc-200">{event.note}</p>}
+            {event.delay ? <DelayNote delay={event.delay} /> : event.note && <p className="whitespace-pre-wrap break-words text-zinc-200">{event.note}</p>}
             {(event.previous_due !== event.due_date || event.previous_start !== event.start_date) && (
               <p>{scheduleSummary({ start_date: event.previous_start, due_date: event.previous_due })} → {scheduleSummary(event)}</p>
             )}
           </li>
         ))}
       </ol>
-      {more && shown < total ? <ScheduleHistory task={task} offset={shown} /> :
-        <ShowMore shown={shown} total={total} onMore={() => setMore(true)} noun="changes" />}
+      {more && shown < total ? <ScheduleHistory task={task} page={page + 1} /> :
+        <ShowMore shown={shown} total={total} step={TASK_DATES_PAGE} onMore={() => setMore(true)} noun="changes" />}
     </>
   );
 }

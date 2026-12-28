@@ -8,7 +8,7 @@ import type { AgentCaller } from './agent-owners';
 import type { Granter } from './agent-setup';
 import { sessionCaller } from './agent-workspace';
 import { ApiError } from './errors';
-import { JSON_BODY_LIMIT, readBodyText } from './body-limit';
+import { parseJsonBody, JSON_BODY_LIMIT, readBodyText } from './body-limit';
 import { withMemberIdempotency } from './idempotency';
 import { accessMemoKey, withRequestMemo } from './request-memo';
 
@@ -96,7 +96,7 @@ export async function readWorkspaceBody<S extends z.ZodType>(request: Request, s
   let body: unknown = {};
   if (text.trim()) {
     try {
-      body = JSON.parse(text);
+      body = parseJsonBody(text);
     } catch {
       throw new ApiError(400, 'BAD_REQUEST', 'The request body must be JSON', { reason: 'invalid_json' });
     }

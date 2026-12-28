@@ -15,7 +15,7 @@ import {
 } from '@/lib/reads';
 import { useMoney } from '@/lib/region/context';
 import { useApp } from '@/lib/store';
-import { billingRights, billingSummary, mayEditBilling } from './billing-setup';
+import { billingRights, billingSummary, mayEditBilling, tracksTime } from './billing-setup';
 import ProjectBillingModal from './ProjectBillingModal';
 
 /**
@@ -75,14 +75,14 @@ export function ProjectBillingCard({ projectId, totals }: { projectId: string; t
                 How this project bills
               </h2>
               {editable && (
-                <Button size="sm" variant={billed ? 'secondary' : 'primary'} className="flex-shrink-0 @4xl/billing:-my-1.5" {...warm} disabled={open} onClick={() => setOpen(true)}
-                  aria-label={billed ? 'Edit how this project bills' : undefined}>
-                  {billed ? 'Edit' : 'Set up billing'}
+                <Button size="sm" variant="secondary" className="flex-shrink-0 @4xl/billing:-my-1.5" {...warm} disabled={open} onClick={() => setOpen(true)}
+                  aria-label="Edit how this project bills">
+                  Edit
                 </Button>
               )}
             </div>
             {!billed ? (
-              <p className="mt-1.5 text-sm text-zinc-300">Not billed. Time on it is internal.</p>
+              <p className="mt-1.5 text-sm text-zinc-300">Not billed.{rights.timeOn && (tracksTime(project) ? ' Time on it is non-billable.' : ' Time tracking is off.')}</p>
             ) : loading ? (
               <Skeleton label="Loading how this project bills" className="mt-1.5 space-y-0.5">
                 {Array.from({ length: Math.max(1, Number(hourly) + Number(project.fixed_price != null)) + 1 }, (_, i) => (

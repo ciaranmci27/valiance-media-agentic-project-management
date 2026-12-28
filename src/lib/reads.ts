@@ -45,13 +45,15 @@ import type {
 import { isInboxFilter, isInboxTab, type InboxAttention } from '@/lib/communications/inbox-view';
 import {
   DEMO_ADMIN_TEAM_MEMBER_ID, demoProjectSectionDetail, demoProjectSectionEntryViews, demoProjectSections, demoProjectSectionView, demoProjects,
-  demoTaskTemplateRuns, demoTaskTemplates, demoTeam, demoTemplateDrafts, demoScheduleOccurrences, demoSchedules,
+  demoTasks, demoTaskTemplateRuns, demoTaskTemplates, demoTeam, demoTemplateDrafts, demoScheduleOccurrences, demoSchedules,
 } from '@/lib/demo-data';
+import { demoTemplateNow, demoTemplates } from '@/lib/template-demo';
 import { demoAgentActivityFor, demoAgentAutonomy, demoAgentContext, demoAgentDetail } from '@/lib/demo-agent-profile';
 import type { AutonomyView } from '@/lib/autonomy-levels';
 import { demoAgentTree, demoDecidedQuestions, demoOpenQuestions, demoRunDetail, demoRunFamily, demoRunFeedPage, demoRunRow } from '@/lib/demo-agents-home';
 import type { AgentTreeNode } from '@/lib/api/agent-hierarchy';
 import type { ScheduleKind, ScheduleOccurrenceView, ScheduleView } from '@/lib/schedules';
+import { templateFromSection, type SectionTemplate } from '@/lib/template-from-section';
 import { localDraftPreview, type TemplateDraftDetail, type TemplateDraftView } from '@/lib/template-ui';
 import { sortProjectSections, type ProjectSectionDetail, type ProjectSectionEntryView, type ProjectSectionView } from '@/lib/project-sections';
 import type { ProjectSectionEntryKind, ProjectSectionEntryStatus } from '@/lib/types';
@@ -62,6 +64,7 @@ import { CONNECT_SCOPES, type MyConnectionsView } from '@/lib/connect-ai';
 import type { AiSetupView } from '@/lib/ai-setup';
 import { GOOGLE_NOT_LINKED, type AccountSignInView, type SignInMethodsView } from '@/lib/sign-in';
 import type { ProjectsModeView } from '@/lib/home-project';
+import { projectDays, type WorkspaceDaysView } from '@/lib/working-days';
 import type { ProfileView } from '@/lib/agent-personalization';
 import type { AssistantActivity, AssistantServiceView, AssistantSetupView, AssistantStatusRow, MyAssistantView } from '@/lib/assistant';
 import type { AiBudgetUsage } from '@/lib/ai-budgets';
@@ -74,7 +77,16 @@ import type { ChatConnectionView } from '@/lib/chat/types';
 import type { AppChatSettingsView, AppChatSummary, AppChatThread, AppChatThreadSince } from '@/lib/chat/app-chat';
 import { joinWhole, mergeSince, sinceCursor } from '@/lib/chat/chat-ui';
 import type { ScopedBrief, ScopeRef } from '@/lib/context-scopes';
-import { templateSummary, type TaskTemplateRunView, type TaskTemplateSummary, type TaskTemplateView } from '@/lib/task-templates';
+import { templateSummary, type TaskTemplateRunView, type TaskTemplateSummary, type TaskTemplateView, type TemplateVersionSummary } from '@/lib/task-templates';
+import type { RunState } from '@/lib/template-run';
+import type { TaskDateEvent } from '@/lib/api/project-schedule';
+import type { DelayReasonsView, TaskDelay } from '@/lib/task-delays';
+import type { DelayReportAnswer, REPORT_STATUSES } from '@/lib/delay-report';
+import { demoTemplateGroups } from '@/lib/template-groups-demo';
+import type { TemplateGroup } from '@/lib/template-groups';
+import type { TemplateRunCounts, TemplateRunFilter, TemplateRunRow } from '@/lib/template-run-list';
+import { demoDelayReasons, demoTaskDelays } from '@/lib/task-delays-demo';
+import type { TemplateRunHistoryEntry, TemplateRunView } from '@/lib/template-run-view';
 import { profileTimeZone } from '@/lib/time-zone';
 
 /**
@@ -1378,7 +1390,7 @@ export function taskTemplatesRead(isDemo: boolean, projectId: string | null = nu
     ttlMs: 2 * 60_000,
     load: async () => {
       if (isDemo) {
-        return demoTaskTemplates
+        return demoTemplates()
           .filter((t) => !projectId || !t.project_id || t.project_id === projectId)
           .map(templateSummary)
           .sort((a, b) => a.name.localeCompare(b.name));
@@ -1396,7 +1408,7 @@ export function taskTemplateRead(templateId: string, isDemo = false): Read<TaskT
     tables: TEMPLATE_TABLES,
     load: async () => {
       if (isDemo) {
-        const found = demoTaskTemplates.find((t) => t.id === templateId);
+        const found = demoTemplateNow(templateId);
         if (!found) throw new Error('Template not found');
         return found;
       }
@@ -1405,7 +1417,10 @@ export function taskTemplateRead(templateId: string, isDemo = false): Read<TaskT
   };
 }
 
-/** A template's latest uses, newest first (its panel's history). */
+/** How many uses one read of a template's list holds. */
+export const TEMPLATE_RUNS_PAGE = 24;
+
+/** A template's uses, newest first, a page at a time. */
 export function taskTemplateRunsRead(templateId: string, isDemo = false, page = 1): Read<{ rows: TaskTemplateRunView[]; total: number }> {
   return {
     key: `task-template-runs:${isDemo ? 'demo:' : ''}${templateId}${page === 1 ? '' : ':' + page}`,
@@ -1413,12 +1428,100 @@ export function taskTemplateRunsRead(templateId: string, isDemo = false, page = 
     load: async () => {
       if (isDemo) {
         const rows = demoTaskTemplateRuns(templateId);
-        return { rows: rows.slice((page - 1) * 10, page * 10), total: rows.length };
+        return { rows: rows.slice((page - 1) * TEMPLATE_RUNS_PAGE, page * TEMPLATE_RUNS_PAGE), total: rows.length };
       }
       const data = await workspaceApi<{ runs: TaskTemplateRunView[]; meta?: { total?: number } }>(
-        `/api/workspace/task-templates/${encodeURIComponent(templateId)}/runs?limit=10&page=${page}`);
+        `/api/workspace/task-templates/${encodeURIComponent(templateId)}/runs?limit=${TEMPLATE_RUNS_PAGE}&page=${page}`);
       return { rows: data.runs ?? [], total: data.meta?.total ?? data.runs?.length ?? 0 };
     },
+  };
+}
+
+/** Groups of templates, by name. */
+export function templateGroupsRead(isDemo: boolean): Read<TemplateGroup[]> {
+  return {
+    key: `template-groups:${isDemo}`,
+    tables: ['template_groups', ...TEMPLATE_TABLES],
+    ttlMs: 2 * 60_000,
+    load: async () => (isDemo ? demoTemplateGroups() : workspaceApi<TemplateGroup[]>('/api/workspace/template-groups')),
+  };
+}
+
+/** Started work of one template, or of every template in a group. */
+export type StartedWorkScope = { template_id: string } | { group_id: string };
+export interface StartedWork { rows: TemplateRunRow[]; total: number; counts: TemplateRunCounts; /** False when there is more open work than one list goes through. */ complete: boolean }
+export const STARTED_WORK_PAGE = 24;
+const STARTED_WORK_TABLES = ['task_templates', 'template_groups', 'task_template_runs', 'task_template_run_changes', 'tasks', 'initiatives'] as const;
+
+/** Where started work stands, a line each: what needs someone first. */
+export function startedWorkRead(scope: StartedWorkScope, status: TemplateRunFilter, page = 1): Read<StartedWork> {
+  const query = new URLSearchParams({ ...scope, status, limit: String(STARTED_WORK_PAGE), page: String(page) }).toString();
+  return {
+    key: `started-work:${query}`,
+    tables: STARTED_WORK_TABLES,
+    load: async () => {
+      const data = await workspaceApi<{ runs: TemplateRunRow[]; counts: TemplateRunCounts; complete: boolean; meta: { total: number } }>(`/api/workspace/task-templates/runs?${query}`);
+      return { rows: data.runs, total: data.meta.total, counts: data.counts, complete: data.complete };
+    },
+  };
+}
+
+/** Working days started work lost, by reason and by who it waited on. For someone with View delays. */
+export function delayReportRead(scope: StartedWorkScope, status: (typeof REPORT_STATUSES)[number]): Read<DelayReportAnswer> {
+  const query = new URLSearchParams({ ...scope, status }).toString();
+  return {
+    key: `delay-report:${query}`,
+    tables: [...STARTED_WORK_TABLES, 'task_delays', 'delay_reasons'],
+    load: () => workspaceApi<DelayReportAnswer>(`/api/workspace/delays/report?${query}`),
+  };
+}
+
+/** Work started from a template: every step with its dates, and what the screens preview a change with. */
+export function templateRunRead(runId: string): Read<{ run: TemplateRunView; state: RunState | null }> {
+  return {
+    key: `template-run:${runId}`,
+    tables: ['task_template_runs', 'task_template_run_changes', 'tasks', 'initiatives'],
+    load: () => workspaceApi(`/api/workspace/task-templates/runs/${encodeURIComponent(runId)}`),
+  };
+}
+
+export const RUN_HISTORY_PAGE = 20;
+
+/** What changed in it, newest first. */
+export function templateRunHistoryRead(runId: string, page = 1): Read<{ rows: TemplateRunHistoryEntry[]; total: number }> {
+  return {
+    key: `template-run-changes:${runId}:${page}`,
+    tables: ['task_template_run_changes', 'task_template_runs'],
+    load: () => workspaceApi(`/api/workspace/task-templates/runs/${encodeURIComponent(runId)}/changes?limit=${RUN_HISTORY_PAGE}&page=${page}`),
+  };
+}
+
+/** Why work gets late: the workspace's reasons and how it asks for them. */
+export function delayReasonsRead(isDemo: boolean): Read<DelayReasonsView> {
+  return {
+    key: `delay-reasons:${isDemo}`,
+    tables: ['delay_reasons', 'business_settings'],
+    load: async () => (isDemo ? demoDelayReasons() : workspaceApi<DelayReasonsView>('/api/workspace/delay-reasons')),
+  };
+}
+
+/** What was said about a task being late, newest first. For someone with View delays. */
+export function taskDelaysRead(taskId: string, isDemo: boolean): Read<TaskDelay[]> {
+  return {
+    key: `task-delays:${taskId}:${isDemo}`,
+    tables: ['task_delays'],
+    load: async () => (isDemo ? demoTaskDelays(taskId) : workspaceApi<TaskDelay[]>(`/api/workspace/tasks/${encodeURIComponent(taskId)}/delays`)),
+  };
+}
+
+export const TASK_DATES_PAGE = 20;
+
+/** A task's date changes, newest first, with why for someone who may know. */
+export function taskDateHistoryRead(taskId: string, page = 1): Read<{ entries: TaskDateEvent[]; total: number }> {
+  return {
+    key: `task-dates:${taskId}:${page}`,
+    tables: ['task_schedule_events', 'task_delays', 'tasks'],
+    load: () => workspaceApi(`/api/workspace/tasks/${encodeURIComponent(taskId)}/schedule-history?limit=${TASK_DATES_PAGE}&page=${page}`),
   };
 }
 
@@ -1440,7 +1543,7 @@ export interface ScheduleList {
 
 /**
  * Every schedule the person can see, soonest next first (one page of 200):
- * template schedules for Settings > Templates, or task repeats for the task
+ * template schedules for the Templates page, or task repeats for the task
  * cards and panel. One read per kind, never one call per card.
  */
 export function schedulesRead(isDemo: boolean, kind: ScheduleKind | null = null): Read<ScheduleList> {
@@ -1484,6 +1587,25 @@ export function scheduleOccurrencesRead(scheduleId: string, isDemo = false): Rea
       if (isDemo) return demoScheduleOccurrences(scheduleId);
       const data = await workspaceApi<{ occurrences?: ScheduleOccurrenceView[] }>(`/api/workspace/schedules/${encodeURIComponent(scheduleId)}/occurrences`);
       return data.occurrences ?? [];
+    },
+  };
+}
+
+/** A template's kept versions, newest first (its Settings tab). */
+export function templateVersionsRead(template: TaskTemplateView, isDemo = false): Read<TemplateVersionSummary[]> {
+  return {
+    key: `task-template-versions:${isDemo ? 'demo:' : ''}${template.id}`,
+    tables: ['task_templates'],
+    load: async () => {
+      if (isDemo) {
+        const now = demoTemplateNow(template.id) ?? template;
+        return [{
+          version: now.version, current: true, name: now.name, item_count: now.item_count, task_count: now.task_count,
+          saved_by: now.created_by, saved_by_name: now.created_by_name, saved_at: now.updated_at,
+        }];
+      }
+      const data = await workspaceApi<{ rows: TemplateVersionSummary[] }>(`/api/workspace/task-templates/${encodeURIComponent(template.id)}/versions?limit=50`);
+      return data.rows;
     },
   };
 }
@@ -1552,6 +1674,24 @@ export function projectSectionsRead(projectId: string, isDemo = false): Read<Pro
     load: async () => {
       if (isDemo) return sortProjectSections(demoProjectSections.filter((i) => i.project_id === projectId)).map(demoProjectSectionView);
       return allPages<ProjectSectionView>(`${projectSectionsPath(projectId)}?include_done=true`, 'initiatives');
+    },
+  };
+}
+
+/** A section as the template it would make (nothing is saved): what the new template page starts from. */
+export function sectionTemplateRead(projectId: string, sectionId: string, isDemo = false): Read<SectionTemplate> {
+  return {
+    key: `section-template:${isDemo ? 'demo:' : ''}${sectionId}`,
+    tables: ['tasks', 'task_dependencies', 'task_assignees'],
+    load: async () => {
+      if (isDemo) {
+        const section = demoProjectSections.find((s) => s.id === sectionId && s.project_id === projectId);
+        if (!section) throw new Error('Section not found');
+        const tops = new Set(demoTasks.filter((t) => t.initiative_id === sectionId && !t.parent_task_id).map((t) => t.id));
+        return templateFromSection({ section, tasks: demoTasks.filter((t) => tops.has(t.id) || (!!t.parent_task_id && tops.has(t.parent_task_id))),
+          calendar: projectDays(demoProjects.find((p) => p.id === projectId)?.schedule_calendar, peekRead(workspaceDaysRead(true))?.calendar) });
+      }
+      return workspaceApi<SectionTemplate>(`${projectSectionsPath(projectId)}/${encodeURIComponent(sectionId)}/template`);
     },
   };
 }
@@ -1836,6 +1976,15 @@ export const connectAiSettingRead: Read<{ ready: boolean; enabled: boolean; api_
   tables: ['business_settings'],
   load: () => workspaceApi('/api/workspace/connect-ai'),
 };
+
+/** Settings > Workspace > Working days: what project and template dates follow. The demo has none set, and keeps a change until reload. */
+export function workspaceDaysRead(isDemo: boolean): Read<WorkspaceDaysView> {
+  return {
+    key: `working-days${isDemo ? ':demo' : ''}`,
+    tables: isDemo ? [] : ['business_settings'],
+    load: async () => (isDemo ? { ready: true, calendar: null } : workspaceApi<WorkspaceDaysView>('/api/workspace/working-days')),
+  };
+}
 
 /** Settings > Workspace > Projects: whether the workspace uses its home project (business_settings.projects_mode). */
 export function projectsModeRead(isDemo: boolean): Read<ProjectsModeView> {

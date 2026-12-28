@@ -9,7 +9,7 @@ import { invoiceInCurrency } from '@/lib/finance/summary';
  * job and pm.default_work_type rule the same way in SQL.
  */
 
-type BillingFields = Pick<Project, 'bills_client' | 'client_time_billing' | 'fixed_price' | 'is_home'>;
+type BillingFields = Pick<Project, 'bills_client' | 'client_time_billing' | 'fixed_price' | 'is_home'> & Partial<Pick<Project, 'default_work_type'>>;
 
 /** The project is billed to a client at all. The home project never is. */
 export function billsClient(project: BillingFields | null | undefined): boolean {
@@ -22,9 +22,9 @@ export function billsHourly(project: BillingFields | null | undefined): boolean 
   return billsClient(project) && project?.client_time_billing === 'hourly';
 }
 
-/** What new time on the project is: client work when it is billed, else internal. */
+/** What new time on the project starts as: the project's choice while it is billed (billable unless it says otherwise), else non-billable. */
 export function defaultWorkType(project: BillingFields | null | undefined): 'client' | 'internal' {
-  return billsClient(project) ? 'client' : 'internal';
+  return billsClient(project) ? project?.default_work_type ?? 'client' : 'internal';
 }
 
 const cents = (value: number) => Math.round((Number(value) || 0) * 100);

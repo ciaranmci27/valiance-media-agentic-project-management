@@ -227,11 +227,12 @@ export async function startFakePostgrest(db: PGlite, options: { maxRows?: number
       if (rest.startsWith("rpc/") && request.method === "POST") {
         const fn = rest.slice(4);
         const args = JSON.parse((await body(request)) || "{}") as Record<string, unknown>;
+        // Looked up in turn too, or one lands inside another request's failed transaction.
         // A JSON array for an array-typed argument (uuid[], text[]) becomes a Postgres array, as PostgREST does.
-        const argTypes = await db.query<{ n: string; t: string }>(
+        const argTypes = await serialized(() => db.query<{ n: string; t: string }>(
           "SELECT unnest(proargnames) AS n, unnest(proargtypes::regtype[]::text[]) AS t FROM pg_proc WHERE proname = $1 AND pronamespace = $2::regnamespace",
           [rest.slice(4), schemaName],
-        );
+        ));
         const typeOf = new Map(argTypes.rows.map((row) => [row.n, row.t]));
         const params: unknown[] = [];
         const named = Object.entries(args).map(([key, value]) => {
@@ -241,10 +242,10 @@ export async function startFakePostgrest(db: PGlite, options: { maxRows?: number
         const call = `${schema}.${ident(fn)}(${named.join(", ")})`;
         // A set-returning function (returns table / setof) comes back as an array of rows, and one
         // that returns a table row as one JSON object, as from PostgREST.
-        const shape = await db.query<{ s: boolean; c: boolean }>(
+        const shape = await serialized(() => db.query<{ s: boolean; c: boolean }>(
           "SELECT bool_or(p.proretset) AS s, bool_or(t.typtype = 'c') AS c FROM pg_proc p JOIN pg_type t ON t.oid = p.prorettype WHERE p.proname = $1 AND p.pronamespace = $2::regnamespace",
           [fn, schemaName],
-        );
+        ));
         const sql = shape.rows[0]?.s
           ? `SELECT coalesce(json_agg(t), '[]'::json) AS r FROM ${call} t`
           : shape.rows[0]?.c ? `SELECT to_json(t) AS r FROM ${call} t` : `SELECT ${call} AS r`;
@@ -489,9 +490,9 @@ export async function startFakePostgrest(db: PGlite, options: { maxRows?: number
   }
 
   const server = createServer((request, response) => void handle(request, response));
-  // A cold import between local requests can outlast an idle socket.
-  // A fixture may keep it alive until the suite closes the server.
-  if (options.keepAliveTimeout !== undefined) server.keepAliveTimeout = options.keepAliveTimeout;
+  // A cold import or a busy machine can outlast Node's five idle seconds between two requests. The kept
+  // connection would then drop just as the next one goes out, so it stays open until the suite closes the server.
+  server.keepAliveTimeout = options.keepAliveTimeout ?? 0;
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
   return {

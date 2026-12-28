@@ -50,6 +50,8 @@ pending (`GET /api/v1/chat/messages`).
 | `agent.resumed` | An agent may start work again: its own pause or the workspace pause ended (and the other is not on). | the agent |
 | `budget.exceeded` | An agent's spend this budget period first reaches its budget (`budget_usd` or `budget_tokens`). Once a period, when the app first sees it: after usage is reported, at a refused run start, or when the agent reads its status. | the agent |
 | `template.run` | A task template is used (by hand, POST /api/v1/task-templates/{id}/run, MCP run_task_template). Each task it makes also sends its own `task.created`; the initiative it makes (when asked, `create_initiative: true`) sends `initiative.created`. | the run |
+| `template.run_changed` | Work started from a template changes: dates, a step skipped or put back, who does what, or an undo. One event for the whole change. | the run |
+| `task.delay_recorded` | Someone says why work is late, or corrects what was said. Never what they said: read it with the delay's id. | the delay |
 | `initiative.created` | An initiative is made in a project, or restored from Trash. Opt in: never a new endpoint's default. | the initiative |
 | `initiative.updated` | An initiative's name, description, owner, status, health or dates change. `data.changes` names the fields. Reordering sends nothing. | the initiative |
 | `initiative.deleted` | An initiative is moved to Trash (its tasks keep the link and read as having none). | the initiative |
@@ -363,6 +365,24 @@ were made. `key_dates` is the date each of the template's key dates was set to
 recorded before key dates, whose `start_date` is its start), and
 `initiative_id` the initiative the run made (`null` when it made none). A schedule's run has `via` `schedule` and its `schedule_id`; a task repeat's copy sends `task.created` like any new task. It concerns who ran it and everyone its tasks were assigned to, so an
 endpoint filtered to an agent hears about a playbook that gives it work.
+
+**`template.run_changed`** is sent once for each change to work started from a
+template, however many tasks it moves (each task it edits also sends its own
+`task.updated`). It adds `kind` (`change`, `finished` when a step's date or
+finish was given on the task itself, or `undo`), `summary` (the change in
+words), `change_id`, `run: { id, name, template_id, template_name, project_id, initiative_id, key_dates, inputs }`,
+`finish: { original, from, to }`, `moved: [{ step, task_id, from, to }]`,
+`skipped`, `restored` (task ids), `assigned: [{ task_id, member_ids }]`,
+`project_id` and `actor_id`. The note someone wrote is not sent. It concerns
+everyone whose steps it touched.
+
+**`task.delay_recorded`** adds `delay_id`, `task_id` (`null` when the whole plan
+got later), `run_id` and `change_id` (`null` outside work started from a
+template), `project_id`, `days` (working days), `due_from`, `due_to` (`null`
+while there is no new date), `corrects` (the delay it puts right, else `null`)
+and `actor_id`. The reason, who it waits on and the details are never sent:
+`GET /api/v1/delays/{delay_id}` answers them to a key with `delays.view`. It
+concerns whoever has the task.
 
 **Initiative events** (`initiative.created`, `initiative.updated`,
 `initiative.deleted`) add

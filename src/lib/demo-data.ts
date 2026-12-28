@@ -3,9 +3,14 @@ import { DEFAULT_SECTION_ORDER } from './types';
 import { DEFAULT_ITEM_COLOR } from '@/lib/brand';
 import { dominantInvoiceType } from '@/lib/invoice-utils';
 import { getWorkedHours } from '@/lib/time-entry-utils';
-import { assignTemplateKeys, planRun, type TaskTemplateRunView, type TaskTemplateView } from '@/lib/task-templates';
+import { assignTemplateKeys, runDatesOf, planRun, type TaskTemplateRunView, type TaskTemplateView, type TemplateTask } from '@/lib/task-templates';
+import { planStart } from '@/lib/template-run';
 import type { TemplateDraftView } from '@/lib/api/template-drafts';
 import type { RunTaskLink } from '@/lib/template-ui';
+import { demoChangeRun, type DemoRunChange } from '@/lib/template-run-demo';
+import type { ChangeTemplateRunInput } from '@/lib/template-run-view';
+import { MONDAY_TO_FRIDAY, workCalendar } from '@/lib/work-calendar';
+import type { RunDates } from '@/lib/task-templates';
 import type { ProjectSection, ProjectSectionEntry } from './types';
 import type { ProjectSectionDetail, ProjectSectionEntryView, ProjectSectionTemplateRun, ProjectSectionView } from '@/lib/project-sections';
 import {
@@ -2188,7 +2193,7 @@ export function buildDemoPortalAnalytics(
 // ---------------------------------------------------------------------------
 // Repeat work set up once: one task, a launch playbook planned back from its
 // launch date with roles and dependencies, and two project templates, so
-// Settings > Templates, the picker and the run flow have something real to
+// The Templates page, the picker and the run flow have something real to
 // open in the demo.
 const demoTemplate = (template: Omit<TaskTemplateView, 'item_count' | 'task_count' | 'project_name' | 'created_by_name' | 'scope'>): TaskTemplateView => {
   const items = assignTemplateKeys(template.items);
@@ -2206,9 +2211,50 @@ const demoTemplate = (template: Omit<TaskTemplateView, 'item_count' | 'task_coun
   };
 };
 
-const DEMO_TEMPLATE_PRINT = 'e7e7e7e7-0004-4000-8000-000000000004';
+export const DEMO_TEMPLATE_PRINT = 'e7e7e7e7-0004-4000-8000-000000000004';
+export const DEMO_TEMPLATE_WEBSITE = 'e7e7e7e7-0005-4000-8000-000000000005';
+
+const websiteStep = (step: Pick<TemplateTask, 'title' | 'role' | 'date_rule'> & Partial<TemplateTask> & { key: string }): TemplateTask => ({
+  description: '', priority: 'medium', tags: ['website'], assignee: null, due_in_days: null, subtasks: [], ...step,
+});
 
 export const demoTaskTemplates: TaskTemplateView[] = [
+  demoTemplate({
+    id: DEMO_TEMPLATE_WEBSITE,
+    name: 'Website build',
+    description: 'From kickoff to handover. Design, content and hosting run side by side.',
+    project_id: null,
+    guidance: 'Agree the client review time before you start. Everything counts from the kickoff.',
+    key_dates: [{ key: 'kickoff', label: 'Kickoff' }],
+    inputs: [{ key: 'review_time', label: 'Client review', unit: 'days', default: 5 }],
+    day_off: 'next',
+    roles: [
+      { key: 'lead', label: 'Project lead', required: true, owner: true, default_member_id: TM1 },
+      { key: 'designer', label: 'Designer', default_member_id: TM3 },
+      { key: 'writer', label: 'Writer', default_member_id: TM2 },
+      { key: 'developer', label: 'Developer', default_member_id: TM4 },
+    ],
+    fields: [{ key: 'site', label: 'Site' }],
+    items: [
+      websiteStep({ key: 'discovery', title: 'Run discovery for {site}', role: 'lead', priority: 'high', date_rule: { from: 'kickoff', days: 5, work_days: 5 } }),
+      websiteStep({ key: 'wireframes', title: 'Draw the wireframes', role: 'designer', date_rule: { from: 'discovery', weeks: 1 }, depends_on: ['discovery'] }),
+      websiteStep({
+        key: 'design', title: 'Design the pages', role: 'designer', date_rule: { from: 'wireframes', weeks: 2 }, depends_on: ['wireframes'],
+        subtasks: [
+          websiteStep({ key: 'design_home', title: 'Design the home page', role: 'designer', date_rule: { from: 'wireframes', weeks: 1 } }),
+          websiteStep({ key: 'design_inner', title: 'Design the inner pages', role: 'designer', date_rule: { from: 'wireframes', weeks: 2 } }),
+        ],
+      }),
+      websiteStep({ key: 'content', title: 'Collect the content', role: 'writer', date_rule: { from: 'discovery', weeks: 1 }, depends_on: ['discovery'] }),
+      websiteStep({ key: 'writing', title: 'Write the pages', role: 'writer', date_rule: { from: 'content', weeks: 2 }, depends_on: ['content'] }),
+      websiteStep({ key: 'hosting', title: 'Set up hosting', role: 'developer', date_rule: { from: 'discovery', days: 3 }, depends_on: ['discovery'] }),
+      websiteStep({ key: 'build', title: 'Build {site}', role: 'developer', priority: 'high', date_rule: { from: 'design', weeks: 3, not_before: [{ from: 'writing', days: 2 }], work_days: 15 }, depends_on: ['design', 'writing', 'hosting'] }),
+      websiteStep({ key: 'review', title: 'Review {site} with the client', role: 'lead', date_rule: { from: 'build', input: { key: 'review_time', sign: 1 } }, depends_on: ['build'] }),
+      websiteStep({ key: 'go_live', title: 'Go live', role: 'developer', priority: 'urgent', milestone: true, date_rule: { from: 'review', days: 2 }, depends_on: ['review'] }),
+      websiteStep({ key: 'handover', title: 'Hand over and train the client', role: 'lead', date_rule: { from: 'go_live', weeks: 1 }, depends_on: ['go_live'] }),
+    ],
+    version: 2, run_count: 5, last_run_at: daysAgo(7), created_by: TM1, created_at: daysAgo(120), updated_at: daysAgo(100),
+  }),
   demoTemplate({
     id: 'e7e7e7e7-0001-4000-8000-000000000001',
     name: 'Monthly payroll upload',
@@ -2313,15 +2359,15 @@ export function demoTaskTemplateRuns(templateId: string): TaskTemplateRunView[] 
       : templateId === DEMO_TEMPLATE_LAUNCH && i === 0 ? DEMO_PROJECT_SECTION_LAUNCH : null,
   }));
   const linked = demoProjectSectionTemplateRuns.filter(entry => entry.run.template_id === templateId);
-  const rows = linked.map(({ run, tasks, project_id, initiative_id, run_name, values, role_members }): TaskTemplateRunView => {
+  const rows = linked.map(({ run, template_version, tasks, project_id, initiative_id, run_name, values, role_members, dates: started }): TaskTemplateRunView => {
     const dates = Object.fromEntries(run.key_dates.map(k => [k.key, k.date]));
     return {
-      id: run.run_id, template_id: templateId, template_version: template.version, template_name: run.template_name,
+      id: run.run_id, template_id: templateId, template_version: template_version ?? template.version, template_name: run.template_name,
       run_name: run_name ?? demoProjectSections.find(section => section.id === initiative_id)?.name ?? run.template_name,
       project_id, project_name: demoProjects.find(p => p.id === project_id)?.name ?? null, run_by_name: run.run_by_name,
       run_by: null, via: 'app', schedule_id: null, start_date: dates.start ?? run.key_dates[0]?.date ?? '',
       created_at: run.created_at, values: values ?? {}, task_ids: tasks.map(task => task.task_id),
-      key_dates: dates, schedule_dates: run.key_dates, initiative_id, role_members: role_members ?? previous[0]?.role_members,
+      key_dates: dates, inputs: { ...started?.inputValues }, schedule_dates: run.key_dates, initiative_id, role_members: role_members ?? previous[0]?.role_members,
     };
   });
   return [...rows, ...previous.filter(row => !linked.some(entry => entry.run.run_id === row.id))]
@@ -2352,11 +2398,12 @@ const launchTask = (task: (typeof launchPlan)[number] | (typeof launchPlan)[numb
   const id = launchTaskId(++launchCount);
   const status = parent ? (parent.status === 'done' ? 'done' : 'todo') : LAUNCH_STATUS[task.key ?? ''] ?? 'todo';
   const due = task.key === 'ship' && task.due_date ? shiftDay(task.due_date, 2) : task.due_date;
-  demoLaunchLinks.push({ task_id: id, item_key: task.key as string, planned_due_date: task.due_date });
+  demoLaunchLinks.push({ task_id: id, item_key: task.key as string, planned_due_date: task.due_date, planned_start_date: task.start_date ?? null });
   return {
     id, project_id: 'c3c3c3c3-0003-4000-8000-000000000003', parent_task_id: parent?.id ?? null, initiative_id: DEMO_PROJECT_SECTION_LAUNCH,
     title: task.title, description: task.description, status, priority: task.priority, assignee_ids: task.assignee_id ? [task.assignee_id] : [],
     due_date: due, tags: task.tags, comments: [], sort_order: order, completed_at: status === 'done' ? daysAgo(3) : null,
+    template_run_id: DEMO_TEMPLATE_LAUNCH.slice(0, 32) + '0000', ...(status === 'done' ? { finished_on: daysAgo(3).slice(0, 10) } : {}),
     created_by: TM1, created_at: daysAgo(8), updated_at: daysAgo(1),
   };
 };
@@ -2412,11 +2459,24 @@ export const demoTemplateDrafts: TemplateDraftView[] = [
 export const demoProjectSectionTemplateRuns: {
   initiative_id: string | null;
   project_id: string;
+  /** The template's version it started with. Left out: the one the demo comes with. */
+  template_version?: number;
   run: ProjectSectionTemplateRun;
   tasks: RunTaskLink[];
   run_name?: string;
   values?: Record<string, string>;
   role_members?: Record<string, string>;
+  /** What its dates depend on besides its key dates, as it started. */
+  dates?: RunDates;
+  /** The key dates it was made with, once they changed. */
+  original?: Record<string, string>;
+  /** Its own copy of the steps, once a change made one. */
+  items?: TemplateTask[];
+  original_finish?: string | null;
+  /** Steps left out, newest state. */
+  trashed?: Task[];
+  changes?: DemoRunChange[];
+  revision?: string;
 }[] = [
   {
     initiative_id: DEMO_PROJECT_SECTION_LAUNCH,
@@ -2454,6 +2514,137 @@ export const demoProjectSectionTemplateRuns: {
 ];
 
 // ---------------------------------------------------------------------------
+// Work under way from the Website build template: discovery took three days
+// longer, the content came early, and the review date was agreed by hand.
+// ---------------------------------------------------------------------------
+interface DemoSite {
+  project: string;
+  name: string;
+  description: string;
+  /** The careers site, say: what its steps call it. */
+  site: string;
+  /** Days ago it kicked off. */
+  ago: number;
+  status?: ProjectSection['status'];
+  health?: ProjectSection['health'];
+  sort_order: number;
+}
+interface DemoSiteWork {
+  work: ReturnType<typeof workCalendar>;
+  /** Done this many working days after (or before) it was due. */
+  finished: (key: string, days?: number) => void;
+  /** Given a new date this many working days later, and why. */
+  later: (key: string, days: number, delay?: ChangeTemplateRunInput['delay']) => void;
+  started: (...keys: string[]) => void;
+  /** Someone else is on it too. */
+  shared: (key: string, people: string[]) => void;
+}
+const demoSites: ProjectSection[] = [];
+const REASON = (n: number) => `de1a7000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+function demoSite({ project, name, description, site, ago, status = 'active', health = 'on_track', sort_order }: DemoSite, play: (work: DemoSiteWork) => void) {
+  const n = demoSites.length;
+  const section: ProjectSection = {
+    id: `1d1d1d1d-${String(5 + n).padStart(4, '0')}-4000-8000-${String(5 + n).padStart(12, '0')}`, project_id: project, name, description, owner_member_id: TM1, owner_group_id: null, status, health,
+    start_date: null, target_date: null, sort_order, created_by: TM1, created_at: daysAgo(ago), updated_at: daysAgo(1),
+  };
+  demoSites.push(section);
+  const template = demoTaskTemplates.find(t => t.id === DEMO_TEMPLATE_WEBSITE)!;
+  const work = workCalendar(MONDAY_TO_FRIDAY);
+  const kickoff = work.isWorkday(dayFromNow(-ago)) ? dayFromNow(-ago) : work.after(dayFromNow(-ago), 1)!;
+  const roleMembers = { lead: TM1, designer: TM3, writer: TM2, developer: TM4 };
+  const { dates } = runDatesOf(template, {}, MONDAY_TO_FRIDAY);
+  const { plan, finish, target } = planStart(template.items, template.key_dates!, { keyDates: { kickoff }, values: { site }, runnerId: TM1, roleMembers, ...dates });
+  Object.assign(section, { start_date: kickoff, target_date: target });
+  const runId = DEMO_TEMPLATE_WEBSITE.slice(0, 32) + String(n).padStart(4, '0');
+  const ids = new Map(plan.flatMap(task => [task, ...task.subtasks]).map((task, i) => [task.key as string, `e5e5e5e5-0102-4000-8000-${String(100 + n * 20 + i).padStart(12, '0')}`]));
+  const task = (step: (typeof plan)[number] | (typeof plan)[number]['subtasks'][number], order: number, parent: string | null): Task => ({
+    id: ids.get(step.key as string)!, project_id: project, parent_task_id: parent, initiative_id: section.id, template_run_id: runId,
+    title: step.title, description: step.description, status: 'todo', priority: step.priority, assignee_ids: step.assignee_id ? [step.assignee_id] : [],
+    due_date: step.due_date, start_date: step.start_date ?? null, buffer_days: 0, milestone: step.milestone ?? false, tags: step.tags, comments: [], acceptance_criteria: [],
+    blocked_by_ids: ('depends_on' in step ? step.depends_on ?? [] : []).flatMap(key => ids.get(key) ?? []), sort_order: order, completed_at: null, finished_on: null,
+    created_by: TM1, created_at: daysAgo(ago), updated_at: daysAgo(1),
+  } as unknown as Task);
+  let tasks = plan.flatMap((step, order) => [task(step, order, null), ...step.subtasks.map((subtask, i) => task(subtask, i, ids.get(step.key as string)!))]);
+  const entry: (typeof demoProjectSectionTemplateRuns)[number] = {
+    initiative_id: section.id, project_id: project, run_name: name, values: { site }, role_members: roleMembers, dates, original_finish: finish,
+    run: {
+      run_id: runId, template_id: DEMO_TEMPLATE_WEBSITE, template_name: template.name, run_by_name: 'Sarah Chen', created_at: daysAgo(ago),
+      key_dates: [{ key: 'kickoff', label: 'Kickoff', date: kickoff, main: true }],
+    },
+    tasks: plan.flatMap(step => [step, ...step.subtasks]).map(step => ({ task_id: ids.get(step.key as string)!, item_key: step.key as string, planned_due_date: step.due_date, planned_start_date: step.start_date ?? null })),
+  };
+  const context = () => ({
+    tasks, template, section, projectName: demoProjects.find(p => p.id === project)?.name ?? null, nameOf: (id: string) => demoTeam.find(m => m.id === id)?.name ?? null, me: TM1, today: dayFromNow(0),
+  });
+  const change = (input: ChangeTemplateRunInput, kind: 'change' | 'finished', at: string) => {
+    const before = entry.changes?.length ?? 0;
+    const written = demoChangeRun(entry, context(), input, kind);
+    if (written.apply) tasks = written.apply(tasks);
+    if (written.section) Object.assign(section, written.section);
+    if ((entry.changes?.length ?? 0) > before) entry.changes![0].entry = { ...entry.changes![0].entry, created_at: at };
+  };
+  const dueOf = (key: string) => tasks.find(t => t.id === ids.get(key))!.due_date!;
+  const edit = (key: string, patch: Partial<Task>) => { tasks = tasks.map(t => (t.id === ids.get(key) ? { ...t, ...patch } : t)); };
+  play({
+    work,
+    finished: (key, days = 0) => {
+      const due = dueOf(key);
+      const on = days ? (days > 0 ? work.after(due, days) : work.before(due, -days))! : due;
+      edit(key, { status: 'done', finished_on: on, completed_at: `${on}T15:00:00Z` });
+      change({ steps: [{ step: key, finished_on: on }] }, 'finished', `${on}T15:00:00Z`);
+    },
+    later: (key, days, delay) => change({ steps: [{ step: key, due_date: work.after(dueOf(key), days)! }], ...(delay ? { delay } : {}) }, 'change', daysAgo(1)),
+    started: (...keys) => keys.forEach(key => edit(key, { status: 'in_progress' })),
+    shared: (key, people) => edit(key, { assignee_ids: people }),
+  });
+  demoTasks.push(...(tasks as unknown as DemoTask[]));
+  demoProjectSectionTemplateRuns.push(entry);
+}
+
+demoSite({ project: P_CREST, name: 'Website build: careers site', description: 'A careers site for Crest, with design, content and hosting side by side.', site: 'the careers site', ago: 28, sort_order: 3 }, ({ finished, later, started, shared }) => {
+  finished('discovery', 3);
+  finished('hosting');
+  finished('content', -2);
+  finished('wireframes');
+  later('review', 2, { reason_id: REASON(2), waiting_on: { name: 'The client' }, details: 'Away until then.' });
+  started('design', 'writing');
+  // The home page is late, and Sarah is helping with it: My Tasks asks for its new date.
+  shared('design_home', [TM3, TM1]);
+});
+demoSite({ project: P_BLOOM, name: 'Website build: help center', description: 'Answers for Bloomwell patients, in one place.', site: 'the help center', ago: 7, sort_order: 10 }, ({ finished, started }) => {
+  finished('discovery', -1);
+  started('wireframes', 'content');
+});
+demoSite({ project: 'c3c3c3c3-0003-4000-8000-000000000003', name: 'Website build: developer docs', description: 'Guides and reference for people building on NeoForge.', site: 'the developer docs', ago: 21, health: 'at_risk', sort_order: 10 }, ({ finished, later, started }) => {
+  finished('discovery');
+  finished('hosting', 2);
+  finished('wireframes');
+  finished('content');
+  later('design_home', 6, { reason_id: REASON(4), waiting_on: { member_id: TM2 } });
+  later('design', 4, { reason_id: REASON(7), waiting_on: { name: 'NeoForge product team' } });
+  later('writing', 4, { reason_id: REASON(2), waiting_on: { name: 'The client' } });
+  started('design', 'writing');
+});
+demoSite({ project: P_CREST, name: 'Website build: investor site', description: 'On hold until the annual report is out.', site: 'the investor site', ago: 35, status: 'paused', health: null, sort_order: 4 }, ({ finished }) => {
+  finished('discovery', 1);
+  finished('hosting');
+});
+demoSite({ project: P_BLOOM, name: 'Website build: landing page', description: 'One page for the spring campaign.', site: 'the landing page', ago: 95, status: 'done', health: null, sort_order: 11 }, ({ finished }) => {
+  finished('discovery');
+  finished('hosting');
+  finished('content', 4);
+  finished('wireframes');
+  finished('design_home');
+  finished('design_inner', 2);
+  finished('design', 2);
+  finished('writing');
+  finished('build', -3);
+  finished('review');
+  finished('go_live');
+  finished('handover');
+});
+
+// ---------------------------------------------------------------------------
 // PROJECT_SECTIONS (Crest Financial Rebrand): bodies of work with their own board and log
 // ---------------------------------------------------------------------------
 export const demoProjectSections: ProjectSection[] = [
@@ -2481,6 +2672,7 @@ export const demoProjectSections: ProjectSection[] = [
     owner_member_id: TM1, owner_group_id: null, status: 'active', health: 'on_track',
     start_date: LAUNCH_KEY_DATES.kickoff, target_date: LAUNCH_KEY_DATES.launch, sort_order: 0, created_by: TM1, created_at: daysAgo(8), updated_at: daysAgo(1),
   },
+  ...demoSites,
 ];
 
 const demoEntry = (entry: Omit<ProjectSectionEntry, 'project_id' | 'updated_at' | 'resolved_at' | 'resolved_by' | 'task_id' | 'status'>
@@ -2569,6 +2761,12 @@ for (const item of sampleDates) {
   task.baseline_due = item.number === '0005' ? scheduleToday : task.due_date;
   task.blocked_by_ids = item.after ? [sampleTaskId(item.after)] : [];
   task.milestone = !!item.milestone;
+}
+{
+  // The print run around its one task above: planned a day sooner, five days before the printer's deadline.
+  const print = demoProjectSectionTemplateRuns.find(entry => entry.run.template_id === DEMO_TEMPLATE_PRINT)!;
+  print.tasks = print.tasks.map(link => ({ ...link, planned_due_date: addDays(scheduleToday, 3) }));
+  print.run.key_dates = print.run.key_dates.map(keyDate => ({ ...keyDate, date: addDays(scheduleToday, keyDate.main ? 15 : 8) }));
 }
 const PAYROLL_RULE: Recurrence = { freq: 'monthly', interval: 1, month_day: 1 };
 const PAYROLL_START = `${addDays(scheduleToday, -100).slice(0, 8)}01`;

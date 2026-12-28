@@ -1,5 +1,6 @@
 'use client';
 
+import { DelayedPill } from '@/components/delays/DelayedPill';
 import { Pill } from '@/components/ui/Pill';
 import { Task } from '@/lib/types';
 import { useApp } from '@/lib/store';
@@ -179,6 +180,8 @@ export function TaskRow({ task, showStatus, priorityColumn = true, updatedColumn
               </Pill>
             )}
 
+            <DelayedPill task={task} />
+
             <TaskDates task={task} />
 
             {subtasks.total > 0 && (
@@ -334,13 +337,13 @@ export function TaskRowDesktop({ task, showStatus, priorityColumn = true, update
           </button>
         </h3>
         {parent && (
-          <span className="min-w-0 truncate text-xs text-zinc-500">
+          <span className="min-w-0 shrink-[4] truncate text-xs text-zinc-500">
             <span className="sr-only">Subtask of </span><span aria-hidden="true">in </span>{parent.title}
           </span>
         )}
         {showStatus && <StatusBadge status={task.status} />}
-        {!showStatus && projectSectionName && !parent && <ProjectSectionTag name={projectSectionName} className="flex-shrink max-w-[180px]" />}
-        <span className="min-w-0 flex-shrink"><UnreadLabel task={task} /></span>
+        {!showStatus && projectSectionName && !parent && <ProjectSectionTag name={projectSectionName} className="shrink-[4] max-w-[180px]" />}
+        <span className="min-w-4 shrink-[30] empty:hidden"><UnreadLabel task={task} /></span>
         {isBlocked && (
           <Tooltip content="Blocked by another task">
             <Pill tone="waiting">
@@ -348,6 +351,7 @@ export function TaskRowDesktop({ task, showStatus, priorityColumn = true, update
             </Pill>
           </Tooltip>
         )}
+        <DelayedPill task={task} className="flex-shrink-0" />
         {showSpecChip && (
           <Tooltip content="Needs spec: meant for the dev agent, spec not written yet">
             <span role="img" aria-label="Needs spec" className="inline-flex flex-shrink-0">
@@ -386,7 +390,7 @@ export function TaskRowDesktop({ task, showStatus, priorityColumn = true, update
         {task.tags.slice(0, 2).map(tag => (
           <span
             key={tag}
-            className="px-1.5 py-0.5 text-[11px] bg-white/[0.06] text-zinc-400 rounded flex-shrink-0 truncate max-w-[80px]"
+            className="px-1.5 py-0.5 text-[11px] bg-white/[0.06] text-zinc-400 rounded min-w-7 shrink-[10] truncate max-w-[80px]"
           >
             {tag}
           </span>

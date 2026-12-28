@@ -26,7 +26,7 @@ const nonempty = (value: unknown) => Array.isArray(value) && value.length > 0;
 // private replies and discovery. Their normal route guards still apply.
 allow([],
   'GET agents/me/status', 'GET agents/me/assistant-receipts/:', 'POST agents/me/assistant-receipts/:/withdraw', 'GET agents/me/context', 'PUT agents/me/assistant-support', 'PUT agents/me/assistant-routines/:/outcome', 'GET mcp/tools',
-  'GET workspace/projects-mode', 'GET groups', 'GET groups/:', 'GET groups/:/members',
+  'GET workspace/projects-mode', 'GET workspace/working-days', 'GET groups', 'GET groups/:', 'GET groups/:/members',
   'GET ai-budgets/mine', 'POST agents/heartbeat', 'POST agent-activities',
   'GET agents/runs', 'GET agents/runs/:', 'GET agents/runs/:/tree', 'POST agents/runs', 'PATCH agents/runs/:', 'POST agents/runs/:/finish',
   'GET notifications', 'GET notifications/:', 'PATCH notifications/:', 'GET notifications/groups',
@@ -134,7 +134,14 @@ function templateRun(body: Body) {
   return ['templates.read', 'tasks.create', 'tasks.assign', 'subtasks.edit', ...(body.create_initiative ? ['sections.edit'] : [])];
 }
 allow(templateRun, 'POST task-templates/:/run', 'POST task-templates/:/drafts');
-allow(['templates.read', 'tasks.edit'], 'POST task-templates/runs/:/reflow');
+allow(['templates.read'], 'GET task-templates/runs', 'GET task-templates/runs/:', 'GET task-templates/runs/:/changes', 'GET template-groups', 'GET template-groups/:');
+allow(['templates.edit'], 'POST template-groups', 'PATCH template-groups/:', 'POST template-groups/:/restore', 'PUT task-templates/:/group');
+allow(['templates.read', 'tasks.edit'], 'POST task-templates/runs/:/reflow', 'POST task-templates/runs/:/changes/:/undo');
+allow((body) => ['templates.read', 'tasks.edit', ...(body.roles ? ['tasks.assign' as const] : [])], 'POST task-templates/runs/:/change');
+allow(['templates.read', 'tasks.edit'], 'PUT task-templates/runs/:/changes/:/delay');
+allow(['tasks.read'], 'GET delay-reasons', 'GET tasks/:/delays', 'GET delays', 'GET delays/:', 'GET delays/report');
+allow(['tasks.edit'], 'POST tasks/:/delays', 'POST delays/:/correct');
+allow(['templates.edit'], 'POST delay-reasons', 'PATCH delay-reasons/:', 'PATCH delay-reasons/settings');
 allow(['schedules.read'], 'GET schedules', 'GET schedules/:', 'GET schedules/:/occurrences', 'GET tasks/:/repeat', 'GET task-templates/:/schedules', 'GET projects/:/schedule');
 allow(['recurring.edit', 'tasks.create', 'tasks.assign', 'subtasks.edit'], 'PUT tasks/:/repeat');
 allow((body) => ['schedules.edit', ...templateRun(body)], 'POST task-templates/:/schedules');

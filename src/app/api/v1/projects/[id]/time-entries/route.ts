@@ -197,7 +197,7 @@ export const POST = withApi(async ({ supabase, params, body, apiKeyId, teamMembe
   }
 
   await releaseCopy();
-  // A person has one running timer: starting this one pauses the other.
+  // Without time.run_several a person has one running timer: starting this one pauses the other.
   const paused = isTimer ? await keepOneRunning(supabase, entry.member_id) : [];
 
   const uniqueTaskIds = [...new Set(taskIds)];

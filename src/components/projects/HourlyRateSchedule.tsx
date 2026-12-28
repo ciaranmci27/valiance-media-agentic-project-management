@@ -56,7 +56,7 @@ export function localMidnightIso(dateKey: string, timezone?: string): string {
   return new Date(year, month - 1, day, 0, 0, 0, 0).toISOString();
 }
 
-function displayDate(iso: string, timezone?: string): string {
+export function displayDate(iso: string, timezone?: string): string {
   return new Date(iso).toLocaleDateString(appLocale(), {
     month: 'short', day: 'numeric', year: 'numeric',
     ...(timezone ? { timeZone: timezone } : {}),
@@ -120,7 +120,7 @@ export function HourlyRateSchedule({ projectId, fallbackRate, today, timezone, i
   return (
     <div className="space-y-4">
       {!disabled && (
-        <div className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]">
+        <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
           <DateInput label="Starts on" value={effectiveDate} onChange={setEffectiveDate} />
           <NumberInput
             label="New client rate"

@@ -16,10 +16,13 @@ import { useUndoTrash } from '@/components/projects/useUndoTrash';
 import { useAskAiAction } from '@/components/chat/useAskAi';
 import { Avatar, AvatarGroup } from '@/components/ui/Avatar';
 import { PriorityBadge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
 import { DateInput, useDateInputTrigger } from '@/components/ui/inputs/DateInput';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { Tooltip } from '@/components/ui/Tooltip';
+import { DelayedPill } from '@/components/delays/DelayedPill';
+import { NewDatePanel } from '@/components/delays/NewDatePanel';
 import { useSubtaskMenuActions } from './MakeSubtaskDialog';
 import { SUBTASK_STATUS_RING } from './SubtaskRing';
 import { PickField } from './TaskFields';
@@ -34,6 +37,8 @@ interface SubtaskRowProps {
   context?: string;
   showPriority?: boolean;
   review?: () => void;
+  /** Late in started work: a button that asks for its new date. */
+  redate?: boolean;
 }
 
 const controlSize = 'min-h-9 min-w-8 pointer-coarse:min-h-10 pointer-coarse:min-w-10';
@@ -58,7 +63,7 @@ function BoardDateMenu({ dateLabel, actions, ...menu }: {
   );
 }
 
-export function SubtaskRow({ task, parent, onOpen, className = '', board = false, unread, context, showPriority, review }: SubtaskRowProps) {
+export function SubtaskRow({ task, parent, onOpen, className = '', board = false, unread, context, showPriority, review, redate }: SubtaskRowProps) {
   const { allTasks, team, getProject, updateTask, deleteTask, taskUnread } = useApp();
   const { access, teamMemberId } = useAuth();
   const warm = useTaskWarmer();
@@ -72,6 +77,8 @@ export function SubtaskRow({ task, parent, onOpen, className = '', board = false
   const [draft, setDraft] = useState<string | null>(null);
   const title = useRef<HTMLButtonElement>(null);
   const [saving, setSaving] = useState(false);
+  /** A step of started work getting later: what moves with it, and why, before it is saved. */
+  const [newDate, setNewDate] = useState<{ due?: string } | null>(null);
   const ask = useAskAiAction(task);
   const move = useSubtaskMenuActions(task, rights.edit);
   const actions: RowAction[] = [
@@ -121,13 +128,16 @@ export function SubtaskRow({ task, parent, onOpen, className = '', board = false
   const dateProps = {
     compact: { label: date }, clearable: true, disabled: saving,
     minDate: task.start_date || undefined, value: task.due_date || '',
-    onChange: (value: string) => void save({ due_date: value || null }),
+    onChange: (value: string) => {
+      if (task.template_run_id && !done && task.due_date && value > task.due_date.slice(0, 10)) setNewDate({ due: value });
+      else void save({ due_date: value || null });
+    },
   };
   return (
     <div className={`@container min-w-0 rounded-lg hover:bg-white/[0.03] ${className}`} aria-busy={saving}>
       {readiness.dialog}
       <div className="flex flex-wrap items-center px-0.5">
-        <div className="flex min-w-0 flex-[1_1_5.5rem] items-center">
+        <div className={`flex min-w-0 items-center ${board ? 'flex-[1_1_5.5rem]' : 'flex-[1_1_10rem]'}`}>
           <Tooltip content={details} className="shrink-0">
             <button
               type="button"
@@ -191,6 +201,8 @@ export function SubtaskRow({ task, parent, onOpen, className = '', board = false
         </div>
         <div className="ml-auto flex max-w-full flex-wrap items-center justify-end">
           {review && <button type="button" className={`min-h-10 px-1 text-xs text-brand-300 ${focus}`} onClick={review}>Review</button>}
+          <DelayedPill task={task} className="mr-1" />
+          {redate && task.template_run_id && overdue && rights.edit && <Button variant="secondary" aria-label={`Set a new date for ${task.title}`} className="mr-1" onClick={() => setNewDate({})}>Set new date</Button>}
           {showPriority && <PriorityBadge priority={task.priority} />}
           {!board && (rights.edit ? (
             <DateInput {...dateProps} title={due} ariaLabel={`${task.title}, ${due}`} inputClassName={`${controlSize} ${dateClass}`} />
@@ -226,6 +238,7 @@ export function SubtaskRow({ task, parent, onOpen, className = '', board = false
         </div>
       </div>
       {move.dialog}
+      {newDate && <NewDatePanel task={task} due={newDate.due} onClose={() => setNewDate(null)} />}
     </div>
   );
 }

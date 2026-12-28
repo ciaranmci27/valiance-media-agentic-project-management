@@ -10,13 +10,14 @@ import { ApiError } from './errors';
  * never do (20261204000000_home_project.sql).
  */
 
-const missingSchema = (error: { code?: string; message?: string } | null) =>
+/** business_settings (or its table) lacks the column: the database is behind the app. */
+export const missingBusinessColumn = (error: { code?: string; message?: string } | null) =>
   !!error && (['42703', 'PGRST204', '42P01', 'PGRST205'].includes(error.code ?? '') || /does not exist|schema cache/i.test(error.message ?? ''));
 
 async function homeRow(service: SupabaseClient): Promise<{ id: string; name: string } | null> {
   const { data, error } = await service.from('projects').select('id, name').eq('is_home', true).is('deleted_at', null).maybeSingle();
   if (error) {
-    if (missingSchema(error)) return null;
+    if (missingBusinessColumn(error)) return null;
     throw error;
   }
   return (data as { id: string; name: string } | null) ?? null;
@@ -25,7 +26,7 @@ async function homeRow(service: SupabaseClient): Promise<{ id: string; name: str
 export async function readProjectsMode(service: SupabaseClient): Promise<ProjectsModeView> {
   const { data, error } = await service.from('business_settings').select('projects_mode').limit(1).maybeSingle();
   if (error) {
-    if (missingSchema(error)) return { ready: false, mode: DEFAULT_PROJECTS_MODE, home_in_use: false, home_project: null };
+    if (missingBusinessColumn(error)) return { ready: false, mode: DEFAULT_PROJECTS_MODE, home_in_use: false, home_project: null };
     throw error;
   }
   const mode = parseProjectsMode((data as { projects_mode?: unknown } | null)?.projects_mode);
@@ -43,7 +44,7 @@ export async function setProjectsMode(service: SupabaseClient, mode: ProjectsMod
   if (!row) throw new ApiError(409, 'CONFLICT', 'The workspace settings row is missing. Finish setup first.');
   const { error } = await service.from('business_settings').update({ projects_mode: mode }).eq('id', (row as { id: string }).id);
   if (error) {
-    if (missingSchema(error)) throw new ApiError(409, 'MIGRATION_REQUIRED', 'Run the latest database migration first.', { reason: 'migration_required' });
+    if (missingBusinessColumn(error)) throw new ApiError(409, 'MIGRATION_REQUIRED', 'Run the latest database migration first.', { reason: 'migration_required' });
     throw error;
   }
   return readProjectsMode(service);

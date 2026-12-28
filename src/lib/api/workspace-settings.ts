@@ -31,7 +31,7 @@ import { ApiError, badRequest } from './errors';
 /** What a write records in the audit log, beside who and how. */
 export interface SettingsAudit {
   method: 'PUT' | 'PATCH';
-  entity_type: 'workspace_modules' | 'workspace_brand' | 'workspace_region';
+  entity_type: 'workspace_modules' | 'workspace_brand' | 'workspace_region' | 'business_settings';
   request_body: unknown;
   before_snapshot: unknown;
   after_snapshot: unknown;

@@ -83,6 +83,17 @@ export const WORKSPACE_ENDPOINTS: EndpointDoc[] = [
     ],
   },
   {
+    method: 'GET', path: '/api/v1/workspace/working-days', group: 'Workspace', scopes: ['projects.read'],
+    description: 'Settings > Workspace > Working days: what project and template dates follow until a project has a schedule_calendar of its own. Answers { ready, calendar: { weekdays, holidays, day_off } } with calendar null until someone sets it (Monday to Friday, no holidays). MCP: get_working_days.',
+  },
+  {
+    method: 'PUT', path: '/api/v1/workspace/working-days', group: 'Workspace', scopes: OWNER,
+    description: `Replaces the workspace's working days. No task moves: new dates follow them, and a run's dates change only when someone updates them. ${OWNER_NOTE} An agent key answers 403 people_only. Answers as GET. MCP: set_working_days.`,
+    body: [
+      { name: 'calendar', type: 'object|null', required: true, description: 'weekdays (one to seven distinct integers, Sunday 0 through Saturday 6), holidays (up to 366 YYYY-MM-DD dates) and day_off (next, previous, keep or null: where a date a template works out goes when it lands on a day off; null means next where steps have date rules). Null goes back to Monday to Friday.' },
+    ],
+  },
+  {
     method: 'GET', path: '/api/v1/projects/:id/schedule', group: 'Tasks', scopes: ['tasks.read'],
     description: 'Read a task’s date changes and delays in this project, newest first. Each event includes recorded_at, kind (dates, delay or resolved), note, previous_start, previous_due, start_date and due_date. MCP tool get_task_schedule_history takes project_id and task_id.',
     queryParams: [

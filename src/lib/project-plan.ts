@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { calendarDate } from './schemas/shared';
+import { projectDays, type WorkspaceDays } from './working-days';
 import { defaultCalendar, previewSchedule, type ScheduleCalendar, type ScheduleTask } from './project-scheduling';
 
 const date = calendarDate.nullable();
@@ -24,8 +25,8 @@ export const scheduleAction = z.discriminatedUnion('action', [
 export type PlanRequest = z.output<typeof scheduleRequest>;
 export type Snapshot = { calendar: ScheduleCalendar | null; tasks: ScheduleTask[] };
 
-export function presentPlan(state: Snapshot, change: Exclude<PlanRequest, {action:'undo'}>['change']) {
-  const calendar = state.calendar ?? defaultCalendar;
+export function presentPlan(state: Snapshot, change: Exclude<PlanRequest, {action:'undo'}>['change'], workspace: WorkspaceDays | null) {
+  const calendar = projectDays(state.calendar, workspace) ?? defaultCalendar;
   const { moves, conflicts } = previewSchedule(state.tasks, change, calendar);
   const byId = new Map(state.tasks.map(task => [task.id, task]));
   const rows = moves.flatMap(move => {

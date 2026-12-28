@@ -164,7 +164,8 @@ export function safeNotificationLink(link: unknown): string | null {
   if (!trimmed || trimmed.length > NOTIFICATION_LINK_MAX) return null;
   if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return null;
   if (/[\\\u0000-\u001f\u007f]/.test(trimmed)) return null;
-  return trimmed;
+  // Templates moved out of Settings: a notice from before opens the same thing on its own page.
+  return trimmed.replace(/^\/settings\/templates(?=$|[?#])/, '/templates');
 }
 
 /** Who a notification says it is from: a person, an agent, or the app itself. */

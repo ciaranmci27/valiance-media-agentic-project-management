@@ -156,26 +156,15 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
     assert(chat.y + chat.height <= apps.y && apps.y + apps.height <= keys.y, 'Connection cards stack on phones');
     assert(apps.height < viewport.height / 2, 'An empty card stays compact on phones');
   }
-  // A phone keeps the tabs that fit in the row, the open one always, and lists the rest under More.
-  const more = page.getByRole('tablist', { name: / sections$/ }).getByRole('button', { name: 'More', exact: true });
+  // Every tab is in the row at every width: a phone swipes to the rest.
+  const strip = page.getByRole('tablist', { name: / sections$/ });
   const five = ['Overview', 'Abilities', 'Profile', 'Connections', 'Settings'];
-  const tabs = async () => {
-    const names = await page.getByRole('tablist', { name: / sections$/ }).getByRole('tab').allInnerTexts();
-    if (await more.count()) {
-      await more.click();
-      await page.getByRole('menuitem').first().waitFor();
-      names.push(...await page.getByRole('menuitem').allInnerTexts());
-      await page.keyboard.press('Escape');
-    }
-    return names.map(name => name.trim()).sort((a, b) => five.indexOf(a) - five.indexOf(b));
-  };
+  const tabs = async () => (await strip.getByRole('tab').allInnerTexts()).map(name => name.trim());
   const openTab = async (name: string) => {
-    if (!await tab(name).count()) {
-      await more.click();
-      await page.getByRole('menuitem', { name, exact: true }).click();
-    } else await tab(name).click();
+    await tab(name).click();
     await page.getByRole('tab', { name, exact: true, selected: true }).waitFor();
   };
+  assert.equal(await strip.getByRole('button', { name: 'More', exact: true }).count(), 0);
   assert.deepEqual(await tabs(), five);
   await openTab('Settings');
   await page.locator('#access-keys').waitFor();

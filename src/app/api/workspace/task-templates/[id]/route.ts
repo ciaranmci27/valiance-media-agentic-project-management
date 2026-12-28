@@ -11,11 +11,12 @@ export async function GET(request: Request, { params }: Params) {
   return workspaceRoute(request, async ({ service, caller }) => getTemplate(service, caller, (await params).id));
 }
 
-/** Changes a template: only what is sent; arrays replaced whole (as for creating it, in its scope). */
+/** Changes a template: only what is sent; arrays replaced whole (as for creating it, in its scope). autosave: its page saves as someone types. */
 export async function PATCH(request: Request, { params }: Params) {
   return workspaceRoute(request, async ({ service, caller }) => {
     const body = await readWorkspaceBody(request, z.record(z.string(), z.unknown()));
-    return (await updateTemplate(service, caller, (await params).id, body)).template;
+    const { autosave, ...change } = body;
+    return (await updateTemplate(service, caller, (await params).id, change, { autosaved: autosave === true })).template;
   });
 }
 

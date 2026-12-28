@@ -291,6 +291,7 @@ function TabsBlock() {
   return (
     <Block title="Tabs and filters" components="Tabs, SubNav, FilterButton" rule="Rule 3">
       <Tabs<TabKey>
+        inset
         label="Project sections"
         idPrefix="design"
         active={tab}

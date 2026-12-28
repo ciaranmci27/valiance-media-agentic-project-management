@@ -70,6 +70,7 @@ const EXPECTED: Record<string, string> = {
   'GET /api/v1/projects/[id]/initiatives': 'projects.read',
   'POST /api/v1/projects/[id]/initiatives': 'initiatives.manage',
   'GET /api/v1/projects/[id]/initiatives/[initiativeId]': 'projects.read',
+  'GET /api/v1/projects/[id]/initiatives/[initiativeId]/template': 'projects.manage,templates.manage',
   'PATCH /api/v1/projects/[id]/initiatives/[initiativeId]': 'initiatives.manage',
   'DELETE /api/v1/projects/[id]/initiatives/[initiativeId]': 'initiatives.manage,projects.manage',
   'GET /api/v1/projects/[id]/initiatives/[initiativeId]/entries': 'initiatives.read',

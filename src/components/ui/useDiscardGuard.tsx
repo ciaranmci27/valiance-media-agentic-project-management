@@ -1,8 +1,9 @@
 'use client';
 
-import { whenSavesSettle } from './pending-saves';
-import { useEffect, useEffectEvent, useState } from 'react';
+import { leaveField, whenSavesSettle } from './pending-saves';
+import { useEffect, useEffectEvent, useId, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { guardHistory, leaveHistory } from '@/lib/history-guard';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
 /**
@@ -13,33 +14,39 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
  * `requestClose`.
  *
  * A form that is a screen of its own rather than a panel (a project's Settings
- * tab) passes `{ links: true }`: following an in-app link while it has edits
- * asks through the same dialog, and Discard goes on to that link.
+ * tab) passes `{ links: true }`: following an in-app link, or going Back, while
+ * it has edits asks through the same dialog, and Discard goes on from there.
+ * `address: true` is for one the address itself opens (?task=): Back on the
+ * same page closes it, so that asks too.
  */
 export function useDiscardGuard(
   dirty: boolean,
   onClose: () => void,
   message = 'Your edits are not saved. Discarding them cannot be undone.',
-  { links = false, onDiscard, autoSave = false }: { links?: boolean; onDiscard?: () => void; autoSave?: boolean } = {},
+  { links = false, address = false, onDiscard, autoSave = false }: { links?: boolean; address?: boolean; onDiscard?: () => void; autoSave?: boolean } = {},
 ) {
   const router = useRouter();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   // The in-app link a guarded click was going to, followed on Discard.
   const [leaveTo, setLeaveTo] = useState<string | null>(null);
+  // Back and Forward: how far they were going.
+  const guardId = useId();
+  const [steps, setSteps] = useState<number | null>(null);
 
-  // A normal link waits through typing delays and outstanding writes. Invalid
-  // or failed edits still require a deliberate decision before leaving.
-  const continueTo = useEffectEvent((href: string) => {
-    if (dirty) setConfirmDiscard(true);
-    else {
-      setLeaveTo(null);
-      router.push(href);
-    }
+  // A normal link, Back and Forward wait through typing delays and outstanding
+  // writes. Invalid or failed edits still require a deliberate decision before leaving.
+  const goOn = useEffectEvent(() => {
+    if (dirty) { setConfirmDiscard(true); return; }
+    setLeaveTo(null);
+    setSteps(null);
+    if (steps !== null) leaveHistory(guardId, steps);
+    else if (leaveTo) router.push(leaveTo);
   });
+  const leaving = leaveTo !== null || steps !== null;
   useEffect(() => {
-    if (!autoSave || !leaveTo || confirmDiscard) return;
-    const cancel = () => setLeaveTo(null);
-    const stop = whenSavesSettle(() => continueTo(leaveTo));
+    if (!autoSave || !leaving || confirmDiscard) return;
+    const cancel = () => { setLeaveTo(null); setSteps(null); };
+    const stop = whenSavesSettle(() => goOn());
     // New input supersedes a navigation that is waiting on a slow save.
     document.addEventListener('pointerdown', cancel, true);
     document.addEventListener('keydown', cancel, true);
@@ -48,7 +55,7 @@ export function useDiscardGuard(
       document.removeEventListener('pointerdown', cancel, true);
       document.removeEventListener('keydown', cancel, true);
     };
-  }, [autoSave, leaveTo, confirmDiscard]);
+  }, [autoSave, leaving, leaveTo, steps, confirmDiscard]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -70,12 +77,25 @@ export function useDiscardGuard(
       if (url.origin !== window.location.origin || url.pathname === window.location.pathname) return;
       e.preventDefault();
       e.stopPropagation();
+      setSteps(null);
       setLeaveTo(`${url.pathname}${url.search}${url.hash}`);
-      if (!autoSave) setConfirmDiscard(true);
+      if (autoSave) leaveField();
+      else setConfirmDiscard(true);
     };
     document.addEventListener('click', onClick, true);
     return () => document.removeEventListener('click', onClick, true);
   }, [links, dirty, autoSave]);
+
+  // Back and Forward ask the same way.
+  useEffect(() => {
+    if (!links || !dirty) return;
+    return guardHistory(guardId, (by) => {
+      setLeaveTo(null);
+      setSteps(by);
+      if (autoSave) leaveField();
+      else setConfirmDiscard(true);
+    }, address);
+  }, [links, address, dirty, autoSave, guardId]);
 
   const requestClose = () => {
     if (dirty) setConfirmDiscard(true);
@@ -85,10 +105,11 @@ export function useDiscardGuard(
   const dialog = (
     <ConfirmDialog
       isOpen={confirmDiscard}
-      onClose={() => { setConfirmDiscard(false); setLeaveTo(null); }}
+      onClose={() => { setConfirmDiscard(false); setLeaveTo(null); setSteps(null); }}
       onConfirm={() => {
         onDiscard?.();
-        if (leaveTo) router.push(leaveTo);
+        if (steps !== null) leaveHistory(guardId, steps);
+        else if (leaveTo) router.push(leaveTo);
         else onClose();
       }}
       title="Discard changes?"

@@ -9,7 +9,7 @@ import { createClient } from '@/lib/supabase/client';
 import { saveProjectRetainer } from '@/lib/supabase/queries';
 
 const CHOICES: Array<{ value: BillingStart; label: string; amount: string; help: string }> = [
-  { value: 'none', label: 'Not billed', amount: '', help: 'Time on it is internal. You can change this later.' },
+  { value: 'none', label: 'Not billed', amount: '', help: 'Time on it is non-billable. You can change this later.' },
   { value: 'hourly', label: 'By the hour', amount: 'Client rate per hour', help: 'You add tracked hours to invoices. Drafts can be set to happen on their own later.' },
   { value: 'fee', label: 'A regular fee', amount: 'Monthly fee', help: 'An invoice is drafted every month. You send it.' },
   { value: 'fixed', label: 'A fixed price', amount: 'Price before tax', help: 'You make the invoices. The Billing tab shows what is left.' },

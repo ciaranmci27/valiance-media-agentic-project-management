@@ -132,7 +132,11 @@ tag(2, 'suggest or review tasks', 'POST /task-suggestions', 'PATCH /task-suggest
   'POST /task-suggestions/bulk-reject');
 tag(2, 'run or plan templates', 'POST /task-templates', 'PATCH /task-templates/{id}', 'POST /task-templates/{id}/run', 'POST /task-templates/{id}/drafts',
   'POST /task-templates/{id}/schedules', 'POST /task-templates/drafts/{draftId}/approve', 'POST /task-templates/drafts/{draftId}/reject',
-  'POST /task-templates/runs/{runId}/reflow', 'PATCH /schedules/{id}');
+  'POST /task-templates/runs/{runId}/reflow', 'POST /task-templates/runs/{runId}/change', 'POST /task-templates/runs/{runId}/changes/{changeId}/undo',
+  'PUT /task-templates/runs/{runId}/changes/{changeId}/delay', 'POST /tasks/{id}/delays', 'POST /delays/{id}/correct',
+  'POST /delay-reasons', 'PATCH /delay-reasons/{id}', 'PATCH /delay-reasons/settings',
+  'POST /template-groups', 'PATCH /template-groups/{id}', 'POST /template-groups/{id}/restore', 'PUT /task-templates/{id}/group',
+  'POST /task-templates/{id}/versions/{version}/restore', 'PATCH /schedules/{id}');
 tag(2, 'restore something from Trash', 'POST /trash/{type}/{recordId}/restore');
 tag(2, "edit an agent's profile", 'PATCH /agents/{id}/profile');
 tag(2, 'notify team members', 'POST /notifications', 'POST /agent-activities/{id}/labels', 'POST /reminders', 'PATCH /reminders/{id}');
@@ -187,7 +191,7 @@ tag(5, 'create or change agents', 'POST /agents', 'POST /agents/hire', 'POST /ag
 tag(5, 'change how much an agent asks', 'PUT /agents/{id}/autonomy', 'POST /agents/{id}/autonomy/request', 'POST /agents/{id}/autonomy/hint/dismiss');
 tag(5, 'change workspace settings', 'PUT /workspace/analytics-exclusions', 'PUT /workspace/audit-settings', 'PATCH /workspace/brand', 'POST /workspace/brand/logo',
   'PUT /workspace/data-retention', 'PATCH /workspace/key-settings', 'PATCH /workspace/key-settings/personal', 'PUT /workspace/modules', 'PUT /workspace/projects-mode',
-  'PATCH /workspace/region', 'PUT /workspace/webhook-retries');
+  'PATCH /workspace/region', 'PUT /workspace/webhook-retries', 'PUT /workspace/working-days');
 tag(5, 'change mail settings', 'POST /inbox/addresses', 'POST /inbox/addresses/ignored', 'PATCH /inbox/addresses/{id}', 'POST /inbox/domains', 'POST /inbox/inboxes',
   'PATCH /inbox/inboxes/{id}', 'PUT /inbox/inboxes/{id}', 'POST /inbox/inboxes/{id}/make-personal', 'POST /inbox/inboxes/{id}/members', 'POST /inbox/inboxes/{id}/members/me', 'PUT /inbox/personal-policy',
   'PUT /inbox/relay-domain', 'POST /me/email', 'POST /me/inboxes',
@@ -257,7 +261,7 @@ const PEOPLE_ONLY = new Set([
   'POST /me/assistant/memory/forget', 'POST /me/assistant/memory/restore', 'POST /me/assistant/request', 'POST /me/assistant/undo', 'POST /me/email', 'POST /me/inboxes',
   'POST /payroll/adjustments', 'POST /payroll/payouts', 'POST /payroll/rates', 'POST /projects/{id}/email-domains',
   'POST /projects/{id}/email-senders', 'PUT /agents/{id}/autonomy', 'PUT /ai-budgets', 'POST /ai-budgets/extend', 'PUT /imports/asana/token', 'PUT /inbox/personal-policy', 'PUT /me/inboxes/{id}',
-  'PUT /projects/{id}/credentials/{credentialId}/members', 'PUT /workspace/projects-mode', 'PUT /agents/{id}/billing'
+  'PUT /projects/{id}/credentials/{credentialId}/members', 'PUT /workspace/projects-mode', 'PUT /workspace/working-days', 'PUT /agents/{id}/billing'
 ].map((key) => key.replace(' ', ` ${P}`)));
 
 /**

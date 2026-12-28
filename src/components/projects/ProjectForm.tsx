@@ -1,8 +1,7 @@
 'use client';
 
-import Link from 'next/link';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
-import { Calendar, ChevronDown, Clock, FileText, History, Plus, Users, type LucideIcon } from 'lucide-react';
+import { Calendar, Clock, FileText, Plus, Users, type LucideIcon } from 'lucide-react';
 import { Project } from '@/lib/types';
 import { useApp } from '@/lib/store';
 import { Button } from '@/components/ui/Button';
@@ -20,17 +19,15 @@ import { PanelHeader } from '@/components/ui/PanelHeader';
 import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
 import { Card, CardRow } from '@/components/ui/Card';
 import { SaveBar } from '@/components/ui/SaveBar';
+import { BudgetFields } from './BudgetFields';
 import { ProjectColorPicker } from './ProjectColorPicker';
+import { billingRights, setsTimeInBilling, tracksTime } from './billing/billing-setup';
 import { useBrand } from '@/lib/brand/context';
-import { billsClient, billsHourly } from '@/lib/project-billing';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
-import { budgetHistoryRead, homeRuleMembersRead } from '@/lib/reads';
+import { homeRuleMembersRead } from '@/lib/reads';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
-import { formatMoney, formatNumber, moneyAffix } from '@/lib/format';
-import { appLocale } from '@/lib/region';
-import { useRegion } from '@/lib/region/context';
 import {
   changedFields, mergeDraft, projectPayload, projectUpdatePayload, validateProjectBasics, PROJECT_DESCRIPTION_MAX,
   type ProjectBasics, type ProjectFormRights,
@@ -45,36 +42,6 @@ const STATUS_OPTIONS = [
   { value: 'completed', label: 'Completed' },
   { value: 'archived', label: 'Archived' },
 ];
-
-function formatBudgetDisplay(val: string): string {
-  if (!val) return '';
-  const [intPart, decPart] = val.split('.');
-  const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return decPart !== undefined ? `${formattedInt}.${decPart}` : formattedInt;
-}
-
-function sanitizeBudgetInput(val: string): string {
-  const stripped = val.replace(/[^0-9.]/g, '');
-  const parts = stripped.split('.');
-  if (parts.length > 2) return parts[0] + '.' + parts.slice(1).join('');
-  return stripped;
-}
-
-function formatBudgetSnapshot(type: 'hours' | 'amount' | null, value: number | null): string {
-  // A budget is only meaningful when BOTH type and value are set.
-  // If either is missing, treat the snapshot as "no budget".
-  if (type == null || value == null) return 'None';
-  if (type === 'amount') return formatMoney(value);
-  return `${formatNumber(value, { maximumFractionDigits: 2 })} hrs`;
-}
-
-function formatHistoryDate(iso: string): string {
-  return new Date(iso).toLocaleDateString(appLocale(), {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
 
 /** One group of fields: a hairline section in the panel, a card on the Settings tab. */
 interface FormSection {
@@ -214,22 +181,24 @@ function FormCards({ form, formRef, saveLabel }: { form: ProjectFormState; formR
   // closing or reloading the page, the browser's own). Another of the
   // project's tabs keeps the edits until the person updates or discards them.
   const { dialog: discardDialog } = useDiscardGuard(form.dirty || form.saving, () => {}, PROJECT_DISCARD, { links: true });
-  const odd = form.sections.length % 2 === 1;
+  const card = ({ key, icon: Icon, title, description, body }: FormSection) => (
+    <Card key={key} fill title={title} icon={<Icon />} description={description}>
+      <div className="space-y-4">{body}</div>
+    </Card>
+  );
+  const [first, ...rest] = form.sections;
   return (
     <>
       <form id={SETTINGS_FORM_ID} ref={formRef} onSubmit={form.submit} noValidate>
-        <CardRow className="lg:grid-cols-2">
-          {form.sections.map(({ key, icon: Icon, title, description, body }, index) => {
-            // A last card on its own spans the row rather than leaving half of
-            // it empty, and lays its fields out in two columns.
-            const wide = odd && index === form.sections.length - 1;
-            return (
-              <Card key={key} fill title={title} icon={<Icon />} description={description} className={wide ? 'lg:col-span-2' : ''}>
-                <div className={wide ? 'grid items-start gap-4 lg:grid-cols-2' : 'space-y-4'}>{body}</div>
-              </Card>
-            );
-          })}
-        </CardRow>
+        {/* Three cards: the tall one beside the two short ones, both sides as high. Otherwise two to a row. */}
+        {rest.length === 2 ? (
+          <CardRow className="lg:grid-cols-2">
+            {card(first)}
+            <div className="grid gap-6 lg:grid-rows-[1fr_auto]">{rest.map(card)}</div>
+          </CardRow>
+        ) : (
+          <CardRow className={rest.length ? 'lg:grid-cols-2' : ''}>{form.sections.map(card)}</CardRow>
+        )}
         <SaveBar
           dirty={form.dirty}
           saving={form.saving}
@@ -311,7 +280,7 @@ function basicsOf(project: Project, clientId: string): ProjectBasics {
     status: project.status,
     startDate: project.start_date || '',
     dueDate: project.due_date || '',
-    timeTracking: project.time_tracking_enabled ?? project.hourly_tracking ?? false,
+    timeTracking: tracksTime(project),
     budgetType: project.budget_type ?? '',
     budgetValue: project.budget_value != null ? String(project.budget_value) : '',
     billing: 'none',
@@ -321,14 +290,11 @@ function basicsOf(project: Project, clientId: string): ProjectBasics {
   };
 }
 
-/** The full form: basics, people, schedule, time and budget. How it bills is on its Billing tab. */
+/** The full form: basics, people, schedule. How it bills, its time and its budget are in the Billing window, for whoever can change them there. */
 function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElement | null>, onSaved?: () => void): ProjectFormState {
   const { team, contacts, portalSettings, updateProject, addProjectContact, getPrimaryClient } = useApp();
   const { access, teamMemberId } = useAuth();
   const brand = useBrand();
-  // A budget is in the workspace currency; the symbol sits on the side its locale puts it.
-  const region = useRegion();
-  const budgetAffix = moneyAffix({ currency: region.currency, locale: region.locale });
   // The brand color last; a brand color that matches another swatch shows once.
   const projectColors = [...new Set([...OTHER_COLORS, brand.colors.brand[500]])];
   const rights: ProjectFormRights = {
@@ -385,9 +351,6 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
     first?.scrollIntoView({ block: 'center' });
     if (first?.matches('input, textarea, select')) first.focus({ preventScroll: true });
   }, [errorTick, formRef]);
-  const [showBudgetHistory, setShowBudgetHistory] = useState(false);
-  const history = useRead(rights.manageBilling && !isDemoMode ? budgetHistoryRead(project.id) : null);
-  const budgetHistory = history.data;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -431,7 +394,7 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
   const clientOptions = [...contacts]
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((c) => ({ value: c.id, label: c.name, keywords: c.company ?? undefined, detail: c.company || undefined }));
-  const showTimeAndBudget = rights.timeOn || rights.manageBilling;
+  const showTimeAndBudget = (rights.timeOn || rights.manageBilling) && !setsTimeInBilling(billingRights(access), project);
 
   const sections: FormSection[] = [{
     key: 'basics',
@@ -539,17 +502,13 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
     title: 'Schedule',
     body: (
       <>
-        <DateInput label="Start date" value={fields.startDate} maxDate={fields.dueDate || undefined} onChange={(startDate) => set({ startDate })} clearable />
-        <div>
-          <DateInput
-            label="Due date"
-            value={fields.dueDate}
-            onChange={(dueDate) => set({ dueDate })}
-            minDate={fields.startDate || undefined}
-            clearable
-          />
-          {errors.dueDate && <p role="alert" className="mt-1.5 text-xs text-input-error">{errors.dueDate}</p>}
+        <div className="@container">
+          <div className="grid grid-cols-1 items-start gap-4 @sm:grid-cols-2">
+            <DateInput label="Start date" value={fields.startDate} maxDate={fields.dueDate || undefined} onChange={(startDate) => set({ startDate })} clearable />
+            <DateInput label="Due date" value={fields.dueDate} minDate={fields.startDate || undefined} onChange={(dueDate) => set({ dueDate })} clearable />
+          </div>
         </div>
+        {errors.dueDate && <p role="alert" className="text-xs text-input-error">{errors.dueDate}</p>}
       </>
     ),
   });
@@ -565,98 +524,11 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
             checked={fields.timeTracking}
             onChange={(timeTracking) => set({ timeTracking })}
             label="Track time on this project"
-            description={!rights.manageBilling ? 'People log hours here.'
-              : billsHourly(project) ? 'People log hours here, and the client pays for them.'
-              : billsClient(project) ? 'People log hours here. They are not billed by the hour.'
-              : 'People log hours here. Time on it is internal.'}
+            description="People log hours here."
           />
         )}
-        {rights.manageBilling && !project.is_home && (
-          <p className="text-xs text-zinc-400">
-            {billsClient(project) ? 'This project bills a client. ' : 'This project is not billed. '}
-            <Link href={`/projects/${project.id}?tab=billing`} className="rounded text-brand-300 underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400">
-              Change it on the Billing tab
-            </Link>
-          </p>
-        )}
         {rights.manageBilling && (
-          <div className="space-y-4">
-            <Select
-              label="Budget"
-              value={fields.budgetType}
-              onChange={(v) => set({ budgetType: v as ProjectBasics['budgetType'] })}
-              options={[{ value: '', label: 'No budget' }, { value: 'amount', label: 'Amount' }, { value: 'hours', label: 'Hours' }]}
-            />
-            {fields.budgetType && (
-              <TextInput
-                label={fields.budgetType === 'amount' ? 'Budget amount' : 'Budget hours'}
-                inputMode="decimal"
-                value={formatBudgetDisplay(fields.budgetValue)}
-                onChange={(v) => set({ budgetValue: sanitizeBudgetInput(v) })}
-                placeholder={fields.budgetType === 'amount' ? '5,000' : '40'}
-                prefix={fields.budgetType === 'amount' && budgetAffix.position === 'prefix' ? budgetAffix.symbol : undefined}
-                suffix={fields.budgetType === 'amount' ? (budgetAffix.position === 'suffix' ? budgetAffix.symbol : undefined) : 'hrs'}
-              />
-            )}
-          {(history.failed || history.refreshFailed) && (
-            <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-              <span>Budget history unavailable</span>
-              <Button size="sm" variant="secondary" aria-label="Retry budget history" onClick={history.reload}>Retry</Button>
-            </div>
-          )}
-          {!history.refreshFailed && budgetHistory && budgetHistory.length >= 2 && (
-            <div>
-              <button
-                type="button"
-                onClick={() => setShowBudgetHistory((prev) => !prev)}
-                className="inline-flex items-center gap-1 rounded text-xs text-zinc-400 hover:text-zinc-300 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-                aria-expanded={showBudgetHistory}
-              >
-                <History size={12} aria-hidden="true" />
-                {showBudgetHistory ? 'Hide budget history' : 'View budget history'}
-                <ChevronDown
-                  size={12}
-                  aria-hidden="true"
-                  className={`transition-transform ${showBudgetHistory ? 'rotate-180' : ''}`}
-                />
-              </button>
-              {showBudgetHistory && (
-                <div className="mt-2 rounded-lg bg-white/[0.03] overflow-hidden">
-                  <ul className="divide-y divide-white/[0.06]">
-                    {budgetHistory.map((entry) => {
-                      const changer = entry.changed_by
-                        ? (team.find((m) => m.id === entry.changed_by)?.name ?? 'Unknown')
-                        : 'System';
-                      return (
-                        <li key={entry.id} className="px-3 py-2 text-xs">
-                          <div className="flex items-center justify-between gap-3">
-                            <span className="text-zinc-300 truncate">
-                              <span className="text-zinc-500">
-                                {formatBudgetSnapshot(entry.old_type, entry.old_value)}
-                              </span>
-                              <span className="mx-1.5 text-zinc-500" aria-hidden="true">→</span>
-                              <span className="sr-only">to</span>
-                              <span className="font-medium">
-                                {formatBudgetSnapshot(entry.new_type, entry.new_value)}
-                              </span>
-                            </span>
-                            <span className="text-zinc-400 whitespace-nowrap tabular-nums">
-                              {formatHistoryDate(entry.created_at)}
-                            </span>
-                          </div>
-                          <p className="mt-0.5 text-zinc-500">by {changer}</p>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  <p className="px-3 py-1.5 text-[11px] text-zinc-500 border-t border-white/[0.06]">
-                    {budgetHistory.length} change{budgetHistory.length === 1 ? '' : 's'} total
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-          </div>
+          <BudgetFields type={fields.budgetType} value={fields.budgetValue} onChange={set} projectId={project.id} />
         )}
       </>
     ),

@@ -11,6 +11,7 @@ import { Task, TASK_TYPES, type AiReadiness, type TaskType } from '@/lib/types';
 import { toast } from '@/components/ui/Toast';
 import { useApp } from '@/lib/store';
 import { useReadinessWarning } from './useReadinessWarning';
+import { TaskDateRows } from './TaskDateRows';
 import { TaskSchedule } from './TaskSchedule';
 import { ScheduleChangePanel } from '@/components/projects/ScheduleChangePanel';
 import { TaskReviewer } from './TaskReviewer';
@@ -20,12 +21,10 @@ import { Avatar } from '@/components/ui/Avatar';
 import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Textarea } from '@/components/ui/inputs/Textarea';
-import { DateInput } from '@/components/ui/inputs/DateInput';
 import {
   X,
   Edit,
   Trash2,
-  Calendar,
   Check,
   CheckSquare,
   ChevronDown,
@@ -64,7 +63,6 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { LinkedText } from '@/components/ui/LinkedText';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { Popover } from '@/components/ui/Popover';
-import { parseDateOnly } from '@/lib/date-utils';
 import { taskIsOverdue } from '@/lib/project-metrics';
 import { SubtaskRow } from './SubtaskRow';
 import { hasPermission, canEditTask, canManageAllTasks, canBeAssignedInProject, isModuleEnabled } from '@/lib/access-control';
@@ -91,7 +89,7 @@ import { QuestionCard } from '@/components/questions/QuestionCard';
 import { ProjectSectionField } from '@/components/project-sections/ProjectSectionField';
 import { TaskRepeatRow } from '@/components/schedules/TaskRepeatField';
 import {
-  DescriptionField, DetailRow, INLINE_DATE_CLASS, PeopleChips, PickField, PRIORITY_OPTIONS, STATUS_OPTIONS, TagsField, TitleField,
+  DescriptionField, DetailRow, PeopleChips, PickField, PRIORITY_OPTIONS, STATUS_OPTIONS, TagsField, TitleField,
   taskTypeLabel, WHO_DOES_IT,
 } from './TaskFields';
 
@@ -372,9 +370,12 @@ export function TaskDetailContent({
   const editingCommentId = editingComment?.id;
   // Always replace the destination, including after a cancelled navigation.
   const destination = useRef(onClose);
+  // A date picked for a step of started work, which moves others: not saved yet.
+  const [datePending, setDatePending] = useState(false);
   const { dialog: discardDialog, requestClose: confirmLeave } = useDiscardGuard(
-    reply.dirty || edit.dirty, () => destination.current(),
-    'Leaving will discard your unsaved comments and edits across tasks.', { links: true, onDiscard: discardAll },
+    reply.dirty || edit.dirty || datePending, () => destination.current(),
+    datePending && !reply.dirty && !edit.dirty ? 'The new date is not saved.' : 'Leaving will discard your unsaved comments and edits across tasks.',
+    { links: true, address: datePending, onDiscard: () => { discardAll(); setDatePending(false); } },
   );
   const requestLeave = (action = onClose) => {
     if (!reply.dirty && !edit.dirty) discardAll();
@@ -504,6 +505,14 @@ export function TaskDetailContent({
     .filter((t): t is Task => !!t);
   const missingBlocker = blockers.length < (task.blocked_by_ids?.length ?? 0);
   const openBlockers = blockers.filter((b) => b.status !== 'done');
+  // The same link from the other side: tasks that wait on this one.
+  const blocking = blockerChoices.filter((t) => t.blocked_by_ids?.includes(task.id));
+  const setBlocking = (ids: string[]) => {
+    for (const other of blockerChoices) {
+      const waits = !!other.blocked_by_ids?.includes(task.id);
+      if (waits !== ids.includes(other.id)) void updateTask(other.id, { blocked_by_ids: waits ? other.blocked_by_ids.filter((id) => id !== task.id) : [...(other.blocked_by_ids ?? []), task.id] });
+    }
+  };
 
   const showCriteria = task.acceptance_criteria.length > 0 || criteriaHasRole(task) || criteriaWanted === task.id;
 
@@ -692,28 +701,7 @@ export function TaskDetailContent({
         />
       </DetailRow>
 
-      <DetailRow icon={Calendar} label="Due">
-        {canEdit ? (
-          <div className="flex items-center gap-2 min-w-0">
-            <DateInput
-              value={task.due_date || ''}
-              onChange={(v) => updateTask(task.id, { due_date: v || null })}
-              placeholder="Not set"
-              ariaLabel="Due date"
-              clearable
-              inputClassName={`${INLINE_DATE_CLASS} ${dueOverdue ? '!text-red-300' : ''}`}
-            />
-            {dueOverdue && <span className="text-xs font-medium text-red-300">Overdue</span>}
-          </div>
-        ) : task.due_date ? (
-          <span className={dueOverdue ? 'text-red-300' : 'text-zinc-200'}>
-            {parseDateOnly(task.due_date).toLocaleDateString(locale, { month: 'short', day: 'numeric', year: 'numeric' })}
-            {dueOverdue && ' (overdue)'}
-          </span>
-        ) : (
-          <span className="text-zinc-500">Not set</span>
-        )}
-      </DetailRow>
+      <TaskDateRows key={task.id} task={task} canEdit={canEdit} overdue={dueOverdue} onPending={setDatePending} />
 
       <TaskSchedule task={task} canEdit={canEdit} onOpen={openTask} onPlan={() => setPlanningId(task.id)} />
       {planningId === task.id && canManageAllTasks(access) && (
@@ -748,6 +736,24 @@ export function TaskDetailContent({
           onChange={(blocked_by_ids) => updateTask(task.id, { blocked_by_ids })}
         />
       </DetailRow>
+
+      {(canAssign || blocking.length > 0) && (
+        <DetailRow icon={LockOpen} label="Blocking">
+          <PickField
+            label="Blocking"
+            multiple
+            canEdit={canAssign}
+            display={blocking.length > 0 ? <span className="text-zinc-300">{blocking.length === 1 ? blocking[0].title : `${blocking.length} tasks`}</span> : null}
+            selected={blocking.map((t) => t.id)}
+            options={blockerChoices.filter((t) => !task.blocked_by_ids?.includes(t.id)).map((t) => ({
+              value: t.id,
+              label: t.title,
+              hint: STATUS_OPTIONS.find((option) => option.value === t.status)?.label,
+            }))}
+            onChange={setBlocking}
+          />
+        </DetailRow>
+      )}
 
       {/* Who does it: a person (no readiness, or human_only), or the dev
           agent, specced (ai_ready) or not yet (needs_spec). A task with no

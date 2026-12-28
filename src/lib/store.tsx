@@ -15,9 +15,10 @@ import {
   demoLeads, demoLeadInteractions, demoLeadProposals, demoLeadFields,
   demoLeadContacts, demoActivities,
   demoPortalSettings, demoPortalUpdates, demoPortalUpdateAttachments, demoEntityFiles, demoTimeEntries, demoPayrollData,
-  demoProjectGoals, demoTaskSuggestions, demoAgentActivity, demoProjectInvoices, demoReminders, demoTaskTemplates,
+  demoProjectGoals, demoTaskSuggestions, demoAgentActivity, demoProjectInvoices, demoReminders,
   demoProjectSections, demoProjectSectionTemplateRuns,
 } from '@/lib/demo-data';
+import { demoTemplateAt, demoTemplateNow } from '@/lib/template-demo';
 import {
   fetchTasks,
   fetchTaskComments,
@@ -111,13 +112,16 @@ import {
   patchBusinessSettings as patchBusinessSettingsQuery,
 } from '@/lib/supabase/queries';
 import { toast } from '@/components/ui/Toast';
+import { sayRunChange } from '@/components/templates/run/run-toast';
 import { subtasksByParent } from '@/lib/subtasks';
 import { taskUnreadFor } from '@/lib/task-unread';
 import { isTelemetryEvent } from '@/lib/agent-events';
 import { agentReadScopes, reduceAgentRows, type AgentReadScope } from '@/lib/agent-read-scope';
 import { AGENT_TURNS_CACHE_TABLE } from '@/lib/agent-runs';
-import { clearReads, invalidateAllReads, invalidateTables, loadRead, useRead } from '@/lib/query-cache';
-import { projectsModeRead } from '@/lib/reads';
+import { clearReads, invalidateAllReads, invalidateTables, loadRead, peekRead, useRead } from '@/lib/query-cache';
+import { projectsModeRead, workspaceDaysRead } from '@/lib/reads';
+import { projectDays } from '@/lib/working-days';
+import { MONDAY_TO_FRIDAY } from '@/lib/work-calendar';
 import { homeOnlyProject, homeOnlyScope, type ProjectsModeView } from '@/lib/home-project';
 import { companyReportIssue } from '@/lib/finance/finance-views';
 import { earningsSource, memberEarnings, payrollRead } from '@/lib/finance/payroll-read';
@@ -140,7 +144,13 @@ import { PM_SCHEMA } from '@/lib/supabase/schema';
 import { parsePaymentRuleError } from '@/lib/invoice-payments';
 import { restoreFromTrash, TRASH_TABLES, TrashError, type TrashTable } from '@/lib/supabase/trash';
 import { workspaceApi } from '@/lib/agent-workspace';
-import { assignTemplateKeys, keyDatesOf, mainKeyDate, planRun, plannedDateIssues, RUNNER, type PlannedTask, type RunTaskTemplateInput, type TaskTemplateRunResult } from '@/lib/task-templates';
+import { demoChangeRun, demoUndoRun, type DemoRunContext, type DemoRunEntry } from '@/lib/template-run-demo';
+import type { ChangeTemplateRunInput, TemplateRunChangeResult, TemplateRunMove } from '@/lib/template-run-view';
+import type { DelayInput, TaskDelay } from '@/lib/task-delays';
+import { demoCorrectDelay, demoDelay, demoChangeDelay } from '@/lib/task-delays-demo';
+import { localStarts } from '@/lib/template-ui';
+import { planStart, workingDaysBetween } from '@/lib/template-run';
+import { assignTemplateKeys, keyDatesOf, mainKeyDate, ownerRoleOf, plannedDateIssues, runDatesOf, RUNNER, type PlannedTask, type RunTaskTemplateInput, type TaskTemplateRunResult } from '@/lib/task-templates';
 import { toLocalDateString } from '@/lib/date-utils';
 import { agentRefusalWords } from '@/lib/agent-refusal';
 
@@ -411,7 +421,16 @@ interface AppContextType extends TimeTracking {
    * once and shown here at once. Rejects with the server's error (a
    * WorkspaceApiError naming the fields), so the form can say what to fix.
    */
-  runTaskTemplate: (templateId: string, input: RunTaskTemplateInput) => Promise<TaskTemplateRunResult<Task>>;
+  runTaskTemplate: (templateId: string, input: RunTaskTemplateInput, requestKey?: string) => Promise<TaskTemplateRunResult<Task>>;
+  /** Changes work started from a template: its dates, steps and people. Throws what the server refused. */
+  changeTemplateRun: (runId: string, input: ChangeTemplateRunInput) => Promise<TemplateRunChangeResult>;
+  undoTemplateRunChange: (runId: string, changeId: string) => Promise<void>;
+  /** Says why one change to started work made it later, or puts that right. */
+  explainTemplateRunChange: (runId: string, changeId: string, delay: DelayInput) => Promise<TaskDelay | null>;
+  /** Says why a task is late, with its new date when that is known. Later steps of started work move with it. */
+  reportTaskDelay: (taskId: string, delay: DelayInput, dueDate?: string | null) => Promise<void>;
+  /** Puts right what was said about a delay. */
+  correctDelay: (delayId: string, delay: DelayInput) => Promise<void>;
 
   // Acceptance criteria
   addCriterion: (taskId: string, criterion: string) => void;
@@ -1798,15 +1817,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
         next.baseline_due = task.baseline_due ?? task.due_date ?? next.due_date;
       }
       if (updates.status) {
-        if (updates.status === 'done' && task.status !== 'done') next.completed_at = now;
-        else if (updates.status !== 'done') next.completed_at = null;
+        if (updates.status === 'done' && task.status !== 'done') {
+          next.completed_at = now;
+          next.finished_on = updates.finished_on ?? toLocalDateString(profileTimeZone(team.find(m => m.id === teamMemberId)));
+        } else if (updates.status !== 'done') { next.completed_at = null; next.finished_on = null; }
       }
       return next;
     }));
-    if (skipSupabase) return true;
+    // A step of work started from a template: what follows it moves with it.
+    const settles = !!existingTask?.template_run_id && ['status', 'due_date', 'finished_on'].some(field => field in updates);
+    if (skipSupabase) {
+      if (settles) settleStepInDemo(existingTask, updates);
+      return true;
+    }
 
     try {
       await patchTask(supabase, id, updates, updates.assignee_ids, undefined, updates.blocked_by_ids);
+      if (settles) void settleStep(existingTask.template_run_id!, id);
       if (!reorderOnly) kickWorkWebhooks();
 
       if (existingTask && !reorderOnly) {
@@ -2020,7 +2047,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // The demo has no server: a use makes its tasks here, as a demo task is
   // made, from the same plan the server follows.
   const runTemplateInDemo = (templateId: string, input: RunTaskTemplateInput): TaskTemplateRunResult<Task> => {
-    const template = demoTaskTemplates.find(t => t.id === templateId);
+    const template = demoTemplateNow(templateId);
     if (!template) throw new Error('This template is not in the demo.');
     const projectId = template.project_id ?? input.project_id;
     if (!projectId) throw new Error('Pick the project the tasks go in.');
@@ -2036,10 +2063,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const member = asked === undefined ? role.default_member_id ?? null : asked === RUNNER ? teamMemberId ?? null : asked;
       if (member) roleMembers[role.key] = member;
     }
-    const plan = planRun(assignTemplateKeys(template.items), {
-      keyDates, defaultAnchor: keyDateList[0].key, values: input.values ?? {}, runnerId: teamMemberId ?? null, roleMembers,
+    const { dates, errors: leadErrors } = runDatesOf(template, input.inputs, projectDays(projects.find(p => p.id === projectId)?.schedule_calendar, peekRead(workspaceDaysRead(true))?.calendar));
+    const asks = input.initiative ?? {};
+    const owner = !input.create_initiative || asks.owner_group_id ? null
+      : asks.owner_role ? roleMembers[asks.owner_role] ?? null : asks.owner_member_id ?? roleMembers[ownerRoleOf(template.roles)?.key ?? ''] ?? teamMemberId ?? null;
+    const items = assignTemplateKeys(template.items);
+    const starts = localStarts(items, input.steps);
+    const { plan, finish, target } = planStart(items, keyDateList, {
+      keyDates, values: input.values ?? {}, runnerId: teamMemberId ?? null, roleMembers, ...dates, starts, owner,
     });
-    const problems = plannedDateIssues(plan);
+    const problems = [...leadErrors, ...plannedDateIssues(plan)];
     if (problems.length) throw new Error(problems[0].message);
     if (input.initiative_id && (input.create_initiative || !demoProjectSections.some(section =>
       section.id === input.initiative_id && section.project_id === projectId && section.status !== 'done'))) {
@@ -2049,10 +2082,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // The section the run makes, when asked: named from the run, targeting the main key date.
     let initiative: TaskTemplateRunResult<Task>['initiative'] = null;
     if (input.create_initiative) {
-      const asks = input.initiative ?? {};
       const shown = Object.values(input.values ?? {}).filter(Boolean);
-      const target = keyDates[mainKeyDate(keyDateList).key] ?? null;
-      const owner = asks.owner_role ? roleMembers[asks.owner_role] ?? null : asks.owner_group_id ? null : asks.owner_member_id ?? teamMemberId ?? null;
       const row = {
         id: clientUuid(), project_id: projectId,
         name: (asks.name ?? (shown.length ? `${template.name}: ${shown.join(', ')}` : template.name)).slice(0, 120),
@@ -2067,13 +2097,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
       };
       invalidateTables(['initiatives']);
     }
-    const make = (task: Omit<PlannedTask, 'subtasks'>, parentId: string | null, order: number): Task => ({
+    const runId = clientUuid();
+    const make = (task: Omit<PlannedTask, 'subtasks'>, parentId: string | null, order: number): Task => {
+      const finishedOn = starts.get(task.key as string)?.finished_on ?? null;
+      return {
       id: clientUuid(),
       project_id: projectId,
       ...(parentId ? { parent_task_id: parentId, sort_order: order } : {}),
       title: task.title,
       description: task.description,
-      status: 'todo',
+      status: finishedOn ? 'done' : 'todo',
+      finished_on: finishedOn,
+      completed_at: finishedOn ? `${finishedOn}T12:00:00Z` : null,
+      template_run_id: runId,
       priority: task.priority,
       due_date: task.due_date,
       start_date: task.start_date ?? null,
@@ -2088,9 +2124,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       created_by: teamMemberId,
       created_at: now,
       updated_at: now,
-    } as Task);
+      } as Task;
+    };
     const made: Task[] = [];
-    const links: { task_id: string; item_key: string; planned_due_date: string | null }[] = [];
+    const links: { task_id: string; item_key: string; planned_due_date: string | null; planned_start_date: string | null }[] = [];
     const parents = plan.map(task => make(task, null, 0));
     const parentIds = new Map(plan.map((task, i) => [task.key, parents[i].id]));
     for (const [index, task] of plan.entries()) {
@@ -2098,12 +2135,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       parent.blocked_by_ids = (task.depends_on ?? []).flatMap(key => parentIds.get(key) ?? []);
       const kids = task.subtasks.map((subtask, i) => make(subtask, parent.id, i));
       made.push(parent, ...kids);
-      links.push({ task_id: parent.id, item_key: task.key as string, planned_due_date: task.due_date },
-        ...task.subtasks.map((subtask, i) => ({ task_id: kids[i].id, item_key: subtask.key as string, planned_due_date: subtask.due_date })));
+      const link = (step: Omit<PlannedTask, 'subtasks'>, id: string) => ({
+        task_id: id, item_key: step.key as string, planned_start_date: step.start_date ?? null,
+        // The date the template gives it, where someone gave it another.
+        planned_due_date: starts.get(step.key as string)?.due_date ? step.dated?.rule_date ?? null : step.due_date,
+      });
+      links.push(link(task, parent.id), ...task.subtasks.map((subtask, i) => link(subtask, kids[i].id)));
     }
-    setTasks(prev => [...made, ...prev]);
+    const skipped = new Set(links.filter(link => starts.get(link.item_key)?.skipped).map(link => link.task_id));
+    setTasks(prev => [...made.filter(task => !skipped.has(task.id)), ...prev]);
     const project = projects.find(p => p.id === projectId);
-    const runId = clientUuid();
     const runName = initiative?.name ?? [template.name, ...Object.values(input.values ?? {}).filter(Boolean)].join(' · ').slice(0, 120);
     const scheduleDates = keyDateList.filter(k => keyDates[k.key]).map(k => ({
       key: k.key, label: k.label, date: keyDates[k.key], main: k.key === mainKeyDate(keyDateList).key,
@@ -2111,6 +2152,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     demoProjectSectionTemplateRuns.push({
       initiative_id: initiative?.id ?? null,
       project_id: projectId,
+      template_version: template.version,
       run_name: runName,
       values: input.values ?? {},
       role_members: roleMembers,
@@ -2119,16 +2161,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
         run_id: runId, template_id: template.id, template_name: template.name, run_by_name: actorName(), created_at: now,
         key_dates: scheduleDates,
       },
+      dates,
+      original_finish: finish,
+      trashed: made.filter(task => skipped.has(task.id)),
     });
     invalidateTables(['task_template_runs']);
     return {
       run: {
         id: runId, template_id: template.id, template_version: template.version, template_name: template.name,
         project_id: projectId, project_name: project?.name ?? null, run_by: teamMemberId ?? null, run_by_name: actorName(),
-        via: 'app', schedule_id: null, start_date: startDate, values: input.values ?? {}, task_ids: made.map(t => t.id), created_at: now,
-        key_dates: keyDates, role_members: roleMembers, initiative_id: initiative?.id ?? null, run_name: runName, schedule_dates: scheduleDates,
+        via: 'app', schedule_id: null, start_date: startDate, values: input.values ?? {}, task_ids: made.filter(t => !skipped.has(t.id)).map(t => t.id), created_at: now,
+        key_dates: keyDates, inputs: dates.inputValues, role_members: roleMembers, initiative_id: initiative?.id ?? null, run_name: runName, schedule_dates: scheduleDates,
       },
-      tasks: made,
+      tasks: made.filter(t => !skipped.has(t.id)),
       notes: [],
       initiative,
     };
@@ -2136,11 +2181,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Task templates: the server creates every task (and records the run);
   // they show here at once, and the team hears about it in one notification.
-  const runTaskTemplate = async (templateId: string, input: RunTaskTemplateInput): Promise<TaskTemplateRunResult<Task>> => {
+  const runTaskTemplate = async (templateId: string, input: RunTaskTemplateInput, requestKey?: string): Promise<TaskTemplateRunResult<Task>> => {
     if (skipSupabase) return runTemplateInDemo(templateId, input);
     const result = await workspaceApi<TaskTemplateRunResult<Task>>(`/api/workspace/task-templates/${encodeURIComponent(templateId)}/run`, {
       method: 'POST',
       body: input,
+      idempotencyKey: requestKey,
     });
     setTasks(prev => {
       const known = new Set(prev.map(t => t.id));
@@ -2153,7 +2199,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const project = projects.find(p => p.id === result.run.project_id);
     const count = result.tasks.length;
     const where = project ? ` in ${project.name}` : '';
-    notify(allMemberIds(), `New tasks from "${result.run.template_name}"`, `${actorName()} used a template${where}: ${count} ${count === 1 ? 'task' : 'tasks'}.`,
+    // Whoever got steps already heard which ones are theirs.
+    const told = new Set(result.tasks.flatMap(t => t.assignee_ids));
+    notify(allMemberIds().filter(id => !told.has(id)), `New tasks from "${result.run.template_name}"`, `${actorName()} used a template${where}: ${count} ${count === 1 ? 'task' : 'tasks'}.`,
       `/projects/${result.run.project_id}`, 'project', result.run.project_id, 'task_created', {
         subject: `${count} new ${count === 1 ? 'task' : 'tasks'}${where}: ${result.run.template_name}`.slice(0, 120),
         details: [
@@ -2164,6 +2212,145 @@ export function AppProvider({ children }: { children: ReactNode }) {
         ],
       });
     return result;
+  };
+
+  // Work started from a template (lib/template-run). The server works a change
+  // out and writes it; its dates show here at once, and live sync follows.
+  const showMoves = (moves: readonly TemplateRunMove[]) => {
+    if (!moves.length) return;
+    const to = new Map(moves.map(move => [move.task_id, move]));
+    setTasks(prev => prev.map(task => {
+      const move = to.get(task.id);
+      return move ? { ...task, due_date: move.to, start_date: move.start_to } : task;
+    }));
+  };
+  const RUN_TABLES = ['task_template_runs', 'task_template_run_changes', 'initiatives', 'task_schedule_events', 'task_delays'];
+  const demoCalendarOf = (projectId: string) => projectDays(projects.find(p => p.id === projectId)?.schedule_calendar, peekRead(workspaceDaysRead(true))?.calendar);
+  const demoRunContext = (entry: DemoRunEntry, rows: readonly Task[]): DemoRunContext => {
+    const section = demoProjectSections.find(s => s.id === entry.initiative_id) ?? null;
+    const project = projects.find(p => p.id === entry.project_id);
+    return {
+      tasks: rows, template: demoTemplateAt(entry.run.template_id, entry.template_version)!, section, projectName: project?.name ?? null,
+      calendar: demoCalendarOf(entry.project_id), nameOf: id => team.find(m => m.id === id)?.name ?? null,
+      me: teamMemberId ?? null, today: toLocalDateString(profileTimeZone(team.find(m => m.id === teamMemberId))),
+    };
+  };
+  const demoRun = (runId: string) => {
+    const entry = demoProjectSectionTemplateRuns.find(e => e.run.run_id === runId);
+    if (!entry) throw new Error('This is not in the demo.');
+    return entry;
+  };
+  const writeDemoRun = (entry: DemoRunEntry, written: ReturnType<typeof demoChangeRun>) => {
+    if (!written.apply) return;
+    setTasks(written.apply);
+    const section = demoProjectSections.find(s => s.id === entry.initiative_id);
+    if (section && written.section) Object.assign(section, written.section);
+    invalidateTables(RUN_TABLES);
+  };
+  const settleStepInDemo = (task: Task, updates: Partial<Task>) => {
+    const entry = demoProjectSectionTemplateRuns.find(e => e.run.run_id === task.template_run_id);
+    if (!entry) return;
+    const context = demoRunContext(entry, tasks);
+    const done = (updates.status ?? task.status) === 'done';
+    const finished = updates.finished_on ?? (task.status === 'done' ? task.finished_on : null) ?? context.today;
+    // As it will be once the edit lands, except for what the change itself works out.
+    const rows = tasks.map(t => (t.id === task.id ? { ...t, ...updates, finished_on: done ? finished : null } : t));
+    try {
+      const written = demoChangeRun(entry, { ...context, tasks: rows }, { steps: [done ? { step: task.id, finished_on: finished } : { step: task.id, due_date: updates.due_date === undefined ? task.due_date : updates.due_date }] }, 'finished');
+      writeDemoRun(entry, written);
+      const others = written.result.moved.filter(move => move.task_id !== task.id).length;
+      if (others) sayMoved(entry.run.run_id, others, written.result.change_id);
+    } catch { /* A date the template would not take was the person's to give. */ }
+    invalidateTables(RUN_TABLES);
+  };
+  /** Other steps' dates followed: said once, with the way back. */
+  const sayMoved = (runId: string, moved: number, changeId: string | null) => {
+    sayRunChange(`${moved} ${moved === 1 ? 'date' : 'dates'} moved with it`, changeId ? () => {
+      void undoTemplateRunChange(runId, changeId).catch(error => { toast('error', error instanceof Error ? error.message : 'Could not undo that'); });
+    } : null);
+  };
+  const settleStep = async (runId: string, taskId: string) => {
+    try {
+      const moved = await workspaceApi<{ change_id: string | null; moved: TemplateRunMove[] } | null>(`/api/workspace/task-templates/runs/${encodeURIComponent(runId)}/settle`, { method: 'POST', body: { task_id: taskId } });
+      if (moved) showMoves(moved.moved);
+      if (moved?.moved.length) sayMoved(runId, moved.moved.length, moved.change_id);
+    } catch { /* The edit itself is saved; what follows shows under Dates to update. */ }
+    invalidateTables(RUN_TABLES);
+  };
+  const changeTemplateRun = async (runId: string, input: ChangeTemplateRunInput): Promise<TemplateRunChangeResult> => {
+    if (skipSupabase) {
+      const entry = demoRun(runId);
+      const written = demoChangeRun(entry, demoRunContext(entry, tasks), input);
+      writeDemoRun(entry, written);
+      return written.result;
+    }
+    const result = await workspaceApi<TemplateRunChangeResult>(`/api/workspace/task-templates/runs/${encodeURIComponent(runId)}/change`, { method: 'POST', body: input });
+    if (input.dry_run) return result;
+    showMoves(result.moved);
+    kickWorkWebhooks();
+    invalidateTables(RUN_TABLES);
+    // Steps left out or back, people and finishes: read the tasks again.
+    if (result.skipped.length || result.restored.length || result.assigned.length || result.finished.length || input.date_rules?.length) await refreshSlice('tasks');
+    return result;
+  };
+  const undoTemplateRunChange = async (runId: string, changeId: string): Promise<void> => {
+    if (skipSupabase) {
+      const entry = demoRun(runId);
+      setTasks(demoUndoRun(entry, demoRunContext(entry, tasks), changeId));
+    } else {
+      await workspaceApi(`/api/workspace/task-templates/runs/${encodeURIComponent(runId)}/changes/${encodeURIComponent(changeId)}/undo`, { method: 'POST', body: {} });
+      kickWorkWebhooks();
+      await refreshSlice('tasks');
+    }
+    invalidateTables(RUN_TABLES);
+  };
+
+  // Why work is late (lib/task-delays).
+  const demoDelayContext = (runId: string | null | undefined) => {
+    const entry = runId ? demoProjectSectionTemplateRuns.find(e => e.run.run_id === runId) : null;
+    return {
+      nameOf: (id: string) => team.find(m => m.id === id)?.name ?? null, me: teamMemberId ?? null,
+      roles: entry ? demoTemplateAt(entry.run.template_id, entry.template_version)?.roles : undefined, roleMembers: entry?.role_members,
+    };
+  };
+  const explainTemplateRunChange = async (runId: string, changeId: string, delay: DelayInput): Promise<TaskDelay | null> => {
+    let saved: TaskDelay | null = null;
+    if (skipSupabase) {
+      const said = demoChangeDelay(changeId);
+      const change = demoRun(runId).changes?.find(made => made.entry.id === changeId)?.entry;
+      if (said) saved = demoCorrectDelay(said.id, delay, demoDelayContext(runId));
+      else if (change?.late) saved = demoDelay(delay, demoDelayContext(runId), { ...change.late, run_id: runId, change_id: changeId });
+    } else {
+      saved = (await workspaceApi<{ delay: TaskDelay | null }>(`/api/workspace/task-templates/runs/${encodeURIComponent(runId)}/changes/${encodeURIComponent(changeId)}/delay`, { method: 'PUT', body: delay })).delay;
+      kickWorkWebhooks();
+    }
+    invalidateTables(RUN_TABLES);
+    return saved;
+  };
+  const reportTaskDelay = async (taskId: string, delay: DelayInput, dueDate?: string | null): Promise<void> => {
+    if (skipSupabase) {
+      const task = tasks.find(t => t.id === taskId);
+      if (!task) throw new Error('This is not in the demo.');
+      if (dueDate && task.template_run_id) await changeTemplateRun(task.template_run_id, { steps: [{ step: taskId, due_date: dueDate }], delay });
+      else {
+        const said = demoDelay(delay, demoDelayContext(task.template_run_id), { task_id: taskId, from: task.due_date, to: dueDate ?? null, days: task.due_date && dueDate ? workingDaysBetween(task.due_date.slice(0, 10), dueDate, demoCalendarOf(task.project_id) ?? MONDAY_TO_FRIDAY) : null, run_id: task.template_run_id ?? null, change_id: null });
+        setTasks(prev => prev.map(t => (t.id === taskId ? { ...t, ...(dueDate ? { due_date: dueDate, delayed_since: null } : { delayed_since: t.delayed_since ?? said.created_at }) } : t)));
+      }
+    } else {
+      const result = await workspaceApi<{ due_date: string | null; template_change: { moved: TemplateRunMove[] } | null }>(`/api/workspace/tasks/${encodeURIComponent(taskId)}/delays`, { method: 'POST', body: { ...delay, ...(dueDate ? { due_date: dueDate } : {}) } });
+      if (result.template_change) showMoves(result.template_change.moved);
+      kickWorkWebhooks();
+      await refreshSlice('tasks');
+    }
+    invalidateTables(RUN_TABLES);
+  };
+  const correctDelay = async (delayId: string, delay: DelayInput): Promise<void> => {
+    if (skipSupabase) demoCorrectDelay(delayId, delay, demoDelayContext(null));
+    else {
+      await workspaceApi(`/api/workspace/delays/${encodeURIComponent(delayId)}/correct`, { method: 'POST', body: delay });
+      kickWorkWebhooks();
+    }
+    invalidateTables(RUN_TABLES);
   };
 
   // Acceptance criteria
@@ -3772,6 +3959,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     projects,
     team,
     memberId: teamMemberId,
+    runsSeveral: hasPermission(access, 'time.run_several'),
     demo: isDemoMode,
     refresh: () => { void refreshSlice('timeEntries'); },
     announce: (entry, what) => {
@@ -4810,6 +4998,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addSubtask,
       setTaskParent,
       runTaskTemplate,
+      changeTemplateRun,
+      undoTemplateRunChange,
+      explainTemplateRunChange,
+      reportTaskDelay,
+      correctDelay,
       addCriterion,
       toggleCriterion,
       updateCriterion,

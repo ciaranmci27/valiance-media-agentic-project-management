@@ -376,7 +376,7 @@ function ProjectDetail({ projectId }: { projectId: string }) {
                 disabled={turningOnTime}
                 onClick={async () => {
                   setTurningOnTime(true);
-                  // The same pair the Settings tab saves from its one switch.
+                  // The same pair the Billing window saves from its one switch.
                   const saved = await updateProject(projectId, { time_tracking_enabled: true, hourly_tracking: true });
                   setTurningOnTime(false);
                   if (saved) toast('success', 'Time tracking on');

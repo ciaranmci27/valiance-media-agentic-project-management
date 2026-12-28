@@ -4,11 +4,13 @@ import type { RunRole, TemplateRunPreview } from '@/lib/api/task-templates';
 import type { TemplateDraftDetail, TemplateDraftPreview, TemplateDraftView } from '@/lib/api/template-drafts';
 import type { ReflowKept, ReflowResult, ReflowTask, ReflowWarning } from '@/lib/api/template-reflow';
 import {
-  assignTemplateKeys, issuesFromZod, keyDatesOf, keyFromLabel, mainKeyDate, missingValues, pastDueOf, planRun, plannedDateIssues, reflowDateWarnings, RUNNER, runDateWarnings, taskCount,
-  templateDocumentSchema, templateIssues, type PlannedTask, type RunTaskTemplateInput, type TaskTemplateSummary, type TaskTemplateView,
-  type TemplateKeyDate, type TemplateTask,
+  assignTemplateKeys, issuesFromZod, keyDatesOf, keyFromLabel, mainKeyDate, missingValues, ownerRoleOf, plannedDateIssues, withoutSteps, RUNNER, runDatesOf, taskCount,
+  templateDocumentSchema, templateIssues, type PlannedTask, type PreviewTaskTemplateInput, type RunTaskTemplateInput, type TaskTemplateSummary, type TaskTemplateView,
+  type TemplateTask,
 } from '@/lib/task-templates';
-import type { Task } from '@/lib/types';
+import type { ScheduleCalendar } from '@/lib/project-scheduling';
+import type { DayOff } from '@/lib/template-dates';
+import { planStart, startOutlook, type StepStart } from '@/lib/template-run';
 
 /**
  * What the template screens share beyond the template rules themselves
@@ -37,6 +39,18 @@ export function canWriteTemplateIn(access: AccessContext | null | undefined, pro
   return canAccessProject(access, projectId) && (manages || hasPermission(access, 'projects.manage'));
 }
 
+/** Whether Templates is a place for them: they use templates (Create tasks) or write them. */
+export function canSeeTemplates(access: AccessContext | null | undefined): boolean {
+  return hasPermission(access, 'tasks.create') || canWriteSomeTemplate(access);
+}
+
+/** Whether they hear how often a template was used and where: a guest never does (the server tells them neither). */
+export const canSeeTemplateUse = (access: Pick<AccessContext, 'role'> | null | undefined): boolean => access?.role !== 'guest';
+
+/** Whether they see what delays cost: View delays, View tasks, and never a guest (the server refuses the rest). */
+export const canSeeDelayReport = (access: AccessContext | null | undefined): boolean =>
+  canSeeTemplateUse(access) && hasPermission(access, 'delays.view') && (hasPermission(access, 'tasks.read') || hasPermission(access, 'tasks.manage_all'));
+
 /** May write some template: company-wide, or a project's own. */
 export function canWriteSomeTemplate(access: AccessContext | null | undefined): boolean {
   return hasPermission(access, 'templates.manage') || hasPermission(access, 'projects.manage');
@@ -46,6 +60,11 @@ export function canWriteSomeTemplate(access: AccessContext | null | undefined): 
 export function canEditTemplate(access: AccessContext | null | undefined, template: Pick<TaskTemplateSummary, 'project_id' | 'can_edit'>): boolean {
   return template.can_edit ?? canWriteTemplateIn(access, template.project_id);
 }
+
+/** Where a date that lands on a day off goes, in words. */
+export const DAY_OFF_LABEL: Record<DayOff, string> = {
+  next: 'Move to the next working day', previous: 'Move to the working day before', keep: 'Leave it there',
+};
 
 // ── Plain summaries ───────────────────────────────────────────────────────
 
@@ -108,14 +127,23 @@ export function localTemplateIssues(document: unknown): ScreenIssue[] {
   return issues.map(({ path, code, message, cycle }) => ({ path, code, message, ...(cycle ? { cycle } : {}) }));
 }
 
+/** How steps start, by key. One left out takes its subtasks with it. */
+export function localStarts(items: readonly TemplateTask[], steps: RunTaskTemplateInput['steps']): Map<string, StepStart> {
+  const starts = new Map((steps ?? []).map(({ step, ...start }): [string, StepStart] => [step, start]));
+  for (const item of items) if (starts.get(item.key as string)?.skipped) for (const subtask of item.subtasks ?? []) starts.set(subtask.key as string, { skipped: true });
+  return starts;
+}
+
 /**
  * A preview worked out here, for the demo (no server): the same plan the run
  * makes, with names from the team list, and the problems a run would refuse.
  */
-export function localRunPreview(template: TaskTemplateView, input: RunTaskTemplateInput, context: {
+export function localRunPreview(template: TaskTemplateView, input: PreviewTaskTemplateInput, context: {
   runnerId: string | null;
   today: string;
   projectName: string | null;
+  /** The project's working days (none: Monday to Friday). */
+  calendar?: ScheduleCalendar | null;
   sections?: readonly { id: string; name: string; project_id: string; status: string }[];
   nameOf: (memberId: string) => string | null;
 }): TemplateRunPreview {
@@ -150,28 +178,32 @@ export function localRunPreview(template: TaskTemplateView, input: RunTaskTempla
     else if (role.required) errors.push({ path: `roles.${role.key}`, code: 'role_unmapped', message: `${role.label} needs someone` });
     return { key: role.key, label: role.label, member_id: memberId, member_name: memberId ? context.nameOf(memberId) : null, source };
   });
-  const plan = planRun(template.items, { keyDates, defaultAnchor: keyDateList[0].key, values: display, runnerId: context.runnerId, roleMembers });
+  const { dates, errors: leadErrors } = runDatesOf(template, input.inputs, context.calendar);
+  errors.push(...leadErrors);
+  const asks = input.initiative ?? {};
+  const ownerId = !input.create_initiative ? null : asks.owner_role ? roleMembers[asks.owner_role] ?? null : asks.owner_group_id ? null : asks.owner_member_id ?? roleMembers[ownerRoleOf(template.roles)?.key ?? ''] ?? context.runnerId;
+  const starts = localStarts(template.items, input.steps);
+  const started = planStart(template.items, keyDateList, { keyDates, values: display, runnerId: context.runnerId, roleMembers, ...dates, starts, owner: ownerId });
+  const { plan } = started;
   errors.push(...plannedDateIssues(plan));
   const view = (task: Omit<PlannedTask, 'subtasks'>) => ({
     key: task.key ?? null, title: task.title, description: task.description, priority: task.priority, tags: task.tags,
     start_date: task.start_date ?? null, start_in_days: task.start_in_days ?? null,
     milestone: task.milestone ?? false, buffer_days: task.buffer_days ?? 0,
-    due_date: task.due_date, anchor: task.anchor ?? null, due_in_days: task.due_in_days ?? null, role: task.role ?? null,
-    assignee_id: task.assignee_id, assignee_name: task.assignee_id ? context.nameOf(task.assignee_id) : null,
+    due_date: task.due_date, anchor: task.anchor ?? null, due_in_days: task.due_in_days ?? null, date_rule: task.date_rule ?? null, dated: task.dated ?? null, role: task.role ?? null,
+    assignee_id: task.assignee_id, assignee_name: task.assignee_id ? context.nameOf(task.assignee_id) : null, starts: starts.get(task.key as string) ?? null,
   });
   const tasks = plan.map((task) => ({ ...view(task), depends_on: task.depends_on ?? [], subtasks: task.subtasks.map(view) }));
   const mainKey = mainKeyDate(keyDateList).key;
   let initiative: TemplateRunPreview['initiative'] = null;
   if (input.create_initiative) {
-    const asks = input.initiative ?? {};
-    const ownerId = asks.owner_role ? roleMembers[asks.owner_role] ?? null : asks.owner_member_id ?? context.runnerId;
     const shown = Object.values(display).filter(Boolean);
     const target = keyDates[mainKey] ?? null;
     initiative = {
       name: (asks.name ?? (shown.length ? `${template.name}: ${shown.join(', ')}` : `${template.name}${target ? ` (${target})` : ''}`)).slice(0, 120),
       status: 'active',
       start_date: Object.values(keyDates).sort()[0] ?? null,
-      target_date: target,
+      target_date: started.target,
       owner: ownerId ? { kind: 'member', id: ownerId, name: context.nameOf(ownerId) } : null,
     };
   }
@@ -184,132 +216,65 @@ export function localRunPreview(template: TaskTemplateView, input: RunTaskTempla
     main_key_date: mainKey,
     roles,
     values: display,
+    inputs: dates.inputValues,
+    day_off: dates.dayOff,
     tasks,
     dependencies: tasks.flatMap((task) => task.depends_on.map((waitsOn) => ({ task: task.key as string, waits_on: waitsOn }))),
     existing_initiative: existing ? { id: existing.id, name: existing.name } : null,
     initiative,
     task_count: taskCount(template.items),
     notes: [],
-    past_due: pastDueOf(tasks, context.today),
-    date_warnings: runDateWarnings(tasks, keyDateList, keyDates),
+    ...startOutlook(started, { items: template.items, keyDateList, keyDates, dates, starts, today: context.today, finishBy: input.finish_by }),
   };
 }
 
-// ── Changing a live run's dates and reviewing a draft (the demo's stand-ins) ─
+/** What moving a template to one project stops: the schedules whose projects the person can open (the first 20), how many in all, and how many are out of sight. */
+export interface StoppedSchedules {
+  total: number;
+  hidden: number;
+  schedules: { id: string; project_id: string; project_name: string | null; repeats_label: string; next_on: string | null }[];
+}
 
-/** A run's task as the reflow reads it: the item it came from and the date the run planned. */
+/** "Its schedules in Seasonal and 2 projects you cannot open stop: a template in one project makes tasks only there." */
+export function stoppedSchedulesText(stops: StoppedSchedules): string {
+  const names = [...new Set(stops.schedules.map((schedule) => schedule.project_name ?? 'another project'))];
+  const more = names.length > 3 ? `${names.length - 3} more projects` : stops.total - stops.hidden > stops.schedules.length ? 'more projects' : null;
+  const where = [...names.slice(0, 3), ...(more ? [more] : []), ...(stops.hidden ? ['projects you cannot open'] : [])];
+  const list = where.length > 1 ? `${where.slice(0, -1).join(', ')} and ${where[where.length - 1]}` : where[0];
+  return `${stops.total === 1 ? 'Its schedule' : `Its ${stops.total} schedules`} in ${list} will stop: a template that lives in one project makes tasks only there. Whoever set ${stops.total === 1 ? 'it' : 'them'} up is told.`;
+}
+
+/** Live schedules a save would leave without something every run needs, or with a value the template no longer takes. */
+export interface SchedulesAtRisk {
+  total: number;
+  hidden: number;
+  schedules: { id: string; project_id: string; project_name: string | null; repeats_label: string; next_on: string | null; problems: string[] }[];
+}
+
+/** "Its schedule in Seasonal cannot run after this: Set the Printer." One line per schedule, the ones out of sight counted. */
+export function schedulesAtRiskLines(risk: SchedulesAtRisk): string[] {
+  const { hidden } = risk;
+  const more = risk.total - hidden - risk.schedules.length;
+  return [
+    ...risk.schedules.map((schedule) => `${schedule.project_name ?? 'Another project'}, ${schedule.repeats_label.charAt(0).toLowerCase()}${schedule.repeats_label.slice(1)}: ${schedule.problems.join(' ')}`),
+    ...(more > 0 ? [`${more} more like ${risk.schedules.length === 1 ? 'it' : 'these'}.`] : []),
+    ...(hidden > 0 ? [`${hidden} in ${hidden === 1 ? 'a project' : 'projects'} you cannot open.`] : []),
+  ];
+}
+
+// ── Reviewing a draft (the demo's stand-in) ─────────────────────────────
+
+/** A run's task: the step it came from and the date the template gave it. */
 export interface RunTaskLink {
   task_id: string;
   item_key: string;
   planned_due_date: string | null;
-}
-
-const dayPart = (value: string | null | undefined) => (value ? value.slice(0, 10) : null);
-
-/**
- * The reflow worked out here, for the demo: the same rules as the server
- * (template-reflow.ts), with every task editable. Untouched tasks move by key
- * date plus offset; a hand-changed one is kept unless included; done and
- * trashed ones are ignored; a new date before today is warned about.
- */
-export function localReflow(args: {
-  runId: string;
-  templateId: string;
-  projectId: string;
-  initiative: { id: string; name: string; target_date: string | null; start_date: string | null } | null;
-  items: readonly TemplateTask[];
-  keyDates: readonly TemplateKeyDate[];
-  from: Readonly<Record<string, string>>;
-  input: { key_dates: Record<string, string>; include_task_ids?: string[]; dry_run?: boolean };
-  links: readonly RunTaskLink[];
-  tasks: readonly Pick<Task, 'id' | 'project_id' | 'title' | 'status' | 'start_date' | 'fixed_date' | 'due_date' | 'parent_task_id'>[];
-  today: string;
-}): ReflowResult {
-  const list = keyDatesOf(args.keyDates);
-  const to = { ...args.from, ...args.input.key_dates };
-  const mainKey = mainKeyDate(list).key;
-  const plan = planRun(assignTemplateKeys([...args.items]), { keyDates: to, defaultAnchor: list[0].key, values: {}, runnerId: null, roleMembers: {} });
-  if (plannedDateIssues(plan).length) throw new Error('The resulting schedule falls outside the supported calendar.');
-  const planned = new Map<string, string | null>();
-  for (const task of plan) {
-    planned.set(task.key as string, task.due_date);
-    for (const subtask of task.subtasks) planned.set(subtask.key as string, subtask.due_date);
-  }
-  const include = new Set(args.input.include_task_ids ?? []);
-  const byId = new Map(args.tasks.map((task) => [task.id, task]));
-  const result: ReflowResult = {
-    dry_run: args.input.dry_run === true, run_id: args.runId, template_id: args.templateId, project_id: args.projectId,
-    initiative_id: args.initiative?.id ?? null, key_dates: { from: { ...args.from }, to }, main_key_date: mainKey,
-    moved: [], kept: [], ignored: [], unchanged: 0, initiative: null, warnings: [], date_warnings: [],
-  };
-  const active = new Map<string, { title: string; due_date: string | null }>();
-  for (const link of args.links) {
-    if (!planned.has(link.item_key)) continue;
-    const task = byId.get(link.task_id);
-    if (!task) {
-      result.ignored.push({ task_id: link.task_id, item_key: link.item_key, title: '', reason: 'trashed' });
-      continue;
-    }
-    if (task.project_id !== args.projectId) {
-      result.ignored.push({ reason: 'moved_project' });
-      continue;
-    }
-    if (task.status === 'done') {
-      result.ignored.push({ task_id: task.id, item_key: link.item_key, title: task.title, reason: 'done' });
-      continue;
-    }
-    const plannedDate = dayPart(link.planned_due_date);
-    const current = dayPart(task.due_date);
-    active.set(link.item_key, { title: task.title, due_date: current });
-    const next = planned.get(link.item_key) ?? null;
-    const untouched = current === plannedDate;
-    const opted = include.has(task.id);
-    if (next === plannedDate && (untouched || !opted)) {
-      result.unchanged++;
-      continue;
-    }
-    const entry = { task_id: task.id, item_key: link.item_key, title: task.title, parent_task_id: task.parent_task_id ?? null, from: current, to: next };
-    if (task.fixed_date) {
-      result.kept.push({ ...entry, reason: 'fixed_date', planned: plannedDate, can_include: false });
-    } else if (untouched || opted) {
-      if (task.start_date && next && next < task.start_date) throw new Error(`"${task.title}" would be due before it starts.`);
-      result.moved.push(entry);
-      if (next && next < args.today) {
-        result.warnings.push({ code: 'date_in_past', task_id: task.id, date: next, message: `"${task.title}" would be due ${next}, before today.` });
-      }
-    } else {
-      result.kept.push({ ...entry, reason: 'hand_changed', planned: plannedDate, can_include: true });
-    }
-  }
-  for (const [key, value] of Object.entries(args.input.key_dates)) {
-    if (value !== args.from[key] && value < args.today) {
-      const label = list.find((keyDate) => keyDate.key === key)?.label ?? key;
-      result.warnings.unshift({ code: 'date_in_past', key_date: key, date: value, message: `${label} is ${value}, before today.` });
-    }
-  }
-  result.date_warnings = reflowDateWarnings(plan, active, result.moved, list, to);
-  if (args.initiative) {
-    const oldMain = args.from[mainKey] ?? null;
-    const newMain = to[mainKey] ?? null;
-    const earliest = (dates: Readonly<Record<string, string>>) => Object.values(dates).filter(Boolean).sort()[0] ?? null;
-    const oldStart = earliest(args.from);
-    const newStart = earliest(to);
-    result.initiative = {
-      ...args.initiative, from: oldMain, to: newMain, follows: oldMain !== newMain && args.initiative.target_date === oldMain,
-      start_from: oldStart, start_to: newStart, start_follows: oldStart !== newStart && args.initiative.start_date === oldStart,
-    };
-  }
-  return result;
+  planned_start_date?: string | null;
 }
 
 /** A draft's steps on the template: its own left out, the draft's added at the end. */
-function draftedItems(items: readonly TemplateTask[], removed: readonly string[], extra: readonly TemplateTask[]): TemplateTask[] {
-  const gone = new Set(removed);
-  return [
-    ...assignTemplateKeys([...items]).filter((task) => !gone.has(task.key as string))
-      .map((task) => ({ ...task, subtasks: (task.subtasks ?? []).filter((subtask) => !gone.has(subtask.key as string)) })),
-    ...extra,
-  ];
+function draftedItems(items: readonly TemplateTask[], removed: readonly string[], extra: readonly TemplateTask[], defaultAnchor: string): TemplateTask[] {
+  return [...withoutSteps(assignTemplateKeys([...items]), new Set(removed), defaultAnchor), ...extra];
 }
 
 /**
@@ -318,8 +283,8 @@ function draftedItems(items: readonly TemplateTask[], removed: readonly string[]
  * steps it leaves out listed, and the template change since it was drafted.
  */
 export function localDraftPreview(draft: TemplateDraftView, template: TaskTemplateView, context: Parameters<typeof localRunPreview>[2]): TemplateDraftPreview {
-  const preview = localRunPreview({ ...template, items: draftedItems(template.items, draft.removed_steps, draft.extra_steps) }, {
-    project_id: draft.project_id, key_dates: draft.key_dates, roles: draft.roles, values: draft.values,
+  const preview = localRunPreview({ ...template, items: draftedItems(template.items, draft.removed_steps, draft.extra_steps, keyDatesOf(template.key_dates)[0].key) }, {
+    project_id: draft.project_id, key_dates: draft.key_dates, roles: draft.roles, values: draft.values, ...(draft.inputs ? { inputs: draft.inputs } : {}),
     initiative_id: draft.initiative_id, create_initiative: draft.create_initiative, ...(draft.initiative ? { initiative: draft.initiative } : {}),
   }, context);
   const added = new Set(draft.extra_steps.map((task) => task.key as string));

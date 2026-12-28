@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { calendarDate } from '@/lib/schemas/shared';
 import { RUNNER, TEMPLATE_VALUE_MAX } from '@/lib/task-templates';
+import { addDays, dayNumber, daysBetween, weekdayOf } from '@/lib/work-calendar';
+
+export { addDays, daysBetween, weekdayOf };
 
 /**
  * Schedules: one scheduler for two kinds of recurring work.
@@ -77,6 +80,7 @@ export type Recurrence = z.infer<typeof recurrenceSchema>;
 const roleMap = z.record(z.string(), z.union([z.literal(RUNNER), z.string().regex(UUID, 'A role maps to a member id, "runner" or null'), z.null()]));
 const values = z.record(z.string(), z.string().trim().max(TEMPLATE_VALUE_MAX, `A value is ${TEMPLATE_VALUE_MAX} characters at most`));
 const offsets = z.record(z.string(), z.number().int().min(-365).max(365));
+const leadTimes = z.record(z.string(), z.number().nullable());
 const zone = z.string().min(1).max(64).refine(isTimeZone, 'Use an IANA time zone, like Europe/London or America/New_York');
 
 /** A schedule on a template: what each run takes, plus when. */
@@ -96,6 +100,8 @@ export const templateScheduleSchema = z.object({
   values: values.default({}),
   /** Days from the run's date to each key date other than the first (default 0: the run's date). */
   key_date_offsets: offsets.default({}),
+  /** A number for each lead time, by key (left out: the template's default). */
+  inputs: leadTimes.optional(),
   create_initiative: z.boolean().default(false),
   /** Skip a run while the previous run still has a task not done. Default true. */
   skip_if_open: z.boolean().default(true),
@@ -112,6 +118,7 @@ export const scheduleUpdateSchema = z.object({
   roles: roleMap.optional(),
   values: values.optional(),
   key_date_offsets: offsets.optional(),
+  inputs: leadTimes.optional(),
   create_initiative: z.boolean().optional(),
   skip_if_open: z.boolean().optional(),
   mode: z.enum(REPEAT_MODES).optional(),
@@ -132,7 +139,6 @@ export type TaskRepeatInput = z.infer<typeof taskRepeatSchema>;
 
 // ── Calendar dates ──────────────────────────────────────────────────────
 
-const DAY_MS = 86_400_000;
 
 export function isDate(value: string): boolean {
   if (!DATE.test(value)) return false;
@@ -141,11 +147,6 @@ export function isDate(value: string): boolean {
   return at.getUTCFullYear() === y && at.getUTCMonth() === m - 1 && at.getUTCDate() === d;
 }
 
-const dayNumber = (date: string) => {
-  const [y, m, d] = date.split('-').map(Number);
-  return Math.round(Date.UTC(y, m - 1, d) / DAY_MS);
-};
-const fromDayNumber = (n: number) => new Date(n * DAY_MS).toISOString().slice(0, 10);
 const parts = (date: string) => date.split('-').map(Number) as [number, number, number];
 const daysInMonth = (year: number, month: number) => new Date(Date.UTC(year, month, 0)).getUTCDate();
 const monthIndex = (date: string) => {
@@ -157,20 +158,6 @@ const fromMonth = (index: number, day: number) => {
   const month = (index % 12) + 1;
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 };
-
-export function addDays(date: string, days: number): string {
-  return fromDayNumber(dayNumber(date) + days);
-}
-
-/** Days from a to b (b - a). */
-export function daysBetween(a: string, b: string): number {
-  return dayNumber(b) - dayNumber(a);
-}
-
-/** 0 Sunday to 6 Saturday. */
-export function weekdayOf(date: string): number {
-  return new Date(dayNumber(date) * DAY_MS).getUTCDay();
-}
 
 /** The Monday of a date's week, as a day number (weeks run Monday to Sunday). */
 const mondayOf = (date: string) => dayNumber(date) - ((weekdayOf(date) + 6) % 7);
@@ -410,10 +397,12 @@ export interface ScheduleView {
   roles: Record<string, string | null>;
   values: Record<string, string>;
   key_date_offsets: Record<string, number>;
+  /** The lead times each run uses, by key (always sent by the server from 2.0.150). */
+  inputs?: Record<string, number | null>;
   create_initiative: boolean;
   skip_if_open: boolean;
   status: ScheduleStatus;
-  /** Why it paused by itself: lost_access, template_gone, project_gone, task_gone, failed_twice, needs_approval, runner_paused, assistant_switch_off; null when someone paused it. */
+  /** Why it paused by itself: lost_access, template_gone, template_moved, project_gone, task_gone, failed_twice, needs_approval, runner_paused, assistant_switch_off; null when someone paused it. */
   paused_reason: string | null;
   /** The next date: a template's next run, or the due date of a task's next copy. Null while paused, ended, or waiting for done. */
   next_on: string | null;
@@ -437,6 +426,7 @@ export const OCCURRENCE_REASON_WORDS: Record<string, string> = {
   previous_run_open: 'the previous run still has open tasks',
   lost_access: 'its runner can no longer use it',
   template_gone: 'the template is in Trash',
+  template_moved: 'its template now belongs to another project',
   project_gone: 'the project is in Trash',
   task_gone: 'the task is in Trash',
   task_not_done: 'the task was reopened',

@@ -16,6 +16,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  * On a webhook endpoint's row, a url or webhook_url keeps only its scheme and
  * host: Slack, Discord and Zapier-style addresses carry their token in the
  * path.
+ *
+ * Why work is late takes View delays to read, which reading the audit log
+ * does not give: the reason, who it waits on and the details are [redacted]
+ * wherever a delay is sent or answered.
  */
 
 export const REDACTED = '[redacted]';
@@ -54,6 +58,8 @@ function cut(text: string, max: number): string {
 
 const WEBHOOK_URL_KEYS = new Set(['url', 'webhook_url']);
 
+const DELAY_WORDS = new Set(['reason', 'reason_id', 'waiting_on', 'details']);
+
 /** scheme://host of an address, never its path or query (where a webhook's token lives). */
 export function urlOrigin(value: string): string {
   try {
@@ -67,6 +73,8 @@ export function urlOrigin(value: string): string {
 export interface RedactOptions {
   /** A webhook endpoint's row: url and webhook_url keep only scheme://host. */
   webhookUrls?: boolean;
+  /** A delay: what was said is left out, that it was said stays. */
+  delay?: boolean;
 }
 
 /** A value as the audit log stores it. */
@@ -82,10 +90,14 @@ export function redactForAudit(value: unknown, extra: readonly string[] = [], fi
   if (Array.isArray(value)) return value.map((item) => redactForAudit(item, extra, field, depth + 1, options));
   const out: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    out[key] = item !== null && item !== undefined && isSensitiveKey(key, extra) ? REDACTED : redactForAudit(item, extra, key, depth + 1, options);
+    const hidden = isSensitiveKey(key, extra) || key === 'delay_note' || (options.delay && DELAY_WORDS.has(key));
+    out[key] = item !== null && item !== undefined && hidden ? REDACTED : redactForAudit(item, extra, key, depth + 1, key === 'delay' ? { ...options, delay: true } : options);
   }
   return out;
 }
+
+/** Whether an audit row is about one delay (never the list of reasons, which anyone who can change tasks reads). */
+const isDelayRow = (row: Record<string, unknown>) => typeof row.endpoint === 'string' && /\/delays?(\/|$)/.test(row.endpoint);
 
 /** Whether an audit row is about a webhook endpoint (its url keeps only scheme://host). */
 export function isWebhookRow(row: Record<string, unknown>): boolean {
@@ -116,7 +128,7 @@ export function resetAuditRedactKeys() {
 /** The body and snapshot columns of an audit row, redacted. */
 export function redactAuditRow<T extends Record<string, unknown>>(row: T, extra: readonly string[]): T {
   const out: Record<string, unknown> = { ...row };
-  const options: RedactOptions = { webhookUrls: isWebhookRow(row) };
+  const options: RedactOptions = { webhookUrls: isWebhookRow(row), delay: isDelayRow(row) };
   for (const column of ['request_body', 'before_snapshot', 'after_snapshot']) {
     if (out[column] !== undefined && out[column] !== null) out[column] = redactForAudit(out[column], extra, null, 0, options);
   }

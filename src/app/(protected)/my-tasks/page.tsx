@@ -20,6 +20,9 @@ import { NeedsYouView } from '@/components/agent/NeedsYouView';
 import { CardLink, Skeleton } from '@/components/projects/TabLayout';
 import { ShowMore, SHOW_MORE_STEP } from '@/components/ui/ShowMore';
 import { Pill } from '@/components/ui/Pill';
+import { taskIsOverdue } from '@/lib/project-metrics';
+import { Button } from '@/components/ui/Button';
+import { NewDatePanel } from '@/components/delays/NewDatePanel';
 import { QueueRows } from './QueueRows';
 import {
   Zap, Activity, Eye, CalendarClock,
@@ -79,6 +82,7 @@ function RadarPageContent() {
   // Pointing at a task warms its panel, so it opens with its emails and files.
   const warmTask = useTaskWarmer();
   const [reviewingTaskId, setReviewingTaskId] = useState<string | null>(null);
+  const [redating, setRedating] = useState<string | null>(null);
   const [showDoneReminders, setShowDoneReminders] = useState(false);
   // Subtask trays the person opened or closed; the rest follow the default.
   const [trayOpen, setTrayOpen] = useState<Map<string, boolean>>(() => new Map());
@@ -202,8 +206,15 @@ function RadarPageContent() {
       </button>
     );
     return (
-      <div key={opts.key} className="group flex items-center">
-        <div className="min-w-0 flex-1">{main}</div>
+      <div key={opts.key} className="group flex flex-wrap items-center">
+        {/* Half the row at least, so the button below never shares its line on a phone. */}
+        <div className="min-w-0 grow basis-1/2 @md:basis-0">{main}</div>
+        {/* A late step of started work: what follows waits on its new date. */}
+        {task.template_run_id && taskIsOverdue(task) && (
+          <div className="order-last w-full pb-3 pl-[60px] pr-4 @md:order-none @md:w-auto @md:p-0 @md:pr-2">
+            <Button variant="secondary" aria-label={`Set a new date for ${task.title}`} onClick={() => setRedating(task.id)}>Set new date</Button>
+          </div>
+        )}
         <AskAiRowMenu task={task} onOpen={open} className="mr-2" />
       </div>
     );
@@ -254,6 +265,7 @@ function RadarPageContent() {
           showPriority={showPriority}
           onOpen={child => setViewingTaskId(child.id)}
           review={flag.onOpen}
+          redate
           className="px-2 py-1"
         />
       );
@@ -454,7 +466,7 @@ function RadarPageContent() {
         onClose={() => setReviewingTaskId(null)}
         onOpenTask={(task) => setViewingTaskId(task.id)}
       />
-
+      {redating && taskById.has(redating) && <NewDatePanel key={redating} task={taskById.get(redating)!} onClose={() => setRedating(null)} />}
     </div>
   );
 }

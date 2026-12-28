@@ -62,7 +62,12 @@ export async function readBodyText(request: Request, limit: number = JSON_BODY_L
   return text + decoder.decode();
 }
 
+/** JSON.parse, without the NUL characters a pasted text can carry: no database column can hold one. */
+export function parseJsonBody(text: string): unknown {
+  return text.includes('\\u0000') ? JSON.parse(text, (_key, value) => (typeof value === 'string' ? value.replaceAll('\u0000', '') : value)) : JSON.parse(text);
+}
+
 /** readBodyText, then JSON.parse; a body that is not JSON throws a SyntaxError as request.json() does. */
 export async function readJsonBody(request: Request, limit: number = JSON_BODY_LIMIT): Promise<unknown> {
-  return JSON.parse(await readBodyText(request, limit));
+  return parseJsonBody(await readBodyText(request, limit));
 }

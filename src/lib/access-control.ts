@@ -37,7 +37,9 @@ export const PERMISSIONS = [
   'approvals.decide',
   'questions.ask',
   'templates.manage',
+  'delays.view',
   'time.manage_own',
+  'time.run_several',
   'time.read_all',
   'time.manage_all',
   'time.approve',
@@ -113,6 +115,8 @@ export const API_ENDPOINT_PERMISSIONS = [
   'questions.ask',
   // Task templates: the library and its playbooks (using one needs tasks.create). Owners and Admins by default.
   'templates.manage',
+  // Why work is late and who it waits on. Owners, Admins and Members by default; a key carries it only when someone adds it.
+  'delays.view',
   'time.manage_own', 'time.read_all', 'time.manage_all', 'time.approve',
   'contacts.read', 'contacts.read_all', 'contacts.manage',
   'leads.read', 'leads.read_all', 'leads.manage',
@@ -436,7 +440,9 @@ export const PERMISSION_GROUPS: Array<{
       { key: 'approvals.decide', label: 'Decide approvals over the API', description: 'Let a key approve or reject a request that names this person (for an Owner, any request), as if they clicked it. Without it, they decide in the app. A key gets it only when its person adds it, and a connected AI tool never does.' },
       { key: 'questions.ask', label: 'Ask people', description: 'Let a key ask people a question, or ask for an approval, that is not tied to a task or project. For an agent that works in another system.' },
       { key: 'templates.manage', label: 'Manage templates', description: 'Create, edit and remove task templates for everyone. Using a template only needs Create tasks.' },
+      { key: 'delays.view', label: 'View delays', description: 'See why work is late and who it is waiting on, for tasks they can open. A guest never sees the details someone wrote.' },
       { key: 'time.manage_own', label: 'Manage own time', description: 'Track and edit their own time until it is approved.' },
+      { key: 'time.run_several', label: 'Run several timers', description: 'Keep timers running on more than one project at once. Without it, starting one pauses the other.' },
       { key: 'time.read_all', label: 'View all time', description: 'See everyone\'s time entries.' },
       { key: 'time.manage_all', label: 'Manage all time', description: 'Edit everyone\'s time entries.' },
       { key: 'time.approve', label: 'Approve time', description: 'Approve or reject submitted time, except their own.' },

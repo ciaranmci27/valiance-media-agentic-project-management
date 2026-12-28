@@ -4,9 +4,10 @@
  *
  *   npm run -s test:navigation
  */
-import { aiNudge, type AiNudgeInput } from '@/lib/nav';
-import { fitTabs } from '@/lib/tab-overflow';
-import { overflowEntries, stepMenu, tabViewMenu } from '@/lib/tab-views';
+import { aiNudge, sidebarProjects, type AiNudgeInput } from '@/lib/nav';
+import { STRIP_FADE, stripCenter, stripFade, stripGap } from '@/lib/tab-strip';
+import { statCell } from '@/lib/stat-row';
+import { stepMenu, tabViewMenu } from '@/lib/tab-views';
 import { activeHomeNavTab, homeNavTabs, projectTabLayout, resolveProjectView, type ProjectCoreView } from '@/lib/project-tabs';
 
 let passed = 0;
@@ -14,6 +15,16 @@ const failures: string[] = [];
 function check(label: string, ok: boolean, detail?: unknown) {
   if (ok) passed++;
   else failures.push(detail === undefined ? label : `${label}: ${JSON.stringify(detail)}`);
+}
+
+// ── Active Projects in the sidebar ─────────────────────────────────────────
+{
+  const active = [...'abcdefgh'].map((id) => ({ id }));
+  const listed = (...running: string[]) => sidebarProjects(active, new Set(running)).map((project) => project.id).join('');
+  check('the first five are listed', listed() === 'abcde', listed());
+  check('one with a running timer takes a place, in its order', listed('g') === 'abcdg', listed('g'));
+  check('one already listed changes nothing', listed('b') === 'abcde', listed('b'));
+  check('more than five running all show', listed('b', 'c', 'e', 'f', 'g', 'h') === 'bcefgh', listed('b', 'c', 'e', 'f', 'g', 'h'));
 }
 
 // ── The AI nudge ───────────────────────────────────────────────────────────
@@ -32,19 +43,48 @@ function check(label: string, ok: boolean, detail?: unknown) {
   check('a member is never nudged to set up AI for the company', aiNudge({ ...person, hasAgents: false, assistantsOn: false }) === null);
 }
 
-// ── Tab rows: what fits, the open tab always shown ─────────────────────────
+// ── Tab rows: too narrow for every tab, they scroll and show that they do ──
 {
   const widths = [80, 60, 90, 70, 100, 110];
-  check('everything fits: every tab, no More', fitTabs({ widths, moreWidth: 60, available: 600, activeIndex: 0, gap: 4 }).join() === '0,1,2,3,4,5');
-  const narrow = fitTabs({ widths, moreWidth: 60, available: 310, activeIndex: 1, gap: 4 });
-  check('too narrow: tabs in order as far as fit beside More', narrow.join() === '0,1,2', narrow);
-  const far = fitTabs({ widths, moreWidth: 60, available: 310, activeIndex: 5, gap: 4 });
-  check('the open tab under More takes the row\'s last place', far.join() === '0,5', far);
-  const used = (list: number[]) => list.reduce((s, i) => s + widths[i], 0) + 4 * (list.length - 1) + 4 + 60;
-  check('the row with More never overflows', used(narrow) <= 310 && used(far) <= 310, { narrow: used(narrow), far: used(far) });
-  const tiny = fitTabs({ widths, moreWidth: 60, available: 50, activeIndex: 3, gap: 4 });
-  check('however narrow, the open tab shows', tiny.join() === '3', tiny);
-  check('no tabs, nothing to show', fitTabs({ widths: [], moreWidth: 60, available: 50, activeIndex: -1 }).length === 0);
+  const seen = (available: number, gap: number) => {
+    let left = 16;
+    for (const width of widths) {
+      if (left + width > available) return { shown: available - left, cut: left + width - available };
+      left += width + gap;
+    }
+    return null;
+  };
+  check('everything fits: the usual space between tabs', stripGap({ widths, available: 600, padding: 16, gap: 4 }) === 4);
+  check('a tab already cut by the edge: the usual space', stripGap({ widths, available: 300, padding: 16, gap: 4 }) === 4 && seen(300, 4)!.shown === 42);
+  const neat = stripGap({ widths, available: 262, padding: 16, gap: 4 });
+  check('a row that would end neatly after a tab shifts until one is cut', seen(262, 4)!.shown < 30 && neat !== 4 && seen(262, neat)!.shown >= 30 && seen(262, neat)!.cut >= 13, neat);
+  const hidden = Array.from({ length: 121 }, (_, i) => 310 + i).filter((available) => {
+    const edge = seen(available, stripGap({ widths, available, padding: 16, gap: 4 }));
+    return !edge || edge.shown < 30 || edge.cut < 13;
+  });
+  check('on every phone width a tab is cut by the edge', hidden.length === 0, hidden);
+  check('no width to work with keeps the usual space', stripGap({ widths, available: 20, padding: 16, gap: 4 }) === 4 && stripGap({ widths: [], available: 0, padding: 16, gap: 4 }) === 4);
+
+  const at = { available: 300, content: 560 };
+  check('the open tab sits in the middle', stripCenter({ ...at, left: 250, width: 60 }) === 130);
+  check('the first and last tabs stop at the row\'s ends', stripCenter({ ...at, left: 16, width: 80 }) === 0 && stripCenter({ ...at, left: 440, width: 104 }) === 260);
+  check('a row with room never scrolls', stripCenter({ available: 700, content: 700, left: 440, width: 104 }) === 0);
+  const fade = (scrolled: number) => { const f = stripFade({ ...at, scrolled }); return `${f.start},${f.end}`; };
+  check('only an end with more tabs past it fades', fade(0) === `0,${STRIP_FADE}` && fade(260) === `${STRIP_FADE},0` && fade(130) === `${STRIP_FADE},${STRIP_FADE}`);
+  check('a rounded pixel is not another tab', fade(259.5) === `${STRIP_FADE},0` && fade(0.5) === `0,${STRIP_FADE}`);
+}
+
+// ── A row of figures that scrolls (StatStrip layout="scroll") ───────────────
+{
+  const at = (available: number, count = 8) => statCell({ available, min: 140, count });
+  check('figures that fit share the whole row', at(1200).cell === 150 && !at(1200).more && !at(1120).more && at(1119).more);
+  const bad = Array.from({ length: 940 }, (_, i) => 180 + i).filter((width) => {
+    const { cell, whole } = at(width);
+    const cut = width / cell - whole;
+    return cut < 0.19 || cut > 0.71 || (width > 224 && cell < 140);
+  });
+  check('else the last one in sight is always cut, and none is under its least width', bad.length === 0, bad.slice(0, 5));
+  check('a very narrow place still shows one', at(100).whole === 1 && at(100).cell > 0);
 }
 
 // ── A project's tabs: every old ?tab= link opens its view ──────────────────
@@ -131,14 +171,6 @@ function check(label: string, ok: boolean, detail?: unknown) {
   check('the open tab\'s menu marks the open view only', open?.map((v) => `${v.key}:${v.current}`).join() === 'tasks:false,initiatives:true', open);
   const closed = tabViewMenu(views, { tabOpen: false, activeView: 'initiatives' });
   check('another tab\'s menu marks nothing, even when a view key matches', closed?.every((v) => !v.current) === true, closed);
-
-  const more = overflowEntries([
-    { key: 'billing' },
-    { key: 'settings', views: [{ key: 'settings', label: 'General' }, { key: 'portal', label: 'Client portal' }] },
-    { key: 'agents', views: [{ key: 'agents', label: 'Agents' }] },
-  ]);
-  const shown = more.map((e) => (e.kind === 'tab' ? `${e.tab}${e.grouped ? ':' : ''}` : `  ${e.tab}/${e.view.key}`)).join('|');
-  check('More lists each hidden tab with its views indented under it, the tab their heading', shown === 'billing|settings:|  settings/settings|  settings/portal|agents', shown);
 
   check('ArrowDown moves down and wraps', stepMenu(0, 'ArrowDown', 3) === 1 && stepMenu(2, 'ArrowDown', 3) === 0);
   check('ArrowUp moves up and wraps', stepMenu(1, 'ArrowUp', 3) === 0 && stepMenu(0, 'ArrowUp', 3) === 2);

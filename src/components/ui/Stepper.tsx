@@ -168,7 +168,7 @@ export function StepFooter({ onBack, onNext, nextLabel = 'Next', busy = false, b
       <div className="flex items-center justify-between gap-3">
         <div>
           {onBack && (
-            <Button variant="ghost" size={variant === 'bar' ? 'sm' : 'md'} icon={<ArrowLeft size={15} aria-hidden="true" />} onClick={onBack} disabled={busy}>
+            <Button variant="ghost" icon={<ArrowLeft size={15} aria-hidden="true" />} onClick={onBack} disabled={busy}>
               Back
             </Button>
           )}
@@ -178,7 +178,6 @@ export function StepFooter({ onBack, onNext, nextLabel = 'Next', busy = false, b
           {extra}
           {onNext && (
             <Button
-              size={variant === 'bar' ? 'sm' : 'md'}
               onClick={onNext}
               disabled={busy || nextDisabled}
               icon={busy ? <Loader2 size={15} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : undefined}

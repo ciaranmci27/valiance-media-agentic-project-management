@@ -72,7 +72,7 @@ export function TemplateDraftReviewPanel({ draftId, approval: given, onClose }: 
         {read.failed ? (
           <div role="alert" className="flex flex-col items-center gap-3 px-5 py-12 text-center">
             <p className="text-sm text-zinc-300">Could not open this draft. It may be gone, or out of your reach.</p>
-            <Button variant="secondary" size="sm" icon={<RefreshCw size={13} aria-hidden="true" />} onClick={read.reload}>Try again</Button>
+            <Button variant="secondary" icon={<RefreshCw size={13} aria-hidden="true" />} onClick={read.reload}>Try again</Button>
           </div>
         ) : <div role="status" className="px-5 py-12 text-center text-sm text-zinc-400">Loading draft</div>}
       </TaskPanelShell>
@@ -131,7 +131,7 @@ function Review({ draft, given, header, onClose }: {
           Open {outcome.run.initiative.name}
         </Link>
       ) : <span />}
-      <Button size="sm" onClick={onClose}>Done</Button>
+      <Button onClick={onClose}>Done</Button>
     </div>
   ) : (
     <div className="space-y-3 border-t border-white/[0.06] px-5 py-3">
@@ -154,10 +154,10 @@ function Review({ draft, given, header, onClose }: {
         </p>
       )}
       <div className="flex items-center justify-end gap-2">
-        <Button variant="secondary" size="sm" onClick={() => void decide('reject')} disabled={!mayReject || !!busy}>
+        <Button variant="secondary" onClick={() => void decide('reject')} disabled={!mayReject || !!busy}>
           {busy === 'reject' ? 'Rejecting' : 'Reject'}
         </Button>
-        <Button size="sm" onClick={() => void decide('approve')} disabled={!mayDecide || !!busy || !preview?.ok}>
+        <Button onClick={() => void decide('approve')} disabled={!mayDecide || !!busy || !preview?.ok}>
           {busy === 'approve' ? 'Creating tasks' : preview ? `Approve and create ${count} ${count === 1 ? 'task' : 'tasks'}` : 'Approve'}
         </Button>
       </div>
@@ -191,7 +191,7 @@ function Review({ draft, given, header, onClose }: {
           <p className="flex items-start gap-2 rounded-lg bg-amber-500/[0.1] px-3 py-2.5 text-xs text-amber-300">
             <Info size={13} className="mt-0.5 flex-shrink-0" aria-hidden="true" />
             <span>
-              The template changed since {agent} drafted this (version {preview.template_changed_since.from_version}, now {preview.template_changed_since.to_version}).
+              The template changed since {agent} drafted this.
               Approving makes what the draft saw.
             </span>
           </p>

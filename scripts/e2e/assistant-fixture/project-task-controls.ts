@@ -74,7 +74,7 @@ export async function exerciseProjectTasks(page: Page, screenshot: (name: string
   await page.setViewportSize({ width: initial.width, height: 350 });
   await button('List by section').click();
   await page.keyboard.press('End');
-  await page.waitForFunction(() => document.activeElement?.textContent?.includes('Manage templates'));
+  await page.waitForFunction(() => document.activeElement?.textContent?.includes('New section'));
   const bottom = await menu.evaluate(el => el.getBoundingClientRect().bottom);
   assert(bottom <= 350, 'All menu actions fit short screens, with scrolling when needed');
   await page.keyboard.press('Escape');
@@ -150,7 +150,8 @@ export async function exerciseProjectTasks(page: Page, screenshot: (name: string
   await page.goto('/project-tasks?member');
   await button('List by section').click();
   assert.equal(await menu.getByText('New section').count(), 0);
-  assert.equal(await menu.getByText('Manage templates').count(), 0);
+  await page.keyboard.press('Escape');
+  assert.equal(await button('Templates').count(), 0);
   assert.equal(await button('Add task').count(), 0);
   await page.goto('/project-tasks?section');
   await button('List').click();

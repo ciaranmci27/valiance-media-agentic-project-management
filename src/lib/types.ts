@@ -24,8 +24,10 @@ export interface Project {
   hourly_rate: number | null;
   time_tracking_enabled?: boolean;
   client_time_billing?: 'hourly' | 'included';
-  /** The project is billed to a client. Off: nothing is drafted for it and new time is internal (lib/project-billing.ts). */
+  /** The project is billed to a client. Off: nothing is drafted for it and new time is non-billable (lib/project-billing.ts). */
   bills_client?: boolean;
+  /** What new time starts as while it is billed: billable (client) or not (internal). Billing > Tracked hours. */
+  default_work_type?: 'client' | 'internal';
   /** The agreed fixed price, before tax. Null: no fixed price. */
   fixed_price?: number | null;
   budget_type: 'hours' | 'amount' | null;
@@ -262,6 +264,10 @@ export interface Task {
   delay_note?: string | null;
   delayed_since?: string | null;
   start_date?: string | null;
+  /** The day it was really finished, which a person may correct. Null until it is done, and on tasks done before this was kept. */
+  finished_on?: string | null;
+  /** The work started from a template it is a step of. */
+  template_run_id?: string | null;
   milestone?: boolean;
   fixed_date?: boolean;
   buffer_days?: number;
@@ -1146,7 +1152,7 @@ export interface EntityFile {
 // NOTIFICATIONS
 // ============================================================
 
-export type NotificationEntityType = 'task' | 'project' | 'lead' | 'comment' | 'member' | 'contact' | 'suggestion' | 'goal' | 'question' | 'invoice' | 'reminder' | 'webhook' | 'schedule' | 'ai_server' | 'time_entry' | 'billing_plan';
+export type NotificationEntityType = 'task' | 'project' | 'lead' | 'comment' | 'member' | 'contact' | 'suggestion' | 'goal' | 'question' | 'invoice' | 'reminder' | 'webhook' | 'schedule' | 'ai_server' | 'time_entry' | 'billing_plan' | 'template_run' | 'late_steps' | 'unanswered_steps';
 
 export interface Notification {
   id: string;
@@ -1220,7 +1226,7 @@ export const WORK_WEBHOOK_EVENT_TYPES = [
   'suggestion.created', 'suggestion.decided', 'review.submitted',
   'run.started', 'run.updated', 'run.finished', 'agent.offline', 'agent.online',
   'agent.paused', 'agent.resumed', 'budget.exceeded',
-  'template.run',
+  'template.run', 'template.run_changed', 'task.delay_recorded',
 ] as const;
 
 /**

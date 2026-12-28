@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { InvoiceTotalsStrip } from '@/components/invoices/InvoiceTotalsStrip';
 import { ProjectBillingCard } from '@/components/projects/billing/ProjectBillingCard';
+import { PhoneTimer } from '@/components/time/OwnTimer';
 import { TimeTrackingPanel } from '@/components/projects/TimeTrackingPanel';
 import { ProjectsStep } from '@/components/welcome/steps/ProjectsStep';
 import { setAppTimeZone } from '@/lib/time-zone';
@@ -17,7 +18,11 @@ const budget = has('budget') && { label: 'Budget used', value: '78%', tone: 'war
 
 const screen = location.pathname === '/welcome'
   ? <ProjectsStep onNext={() => { document.title = 'next'; }} onSkip={() => {}} onBack={() => {}} />
-  : location.pathname === '/time' ? <TimeTrackingPanel projectId="sample" /> : <ProjectBillingCard projectId="sample" totals={(inCard) => (
+  : (location.pathname === '/timers' || location.pathname.startsWith('/projects/')) ? (
+    <div className="-m-4 lg:m-0">
+      <PhoneTimer />
+    </div>
+  ) : location.pathname === '/time' ? <TimeTrackingPanel projectId="sample" /> : <ProjectBillingCard projectId="sample" totals={(inCard) => (
     <InvoiceTotalsStrip flush={inCard} totals={totals} notInvoicedKnown={!has('reader')} excluded={has('foreign') ? 2 : 0} loading={has('loading')} extra={budget || null} />
   )} />;
 createRoot(document.querySelector('main')!).render(

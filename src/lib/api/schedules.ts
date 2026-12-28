@@ -19,9 +19,11 @@ import { assistantJobOrigin, checkAssistantJob } from './assistant-jobs';
 import { ApiError, badRequest, forbidden, notFound } from './errors';
 import { subtaskRuleError } from './subtasks';
 import { readPage } from './pagination';
+import { settleTemplateTasks } from './template-runs';
+import { hasLiveTemplates, liveColumns, liveRow } from './live-templates';
 import { apiDateOf } from '@/lib/schemas/shared';
 import {
-  canManageTemplates, canRunTemplates, canWriteTemplate, createTemplateRun, loadTemplateRow, memberNames, prepareRun, projectNames, templateErrors,
+  canManageTemplates, canRunTemplates, canWriteTemplate, createTemplateRun, loadTemplateRow, memberNames, prepareRun, projectNames, templateErrors, reachableProjects, readsAllProjects,
 } from './task-templates';
 import { taskPath } from '@/lib/task-path';
 
@@ -58,7 +60,7 @@ import { taskPath } from '@/lib/task-path';
 type Row = Record<string, any>;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const COLUMNS = 'id, kind, template_id, task_id, project_id, recurrence, timezone, start_date, end_date, mode, role_members, field_values, key_date_offsets, create_initiative, skip_if_open, status, paused_reason, next_on, next_run_at, done_on, last_run_at, last_outcome, last_reason, run_as, assistant_person_id, assistant_key_id, created_by, updated_by, created_at, updated_at';
+const COLUMNS = 'id, kind, template_id, task_id, project_id, recurrence, timezone, start_date, end_date, mode, role_members, field_values, key_date_offsets, inputs, create_initiative, skip_if_open, status, paused_reason, next_on, next_run_at, done_on, last_run_at, last_outcome, last_reason, run_as, assistant_person_id, assistant_key_id, created_by, updated_by, created_at, updated_at';
 const OCCURRENCE_COLUMNS = 'id, schedule_id, scheduled_for, status, reason, error, attempts, run_id, task_id, source_task_id, started_at, finished_at';
 /** A running occurrence older than this stopped before it finished. */
 const STALE_MS = 15 * 60_000;
@@ -209,6 +211,7 @@ function present(row: Row, maps: { projects: Map<string, string>; templates: Map
     roles: objectOf<string | null>(row.role_members),
     values: objectOf<string>(row.field_values),
     key_date_offsets: objectOf<number>(row.key_date_offsets),
+    inputs: objectOf<number | null>(row.inputs),
     create_initiative: !!row.create_initiative,
     skip_if_open: row.skip_if_open !== false,
     status: row.status,
@@ -328,7 +331,7 @@ export function scheduleFiltersFrom(params: URLSearchParams): Omit<ScheduleFilte
 export async function listSchedules(service: SupabaseClient, caller: AgentCaller, filters: ScheduleFilters): Promise<{ rows: ScheduleView[]; total: number }> {
   const kinds = (['template', 'task'] as const).filter((k) => (k === 'template' ? readsTemplates(caller) : readsTasks(caller)) && (!filters.kind || filters.kind === k));
   if (!kinds.length) return { rows: [], total: 0 };
-  let query = service.from('schedules').select(COLUMNS, { count: 'exact' }).is('deleted_at', null).in('kind', kinds);
+  let query = service.from('schedules').select(await liveColumns(service, COLUMNS), { count: 'exact' }).is('deleted_at', null).in('kind', kinds);
   if (filters.template_id) query = query.eq('template_id', filters.template_id);
   if (filters.task_id) query = query.eq('task_id', filters.task_id);
   if (filters.project_id) query = query.eq('project_id', filters.project_id);
@@ -342,8 +345,8 @@ export async function listSchedules(service: SupabaseClient, caller: AgentCaller
     else if (filters.status === 'active') query = query.eq('status', 'active').or(`template_id.is.null,template_id.not.in.(${gone.join(',')})`);
     else query = query.or(`status.eq.paused,and(status.eq.active,template_id.in.(${gone.join(',')}))`);
   }
-  if (!callerHolds(caller, 'projects.read_all')) {
-    const reachable = caller.access.project_ids.filter((id) => UUID.test(id) && reaches(caller, id));
+  if (!readsAllProjects(caller)) {
+    const reachable = reachableProjects(caller);
     if (!reachable.length) return { rows: [], total: 0 };
     query = query.in('project_id', reachable);
   }
@@ -357,7 +360,7 @@ export async function listSchedules(service: SupabaseClient, caller: AgentCaller
 
 async function loadRow(service: SupabaseClient, caller: AgentCaller, id: string): Promise<Row> {
   if (!UUID.test(id)) throw notFound('Schedule');
-  const { data, error } = await service.from('schedules').select(COLUMNS).eq('id', id).is('deleted_at', null).maybeSingle();
+  const { data, error } = await service.from('schedules').select(await liveColumns(service, COLUMNS)).eq('id', id).is('deleted_at', null).maybeSingle();
   if (error) fail(error);
   const row = data ? normalize(data as Row) : null;
   if (!row || !reaches(caller, row.project_id) || !(row.kind === 'template' ? readsTemplates(caller) : readsTasks(caller))) throw notFound('Schedule');
@@ -400,9 +403,19 @@ export function runInputFor(row: Row, template: { key_dates: TemplateKeyDate[]; 
     project_id: row.project_id,
     key_dates: Object.fromEntries(keyDatesOf(template.key_dates).map((k) => [k.key, addDays(date, offsets[k.key] ?? 0)])),
     values,
+    ...(row.kind === 'template' && Object.keys(objectOf(row.inputs)).length ? { inputs: objectOf<number | null>(row.inputs) } : {}),
     roles: objectOf<string | null>(row.role_members) as RunTaskTemplateInput['roles'],
     ...(row.create_initiative ? { create_initiative: true } : {}),
   };
+}
+
+/** What a schedule stored for roles, lead times and key dates its template still has: one taken out of the template since is no reason to stop. */
+function stillInTemplate(row: Row, template: Row): Row {
+  const only = (stored: unknown, declared: unknown) => {
+    const keys = new Set((Array.isArray(declared) ? declared as { key: string }[] : []).map((item) => item.key));
+    return Object.fromEntries(Object.entries(objectOf<unknown>(stored)).filter(([key]) => keys.has(key)));
+  };
+  return { ...row, role_members: only(row.role_members, template.roles), inputs: only(row.inputs, template.inputs), key_date_offsets: only(row.key_date_offsets, templateShape(template).key_dates) };
 }
 
 const templateShape = (template: Row) => ({
@@ -445,12 +458,12 @@ export async function createTemplateSchedule(service: SupabaseClient, caller: Ag
   const state = initialState({ kind: 'template', mode: 'schedule', rule, start, end: input.end_date ?? null, zone }, now);
   const row: Row = {
     kind: 'template', template_id: templateId, project_id: projectId, recurrence: rule, timezone: zone, start_date: start, end_date: input.end_date ?? null,
-    mode: 'schedule', role_members: input.roles ?? {}, field_values: input.values ?? {}, key_date_offsets: input.key_date_offsets ?? {},
+    mode: 'schedule', role_members: input.roles ?? {}, field_values: input.values ?? {}, key_date_offsets: input.key_date_offsets ?? {}, inputs: input.inputs ?? {},
     create_initiative: input.create_initiative ?? false, skip_if_open: input.skip_if_open ?? true,
     ...state, ...await assistantJobOrigin(service, caller.access), run_as: caller.memberId, created_by: caller.memberId, updated_by: caller.memberId,
   };
   await checkTemplateSchedule(service, caller, template, row, state.next_on ?? start);
-  const { data, error } = await service.from('schedules').insert(row).select(COLUMNS).single();
+  const { data, error } = await service.from('schedules').insert(await liveRow(service, row)).select(await liveColumns(service, COLUMNS)).single();
   if (error) fail(error);
   await ensureSchedulerSecret(service);
   return (await presentRows(service, caller, [data as Row]))[0];
@@ -498,7 +511,7 @@ async function requireTaskRepeatRights(service: SupabaseClient, caller: AgentCal
 }
 
 async function repeatRow(service: SupabaseClient, taskId: string): Promise<Row | null> {
-  const { data, error } = await service.from('schedules').select(COLUMNS).eq('kind', 'task').eq('task_id', taskId).is('deleted_at', null).maybeSingle();
+  const { data, error } = await service.from('schedules').select(await liveColumns(service, COLUMNS)).eq('kind', 'task').eq('task_id', taskId).is('deleted_at', null).maybeSingle();
   if (error) fail(error);
   return data ? normalize(data as Row) : null;
 }
@@ -545,11 +558,11 @@ export async function setTaskRepeat(service: SupabaseClient, caller: AgentCaller
   };
   let saved: Row;
   if (existing) {
-    const { data, error } = await service.from('schedules').update(fields).eq('id', existing.id).select(COLUMNS).single();
+    const { data, error } = await service.from('schedules').update(fields).eq('id', existing.id).select(await liveColumns(service, COLUMNS)).single();
     if (error) fail(error);
     saved = data as Row;
   } else {
-    const { data, error } = await service.from('schedules').insert({ ...fields, kind: 'task', task_id: taskId, created_by: caller.memberId }).select(COLUMNS).single();
+    const { data, error } = await service.from('schedules').insert({ ...fields, kind: 'task', task_id: taskId, created_by: caller.memberId }).select(await liveColumns(service, COLUMNS)).single();
     if (error) {
       if (error.code === '23505') throw new ApiError(409, 'CONFLICT', 'Someone set a repeat on this task at the same moment. Read it again.', { reason: 'repeat_exists' });
       fail(error);
@@ -561,6 +574,7 @@ export async function setTaskRepeat(service: SupabaseClient, caller: AgentCaller
   if (dueSet) {
     const { error } = await service.from('tasks').update({ due_date: due }).eq('id', taskId).is('deleted_at', null).is('due_date', null);
     if (error) throw error;
+    await settleTemplateTasks(service, caller, [taskId]);
   }
   await ensureSchedulerSecret(service);
   return { repeat: (await presentRows(service, caller, [saved]))[0], due_date: due, due_date_set: dueSet };
@@ -605,13 +619,13 @@ async function requireEdit(service: SupabaseClient, caller: AgentCaller, row: Ro
 export async function updateSchedule(service: SupabaseClient, caller: AgentCaller, id: string, input: ScheduleUpdateInput, now = new Date()): Promise<ScheduleView> {
   const row = await loadRow(service, caller, id);
   await requireEdit(service, caller, row);
-  if (row.kind === 'task' && (input.project_id || input.roles || input.values || input.key_date_offsets || input.create_initiative !== undefined || input.skip_if_open !== undefined || input.start_date)) {
+  if (row.kind === 'task' && (input.project_id || input.roles || input.values || input.key_date_offsets || input.inputs || input.create_initiative !== undefined || input.skip_if_open !== undefined || input.start_date)) {
     throw badRequest('A task repeat takes recurrence, mode, timezone, end_date and status only', { reason: 'not_for_task_repeat' });
   }
   if (row.kind === 'template' && input.mode && input.mode !== 'schedule') {
     throw badRequest('A template schedule runs on its dates; after_done is for a task repeat', { reason: 'not_for_template_schedule' });
   }
-  const content = ['project_id', 'recurrence', 'roles', 'values', 'key_date_offsets', 'create_initiative', 'start_date', 'mode'].some((key) => (input as Row)[key] !== undefined);
+  const content = ['project_id', 'recurrence', 'roles', 'values', 'key_date_offsets', 'inputs', 'create_initiative', 'start_date', 'mode'].some((key) => (input as Row)[key] !== undefined);
   const timing = content || input.timezone !== undefined || input.end_date !== undefined || input.status === 'active';
   const next: Row = { ...row };
   if (input.project_id !== undefined) next.project_id = input.project_id;
@@ -622,6 +636,7 @@ export async function updateSchedule(service: SupabaseClient, caller: AgentCalle
   if (input.roles) next.role_members = input.roles;
   if (input.values) next.field_values = input.values;
   if (input.key_date_offsets) next.key_date_offsets = input.key_date_offsets;
+  if (input.inputs) next.inputs = input.inputs;
   if (input.create_initiative !== undefined) next.create_initiative = input.create_initiative;
   if (input.skip_if_open !== undefined) next.skip_if_open = input.skip_if_open;
   if (input.mode) next.mode = input.mode;
@@ -656,6 +671,10 @@ export async function updateSchedule(service: SupabaseClient, caller: AgentCalle
     if (template.project_id && next.project_id !== template.project_id) {
       throw unprocessable('This template belongs to another project and always runs there', 'project_id', 'locked_to_project', 'Leave project_id out, or use the template\'s own project.');
     }
+    const kept = stillInTemplate(next, template);
+    if (!input.roles) next.role_members = kept.role_members;
+    if (!input.inputs) next.inputs = kept.inputs;
+    if (!input.key_date_offsets) next.key_date_offsets = kept.key_date_offsets;
     await checkTemplateSchedule(service, caller, template, next, next.next_on ?? todayIn(next.timezone, now));
   }
   // A personal assistant resuming or changing the timing of another
@@ -664,12 +683,12 @@ export async function updateSchedule(service: SupabaseClient, caller: AgentCalle
   const changeRunner = content || (origin.assistant_person_id && (timing || input.skip_if_open !== undefined));
   const changes: Row = {
     project_id: next.project_id, recurrence: next.recurrence, timezone: next.timezone, start_date: next.start_date, end_date: next.end_date ?? null,
-    role_members: next.role_members, field_values: next.field_values, key_date_offsets: next.key_date_offsets, create_initiative: next.create_initiative,
+    role_members: next.role_members, field_values: next.field_values, key_date_offsets: next.key_date_offsets, inputs: next.inputs ?? {}, create_initiative: next.create_initiative,
     skip_if_open: next.skip_if_open, mode: next.mode, status: next.status, paused_reason: next.paused_reason ?? null, next_on: next.next_on ?? null,
     next_run_at: next.next_run_at ?? null, done_on: next.done_on ?? null, updated_by: caller.memberId, updated_at: new Date().toISOString(),
     ...(changeRunner ? { ...origin, run_as: caller.memberId } : {}),
   };
-  const { data, error } = await service.from('schedules').update(changes).eq('id', id).is('deleted_at', null).select(COLUMNS).single();
+  const { data, error } = await service.from('schedules').update(await liveRow(service, changes)).eq('id', id).is('deleted_at', null).select(await liveColumns(service, COLUMNS)).single();
   if (error) fail(error);
   return (await presentRows(service, caller, [data as Row]))[0];
 }
@@ -678,7 +697,7 @@ export async function updateSchedule(service: SupabaseClient, caller: AgentCalle
 export async function deleteSchedule(service: SupabaseClient, caller: AgentCaller, id: string): Promise<ScheduleView> {
   const row = await loadRow(service, caller, id);
   await requireEdit(service, caller, row);
-  const { data, error } = await service.from('schedules').update({ deleted_at: new Date().toISOString(), deleted_by: caller.memberId }).eq('id', id).select(COLUMNS).single();
+  const { data, error } = await service.from('schedules').update({ deleted_at: new Date().toISOString(), deleted_by: caller.memberId }).eq('id', id).select(await liveColumns(service, COLUMNS)).single();
   if (error) fail(error);
   return (await presentRows(service, caller, [data as Row]))[0];
 }
@@ -721,7 +740,8 @@ async function agentPaused(service: SupabaseClient, memberId: string, projectId:
 const errorText = (error: unknown) => {
   if (error instanceof ApiError) {
     const issues = (error.details as { errors?: { path?: string; message?: string }[] } | undefined)?.errors;
-    return issues?.length ? `${error.message}: ${issues.map((i) => `${i.path ? `${i.path}: ` : ''}${i.message}`).join('; ')}` : error.message;
+    // Read by people on the schedule: each problem once, in words.
+    return issues?.length ? [...new Set(issues.map((i) => i.message).filter(Boolean))].map((m) => (/[.!?]$/.test(m!) ? m : `${m}.`)).join(' ') || error.message : error.message;
   }
   return error instanceof Error ? error.message : String(error);
 };
@@ -756,10 +776,11 @@ async function peopleToTellAboutSchedule(service: SupabaseClient, row: Row): Pro
   return [...people];
 }
 
-async function notifyPaused(service: SupabaseClient, row: Row, reason: string): Promise<void> {
+/** except: whoever paused it by what they just did, and so knows. */
+export async function notifyPaused(service: SupabaseClient, row: Row, reason: string, except: string | null = null): Promise<void> {
   let people: string[];
   try {
-    people = await peopleToTellAboutSchedule(service, row);
+    people = (await peopleToTellAboutSchedule(service, row)).filter((id) => id !== except);
   } catch (error) {
     console.error('[schedules] could not work out who to tell about a paused schedule', row.id, error);
     return;
@@ -767,12 +788,12 @@ async function notifyPaused(service: SupabaseClient, row: Row, reason: string): 
   if (!people.length) return;
   const why = OCCURRENCE_REASON_WORDS[reason] ?? reason;
   let what = 'A schedule';
-  let link = '/settings/templates';
+  let link = '/templates';
   if (row.kind === 'template') {
     // includes-deleted: the notice names the template even when it went to Trash
     const { data } = await service.from('task_templates').select('name').eq('id', row.template_id).maybeSingle();
     what = `The schedule for "${(data as Row | null)?.name ?? 'a template'}"`;
-    link = `/settings/templates?schedule=${row.id}`;
+    link = `/templates?schedule=${row.id}`;
   } else {
     // includes-deleted: the notice names the task even when it went to Trash
     const { data } = await service.from('tasks').select('title').eq('id', row.task_id).maybeSingle();
@@ -890,7 +911,7 @@ async function attempt(service: SupabaseClient, row: Row, scheduledFor: string, 
   }
 
   if (row.kind === 'template') {
-    const { data: template } = await service.from('task_templates').select('id, project_id, key_dates, fields').eq('id', row.template_id).is('deleted_at', null).maybeSingle();
+    const { data: template } = await service.from('task_templates').select(await liveColumns(service, 'id, project_id, key_dates, fields, roles, inputs')).eq('id', row.template_id).is('deleted_at', null).maybeSingle();
     if (!template) return { status: 'skipped', reason: 'template_gone', pause: true };
     const tpl = template as Row;
     if (tpl.project_id && !reaches(caller, tpl.project_id)) return { status: 'skipped', reason: 'lost_access', pause: true };
@@ -903,7 +924,7 @@ async function attempt(service: SupabaseClient, row: Row, scheduledFor: string, 
       }
     }
     try {
-      const result = await createTemplateRun(service, caller, row.template_id, runInputFor(row, templateShape(tpl), scheduledFor), 'schedule', { scheduleId: row.id });
+      const result = await createTemplateRun(service, caller, row.template_id, runInputFor(stillInTemplate(row, tpl), templateShape(tpl), scheduledFor), 'schedule', { scheduleId: row.id, requestKey: ['schedule', row.id, scheduledFor] });
       return { status: 'created', run_id: result.run.id };
     } catch (error) {
       if (error instanceof ApiError && error.statusCode === 404) return { status: 'skipped', reason: 'lost_access', pause: true };
@@ -1034,7 +1055,7 @@ async function processDue(service: SupabaseClient, row: Row, now: Date, summary:
 
 /** Retries a failed occurrence once, or one that stopped before it finished. */
 async function processRetry(service: SupabaseClient, occurrence: Row, now: Date, summary: ScheduleRunSummary): Promise<void> {
-  const { data: schedule } = await service.from('schedules').select(COLUMNS).eq('id', occurrence.schedule_id).is('deleted_at', null).in('status', ['active', 'ended']).maybeSingle();
+  const { data: schedule } = await service.from('schedules').select(await liveColumns(service, COLUMNS)).eq('id', occurrence.schedule_id).is('deleted_at', null).in('status', ['active', 'ended']).maybeSingle();
   if (!schedule) {
     // Paused or removed since: a failure there is not tried again.
     await service.from('schedule_occurrences').update({ status: 'failed', attempts: Math.max(2, occurrence.attempts as number), finished_at: now.toISOString() })
@@ -1087,15 +1108,17 @@ async function agentRunnersHeldBack(service: SupabaseClient): Promise<Set<string
 export async function runDueSchedules(service: SupabaseClient, now = new Date(), limit = 25): Promise<ScheduleRunSummary> {
   const summary: ScheduleRunSummary = { due: 0, created: 0, skipped: 0, failed: 0, retried: 0, paused: 0, ended: 0 };
   const heldBack = await agentRunnersHeldBack(service);
-  const held = (row: Row) => heldBack.has((row.run_as ?? row.created_by) as string);
+  // Until the database has the update a run needs, template schedules stay due instead of failing twice and pausing.
+  const templatesWait = !await hasLiveTemplates(service);
+  const held = (row: Row) => heldBack.has((row.run_as ?? row.created_by) as string) || (templatesWait && row.kind === 'template');
   const cutoff = new Date(now.getTime() - STALE_MS).toISOString();
   const { data: retries, error: retryError } = await service.from('schedule_occurrences').select(OCCURRENCE_COLUMNS)
     .or(`and(status.eq.failed,attempts.lt.2),and(status.eq.running,started_at.lt."${cutoff}")`).order('started_at').limit(limit);
   if (retryError) fail(retryError);
   const retrying = ((retries ?? []) as Row[]).map((o): Row => ({ ...o, scheduled_for: day(o.scheduled_for) }));
   const heldSchedules = new Set<string>();
-  if (heldBack.size && retrying.length) {
-    const { data: owners } = await service.from('schedules').select('id, run_as, created_by').in('id', [...new Set(retrying.map((o) => o.schedule_id as string))]);
+  if ((heldBack.size || templatesWait) && retrying.length) {
+    const { data: owners } = await service.from('schedules').select('id, kind, run_as, created_by').in('id', [...new Set(retrying.map((o) => o.schedule_id as string))]);
     for (const schedule of (owners ?? []) as Row[]) if (held(schedule)) heldSchedules.add(schedule.id as string);
   }
   for (const occurrence of retrying.filter((o) => !heldSchedules.has(o.schedule_id))) {
@@ -1104,7 +1127,7 @@ export async function runDueSchedules(service: SupabaseClient, now = new Date(),
       const { data: stopped } = await service.from('schedule_occurrences').update({ status: 'failed', error: 'Stopped before it finished, twice', finished_at: now.toISOString() })
         .eq('id', occurrence.id).eq('status', 'running').select('id');
       if (stopped?.length) {
-        const { data: schedule } = await service.from('schedules').select(COLUMNS).eq('id', occurrence.schedule_id).maybeSingle();
+        const { data: schedule } = await service.from('schedules').select(await liveColumns(service, COLUMNS)).eq('id', occurrence.schedule_id).maybeSingle();
         const { data: paused } = await service.from('schedules').update({ status: 'paused', paused_reason: 'failed_twice', last_outcome: 'failed' }).eq('id', occurrence.schedule_id).eq('status', 'active').select('id');
         if (paused?.length && schedule) { summary.paused++; await notifyPaused(service, schedule as Row, 'failed_twice'); }
       }
@@ -1112,11 +1135,12 @@ export async function runDueSchedules(service: SupabaseClient, now = new Date(),
     }
     await processRetry(service, occurrence, now, summary);
   }
-  let dueQuery = service.from('schedules').select(COLUMNS).eq('status', 'active').is('deleted_at', null)
+  let dueQuery = service.from('schedules').select(await liveColumns(service, COLUMNS)).eq('status', 'active').is('deleted_at', null)
     .lte('next_run_at', now.toISOString());
   // Held back in the query too, so they never crowd out the rest.
   // A schedule with no run_as (its creator runs it) stays in: held() checks its creator below.
   if (heldBack.size) dueQuery = dueQuery.or(`run_as.is.null,run_as.not.in.(${[...heldBack].join(',')})`);
+  if (templatesWait) dueQuery = dueQuery.neq('kind', 'template');
   const { data: due, error } = await dueQuery.order('next_run_at').limit(limit);
   if (error) fail(error);
   for (const row of ((due ?? []) as Row[]).map(normalize).filter((r) => !held(r))) {

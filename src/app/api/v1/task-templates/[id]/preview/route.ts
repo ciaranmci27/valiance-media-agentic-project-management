@@ -1,7 +1,7 @@
 import { withApi } from '@/lib/api/middleware';
 import { success } from '@/lib/api/response';
 import { previewTemplateRun } from '@/lib/api/task-templates';
-import { runTaskTemplateSchema, type RunTaskTemplateInput } from '@/lib/task-templates';
+import { previewTaskTemplateSchema, type PreviewTaskTemplateInput } from '@/lib/task-templates';
 
 /**
  * A dry run: takes what POST /api/v1/task-templates/:id/run takes and
@@ -13,6 +13,6 @@ import { runTaskTemplateSchema, type RunTaskTemplateInput } from '@/lib/task-tem
  *
  * Permission: tasks.create, on a project the key's member can open.
  */
-export const POST = withApi<RunTaskTemplateInput, { id: string }>(async ({ supabase, params, body, teamMemberId, access, scopes }) =>
+export const POST = withApi<PreviewTaskTemplateInput, { id: string }>(async ({ supabase, params, body, teamMemberId, access, scopes }) =>
   success(await previewTemplateRun(supabase, { memberId: teamMemberId, access, scopes }, params.id, body)),
-{ schema: runTaskTemplateSchema, optionalBody: true, permission: 'tasks.create' });
+{ schema: previewTaskTemplateSchema, optionalBody: true, permission: 'tasks.create' });

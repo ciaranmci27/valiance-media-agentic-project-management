@@ -30,7 +30,7 @@ export type EntryViewer = Parameters<typeof entryRights>[1];
 
 export interface HourTotal { hours: number; label: string }
 
-/** "27h 27m client  1h 15m internal": on the toolbar, and heading the list on a phone. */
+/** "27h 27m billable  1h 15m non-billable": on the toolbar, and heading the list on a phone. */
 export function TimeTotals({ totals, className = '' }: { totals: HourTotal[]; className?: string }) {
   return (
     <p className={`flex-wrap items-baseline gap-x-4 text-xs text-zinc-400 ${className}`}>
@@ -80,7 +80,7 @@ const BILLING: Record<SessionBilling['status'], { label: string; tone: PillTone 
 function pillsOf(entry: TimeEntry, { billing, hasTypes }: Pick<SessionListProps, 'billing' | 'hasTypes'>): Array<{ label: string; tone: PillTone }> {
   const status = billing?.get(entry.id)?.status;
   return [
-    ...(entry.work_type === 'internal' && hasTypes ? [{ label: 'Internal', tone: 'neutral' as const }] : []),
+    ...(entry.work_type === 'internal' && hasTypes ? [{ label: 'Non-billable', tone: 'neutral' as const }] : []),
     ...(entry.approval_status === 'pending' ? [{ label: 'Waiting for approval', tone: 'waiting' as const }] : []),
     ...(entry.approval_status === 'rejected' ? [{ label: 'Rejected', tone: 'problem' as const }] : []),
     ...(status && status !== 'not_invoiced' ? [BILLING[status]] : []),

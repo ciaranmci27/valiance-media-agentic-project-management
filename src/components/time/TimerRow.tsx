@@ -27,10 +27,10 @@ export function TimerRow({ projectId, timer, otherProject, taskOptions, hasTypes
   projectId: string;
   /** The person's own open timer on this project. */
   timer: TimeEntry | undefined;
-  /** Where another timer of theirs runs now; starting here pauses it. */
+  /** Where another timer of theirs runs now, when starting here pauses it. */
   otherProject: string | null;
   taskOptions: (linked: string[]) => TaskChoice[];
-  /** Client or Internal is a choice here. */
+  /** Billable or Non-billable is a choice here. */
   hasTypes: boolean;
 }) {
   const { startTimer, pauseTimer, resumeTimer, stopTimer, updateTimeEntry } = useApp();

@@ -56,7 +56,14 @@ export function emptyProjectBasics(memberId: string | null): ProjectBasics {
   };
 }
 
-const numberOrNull = (value: string) => (value && !isNaN(parseFloat(value)) ? parseFloat(value) : null);
+/** The largest budget the API takes. */
+export const BUDGET_MAX = 9_999_999_999;
+
+/** A typed budget as it is stored: to two decimals. */
+export function budgetNumber(value: string): number | null {
+  const number = parseFloat(value);
+  return isNaN(number) ? null : Math.round(number * 100) / 100;
+}
 
 /**
  * What a basics form must hold before it saves; keys match the fields. Only
@@ -119,7 +126,7 @@ export function projectPayload(
     ...(rights.manageBilling
       ? {
           budget_type: fields.budgetType || null,
-          budget_value: numberOrNull(fields.budgetValue),
+          budget_value: budgetNumber(fields.budgetValue),
           ...billing,
         }
       : {}),

@@ -25,6 +25,7 @@ export function TeamTabs({ active, children }: { active: TeamTab; children?: Rea
     <div className="mx-4 flex items-center gap-2 border-b border-white/[0.08] pt-4 lg:mx-6">
       <div className="min-w-0 flex-1 [&>div]:border-b-0">
         <Tabs
+          inset
           label="Team sections"
           idPrefix="team"
           active={active}

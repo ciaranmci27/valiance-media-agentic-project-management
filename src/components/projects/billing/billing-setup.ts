@@ -2,6 +2,7 @@ import { hasPermission, isModuleEnabled, type AccessContext, type PermissionKey 
 import { invoiceInCurrency } from '@/lib/finance/summary';
 import { formatMoney, formatMoneyExact } from '@/lib/format';
 import { billsClient, billsHourly, fixedPriceLeft } from '@/lib/project-billing';
+import { BUDGET_MAX, budgetNumber, type ProjectBasics } from '@/lib/project-form';
 import { appLocale } from '@/lib/region';
 import type { BillingForecastItem, Project, ProjectBillingPlan, ProjectBillingRun, ProjectHourlyRate, ProjectInvoice, ProjectRetainer } from '@/lib/types';
 import type { ProjectRetainerBundle } from '@/lib/supabase/queries';
@@ -15,7 +16,7 @@ import type { ProjectRetainerBundle } from '@/lib/supabase/queries';
 // ── Who may do what ───────────────────────────────────────────────────
 
 export interface BillingRights {
-  /** The project row: billed or not, tracked hours, fixed price, bill to, tax. */
+  /** The project row: billed or not, tracked hours, fixed price, bill to, tax, time tracking, budget. */
   project: boolean;
   /** The client rate and its schedule. */
   rate: boolean;
@@ -58,6 +59,18 @@ export function billingRights(access: AccessContext | null | undefined): Billing
 export function mayEditBilling(rights: BillingRights, billed: boolean): boolean {
   return rights.project || rights.fees || (billed && rights.rate);
 }
+
+/**
+ * Whether time tracking and the budget are set in the Billing window. For
+ * whoever cannot change them there (the home project never bills, Billing is
+ * off, no billing rights) the project's Settings keep what they may change.
+ */
+export function setsTimeInBilling(rights: BillingRights, project: Pick<Project, 'is_home'>): boolean {
+  return rights.project && rights.readFees && !project.is_home;
+}
+
+export const tracksTime = (project: Pick<Project, 'time_tracking_enabled' | 'hourly_tracking'>): boolean =>
+  project.time_tracking_enabled ?? project.hourly_tracking ?? false;
 
 // ── Words ─────────────────────────────────────────────────────────────
 
@@ -109,6 +122,13 @@ export function currentRate(project: Pick<Project, 'hourly_rate'>, rates: Projec
     .filter((rate) => new Date(rate.effective_at).getTime() <= now)
     .sort((a, b) => b.effective_at.localeCompare(a.effective_at))[0];
   return active ? Number(active.hourly_rate) : project.hourly_rate ?? null;
+}
+
+/** The next rate already scheduled, if any. */
+export function nextRate(rates: ProjectHourlyRate[] | undefined, now = Date.now()): ProjectHourlyRate | undefined {
+  return (rates ?? [])
+    .filter((rate) => new Date(rate.effective_at).getTime() > now)
+    .sort((a, b) => a.effective_at.localeCompare(b.effective_at))[0];
 }
 
 /** When a rate set now starts: today from midnight, so all of today counts, unless a rate already started today (or that is unknown). */
@@ -195,7 +215,7 @@ export function billingSummary(facts: BillingFacts): BillingSummary {
     ].filter(Boolean);
     lines.push({ key: 'hours', label: 'Hours', text: parts.join(', ') });
     if (rights.seeRate && !rate) warnings.push('No client rate is set, so tracked hours cannot be billed.');
-    if (!rights.timeOn || !(project.time_tracking_enabled ?? project.hourly_tracking)) {
+    if (!rights.timeOn || !tracksTime(project)) {
       warnings.push('Time tracking is off, so there are no hours to bill.');
     }
     if (plan && plan.hours_trigger !== 'manual') {
@@ -246,6 +266,8 @@ export interface BillingDraft {
   bills: boolean;
   hours: boolean;
   rate: number | '';
+  /** What new time starts as. */
+  workType: 'client' | 'internal';
   /** Off pauses every active retainer. */
   fees: boolean;
   fixed: boolean;
@@ -253,6 +275,10 @@ export interface BillingDraft {
   address: string;
   email: string;
   taxRate: number | '';
+  /** People log time here, billed or not. */
+  track: boolean;
+  budgetType: ProjectBasics['budgetType'];
+  budgetValue: string;
 }
 
 export type PlanDraft = Omit<ProjectBillingPlan, 'project_id' | 'currency'>;
@@ -263,13 +289,39 @@ export function billingDraftOf(project: Project, rate: number | null, feesOn: bo
     // As stored, also while billing is off: turning it back on brings hours back.
     hours: project.client_time_billing === 'hourly',
     rate: rate || '',
+    workType: project.default_work_type ?? 'client',
     fees: feesOn,
     fixed: project.fixed_price != null,
     fixedPrice: project.fixed_price ?? '',
     address: project.billing_address ?? '',
     email: project.billing_email ?? '',
     taxRate: project.tax_rate ?? '',
+    track: tracksTime(project),
+    budgetType: project.budget_type ?? '',
+    budgetValue: project.budget_value != null ? String(project.budget_value) : '',
   };
+}
+
+/** Hours start being billed with this save: switched on here, or billing came back with them on. */
+const hoursStart = (base: BillingDraft, draft: BillingDraft) => draft.bills && draft.hours && !(base.bills && base.hours);
+
+/** Billing the hours already means tracking them, so there is nothing left to choose. */
+export const trackingImplied = (base: BillingDraft, draft: BillingDraft): boolean =>
+  draft.bills && draft.hours && (base.track || hoursStart(base, draft));
+
+export const budgetChanged = (base: BillingDraft, draft: BillingDraft): boolean =>
+  draft.budgetType !== base.budgetType || (draft.budgetType !== '' && draft.budgetValue !== base.budgetValue);
+
+/** Time tracking and the budget, which a project has whether or not it is billed. */
+function timeAndBudget({ base, draft, rights }: BillingState): Partial<Project> {
+  const row: Partial<Project> = {};
+  const track = draft.track || trackingImplied(base, draft);
+  if (rights.timeOn && track !== base.track) Object.assign(row, { time_tracking_enabled: track, hourly_tracking: track });
+  if (budgetChanged(base, draft)) {
+    row.budget_type = draft.budgetType || null;
+    row.budget_value = draft.budgetType ? budgetNumber(draft.budgetValue) : null;
+  }
+  return row;
 }
 
 export function planProblem(plan: PlanDraft, today: string): string | null {
@@ -279,6 +331,9 @@ export function planProblem(plan: PlanDraft, today: string): string | null {
   if (plan.hours_trigger === 'every_weeks' && !plan.weeks_anchor) return 'Pick the date of the first draft.';
   if (amountTrigger && !(plan.trigger_amount && plan.trigger_amount > 0)) return 'Enter the amount.';
   if (plan.cap_mode !== 'none' && plan.hours_trigger !== 'fixed_blocks' && !(plan.cap_value && plan.cap_value > 0)) return 'Enter the limit, or choose All unbilled hours.';
+  if (plan.cap_mode === 'amount' && (plan.hours_trigger === 'days_of_month' || plan.hours_trigger === 'every_weeks') && Number(plan.cap_value) < plan.min_amount) {
+    return 'The limit is under the smallest draft, so nothing would be drafted.';
+  }
   if (plan.ends_on && plan.ends_on < today) return 'The stop date has already passed.';
   return null;
 }
@@ -296,13 +351,17 @@ export interface BillingState {
   today: string;
 }
 
-export type BillingErrors = Partial<Record<'rate' | 'plan' | 'fees' | 'fixedPrice' | 'email' | 'taxRate', string>>;
+export type BillingErrors = Partial<Record<'rate' | 'plan' | 'fees' | 'fixedPrice' | 'email' | 'taxRate' | 'budget', string>>;
 
 export function billingErrors({ base, draft, plan, planEdits, activeFeeIds, rights, today }: BillingState): BillingErrors {
   const errors: BillingErrors = {};
+  if (draft.budgetType && budgetChanged(base, draft)) {
+    const budget = budgetNumber(draft.budgetValue) ?? 0;
+    if (budget <= 0) errors.budget = 'Enter the budget.';
+    else if (budget > BUDGET_MAX) errors.budget = 'That is more than a budget can hold.';
+  }
   if (!draft.bills) return errors;
-  const hoursStart = draft.hours && !(base.bills && base.hours);
-  if (draft.hours && rights.rate && (hoursStart || draft.rate !== base.rate) && !(Number(draft.rate) > 0)) errors.rate = 'Enter what the client pays per hour.';
+  if (draft.hours && rights.rate && (hoursStart(base, draft) || draft.rate !== base.rate) && !(Number(draft.rate) > 0)) errors.rate = 'Enter what the client pays per hour.';
   if (draft.hours && plan && Object.keys(planEdits).length > 0) {
     const problem = planProblem({ ...plan, ...planEdits }, today);
     if (problem) errors.plan = problem;
@@ -326,23 +385,22 @@ export interface BillingSave {
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const orNull = <T extends object>(value: T): T | null => (Object.keys(value).length ? value : null);
 
-/** Only what changed. Turning billing off sends that alone: rates, fees and the plan are kept as they are. */
-export function billingSave({ project, base, draft, plan, planEdits, activeFeeIds, rights, today }: BillingState): BillingSave {
+/** Only what changed. Turning billing off sends no other billing edit: rates, fees and the plan are kept as they are. */
+export function billingSave(state: BillingState): BillingSave {
+  const { project, base, draft, plan, planEdits, activeFeeIds, rights, today } = state;
+  const row: Partial<Project> = rights.project ? timeAndBudget(state) : {};
   if (!draft.bills) {
-    return { rate: null, project: base.bills && rights.project ? { bills_client: false } : null, plan: null, pauseFees: [] };
+    if (base.bills && rights.project) row.bills_client = false;
+    return { rate: null, project: orNull(row), plan: null, pauseFees: [] };
   }
 
   const rate = rights.rate && draft.hours && draft.rate !== '' && draft.rate !== base.rate ? draft.rate : null;
-  const row: Partial<Project> = {};
-  // Hours start being billed with this save (switched on here, or billing came back with them on).
-  const hoursStart = draft.hours && !(base.bills && base.hours);
   if (rights.project) {
     if (!base.bills) row.bills_client = true;
     if (draft.hours !== base.hours) row.client_time_billing = draft.hours ? 'hourly' : 'included';
-    if (hoursStart && rights.timeOn && !(project.time_tracking_enabled ?? project.hourly_tracking)) {
-      row.time_tracking_enabled = true;
-      row.hourly_tracking = true;
-    }
+    // Set beside the rate, so it goes back to billable when this save switches the hours off.
+    const workType = draft.hours ? draft.workType : base.hours ? 'client' : base.workType;
+    if (workType !== base.workType) row.default_work_type = workType;
     if (rate !== null) row.hourly_rate = rate;
     const price = draft.fixed ? Number(draft.fixedPrice) : null;
     if (price !== (project.fixed_price ?? null)) row.fixed_price = price;
@@ -361,7 +419,7 @@ export function billingSave({ project, base, draft, plan, planEdits, activeFeeId
     if (planSave.cap_mode === 'none' && plan.cap_value !== null) planSave.cap_value = null;
     // Drafting starts today, never on a date that passed while hours were not
     // billed. A changed trigger is left to the server, which does the same.
-    if (hoursStart && next.hours_trigger !== 'manual' && !planSave.hours_trigger) planSave.starts_on = today;
+    if (hoursStart(base, draft) && next.hours_trigger !== 'manual' && !planSave.hours_trigger) planSave.starts_on = today;
   }
 
   return {

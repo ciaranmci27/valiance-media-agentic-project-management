@@ -213,6 +213,9 @@ export interface ProjectSetupResponse {
 
 // ── Calls ───────────────────────────────────────────────────────────────
 
+/** What a request that never reached the server says, instead of the browser's "Failed to fetch". */
+export const OFFLINE_MESSAGE = "Couldn't reach the server. Check your connection and try again.";
+
 export class WorkspaceApiError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string, readonly details?: unknown) {
     super(message);
@@ -223,13 +226,21 @@ export class WorkspaceApiError extends Error {
  * One session API call. Reads the app's envelope ({ success, data } or
  * { data }) or a bare body, and turns an error body into a WorkspaceApiError
  * with the server's own message, so a screen can show it as is.
+ * idempotencyKey: one write the person meant once; sent again it answers the first.
  */
-export async function workspaceApi<T>(url: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+export async function workspaceApi<T>(url: string, init: { method?: string; body?: unknown; signal?: AbortSignal; idempotencyKey?: string } = {}): Promise<T> {
   const response = await fetch(url, {
     method: init.method ?? 'GET',
     signal: init.signal,
     cache: 'no-store',
-    ...(init.body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(init.body) } : {}),
+    headers: {
+      ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(init.idempotencyKey ? { 'Idempotency-Key': init.idempotencyKey } : {}),
+    },
+    ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+  }).catch((error: unknown) => {
+    // It never got an answer: said in words, still the TypeError callers know a lost connection by.
+    throw error instanceof TypeError ? new TypeError(OFFLINE_MESSAGE, { cause: error }) : error;
   });
   const body = await response.json().catch(() => null) as
     | { success?: boolean; data?: unknown; error?: string | { code?: string; message?: string; details?: unknown } }

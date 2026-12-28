@@ -76,6 +76,11 @@ export async function projectsArea(h: Harness) {
     && Number(seenBilling.json.data?.fixed_price) === 5000 && seenBilling.json.data?.bills_client === false, { plain: [seenPlain.json.data?.fixed_price, seenPlain.json.data?.bills_client], billing: [seenBilling.json.data?.fixed_price, seenBilling.json.data?.bills_client] });
   const viaTool = await tool(ownerKey, 'update_project', { project_id: fixedId, bills_client: true, fixed_price: 6000 });
   check('projects mcp: update_project sets both', viaTool.result.ok === true && viaTool.result.data?.bills_client === true && Number(viaTool.result.data?.fixed_price) === 6000, viaTool.result);
+  const starts = await call(project.PATCH, billingPatch, 'PATCH', `/api/v1/projects/${fixedId}`, { id: fixedId }, { default_work_type: 'internal' });
+  const startsPlain = await call(project.PATCH, plainCreator, 'PATCH', `/api/v1/projects/${fixedId}`, { id: fixedId }, { default_work_type: 'client' });
+  const startsTool = await tool(ownerKey, 'update_project', { project_id: fixedId, default_work_type: 'client' });
+  check('projects: what new time starts as is set over REST and MCP, with billing.manage', starts.status === 200 && starts.json.data?.default_work_type === 'internal'
+    && startsPlain.json.meta?.ignored_fields?.[0]?.field === 'default_work_type' && startsPlain.json.data?.default_work_type === 'internal' && startsTool.result.data?.default_work_type === 'client', { starts: starts.json, startsPlain: startsPlain.json });
   const negative = await call(project.PATCH, billingPatch, 'PATCH', `/api/v1/projects/${fixedId}`, { id: fixedId }, { fixed_price: -1 });
   check('projects: a price below zero is refused', negative.status === 422 || negative.status === 400, negative.json);
   const [home] = await q<{ id: string }>('SELECT id FROM pm.projects WHERE is_home LIMIT 1');

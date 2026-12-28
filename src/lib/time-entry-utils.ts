@@ -361,7 +361,7 @@ export function sameClock(a: TimerClock, b: TimerClock): boolean {
   return flat(a) === flat(b);
 }
 
-/** Worked hours split the way every total shows them: Client and Internal. */
+/** Worked hours split the way every total shows them: billable (client) and non-billable (internal). */
 export function clientInternalHours(entries: TimeEntry[], hoursOf: (entry: TimeEntry) => number = getWorkedHours): { client: number; internal: number; total: number } {
   let client = 0;
   let internal = 0;

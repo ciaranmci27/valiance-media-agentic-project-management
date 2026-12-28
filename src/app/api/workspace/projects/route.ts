@@ -97,6 +97,8 @@ export async function PATCH(request: Request) {
     if (error instanceof ApiError) return errorResponse(error.message, error.statusCode);
     const home = homeProjectError(error);
     if (home !== error) return errorResponse((home as Error).message, 409);
+    // A value the column does not take.
+    if ((error as { code?: string } | null)?.code === '23514') return errorResponse('A value is not one this field takes', 422);
     return errorResponse(error instanceof Error ? error.message : 'Failed to update project', 500);
   }
 }

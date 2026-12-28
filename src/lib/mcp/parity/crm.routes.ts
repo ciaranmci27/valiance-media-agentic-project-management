@@ -17,6 +17,24 @@ import * as identity from '@/app/api/v1/identities/[id]/route';
 import * as identityMove from '@/app/api/v1/identities/[id]/move/route';
 import * as templateDraftApprove from '@/app/api/v1/task-templates/drafts/[draftId]/approve/route';
 import * as templateDraftReject from '@/app/api/v1/task-templates/drafts/[draftId]/reject/route';
+import * as templateRunOne from '@/app/api/v1/task-templates/runs/[runId]/route';
+import * as templateRunChange from '@/app/api/v1/task-templates/runs/[runId]/change/route';
+import * as templateRunChanges from '@/app/api/v1/task-templates/runs/[runId]/changes/route';
+import * as templateRunUndo from '@/app/api/v1/task-templates/runs/[runId]/changes/[changeId]/undo/route';
+import * as templateRunDelay from '@/app/api/v1/task-templates/runs/[runId]/changes/[changeId]/delay/route';
+import * as templateRunsAll from '@/app/api/v1/task-templates/runs/route';
+import * as templateGroups from '@/app/api/v1/template-groups/route';
+import * as templateGroup from '@/app/api/v1/template-groups/[id]/route';
+import * as templateGroupRestore from '@/app/api/v1/template-groups/[id]/restore/route';
+import * as templateGroupSet from '@/app/api/v1/task-templates/[id]/group/route';
+import * as delays from '@/app/api/v1/delays/route';
+import * as delayReport from '@/app/api/v1/delays/report/route';
+import * as delayReasons from '@/app/api/v1/delay-reasons/route';
+import * as delayReason from '@/app/api/v1/delay-reasons/[id]/route';
+import * as delaySettings from '@/app/api/v1/delay-reasons/settings/route';
+import * as taskDelays from '@/app/api/v1/tasks/[id]/delays/route';
+import * as delay from '@/app/api/v1/delays/[id]/route';
+import * as delayCorrect from '@/app/api/v1/delays/[id]/correct/route';
 import * as taskComment from '@/app/api/v1/tasks/[id]/comments/[commentId]/route';
 import * as taskFile from '@/app/api/v1/tasks/[id]/files/[fileId]/route';
 import * as timeEntry from '@/app/api/v1/projects/[id]/time-entries/[entryId]/route';
@@ -70,6 +88,25 @@ export const CRM_ROUTE_MODULES: Record<string, Partial<Record<HttpMethod, unknow
   // Templates
   '/api/v1/task-templates/drafts/{draftId}/approve': templateDraftApprove,
   '/api/v1/task-templates/drafts/{draftId}/reject': templateDraftReject,
+  '/api/v1/task-templates/runs/{runId}': templateRunOne,
+  '/api/v1/task-templates/runs/{runId}/change': templateRunChange,
+  '/api/v1/task-templates/runs/{runId}/changes': templateRunChanges,
+  '/api/v1/task-templates/runs/{runId}/changes/{changeId}/undo': templateRunUndo,
+  '/api/v1/task-templates/runs/{runId}/changes/{changeId}/delay': templateRunDelay,
+  '/api/v1/task-templates/runs': templateRunsAll,
+  '/api/v1/template-groups': templateGroups,
+  '/api/v1/template-groups/{id}': templateGroup,
+  '/api/v1/template-groups/{id}/restore': templateGroupRestore,
+  '/api/v1/task-templates/{id}/group': templateGroupSet,
+  // Why work is late
+  '/api/v1/delays': delays,
+  '/api/v1/delays/report': delayReport,
+  '/api/v1/delay-reasons': delayReasons,
+  '/api/v1/delay-reasons/{id}': delayReason,
+  '/api/v1/delay-reasons/settings': delaySettings,
+  '/api/v1/tasks/{id}/delays': taskDelays,
+  '/api/v1/delays/{id}': delay,
+  '/api/v1/delays/{id}/correct': delayCorrect,
   // Move to Trash
   '/api/v1/tasks/{id}/comments/{commentId}': taskComment,
   '/api/v1/tasks/{id}/files/{fileId}': taskFile,

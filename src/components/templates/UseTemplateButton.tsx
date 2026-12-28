@@ -3,7 +3,7 @@
 import { GroupLabel } from '@/components/ui/GroupLabel';
 import { useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { LayoutTemplate, Search, Settings2 } from 'lucide-react';
+import { LayoutTemplate, Search } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { hasPermission } from '@/lib/access-control';
@@ -28,17 +28,15 @@ export function useCanUseTemplates(): boolean {
  * The templates usable in a project (or anywhere), as a list that opens
  * under its trigger: in a project, its own templates first, then the
  * company-wide ones, each with what it makes and what it asks for; searched
- * once there are more than six. "Manage templates" sits at the foot (the
- * project's Templates panel, or Settings > Templates). Picking one hands its
- * id back; pointing at one reads it ahead, so its run opens ready.
+ * once there are more than six. "All templates" at the foot opens the
+ * library. Picking one hands its id back; pointing at one reads it ahead, so
+ * its run opens ready.
  */
-export function TemplatePicker({ projectId, trigger, onPick, onManage }: {
+export function TemplatePicker({ projectId, trigger, onPick }: {
   projectId?: string | null;
   /** The button that opens it, given whether it is open and how to toggle it. */
   trigger: (props: { open: boolean; toggle: () => void }) => ReactNode;
   onPick: (template: TaskTemplateSummary) => void;
-  /** Opens where this project's templates are managed; left out, the foot links to Settings > Templates. */
-  onManage?: () => void;
 }) {
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
@@ -53,7 +51,6 @@ export function TemplatePicker({ projectId, trigger, onPick, onManage }: {
   const shown = needle ? rows.filter((t) => t.name.toLowerCase().includes(needle)) : rows;
   const own = projectId ? shown.filter((t) => t.project_id === projectId) : [];
   const company = projectId ? shown.filter((t) => !t.project_id) : shown;
-  const manageHref = projectId ? `/settings/templates?project=${encodeURIComponent(projectId)}` : '/settings/templates';
 
   const option = (template: TaskTemplateSummary) => (
     <button
@@ -97,23 +94,17 @@ export function TemplatePicker({ projectId, trigger, onPick, onManage }: {
               <p className="font-medium text-zinc-200">No templates yet</p>
               <p className="mt-0.5 text-xs leading-relaxed text-zinc-400">
                 A template makes the same tasks every time, with due dates that fall into place.
-                {canWrite ? ' Set one up under Manage templates.' : ' Ask whoever manages this project to set one up.'}
+                {canWrite ? ' Set one up under All templates.' : ' Ask whoever manages this project to set one up.'}
               </p>
             </div>
           )}
           {rows.length > 0 && shown.length === 0 && <p className="px-3 py-2 text-sm text-zinc-400">Nothing matches.</p>}
-          {projectId ? <>{group('This project', own)}{group('Company-wide', company)}</> : company.map(option)}
+          {projectId ? <>{group('Only this project', own)}{group('All projects', company)}</> : company.map(option)}
         </div>
         <div className="mt-1 border-t border-white/[0.06] pt-1">
-          {onManage ? (
-            <button type="button" onClick={() => { setOpen(false); onManage(); }} className={manageClass}>
-              <Settings2 size={14} className="flex-shrink-0 text-zinc-400" aria-hidden="true" />Manage templates
-            </button>
-          ) : (
-            <Link href={manageHref} onClick={() => setOpen(false)} className={manageClass}>
-              <Settings2 size={14} className="flex-shrink-0 text-zinc-400" aria-hidden="true" />Manage templates
-            </Link>
-          )}
+          <Link href="/templates" onClick={() => setOpen(false)} className={manageClass}>
+            <LayoutTemplate size={14} className="flex-shrink-0 text-zinc-400" aria-hidden="true" />All templates
+          </Link>
         </div>
       </Popover>
     </div>

@@ -60,3 +60,9 @@ export const AI_NUDGE_COPY: Record<AiNudge, { title: string; line: string; actio
 
 /** Where a dismissed nudge is remembered, per person and kind (this browser only). */
 export const aiNudgeDismissKey = (memberId: string, nudge: AiNudge) => `ai-nudge-dismissed:${memberId}:${nudge}`;
+
+/** Active Projects in the sidebar: five, in the order given, and one with a running timer is never among those left out. */
+export function sidebarProjects<T extends { id: string }>(active: T[], running: ReadonlySet<string>): T[] {
+  let free = 5 - active.filter((project) => running.has(project.id)).length;
+  return active.filter((project) => running.has(project.id) || free-- > 0);
+}

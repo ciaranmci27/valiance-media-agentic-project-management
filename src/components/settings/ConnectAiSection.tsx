@@ -171,6 +171,7 @@ export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false, anchor }
               {guide && !isDemoMode && (
                 <div>
                   <Tabs
+                    inset
                     label="Your AI tool"
                     idPrefix="connect"
                     tabs={guides.map((g) => ({ key: g.id, label: g.label }))}

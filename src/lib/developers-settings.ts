@@ -412,6 +412,8 @@ export const WEBHOOK_EVENT_LABELS: Record<string, string> = {
   'agent.resumed': 'Agent resumed',
   'budget.exceeded': 'Agent budget spent',
   'template.run': 'Template used',
+  'template.run_changed': 'Template work changed',
+  'task.delay_recorded': 'Delay reported',
   'initiative.created': 'Section made',
   'initiative.updated': 'Section changed',
   'initiative.deleted': 'Section moved to Trash',
@@ -443,9 +445,9 @@ export const WEBHOOK_EVENT_GROUPS: readonly WebhookEventGroup[] = [
   {
     id: 'work',
     label: 'Work',
-    description: 'Tasks made, changed or moved to Trash, comments, suggestions, reviews, templates used, and sections and their logs.',
+    description: 'Tasks made, changed or moved to Trash, comments, suggestions, reviews, templates used and changed, delays, and sections and their logs.',
     events: [
-      'task.created', 'task.updated', 'task.deleted', 'comment.created', 'suggestion.created', 'suggestion.decided', 'review.submitted', 'template.run',
+      'task.created', 'task.updated', 'task.deleted', 'comment.created', 'suggestion.created', 'suggestion.decided', 'review.submitted', 'template.run', 'template.run_changed', 'task.delay_recorded',
       'initiative.created', 'initiative.updated', 'initiative.deleted', 'initiative_entry.created', 'initiative_entry.updated',
     ],
   },

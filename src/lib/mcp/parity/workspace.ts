@@ -5,6 +5,7 @@ import { MODULE_IDS } from '@/lib/modules/registry';
 import { DATA_RETENTION_KEYS } from '@/lib/data-retention';
 import { id, page, limit } from './shared';
 import { scheduleAction } from '@/lib/project-plan';
+import { workspaceDaysSchema } from '@/lib/working-days';
 
 const days = (min: number) => z.number().int().min(min).max(3650).nullable();
 const PEOPLE_OWNER = "An Owner's own key or connected AI tool, carrying team.manage: anyone else is refused (403 owner_only), and so is every agent key (403 people_only).";
@@ -247,6 +248,28 @@ export const WORKSPACE_TOOLS: PmTool[] = [
     method: 'PATCH',
     path: '/api/v1/workspace/region',
     request: ({ currency, locale, week_start }) => ({ body: { currency, locale, weekStart: week_start } }),
+  }),
+  routeTool({
+    name: 'get_working_days',
+    lead: "Read the workspace's working days and holidays.",
+    progressLabel: 'Reading working days',
+    detail: 'Settings > Workspace > Working days. Answers { ready, calendar: { weekdays (0 Sunday to 6 Saturday), holidays, day_off } or null }; null means Monday to Friday with no holidays. A project follows them until it has a schedule_calendar of its own. day_off is where a date a template works out goes when it lands on a day off: next, previous, keep, or null (next where steps have date rules).',
+    input: z.object({}).strict(),
+    permission: 'projects.read',
+    method: 'GET',
+    path: '/api/v1/workspace/working-days',
+    request: () => ({}),
+  }),
+  routeTool({
+    name: 'set_working_days',
+    lead: "Set the workspace's working days and holidays.",
+    progressLabel: 'Setting working days',
+    detail: `calendar replaces the whole setting: weekdays (at least one, 0 Sunday to 6 Saturday), holidays (YYYY-MM-DD, up to 366) and day_off (next, previous, keep or null). calendar null goes back to Monday to Friday. No task moves: new dates follow it, and a run's dates change only when someone updates them. A person's decision: an Owner's own key or connected AI tool, never an agent (403 people_only). ${OWNER_ONLY} Answers as get_working_days.`,
+    input: z.object({ calendar: workspaceDaysSchema.nullable() }).strict(),
+    permission: 'settings.manage',
+    method: 'PUT',
+    path: '/api/v1/workspace/working-days',
+    request: ({ calendar }) => ({ body: { calendar } }),
   }),
   routeTool({
     name: 'get_data_retention',

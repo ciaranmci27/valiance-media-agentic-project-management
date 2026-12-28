@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { ApiError } from '@/lib/api/errors';
-import { MCP_BODY_LIMIT, assertDeclaredBodySize, readBodyText } from '@/lib/api/body-limit';
+import { parseJsonBody, MCP_BODY_LIMIT, assertDeclaredBodySize, readBodyText } from '@/lib/api/body-limit';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { resolveApiKey } from '@/lib/api/middleware';
 import { passRequestGate } from '@/lib/api/request-gate';
@@ -57,7 +57,7 @@ function rpcError(status: number, message: string, data?: unknown, headers: Reco
 /** The body is JSON-RPC tool calls only (each counted by the route it runs); anything else, a handshake included, is not. */
 function onlyToolCalls(text: string): boolean {
   try {
-    const parsed = JSON.parse(text) as unknown;
+    const parsed = parseJsonBody(text);
     const messages = Array.isArray(parsed) ? parsed : [parsed];
     return messages.length > 0 && messages.every((m) => !!m && typeof m === 'object' && (m as { method?: unknown }).method === 'tools/call');
   } catch {

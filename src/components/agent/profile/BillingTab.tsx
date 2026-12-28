@@ -142,7 +142,7 @@ export function BillingTab({ agentId, agentName, onDirtyChange }: {
             set(!may_bill && multiplierBad ? { may_bill, billing_multiplier: saved.billing_multiplier } : { may_bill });
           }}
           label="Bills time"
-          description={draft.may_bill ? 'Time on the selected projects can go on invoices.' : 'Time is tracked as internal work and stays off invoices.'}
+          description={draft.may_bill ? 'Time on the selected projects can go on invoices.' : 'Time is tracked as non-billable and stays off invoices.'}
         />
         {draft.may_bill && (
           <>
@@ -179,7 +179,7 @@ export function BillingTab({ agentId, agentName, onDirtyChange }: {
               onChange={(projects) => set(projects === 'all' ? { projects, project_ids: [] } : { projects })}
               options={[
                 { value: 'all', label: 'Every project it works on' },
-                { value: 'selected', label: 'Only the projects I choose', description: 'Its time on other projects is internal.' },
+                { value: 'selected', label: 'Only the projects I choose', description: 'Its time on other projects is non-billable.' },
               ]}
             />
             {draft.projects === 'selected' && (
@@ -190,7 +190,7 @@ export function BillingTab({ agentId, agentName, onDirtyChange }: {
                 onChange={(ids) => set({ project_ids: [...ids].sort() })}
                 placeholder={read.data.agent_projects.length ? 'Choose projects' : 'It is on no projects yet'}
                 searchable
-                description={noProjects ? 'None chosen: all its time is internal.' : undefined}
+                description={noProjects ? 'None chosen: all its time is non-billable.' : undefined}
               />
             )}
           </>

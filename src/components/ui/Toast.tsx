@@ -44,7 +44,8 @@ function remove(id: string) {
   notify();
 }
 
-export function toast(type: Toast['type'], message: string, options: ToastOptions = {}) {
+/** Shows one, and answers with what takes it away again. */
+export function toast(type: Toast['type'], message: string, options: ToastOptions = {}): () => void {
   const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const newToast: Toast = { id, type, message, action: options.action };
 
@@ -57,6 +58,7 @@ export function toast(type: Toast['type'], message: string, options: ToastOption
   notify();
 
   setTimeout(() => remove(id), options.duration ?? (options.action ? 8000 : 4000));
+  return () => remove(id);
 }
 
 export function ToastContainer() {

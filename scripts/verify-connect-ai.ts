@@ -491,7 +491,9 @@ async function main() {
     const personOwn = ['list_project_agents', 'ask_human', 'list_my_projects', 'get_my_assistant', 'update_my_assistant', 'undo_assistant_action',
       'list_my_assistant_activity', 'list_my_personal_agents', 'get_agents_pause',
       'get_my_assistant_request', 'request_my_assistant',
-      'get_agent_personalization', 'update_agent_personalization', 'preview_agent_reply', 'get_agent_reply_preview'];
+      'get_agent_personalization', 'update_agent_personalization', 'preview_agent_reply', 'get_agent_reply_preview',
+      // Groups of task templates, not of people.
+      'list_template_groups', 'get_template_group'];
     check('mcp: an Owner\'s token has no admin tools (keys, team, agents, webhooks, access)', ownerTools.names.includes('create_task')
       && !ownerTools.names.some((n) => /api_key|agent|team|group|webhook|identity|assistant|setup/.test(n) && !personOwn.includes(n)),
       ownerTools.names.filter((n) => /api_key|agent|team|group|webhook|identity|assistant|setup/.test(n) && !personOwn.includes(n)));

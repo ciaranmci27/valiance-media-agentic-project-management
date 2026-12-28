@@ -15,11 +15,6 @@ export function relatedTasks<T extends Links>(task: Links, tasks: T[]) {
   return { before, after, unavailable: before.length < ids.size };
 }
 
-export function scheduleNote(text: string) {
-  const value = text.trim();
-  return value.length && value.length <= 1000 ? value : null;
-}
-
 // The API uses calendar dates. Format only its generated explanations, never a person's note.
 export function scheduleExplanation(explanation: string) {
   return explanation.replace(/\b\d{4}-\d{2}-\d{2}\b/g, date => formatCalendarDay(date));

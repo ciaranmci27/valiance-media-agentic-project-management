@@ -5,7 +5,7 @@ import type { ScheduleTarget } from './ScheduleChangePanel';
 import { useReadinessWarning } from '@/components/tasks/useReadinessWarning';
 import { GroupLabel } from '@/components/ui/GroupLabel';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, FolderInput, LayoutGrid, Plus, UserRound } from 'lucide-react';
+import { ChevronRight, FolderInput, LayoutGrid, LayoutTemplate, Plus, UserRound } from 'lucide-react';
 import { defaultFilters, useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -103,7 +103,7 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
   const canManageSections = hasPermission(access, 'initiatives.manage');
   // A new task being drafted in the side panel, with a calendar day's date when it came from one.
   const [newTask, setNewTask] = useState<{ dueDate?: string; status?: Task['status'] } | null>(null);
-  const [managingTemplates, setManagingTemplates] = useState(false);
+  const [showingTemplates, setShowingTemplates] = useState(false);
   const undoTrash = useUndoTrash();
   const desktop = useMedia('(min-width: 1024px)');
   const [busy, setBusy] = useState(false);
@@ -416,7 +416,6 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
                 assigneeIds: saved.start.scope === 'mine' && teamMemberId ? [teamMemberId] : saved.filters.assigneeIds });
               onOpenView(id);
             })}
-            onTemplates={canCreateTasks && !scoped ? () => setManagingTemplates(true) : undefined}
             onSections={onSections} onAddSection={() => setSectionPanel('new')} />
           {/* Bulk Actions (desktop-only, like the selection that feeds it) */}
           {selectedTaskIds.size > 0 && (
@@ -528,9 +527,10 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
             </div>
           )}
         </>}
-        actions={(allProjectTasks.length > 0 || filtering) && (
-          <TaskFilterControl tasks={everyProjectTask} sections={scoped ? undefined : sections} />
-        )}
+        actions={<>
+          {(allProjectTasks.length > 0 || filtering) && <TaskFilterControl tasks={everyProjectTask} sections={scoped ? undefined : sections} />}
+          {canCreateTasks && !scoped && <ToolbarButton icon={<LayoutTemplate />} label="Templates" variant="secondary" onClick={() => setShowingTemplates(true)} />}
+        </>}
         primary={canCreateTasks && (
           <ToolbarButton icon={<Plus />} label="Add task" onClick={() => setNewTask({})} />
         )}
@@ -650,7 +650,7 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
       )}
 
       {/* Add task offers templates. The layout menu also opens their project library. */}
-      {managingTemplates && canCreateTasks && <ProjectTemplatesPanel projectId={projectId} onClose={() => setManagingTemplates(false)} />}
+      {showingTemplates && canCreateTasks && <ProjectTemplatesPanel projectId={projectId} onClose={() => setShowingTemplates(false)} />}
 
 
       {readiness.dialog}

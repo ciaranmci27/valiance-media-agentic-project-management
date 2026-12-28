@@ -314,7 +314,7 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
         kind: 'time',
         date: entry.start_time,
         description:
-          entry.description || (entry.work_type === 'internal' ? 'Internal work' : 'Client work'),
+          entry.description || (entry.work_type === 'internal' ? 'Non-billable work' : 'Billable work'),
         projectName: projectNames.get(entry.project_id) || 'Unknown project',
         status: entry.approval_status as 'pending' | 'approved',
         amount,
@@ -738,8 +738,10 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
         });
         target -= applied;
       }
-      if (target > 0.01)
-        return toast('error', 'The payment could not be allocated to approved earnings');
+      if (target > 0.01) {
+        toast('error', 'The payment could not be allocated to approved earnings');
+        return;
+      }
       try {
         await post({
           action: 'payout',
@@ -1380,7 +1382,7 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
           )}
           <NumberInput
             label="Amount"
-            min={0.01}
+            min={0}
             step={0.01}
             prefix={amountPrefix}
             suffix={amountSuffix}
@@ -1466,7 +1468,7 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
           />
           <NumberInput
             label="Amount"
-            min={0.01}
+            min={0}
             step={0.01}
             prefix={amountPrefix}
             suffix={amountSuffix}
