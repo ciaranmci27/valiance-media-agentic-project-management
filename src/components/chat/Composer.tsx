@@ -2,8 +2,8 @@
 
 import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ArrowUp, AtSign, Loader2, Paperclip, Plus, Slash, Square } from 'lucide-react';
-import { APP_CHAT_QUOTES_MAX, APP_CHAT_REFS_MAX, APP_CHAT_TEXT_MAX, isMacPlatform, type AppChatAgent, type AppChatRef, type AppChatRefItem } from '@/lib/chat/app-chat';
-import { chatMessageFrom, checkChatRefs, goneChatQuotes } from '@/lib/chat/app-chat-client';
+import { APP_CHAT_QUOTES_MAX, APP_CHAT_REFS_MAX, APP_CHAT_TEXT_MAX, isMacPlatform, type AppChatAgent, type AppChatContext, type AppChatRef, type AppChatRefItem } from '@/lib/chat/app-chat';
+import { askAbout, chatMessageFrom, checkChatRefs, emailContext, goneChatQuotes, removeAskContext, type AskAbout, type AskQuote } from '@/lib/chat/app-chat-client';
 import {
   DRAFT_SAVE_MS, addQuoteDraft, quoteDraftKey, arrowMove, clearDraft, draftKey, enterAction, isNewTopicCommand, readDraft, sendCheck, wholeMessageExcerpt, withAskContext, withoutTrigger, writeDraft,
   type AppChatQuoteDraft, type QuoteDraft, type SlashAction,
@@ -37,6 +37,12 @@ import { CompositionWatcher, sameRef, useRefMenu } from './useRefMenu';
  * kept per agent in this browser until you send it. Enter sends from any
  * field and Shift+Enter starts a line; on a touch screen Enter starts a line
  * and Send sends. Tab and the arrows at a field's edge move between fields.
+ *
+ * About an email (`about`: the one open in the Inbox) it carries that email
+ * as a chip which follows it. Words picked there wait as a quote with no
+ * reply field, since the message says what to do with them, and a row of
+ * small suggestions above sends one of them with the quote in a tap. A phone
+ * keeps its keyboard down for these: it would cover them.
  *
  * One rounded box: the text field on top, and a row inside it with + (Attach
  * a file, Mention, Quick action), what the message is about (its chips and
@@ -83,9 +89,11 @@ export interface ComposerHandle {
   restore: (draft: { text: string; quotes: QuoteDraft[]; refs: AppChatRef[]; lostFiles?: string[] }) => void;
 }
 
-/** Words put in the box from outside (a guide's example prompt); n tells one put apart from the next. */
+/** Words put in the box from outside (a guide's example prompt), or picked in an email with what could be asked about them; n tells one put apart from the next. */
 export interface ChatPrefill {
   text: string;
+  quote?: AskQuote;
+  ideas?: string[];
   n: number;
 }
 
@@ -97,19 +105,28 @@ export interface ComposerSend {
   quoteOf: string | null;
   /** What it quotes, in order, each with its reply trimmed. Empty when none. */
   quotes: QuoteDraft[];
+  /** The email it is about, or null. */
+  context: AppChatContext | null;
 }
+
+/** Whether a keyboard comes with focus. On a touch screen it slides up over what the box is about. */
+export const canHover = () => window.matchMedia('(hover: hover)').matches;
 
 const toRef = (item: AppChatRefItem | AppChatRef): AppChatRef => ({
   kind: item.kind, id: item.id, name: item.name, path: item.path, agent_can_open: item.agent_can_open !== false,
 });
 const storage = () => { try { return window.localStorage; } catch { return null; } };
 const QUOTE_UNDO_MS = 5000;
+/** One suggestion. On a touch screen it is taller, and its reach fills the gap to the next row (44px). */
+const IDEA = 'relative block max-w-full rounded-full border border-white/[0.09] px-2.5 py-1 text-xs text-zinc-300 transition-colors after:absolute after:inset-x-0 after:-inset-y-px hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 pointer-coarse:px-3 pointer-coarse:py-2 pointer-coarse:after:-inset-y-1.5';
 
 const FULL_LINE = `Up to ${APP_CHAT_QUOTES_MAX} quotes per message`;
 /** Says what the box can do, so nothing else has to. */
 const PLACEHOLDER = 'Ask anything · @ to mention · / for actions';
 /** A phone has no room for the hints; the + menu offers both. */
 const SHORT_PLACEHOLDER = 'Ask anything';
+const EMAIL_PLACEHOLDER = 'Ask, change or add something';
+const CITED_PLACEHOLDER = 'What should I do with this?';
 const NARROW = '(max-width: 479px)';
 const narrowSubscribe = (change: () => void) => {
   const query = window.matchMedia(NARROW);
@@ -148,6 +165,14 @@ export const Composer = forwardRef<ComposerHandle, {
   initialRef?: AppChatRef | null;
   /** The page on screen, offered as a dashed chip. */
   pageRef?: AppChatRef | null;
+  /** The email open beside the chat, which goes with each message, and what a tap could ask about it. */
+  about: AskAbout | null;
+  /** The newest message was not about that email. */
+  aboutIsNew: boolean;
+  /** The agent is on a message now. */
+  working: boolean;
+  /** Voice typing is offered where the browser has it. */
+  canDictate: boolean;
   /** The person removed the initial one (the panel stops carrying it). */
   onClearContext?: () => void;
   /** Words to append to the saved draft once, for the person to change or send. */
@@ -170,7 +195,7 @@ export const Composer = forwardRef<ComposerHandle, {
   onArrowUpEmpty?: () => void;
   /** Starts a new topic (/new, or New topic in the / menu); left out while the topic is still empty, so /new does nothing. */
   onNewTopic?: () => void;
-}>(function Composer({ onScreen, agent, assistantActions, liveStop, queue, queueing, canInterrupt, edit, draftFileCount, memberId, initialRef = null, pageRef = null, onClearContext, prefill = null, onPrefillUsed, onSend, onRefsChange, autoFocus, tray, onFiles, attach, onAttach, files, onArrowUpEmpty, onNewTopic }, handle) {
+}>(function Composer({ onScreen, agent, assistantActions, liveStop, queue, queueing, canInterrupt, edit, draftFileCount, memberId, initialRef = null, pageRef = null, about, aboutIsNew, working, canDictate, onClearContext, prefill = null, onPrefillUsed, onSend, onRefsChange, autoFocus, tray, onFiles, attach, onAttach, files, onArrowUpEmpty, onNewTopic }, handle) {
   const [pendingStop, setPendingStop] = useState<string | null>(null);
   const stopping = liveStop && (liveStop.stopping || pendingStop === liveStop.key);
   const stopLabel = stopping ? 'Stopping' : `Stop ${agent?.name ?? 'the agent'}'s answer`;
@@ -188,6 +213,13 @@ export const Composer = forwardRef<ComposerHandle, {
   const [dropped, setDropped] = useState<AppChatRef[]>([]);
   const [droppedQuotes, setDroppedQuotes] = useState<QuoteDraft[]>([]);
   const editId = edit?.item.clientId ?? null;
+  // A queued message keeps the email it was written about, whichever is open now.
+  const emailAbout: AppChatContext | null = edit ? (edit.item.context?.kind === 'inbox' ? edit.item.context : null) : about && emailContext(about.email);
+  // What could be asked about the words picked in an email.
+  const [citedIdeas, setCitedIdeas] = useState<string[]>([]);
+  // The words picked in that email. Others wait for their own to be open again, or for Send.
+  const cited = quotes.filter((quote) => quote.source === 'inbox' && (!emailAbout || quote.thread_id === emailAbout.id));
+  const ideas = edit || working ? [] : cited.length ? (citedIdeas.length ? citedIdeas : about?.ideas ?? []) : aboutIsNew ? about?.ideas ?? [] : [];
   const [loadedEdit, setLoadedEdit] = useState<string | null>(null);
   if (editId !== loadedEdit) {
     setLoadedEdit(editId);
@@ -206,7 +238,7 @@ export const Composer = forwardRef<ComposerHandle, {
   const box = useRef<HTMLTextAreaElement>(null);
   const dictation = useDictation({
     box, memberId, text, setText, setCaret,
-    scope: onScreen && key ? `${key}:${editId ?? 'draft'}` : null,
+    scope: canDictate && onScreen && key ? `${key}:${editId ?? 'draft'}` : null,
   });
   const holder = useRef<HTMLDivElement>(null);
   const selection = useRef<{ start: number; end: number; direction: 'forward' | 'backward' | 'none'; scroll: number } | null>(null);
@@ -387,13 +419,17 @@ export const Composer = forwardRef<ComposerHandle, {
   // A quote waiting for its reply says so once Send is tried, and stops saying it once it can go.
   if (quoteLine && quoteLine !== FULL_LINE && check.problem !== 'quote_needs_reply') setQuoteLine(null);
 
+  /** The fields top to bottom: the reply under each quote, then the message box. An email's quote has none. */
+  const fields = [...quotes.flatMap((quote, index) => (quote.source === 'inbox' ? [] : [index])), quotes.length];
+  const fieldBeside = (index: number, by: 1 | -1): number | undefined => fields[fields.indexOf(index) + by];
+  const focusBox = () => { if (canHover()) focusField(quotes.length); };
   /**
    * Focuses field i once the next render is on screen: a quote's reply field
    * (0..count-1) or, past the last quote, the message box.
    */
   const focusField = (index: number, at: 'start' | 'end' | 'keep' = 'keep') => {
     requestAnimationFrame(() => {
-      const el = index < quoteCount.current ? quoteFields.current[index] : box.current;
+      const el = (index < quoteCount.current && quoteFields.current[index]) || box.current;
       if (!el) return;
       el.focus();
       if (at !== 'keep') { const position = at === 'start' ? 0 : el.value.length; el.setSelectionRange(position, position); }
@@ -420,7 +456,7 @@ export const Composer = forwardRef<ComposerHandle, {
       }
       return;
     }
-    if (!onSend({ text: trimmed, refs, quoteOf: null, quotes: quotes.map((quote) => ({ ...quote, note: quote.note.trim() })) }, interrupt)) return;
+    if (!onSend({ text: trimmed, refs, quoteOf: null, quotes: quotes.map((quote) => ({ ...quote, note: quote.note.trim() })), context: emailAbout }, interrupt)) return;
     if (edit) return;
     setText('');
     setCaret(0);
@@ -440,16 +476,26 @@ export const Composer = forwardRef<ComposerHandle, {
   const sendNow = (words: string) => {
     const clean = words.trim();
     if (edit || !clean || clean.length > APP_CHAT_TEXT_MAX || !agent || files?.blocked) return;
-    onSend({ text: clean, refs, quoteOf: null, quotes: [] });
+    onSend({ text: clean, refs, quoteOf: null, quotes: [], context: emailAbout });
     box.current?.focus();
+  };
+  /** A suggestion: its words with what was picked in the email. What is typed, mentioned or quoted from the chat stays for the next message. */
+  const sendIdea = (words: string) => {
+    if (!agent || files?.blocked || !onSend({ text: words, refs: [], quoteOf: null, quotes: cited, context: emailAbout })) return;
+    setQuotes((current) => current.filter((quote) => !cited.includes(quote)));
+    setRemoved(null);
+    focusBox();
   };
 
   const addQuote = (input: AppChatQuoteDraft) => {
     const next = addQuoteDraft(quotes, input);
     if (next.result === 'empty') return;
-    if (next.result === 'full') { setQuoteLine(FULL_LINE); focusField(quotes.length); return; }
-    if (next.result === 'added') { setQuotes(next.list); setQuoteLine(null); }
-    focusField(next.index, 'end');
+    const picked = input.source === 'inbox';
+    if (next.result === 'full') { setQuoteLine(FULL_LINE); if (picked) focusBox(); else focusField(quotes.length); return; }
+    setQuotes(next.list);
+    setQuoteLine(null);
+    if (picked) focusBox();
+    else focusField(next.index, 'end');
   };
   const removeQuote = (index: number, focus: 'above' | 'none' = 'none') => {
     const quote = quotes[index];
@@ -457,7 +503,8 @@ export const Composer = forwardRef<ComposerHandle, {
     setQuotes((current) => current.filter((_, i) => i !== index));
     setRemoved({ quote, index });
     if (quoteLine === FULL_LINE) setQuoteLine(null);
-    if (focus === 'above') focusField(index > 0 ? index - 1 : quotes.length - 1, 'end');
+    if (quote.source === 'inbox') focusBox();
+    else if (focus === 'above') focusField(fieldBeside(index, -1) ?? quotes.length - 1, 'end');
   };
 
   useImperativeHandle(handle, () => ({
@@ -490,12 +537,17 @@ export const Composer = forwardRef<ComposerHandle, {
     focus: () => box.current?.focus(),
   }));
 
-  useEffect(() => { if (autoFocus) box.current?.focus(); }, [autoFocus, agentId]);
+  useEffect(() => { if (autoFocus && (!askAbout() || canHover())) box.current?.focus(); }, [autoFocus, agentId]);
   // Words put in from outside: once the draft is restored (so it does not overwrite them), caret at the end.
   const usedPrefill = useRef<number | null>(null);
   useEffect(() => {
     if (edit || !prefill || usedPrefill.current === prefill.n || !key || restoredKey !== key) return;
     usedPrefill.current = prefill.n;
+    if (prefill.quote) {
+      addQuote({ source: 'inbox', from: 'other', ...prefill.quote });
+      setCitedIdeas(prefill.ideas ?? []);
+    }
+    if (!prefill.text) { onPrefillUsed?.(); return; }
     // Never replace what the person already wrote: an unsent draft keeps its words and the prompt goes after it.
     const kept = text.trimEnd();
     const next = kept ? `${kept}\n${prefill.text}` : prefill.text;
@@ -509,7 +561,7 @@ export const Composer = forwardRef<ComposerHandle, {
       el.setSelectionRange(next.length, next.length);
     });
     onPrefillUsed?.();
-  // text is read once, when this prefill is used, not tracked.
+  // The text and quotes are read once, when this prefill is used, not tracked.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefill, key, restoredKey, onPrefillUsed, edit]);
   // The "New messages" button sits just above the composer, whatever its height.
@@ -553,8 +605,8 @@ export const Composer = forwardRef<ComposerHandle, {
       removeRef(refs[refs.length - 1]);
       return;
     }
-    if (event.key === 'ArrowUp' && !text && !quotes.length && onArrowUpEmpty && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
-      // An empty box: up reaches the conversation, as in any chat app (with quotes, up goes to the reply above).
+    if (event.key === 'ArrowUp' && !text && fields.length === 1 && onArrowUpEmpty && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      // An empty box: up reaches the conversation, as in any chat app (with replies to quotes, up goes to the one above).
       event.preventDefault();
       onArrowUpEmpty();
       return;
@@ -572,18 +624,18 @@ export const Composer = forwardRef<ComposerHandle, {
       return;
     }
     if (enter) return;
-    if (!quotes.length) return;
+    if (fields.length === 1) return;
     if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
-      const to = event.shiftKey ? index - 1 : index + 1;
-      // Past the first quote or the message box, Tab goes on as usual.
-      if (to < 0 || to > quotes.length) return;
+      const to = fieldBeside(index, event.shiftKey ? -1 : 1);
+      // Past the first reply or the message box, Tab goes on as usual.
+      if (to === undefined) return;
       event.preventDefault();
       focusField(to);
       return;
     }
     const move = arrowMove(event.key, { start: el.selectionStart ?? 0, end: el.selectionEnd ?? 0, length: el.value.length });
-    if (move === 'prev' && index > 0) { event.preventDefault(); focusField(index - 1, 'end'); }
-    else if (move === 'next' && index < quotes.length) { event.preventDefault(); focusField(index + 1, 'start'); }
+    const to = move && fieldBeside(index, move === 'prev' ? -1 : 1);
+    if (typeof to === 'number') { event.preventDefault(); focusField(to, move === 'prev' ? 'end' : 'start'); }
   };
   const onQuoteKeyDown = (index: number, event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || composing) return;
@@ -629,12 +681,15 @@ export const Composer = forwardRef<ComposerHandle, {
     <div
       ref={holder}
       onKeyDown={event => {
-        if ((dictation.open || edit) && event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
-          event.preventDefault();
-          event.stopPropagation();
-          if (dictation.open) dictation.cancel();
-          else edit?.cancel();
-        }
+        if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+        // The words picked in an email go first; the next Escape closes the chat.
+        const picked = quotes.findLastIndex((quote) => quote.source === 'inbox');
+        if (!dictation.open && !edit && picked < 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (dictation.open) dictation.cancel();
+        else if (edit) edit.cancel();
+        else removeQuote(picked);
       }}
       className="chat-composer relative flex-shrink-0 px-4 pt-3 sm:px-5"
       onDragOver={onFiles ? (event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); } : undefined}
@@ -651,7 +706,8 @@ export const Composer = forwardRef<ComposerHandle, {
               const at = Math.min(removed.index, quotes.length);
               if (quotes.length < APP_CHAT_QUOTES_MAX) {
                 setQuotes((current) => [...current.slice(0, at), removed.quote, ...current.slice(at)]);
-                focusField(at, 'end');
+                if (removed.quote.source === 'inbox') focusBox();
+                else focusField(at, 'end');
               }
               setRemoved(null);
             }}
@@ -681,6 +737,15 @@ export const Composer = forwardRef<ComposerHandle, {
         )}
         {tray}
         {quiet && agent && <p className="mb-2 px-1 text-xs text-zinc-400">{awayLine(agent)}</p>}
+        {ideas.length > 0 && (
+          <ul aria-label="Suggestions" className="mb-2 flex flex-wrap gap-1.5 pointer-coarse:gap-y-2.5">
+            {ideas.map((idea) => (
+              <li key={idea} className="min-w-0">
+                <button type="button" onClick={() => sendIdea(idea)} className={IDEA}><span className="block truncate">{idea}</span></button>
+              </li>
+            ))}
+          </ul>
+        )}
         <QuoteDrafts
           quotes={quotes}
           onNote={(index, note) => setQuotes((current) => current.map((quote, i) => (i === index ? { ...quote, note } : quote)))}
@@ -715,7 +780,7 @@ export const Composer = forwardRef<ComposerHandle, {
           aria-describedby={hintId}
           ref={box}
           aria-label={edit ? 'Edit queued message' : agent ? `Message ${agent.name}` : 'Message'}
-          placeholder={narrow || !hasActions ? SHORT_PLACEHOLDER : PLACEHOLDER}
+          placeholder={cited.length ? CITED_PLACEHOLDER : emailAbout ? EMAIL_PLACEHOLDER : narrow || !hasActions ? SHORT_PLACEHOLDER : PLACEHOLDER}
           role="combobox"
           aria-expanded={!!menu}
           aria-controls={menu ? listId : undefined}
@@ -739,6 +804,7 @@ export const Composer = forwardRef<ComposerHandle, {
           <RowActionsMenu actions={more} label="Add to your message" icon={<Plus size={16} aria-hidden="true" />} triggerClassName="flex-shrink-0" />
           {touch && shortcuts}
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 py-0.5" data-chat-context="" aria-label="What your message is about">
+            {emailAbout && <RefChip item={{ ...emailAbout, agent_can_open: true }} agentName={agent?.name ?? null} onRemove={edit ? undefined : () => { removeAskContext(); focusBox(); }} />}
             {refs.map((ref) => <RefChip key={`${ref.kind}:${ref.id}`} item={ref} agentName={agent?.name ?? null} onRemove={() => removeRef(ref)} />)}
             {suggestion && <SuggestedChip item={suggestion} onAdd={() => addRef(suggestion)} />}
           </div>

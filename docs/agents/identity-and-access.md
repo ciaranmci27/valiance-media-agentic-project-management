@@ -145,7 +145,7 @@ While the header is present:
 - the call may do only what the key's scopes, the agent and the person all allow;
 - a project the person cannot open is out of reach, even if the agent can open it;
 - runs, questions, tasks, comments, events and audit rows record the person as `principal_id`;
-- the agent's own bell, inboxes and shared credentials answer `403 act_for_not_allowed`;
+- the agent's own bell, inboxes and shared credentials answer `403 act_for_not_allowed`. One exception: an email or meeting the person asked this agent about in the app's chat in the last day, when both of them may read that inbox. The agent may read that one conversation, and change the plan waiting on it (`POST /api/v1/inbox/threads/{threadId}/plan-changes`) when both may act on it. Nothing else in the inbox opens;
 - an approval that names the person is decided only with `approvals.decide` on the key, held by the agent and the person (else `403 approval_needs_person`). It is recorded as the person's decision, `decided_via: "act_for"`.
 
 Passes last 15 minutes. Mint one per request you handle. On the company chat bot, each request's `chat.message` carries the body to mint it with (`act_for`), and the reply needs the pass ([Company chat](company-chat.md)). `DELETE /api/v1/delegations/{id}` revokes one early.

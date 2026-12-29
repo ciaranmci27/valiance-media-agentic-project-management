@@ -2,6 +2,7 @@ import type { ChatStep } from './steps';
 import { z } from 'zod';
 import { AGENT_STATE } from '@/lib/agent-state';
 import type { AgentTrouble } from '@/lib/agent-trouble';
+import type { PlanChangeReceipt } from '@/lib/communications/inbox-types';
 import { appChatFilesSchema, type AppChatFileView } from './app-files-shared';
 
 /**
@@ -50,14 +51,19 @@ export const APP_CHAT_UNCLAIMED_TYPING_MS = 2 * 60_000;
 /** Messages per page of a timeline. */
 export const APP_CHAT_PAGE = 50;
 
-/** What a message from the app may be about: a task or a project the person can open. */
+/** What a message from the app may be about: a task or a project the person can open, or an Inbox conversation (an email or a meeting) they can read. */
 export const appChatContextSchema = z.union([
   z.object({ task_id: z.uuid('task_id is a task id') }).strict(),
   z.object({ project_id: z.uuid('project_id is a project id') }).strict(),
+  z.object({ conversation_id: z.uuid('conversation_id is an Inbox conversation id') }).strict(),
 ]);
 export type AppChatContextInput = z.infer<typeof appChatContextSchema>;
 
-/** What a person can point a message at with @: a task, project, section or person they can open. */
+/**
+ * What a person can point a message at with @: a task, project, section or
+ * person they can open. An email is only ever what a message is about (its
+ * context) or quoted from: there is no @ picker over mail, so no 'inbox' here.
+ */
 export const APP_CHAT_REF_KINDS = ['task', 'project', 'initiative', 'person'] as const;
 export type AppChatRefKind = typeof APP_CHAT_REF_KINDS[number];
 
@@ -90,14 +96,41 @@ export interface AppChatQuote {
   /** The reply tied to this quote, 0..APP_CHAT_TEXT_MAX. */
   note: string;
 }
-/** A quote as shown: who wrote the quoted message (from your side) and their name. message_id is null when it was quoted in Telegram or Discord and is not a message here. */
-export interface AppChatQuoteView extends Omit<AppChatQuote, 'message_id'> { message_id: string | null; from: 'me' | 'agent' | 'other'; author: string }
+/** One quote taken from an email, a meeting's notes or its transcript, as sent. */
+export interface AppChatInboxQuote extends Omit<AppChatQuote, 'message_id'> {
+  source: 'inbox';
+  /** The Inbox conversation it is in, which this person can read. */
+  thread_id: string;
+  /** The email (or the meeting's notes or transcript) with those words. */
+  message_id: string;
+}
+/**
+ * A quote as shown: who wrote the quoted message (from your side) and their
+ * name. message_id is null when it is not a message here: quoted in Telegram
+ * or Discord, or (source inbox) in an email, which inbox_message_id names.
+ */
+export interface AppChatQuoteView extends Omit<AppChatQuote, 'message_id'> {
+  message_id: string | null;
+  from: 'me' | 'agent' | 'other';
+  author: string;
+  source?: 'inbox';
+  thread_id?: string;
+  inbox_message_id?: string;
+}
 
-export const appChatQuoteSchema = z.object({
-  message_id: z.uuid('message_id is a message id'),
+const quoteWords = {
   excerpt: z.string().trim().min(1, 'A quote needs its words').max(APP_CHAT_QUOTE_MAX, `A quote is at most ${APP_CHAT_QUOTE_MAX} characters`),
   note: z.string().trim().max(APP_CHAT_TEXT_MAX, `At most ${APP_CHAT_TEXT_MAX} characters`).default(''),
-}).strict();
+};
+export const appChatQuoteSchema = z.union([
+  z.object({ message_id: z.uuid('message_id is a message id'), ...quoteWords }).strict(),
+  z.object({
+    source: z.literal('inbox'),
+    thread_id: z.uuid('thread_id is an Inbox conversation id'),
+    message_id: z.uuid('message_id is an Inbox message id'),
+    ...quoteWords,
+  }).strict(),
+]);
 
 /** POST /api/v1/chat/app/messages: a person writes to an agent from the app. */
 export const appChatSendSchema = z.object({
@@ -106,7 +139,7 @@ export const appChatSendSchema = z.object({
   context: appChatContextSchema.optional(),
   /** What it points at (@-mentions), each one the sender can open; the first task or project is also its context when context is left out. */
   refs: z.array(appChatRefSchema).max(APP_CHAT_REFS_MAX, `At most ${APP_CHAT_REFS_MAX} things per message`).optional(),
-  /** Parts of messages in this conversation it quotes, in order, each with the reply tied to it; text is then the general message. */
+  /** Parts of messages in this conversation (or of emails they can read, source inbox) it quotes, in order, each with the reply tied to it; text is then the general message. */
   quotes: z.array(appChatQuoteSchema).max(APP_CHAT_QUOTES_MAX, `Up to ${APP_CHAT_QUOTES_MAX} quotes per message`).optional(),
   /** Deprecated (use quotes): a message in this conversation it quotes whole. Taken as one quote of the whole message with no reply of its own. */
   quote_of: z.uuid('quote_of is a message id').optional(),
@@ -142,11 +175,14 @@ export type AppChatReadInput = z.infer<typeof appChatReadSchema>;
 
 /** What a message is about, as it is stored and shown: the name the person saw. */
 export interface AppChatContext {
-  kind: 'task' | 'project';
+  /** inbox: a conversation in the Inbox; id is the conversation's, name its subject or the meeting's title. */
+  kind: 'task' | 'project' | 'inbox';
   id: string;
   name: string;
   /** Where it opens in the app. */
   path: string;
+  /** kind inbox: it is a meeting, not an email. */
+  meeting?: boolean;
 }
 
 /** One thing a message points at, as it is stored and shown: the name the person saw, where it opens, and whether the agent may open it. */
@@ -307,6 +343,8 @@ export interface AppChatMessageView {
   /** An agent's saved answer (live chat): the steps it took, newest 30, and how long it worked; null when not stored. Left out on a database without them. */
   steps?: ChatStep[] | null;
   worked_ms?: number | null;
+  /** For an answer: what the agent changed on an email's waiting plan because of the message it answers, each with its Undo. Left out when nothing changed. */
+  plan_changes?: PlanChangeReceipt[];
   /** An agent's saved answer (live chat): true when the person stopped it part way; these are the words it had written. Left out on a database without it. */
   stopped?: boolean;
 }

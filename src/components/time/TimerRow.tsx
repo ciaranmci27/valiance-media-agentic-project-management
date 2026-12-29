@@ -1,11 +1,13 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Pause, Play, Square } from 'lucide-react';
+import { ChevronDown, Pause, Play, Square } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
+import { ToolbarButton } from '@/components/projects/TabLayout';
 import { Textarea } from '@/components/ui/inputs/Textarea';
 import { useApp } from '@/lib/store';
+import { formatTime } from '@/lib/time-format';
 import { PHONE_QUERY, useMedia } from '@/lib/use-media';
 import { isRunning } from '@/lib/time-entry-utils';
 import type { TimeEntry } from '@/lib/types';
@@ -14,14 +16,16 @@ import { SegmentList } from './SegmentList';
 import { StopAtModal } from './StopAtModal';
 import { TaskLinks } from './TaskLinks';
 import type { TaskChoice } from './time-form';
-import { WorkTypeSwitch } from './WorkTypeSwitch';
+import { WorkTypeMenu, WorkTypeSwitch } from './WorkTypeSwitch';
 
 const SAVE_AFTER_MS = 600;
 
 /**
  * The Time tab's timer: what you are working on, its tasks and Start, or the
  * clock with Pause and Stop. One field holds the description before and
- * during, so words typed around a press stay where they are.
+ * during, so words typed around a press stay where they are. On a phone the
+ * clock leads with its two buttons beside it. Under it, when it started opens
+ * to its parts and the kind of time is a menu; then the words, then the tasks.
  */
 export function TimerRow({ projectId, timer, otherProject, taskOptions, hasTypes }: {
   projectId: string;
@@ -38,6 +42,7 @@ export function TimerRow({ projectId, timer, otherProject, taskOptions, hasTypes
   const [draft, setDraft] = useState<string | null>(null);
   const [newTaskIds, setNewTaskIds] = useState<string[]>([]);
   const [stoppingAt, setStoppingAt] = useState(false);
+  const [partsOpen, setPartsOpen] = useState(false);
   const pending = useRef<{ id: string; words: string; timer: number } | null>(null);
   const phone = useMedia(PHONE_QUERY);
   const running = !!timer && isRunning(timer);
@@ -75,9 +80,38 @@ export function TimerRow({ projectId, timer, otherProject, taskOptions, hasTypes
   };
 
   const taskIds = timer?.task_ids ?? newTaskIds;
+  const pause = () => { if (timer) pauseTimer(timer.id, takeDraft()); };
+  const resume = () => { if (timer) { flush(); resumeTimer(timer.id); } };
+  const stop = () => { setPartsOpen(false); if (timer) stopTimer(timer.id, takeDraft()); };
+  const workType = timer?.work_type === 'internal' ? 'internal' : 'client';
+  const setWorkType = (work_type: 'client' | 'internal') => { if (timer) void updateTimeEntry(timer.id, { work_type }, { quiet: true }); };
   return (
     <Card className="mb-3 sm:mb-5" bodyClassName="p-4 lg:px-5">
       <div className="flex flex-wrap items-start gap-2">
+        {phone && timer && (
+          <div className="w-full">
+            <div className="flex items-center gap-2">
+              <Elapsed entry={timer} className={`min-w-0 flex-1 text-3xl font-semibold leading-9 ${running ? 'text-white' : 'text-zinc-400'}`} />
+              {running
+                ? <ToolbarButton variant="secondary" icon={<Pause />} label="Pause" onClick={pause} />
+                : <ToolbarButton icon={<Play />} label="Resume" onClick={resume} />}
+              <ToolbarButton variant="danger" icon={<Square />} label="Stop" onClick={stop} />
+            </div>
+            <div className="mt-1 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                aria-expanded={partsOpen}
+                onClick={() => setPartsOpen(!partsOpen)}
+                className="flex h-8 min-w-0 items-center gap-1 rounded text-xs text-zinc-400 transition-colors hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+              >
+                <span className="truncate">{running ? '' : 'Paused. '}Started {formatTime(timer.start_time)}{timer.segments.length > 1 && `, ${timer.segments.length} parts`}</span>
+                <ChevronDown size={14} className={`flex-shrink-0 transition-transform ${partsOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+              </button>
+              {hasTypes && <WorkTypeMenu value={workType} onChange={setWorkType} />}
+            </div>
+            {partsOpen && <div className="mb-1"><SegmentList entry={timer} canEdit /></div>}
+          </div>
+        )}
         <div className="w-full min-w-0 sm:w-auto sm:flex-1">
           <Textarea
             autoResize
@@ -98,22 +132,22 @@ export function TimerRow({ projectId, timer, otherProject, taskOptions, hasTypes
           value={taskIds}
           onChange={(ids) => { if (timer) void updateTimeEntry(timer.id, { task_ids: ids }, { quiet: true }); else setNewTaskIds(ids); }}
         />
-        {timer ? (
+        {timer && phone ? null : timer ? (
           <div className="flex w-full flex-wrap items-center gap-2 md:w-auto">
             <Elapsed entry={timer} className={`mr-auto min-w-[5.5rem] text-xl font-semibold md:mr-2 md:text-right ${running ? 'text-white' : 'text-zinc-400'}`} />
             {hasTypes && (
               <WorkTypeSwitch
-                value={timer.work_type === 'internal' ? 'internal' : 'client'}
-                onChange={(work_type) => void updateTimeEntry(timer.id, { work_type }, { quiet: true })}
+                value={workType}
+                onChange={setWorkType}
               />
             )}
-            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
+            <div className="flex gap-2">
               {running ? (
-                <Button variant="secondary" className="h-9" onClick={() => pauseTimer(timer.id, takeDraft())} icon={<Pause size={14} aria-hidden="true" />}>Pause</Button>
+                <Button variant="secondary" className="h-9" onClick={pause} icon={<Pause size={14} aria-hidden="true" />}>Pause</Button>
               ) : (
-                <Button className="h-9" onClick={() => { flush(); resumeTimer(timer.id); }} icon={<Play size={14} aria-hidden="true" />}>Resume</Button>
+                <Button className="h-9" onClick={resume} icon={<Play size={14} aria-hidden="true" />}>Resume</Button>
               )}
-              <Button variant="danger" className="h-9" onClick={() => stopTimer(timer.id, takeDraft())} icon={<Square size={13} aria-hidden="true" />}>Stop</Button>
+              <Button variant="danger" className="h-9" onClick={stop} icon={<Square size={13} aria-hidden="true" />}>Stop</Button>
             </div>
           </div>
         ) : (
@@ -127,8 +161,8 @@ export function TimerRow({ projectId, timer, otherProject, taskOptions, hasTypes
         )}
       </div>
       {timer ? (
-        <div className="mt-2 space-y-2">
-          <SegmentList stacked={phone} entry={timer} canEdit />
+        <div className="mt-2 space-y-2 empty:hidden">
+          {!phone && <SegmentList entry={timer} canEdit />}
           <LongTimerLine entry={timer} onStopAt={() => setStoppingAt(true)} />
         </div>
       ) : otherProject && (

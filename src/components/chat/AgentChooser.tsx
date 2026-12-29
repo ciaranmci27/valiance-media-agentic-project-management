@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { CheckSquare, ChevronDown, ChevronRight, FolderKanban, Forward, Search, X } from 'lucide-react';
 import { contextLabel, plainPreview, type AppChatAgent, type AppChatContext, type AppChatSettingsView, type AppChatSummary } from '@/lib/chat/app-chat';
+import { useDemo } from '@/lib/demo-context';
 import { loadRead, setReadData, useRead } from '@/lib/query-cache';
 import { appChatSettingsRead } from '@/lib/reads';
 import { workspaceApi } from '@/lib/agent-workspace';
@@ -196,11 +197,13 @@ export function AgentSwitcher({ agent, headingId, onSwitch, othersUnread }: {
   );
 }
 
-/** The same account-wide forwarding switch in Chats and Ask. */
+/** The same account-wide forwarding switch in Chats and Ask. Null in the demo, which has no chat accounts. */
 export function useAwayAction(): RowAction | null {
+  const { isDemoMode } = useDemo();
   const router = useRouter();
-  const { data: settings, failed, refreshFailed, revalidating, reload } = useRead(appChatSettingsRead);
+  const { data: settings, failed, refreshFailed, revalidating, reload } = useRead(isDemoMode ? null : appChatSettingsRead);
   const saving = useRef(false);
+  if (isDemoMode) return null;
   if (failed || (refreshFailed && !settings?.away_forward)) return {
     label: 'Retry forwarding settings',
     description: 'Could not check your linked chat apps.',

@@ -7,8 +7,9 @@ import { handledUndoSchema, undoThreadHandled } from '@/lib/communications/inbox
 export const dynamic = 'force-dynamic';
 
 /**
- * Undo Mark handled with the receipt it answered (undo): each email goes back to how it was, and the person's
- * own "Reply to" reminders it closed open again. Only what is still as Mark handled left it changes.
+ * Undo Done with the receipt it answered (undo): each email goes back to how it was, the suggestions and replies
+ * owed it set aside wait again, and the person's own "Reply to" reminders it closed open again. Only what is still
+ * as Done left it changes. A receipt from before suggestions and replies owed were in it still works.
  * A person's own decision: their own key or connected AI tool; agents, company or personal, are refused (403 people_only).
  */
 export const POST = withApi(async (ctx) => {

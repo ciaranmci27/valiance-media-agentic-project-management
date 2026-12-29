@@ -712,6 +712,16 @@ export async function assertSubtaskProjectSection(supabase: SupabaseClient, pare
   }
 }
 
+/** The live sections these tasks are in, by id: what a list of tasks says each one is in. */
+export async function projectSectionNames(db: SupabaseClient, tasks: { initiative_id?: unknown }[]): Promise<Map<string, string>> {
+  const ids = [...new Set(tasks.map((task) => task.initiative_id).filter((id): id is string => typeof id === 'string'))];
+  if (!ids.length) return new Map();
+  const { data, error } = await db.from('initiatives').select('id, name').in('id', ids).is('deleted_at', null);
+  if (missingProjectSectionsSchema(error)) return new Map();
+  if (error) throw error;
+  return new Map(((data ?? []) as { id: string; name: string }[]).map((row) => [row.id, row.name]));
+}
+
 /**
  * The section a task brief carries: its header and pinned brief entries,
  * null when the task has none, it is in Trash, or the tables are not there

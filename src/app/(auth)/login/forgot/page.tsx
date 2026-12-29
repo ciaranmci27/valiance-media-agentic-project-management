@@ -2,12 +2,12 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Loader2, MailCheck } from 'lucide-react';
-import { Logo } from '@/components/ui/Logo';
+import { ArrowLeft, Loader2 } from 'lucide-react';
+import { AuthCard } from '@/components/auth/AuthCard';
+import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { RESET_SENT } from '@/lib/sign-in';
 
-const BUTTON = 'flex w-full items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-brand-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
@@ -47,26 +47,18 @@ export default function ForgotPasswordPage() {
   };
 
   return (
-    <div className="w-full max-w-sm">
-      <div className="mb-6 text-center">
-        <div className="mb-5 flex justify-center">
-          <Logo className="h-12 w-auto dark:hidden" />
-          <Logo variant="dark" className="hidden h-12 w-auto dark:block" />
-        </div>
-        <h1 className="text-2xl font-bold tracking-tight text-white">{sent ? 'Check your email' : 'Reset your password'}</h1>
-        <p role="status" className="mt-1.5 text-sm text-zinc-400 [overflow-wrap:anywhere]">
-          {sent ? sent : 'Enter the email you sign in with and we will send a link to choose a new password.'}
-        </p>
-      </div>
-
-      {sent ? (
-        <div className="space-y-4">
-          <div className="flex justify-center" aria-hidden="true">
-            <span className="rounded-full bg-brand-500/15 p-3"><MailCheck size={22} className="text-brand-300" /></span>
-          </div>
-          <Link href="/login" className={BUTTON}>Back to sign in</Link>
-        </div>
-      ) : (
+    <AuthCard
+      title={sent ? 'Check your email' : 'Reset your password'}
+      lead={sent ?? 'Enter the email you sign in with and we will send a link to choose a new password.'}
+      leadRole="status"
+      footer={(
+        <Link href="/login" className="inline-flex items-center gap-1.5 rounded py-1 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+          <ArrowLeft size={14} aria-hidden="true" />
+          Back to sign in
+        </Link>
+      )}
+    >
+      {!sent && (
         <form onSubmit={(event) => void submit(event)} className="space-y-4" noValidate>
           <TextInput
             label="Email"
@@ -79,16 +71,11 @@ export default function ForgotPasswordPage() {
             error={error || undefined}
             disabled={busy}
           />
-          <button type="submit" disabled={busy} className={BUTTON}>
-            {busy && <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
+          <Button type="submit" disabled={busy} className="w-full" icon={busy ? <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : undefined}>
             {busy ? 'Sending the link' : 'Send reset link'}
-          </button>
-          <Link href="/login" className="flex items-center justify-center gap-1.5 rounded text-sm text-zinc-400 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
-            <ArrowLeft size={14} aria-hidden="true" />
-            Back to sign in
-          </Link>
+          </Button>
         </form>
       )}
-    </div>
+    </AuthCard>
   );
 }

@@ -197,6 +197,9 @@ function taskChoices() {
   assert.deepEqual(choices.map((choice) => choice.value), ['just-done', 'worked', 'still-logging', 'mine-going', 'mine', 'others-done', 'going', 'open', 'old', 'undated']);
   assert.deepEqual(choices.filter((choice) => choice.suggested).map((choice) => choice.value), ['just-done', 'worked', 'still-logging', 'mine-going']);
   assert.deepEqual(choices.filter((choice) => choice.done).map((choice) => choice.value), ['just-done', 'still-logging', 'others-done', 'old', 'undated']);
+  // The same step in two pieces of work says which.
+  const placed = timeTaskChoices([task('one', 'todo', { initiative_id: 'harbor' }), task('two', 'todo', { initiative_id: 'gone' })], [], 'me', now, new Map([['harbor', 'Harbor launch']]));
+  assert.deepEqual(placed.map((choice) => [choice.value, choice.detail]), [['one', 'Harbor launch'], ['two', undefined]]);
 }
 
 async function main() {

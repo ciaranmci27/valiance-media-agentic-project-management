@@ -6,7 +6,7 @@ import type {
   AgentWorkUndo, ClientEmailDomain, InboxPlanItem, ClientSenderAddress, ClientSenderAddressList, InboxReplyDraft, MeetingAddAllResult, MeetingDismissResult, MeetingDismissUndo, InboxSettings, InboxSettingsInput, InboxSettingsList, InboxTab, InboxThreadDetail, InboxThreadList,
   InboxMemberList, InboxMemberRole, InboxMembershipList, MxStatus, MyInboxInput, MyInboxList, PersonalInboxHealth, SetThreadProjectRequest, SetThreadProjectResult,
   OwnDomain, TaskSourceEmails, YourAddress, YourAddressInput, YourAddressList, YourAddressPatchInput,
-  InboxFilter, ThreadHandledResult, ThreadHandledUndo,
+  InboxFilter, ThreadHandledResult, ThreadHandledUndo, ApprovePlanRequest, ApprovePlanResult, ApprovePlanUndo, PlanChangeReceipt, StartedWork, ThreadProjectChange, ThreadRepliedResult,
 } from './inbox-types';
 import { INBOX_TABLES, INBOX_UPDATED_EVENT } from './inbox-types';
 import { invalidateTables, peekRead, setReadData, type Read } from '@/lib/query-cache';
@@ -228,11 +228,52 @@ export function inboxClient(isDemo: boolean) {
     markHandled(threadId: string): Promise<ThreadHandledResult> {
       return isDemo ? demoInbox.markHandled(threadId) : post(`/api/workspace/inbox/threads/${threadId}/handled`);
     },
-    /** Undo Mark handled with the receipt it answered. */
+    /** Undo Done with the receipt it answered. */
     undoHandled(threadId: string, undo: ThreadHandledUndo): Promise<{ reopened: number; reminders: number }> {
       return isDemo
         ? demoInbox.undoHandled(threadId, undo)
         : call(`/api/workspace/inbox/threads/${threadId}/handled`, { method: 'DELETE', body: JSON.stringify(undo) });
+    },
+    /** Approve what is ticked, set the rest aside, and finish the conversation when nothing else waits. */
+    approvePlan(threadId: string, request: ApprovePlanRequest): Promise<ApprovePlanResult> {
+      return isDemo ? demoInbox.approvePlan(threadId, request) : post(`/api/workspace/inbox/threads/${threadId}/approve`, request);
+    },
+    /**
+     * Undo an approval with its receipt. When somebody already started on one
+     * of its tasks the server asks first: it answers with `started` and
+     * changes nothing until told to keep those or take everything back.
+     */
+    undoApprove(threadId: string, undo: ApprovePlanUndo, started?: 'keep' | 'undo'): Promise<{ undone: string[]; started: StartedWork[] }> {
+      return isDemo ? demoInbox.undoApprove(threadId, undo, started)
+        : call(`/api/workspace/inbox/threads/${threadId}/approve`, { method: 'DELETE', body: JSON.stringify({ undo, ...(started ? { started } : {}) }) });
+    },
+    /** "I replied": sent from the person's own mail. */
+    markReplied(threadId: string): Promise<ThreadRepliedResult> {
+      return isDemo ? demoInbox.markReplied(threadId) : post(`/api/workspace/inbox/threads/${threadId}/replied`);
+    },
+    undoReplied(threadId: string, undo: ThreadRepliedResult['undo']): Promise<{ undone: boolean }> {
+      return isDemo ? demoInbox.undoReplied(threadId, undo)
+        : call(`/api/workspace/inbox/threads/${threadId}/replied`, { method: 'DELETE', body: JSON.stringify(undo) });
+    },
+    /** Make a plan: the agent reads it now, whether it never did or read it as nothing to do. */
+    planNow(threadId: string): Promise<{ message_id: string }> {
+      return isDemo ? demoInbox.planNow(threadId) : post(`/api/workspace/inbox/threads/${threadId}/plan-now`);
+    },
+    /** The project changed by the subject: the waiting plan follows it. */
+    changeProject(threadId: string, projectId: string): Promise<ThreadProjectChange> {
+      return isDemo ? demoInbox.changeProject(threadId, projectId) : post(`/api/workspace/inbox/threads/${threadId}/change-project`, { project_id: projectId });
+    },
+    undoChangeProject(threadId: string, undo: ThreadProjectChange['undo']): Promise<{ undone: boolean }> {
+      return isDemo ? demoInbox.undoChangeProject(threadId, undo)
+        : call(`/api/workspace/inbox/threads/${threadId}/change-project`, { method: 'DELETE', body: JSON.stringify(undo) });
+    },
+    /** What the agent changed on the plan because of a chat message, taken back. */
+    undoPlanChange(changeId: string): Promise<PlanChangeReceipt> {
+      return isDemo ? demoInbox.undoPlanChange(changeId) : post(`/api/workspace/inbox/plan-changes/${changeId}/undo`);
+    },
+    /** Yes, always; no, never ask again; null takes the answer back. */
+    answerHabit(habitId: string, answer: 'yes' | 'no' | null): Promise<{ id: string; answer: 'yes' | 'no' | null }> {
+      return isDemo ? demoInbox.answerHabit(habitId, answer) : post(`/api/workspace/inbox/habits/${habitId}`, { answer });
     },
     /** Reopen a handled thread without a receipt: its newest handled email needs you again. */
     reopenThread(threadId: string): Promise<{ message_id: string }> {
@@ -258,7 +299,7 @@ export function inboxClient(isDemo: boolean) {
     },
     /** Takes back an undo (its work returns) or a skip (the suggestion waits again). */
     async restorePlanItem(itemId: string): Promise<{ restored: boolean; state: string }> {
-      if (isDemo) throw new Error('Restore is off in demo mode');
+      if (isDemo) return demoInbox.restorePlanItem(itemId);
       return post(`/api/workspace/inbox/plan-items/${itemId}/restore`);
     },
     /** Undo all: what the agent did with these emails (every one of the thread when null), or only its links to one task. */
@@ -293,28 +334,28 @@ export function inboxClient(isDemo: boolean) {
     },
     /** "This is really them" (real) or "Report as fake" (fake) on one email; undo puts back what it changed. */
     async senderCheck(threadId: string, messageId: string, verdict: 'real' | 'fake' | 'undo'): Promise<{ message_ids: string[]; standing: string }> {
-      if (isDemo) throw new Error('Sender checks are off in demo mode');
+      if (isDemo) return demoInbox.senderCheck(threadId, messageId, verdict);
       const path = verdict === 'real' ? 'confirm-sender' : verdict === 'fake' ? 'report-fake' : 'sender-check/undo';
       return post(`/api/workspace/inbox/threads/${threadId}/${path}`, { message_id: messageId });
     },
     async answerQuestion(threadId: string, messageId: string, answer: string): Promise<{ message_id: string }> {
-      if (isDemo) throw new Error('Answers are off in demo mode');
+      if (isDemo) return demoInbox.answerQuestion(threadId, messageId, answer);
       return post(`/api/workspace/inbox/threads/${threadId}/answer`, { message_id: messageId, answer });
     },
     async attachmentUrl(attachmentId: string): Promise<{ url: string; filename: string }> {
-      if (isDemo) throw new Error('Downloads are off in demo mode');
+      if (isDemo) return demoInbox.attachmentUrl(attachmentId);
       return call(`/api/workspace/inbox/attachments/${attachmentId}/url`);
     },
     async linkTask(threadId: string, request: { task_id: string; relation?: 'created' | 'updated' | 'related'; message_id?: string | null }) {
-      if (isDemo) throw new Error('Linking is off in demo mode');
+      if (isDemo) return demoInbox.linkTask(threadId, request);
       return post<{ task_id: string; message_id: string; relation: string; project_set: boolean }>(`/api/workspace/inbox/threads/${threadId}/links`, request);
     },
     async unlinkTask(threadId: string, taskId: string) {
-      if (isDemo) throw new Error('Unlinking is off in demo mode');
+      if (isDemo) return demoInbox.unlinkTask(threadId, taskId);
       return call<{ removed: number }>(`/api/workspace/inbox/threads/${threadId}/links?task_id=${encodeURIComponent(taskId)}`, { method: 'DELETE' });
     },
     async requestDraft(threadId: string, instructions = ''): Promise<InboxReplyDraft> {
-      if (isDemo) throw new Error('Drafts are off in demo mode');
+      if (isDemo) return demoInbox.requestDraft(threadId, instructions);
       return post(`/api/workspace/inbox/threads/${threadId}/draft`, { instructions });
     },
     async markDraftCopied(threadId: string, draftId: string): Promise<InboxReplyDraft | null> {
@@ -322,15 +363,15 @@ export function inboxClient(isDemo: boolean) {
       return post(`/api/workspace/inbox/threads/${threadId}/draft/copied`, { draft_id: draftId });
     },
     async senderRules(): Promise<{ rules: InboxSenderRule[] }> {
-      if (isDemo) return { rules: [] };
+      if (isDemo) return demoInbox.senderRules();
       return call('/api/workspace/inbox/sender-rules');
     },
     async createSenderRule(request: { match_kind: 'address' | 'domain'; match_value: string; topic: string | null; action: 'ignore' | 'fyi' | 'always'; reason?: string; thread_id?: string | null; scope?: 'workspace' | 'inbox'; inbox_id?: string | null }) {
-      if (isDemo) throw new Error('Mail rules are off in demo mode');
+      if (isDemo) return demoInbox.createSenderRule(request);
       return post<{ rule: InboxSenderRule; filtered: number }>('/api/workspace/inbox/sender-rules', request);
     },
     async updateSenderRule(ruleId: string, request: { action?: 'ignore' | 'fyi' | 'always'; enabled?: boolean }) {
-      if (isDemo) throw new Error('Mail rules are off in demo mode');
+      if (isDemo) return demoInbox.updateSenderRule(ruleId, request);
       return patch<{ rule: InboxSenderRule }>(`/api/workspace/inbox/sender-rules/${ruleId}`, request);
     },
     async attentionCount(): Promise<InboxAttention> {

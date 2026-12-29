@@ -10,7 +10,8 @@ import { Textarea } from '@/components/ui/inputs/Textarea';
  * The quotes waiting above the message box (DESIGN.md Rule 25), in the order
  * added: each a bubble with a brand bar, who wrote it, its words (two lines,
  * one on a phone, with More) and its own reply field, so what you write is
- * tied to that quote. The area scrolls on its own past 40% of the screen, so
+ * tied to that quote. Words picked in an email have no reply field: the
+ * message itself says what to do with them. The area scrolls on its own past 40% of the screen, so
  * the message box and Send never scroll away. Keys (Enter, arrows, Backspace
  * in an empty reply) are the composer's: it hears them through onKeyDown.
  */
@@ -80,9 +81,9 @@ function QuoteDraftItem({ quote, onNote, onRemove, onKeyDown, fieldRef }: {
             </button>
           )}
         </div>
-        <IconButton size="sm" icon={<X />} label="Remove quote" onClick={onRemove} />
+        <IconButton size="sm" icon={<X />} label="Remove quote" onClick={onRemove} className="relative after:absolute after:-inset-2 after:content-['']" />
       </div>
-      <Textarea
+      {quote.source !== 'inbox' && <Textarea
         ref={fieldRef}
         aria-label={`Reply to the quote from ${author}`}
         placeholder="Reply to this"
@@ -95,7 +96,7 @@ function QuoteDraftItem({ quote, onNote, onRemove, onKeyDown, fieldRef }: {
         className="mt-1.5 mr-1"
         // 16px on a phone, so Safari never zooms into the field.
         inputClassName="max-sm:text-base"
-      />
+      />}
     </li>
   );
 }

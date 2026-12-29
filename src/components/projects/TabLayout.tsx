@@ -18,7 +18,9 @@ import { EmptyState } from '@/components/ui/EmptyState';
 interface TabToolbarProps {
   /** Search fills the available space on phones and caps at 16rem from sm up. */
   search?: { value: string; onChange: (value: string) => void; placeholder: string };
-  /** The tab's segmented control: views (Board, List) or filters (Unpaid, Images). */
+  /** One menu button that says how the list shows (a layout picker, Trash's Filter). On phones it stays beside the search. */
+  view?: ReactNode;
+  /** The tab's segmented control: views (Received, Sent) or filters (Unpaid, Images). Fills its row on phones. */
   filters?: ReactNode;
   /** Context that only shows sometimes, e.g. a selection's bulk actions. */
   extra?: ReactNode;
@@ -43,15 +45,16 @@ export const TabViewSwitchProvider = TabViewSwitchContext.Provider;
  * reads the same: search, then the view or filter control, then any extras;
  * secondary actions and the one primary action on the right.
  *
- * Phones get the same two rows on every tab: the search with the tab's icon
- * buttons beside it, then the filters and extras. Without a search the buttons
- * sit at the end of the filters row. From sm up the filters group dissolves
+ * Phones get the same rows on every tab: the search with the tab's icon
+ * buttons beside it, then, only where there are any, the segmented filters
+ * across the whole width. A lone button never gets a row of its own. Without a
+ * search the buttons sit at the end of the filters row. From sm up the filters group dissolves
  * (`contents`), so the desktop row is one flat line as before.
  */
-export function TabToolbar({ search, filters, extra, actions, primary }: TabToolbarProps) {
+export function TabToolbar({ search, view, filters, extra, actions, primary }: TabToolbarProps) {
   const phone = useMedia(PHONE_QUERY);
   const viewSwitch = useContext(TabViewSwitchContext);
-  const compact = viewSwitch && !search && !filters;
+  const compact = viewSwitch && !search && !view && !filters;
   const searchField = search && (
     <div className="order-1 min-w-0 flex-1 sm:order-none sm:min-w-32 sm:max-w-64">
       <TextInput
@@ -64,20 +67,21 @@ export function TabToolbar({ search, filters, extra, actions, primary }: TabTool
       />
     </div>
   );
-  if (!viewSwitch && !search && !filters && !extra && !actions && !primary) return null;
+  if (!viewSwitch && !search && !view && !filters && !extra && !actions && !primary) return null;
   return (
     <div className="flex flex-wrap items-center gap-2 mb-3 sm:gap-3 sm:mb-5">
       {viewSwitch && (
         // A count and the actions can share the switch's row when there is no search or filter.
-        <div data-tab-view-switch="" className={`order-first max-w-full overflow-x-auto scrollbar-none sm:order-none sm:w-auto ${compact ? '' : 'w-full'}`}>
+        <div data-tab-view-switch="" className={`order-first max-w-full overflow-x-auto scrollbar-none sm:order-none sm:w-auto ${compact ? '' : 'seg-fill w-full'}`}>
           {viewSwitch}
         </div>
       )}
       {searchField}
+      {view && <div className="order-1 sm:order-none">{view}</div>}
       {(filters || extra) && (
         // empty:hidden: an `extra` that renders nothing must not leave a blank row on phones.
         <div className={`flex flex-wrap items-center gap-2 min-w-0 empty:hidden sm:contents ${search ? 'order-3 w-full' : compact ? 'order-1' : 'order-1 flex-1'}`}>
-          {filters && <div className="max-w-full overflow-x-auto scrollbar-none">{filters}</div>}
+          {filters && <div className="seg-fill min-w-0 flex-1 overflow-x-auto scrollbar-none sm:max-w-full sm:flex-none">{filters}</div>}
           {extra}
         </div>
       )}

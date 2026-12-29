@@ -29,10 +29,14 @@ const FIND_ID_HINT: Record<string, string> = {
   slack: 'For a private channel, invite the bot first, then enter the channel name.',
 };
 
-/** Choose who replies by default, with optional group or channel overrides. */
-export function CompanyChatPanel({ connection, isDemo = false }: { connection: ChatConnectionView; isDemo?: boolean }) {
+/**
+ * Choose who replies by default, with optional group or channel overrides.
+ * Just connected (`justAdded`), it opens on who answers: a bot with no agent
+ * answers nobody.
+ */
+export function CompanyChatPanel({ connection, isDemo = false, justAdded = false }: { connection: ChatConnectionView; isDemo?: boolean; justAdded?: boolean }) {
   const { team } = useApp();
-  const [choosing, setChoosing] = useState(false);
+  const [choosing, setChoosing] = useState(justAdded && connection.agents.length === 0);
   const [busy, setBusy] = useState<string | null>(null);
   const choices = useInstantSave<string>('chat-connections');
   const [channel, setChannel] = useState('');
@@ -180,7 +184,7 @@ function ChooseAgentsDialog({ isOpen, connection, candidates, onClose }: {
   onClose: () => void;
 }) {
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Who answers" size="md">
+    <Modal isOpen={isOpen} onClose={onClose} title={`Who answers ${connection.bot_handle || connection.display_name}`} size="md">
       {isOpen && <ChooseAgents connection={connection} candidates={candidates} onClose={onClose} />}
     </Modal>
   );
@@ -244,8 +248,11 @@ function ChooseAgents({ connection, candidates, onClose }: { connection: ChatCon
           })}
         </ul>
       )}
-      <Select label="Answers messages to the bot" value={defaultId} options={picked.map((id) => ({ value: id, label: rows.find((agent) => agent.id === id)?.name ?? 'Agent' }))}
-        placeholder="Pick an agent first" disabled={picked.length === 0} onChange={setFallback} helperText="Direct messages, and mentions in a group with no agent of its own." />
+      {/* One agent answers everything: only several need telling apart. */}
+      {picked.length > 1 && (
+        <Select label="Answers when nobody is named" value={defaultId} options={picked.map((id) => ({ value: id, label: rows.find((agent) => agent.id === id)?.name ?? 'Agent' }))}
+          onChange={setFallback} helperText="Direct messages, and mentions in a group with no agent of its own." />
+      )}
       {unmapped.length > 0 && (
         <p role="note" className="flex items-start gap-2 rounded-lg bg-amber-500/[0.12] px-3 py-2 text-sm text-zinc-200">
           <AlertTriangle size={14} className="mt-0.5 flex-shrink-0 text-amber-300" aria-hidden="true" />

@@ -28,7 +28,23 @@ export async function assistantJobOrigin(db: SupabaseClient, access: AccessConte
   return { assistant_person_id: null, assistant_key_id: null };
 }
 
-/** A later worker or human approver must never lend an assistant authority.
+/**
+ * A person deciding, in person, what their own assistant proposed. That is
+ * their work, done with their own access: it goes through whatever has
+ * become of the assistant since (a new key, a switch turned off, a proposal
+ * from before the app recorded who it was for). It has to be their assistant
+ * now, and the proposal has to have been made for them.
+ */
+export async function decidesForThemself(db: SupabaseClient, person: AccessContext, agentId: string | null, origin: Record<string, unknown>): Promise<boolean> {
+  if (!agentId || person.role === 'agent' || person.principal_id) return false;
+  const madeFor = origin.assistant_person_id as string | null;
+  if (madeFor && madeFor !== person.member_id) return false;
+  // Read with the proposal: nobody's assistant needs no second look.
+  if ((origin.proposer as { delegate_of: string | null } | null | undefined)?.delegate_of === null) return false;
+  return await delegateOf(db, agentId) === person.member_id;
+}
+
+/** A later worker or another approver must never lend an assistant authority.
  * Share reads within this check only. An earlier step may have lost access.
  */
 export function checkAssistantJob(

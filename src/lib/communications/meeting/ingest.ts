@@ -228,6 +228,9 @@ export async function ingestMeetingPackage(
     }
     const { error: storedError } = await comms(supabase).rpc('file_stored', { p_attachment_id: row.id });
     if (storedError) throw storedError;
+    // Its words, for Inbox search. Only search needs them: a meeting is kept whatever happens here.
+    const { error: searchError } = await comms(supabase).rpc('attachment_searchable', { p_attachment_id: row.id, p_text: input.text });
+    if (searchError) console.error(`[meeting] ${row.id} is stored, but not searchable:`, searchError.message);
   }
 
   // The projects its outside attendees map to, as an email's client recipients would.

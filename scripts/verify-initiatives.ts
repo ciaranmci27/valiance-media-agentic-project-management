@@ -419,12 +419,16 @@ async function main() {
     check('tasks: update_task refuses an initiative in another project', patchCross.status === 400 && reason(patchCross) === 'initiative_not_in_project', patchCross.body);
     const patchOk = await runTool(s.keys.owner, s.owner, 'update_task', { task_id: tLoose, initiative_id: brand });
     check('tasks: update_task sets it (MCP)', patchOk.ok === true && patchOk.data.initiative_id === brand, patchOk);
+    const sectionName = (await q('SELECT name FROM pm.initiatives WHERE id = $1', [web]))[0].name;
+    const oneTask = await v1(v1Task.GET, 'GET', `/api/v1/tasks/${tA}`, { id: tA }, s.keys.owner);
+    check('GET /tasks/:id: names its section', !!sectionName && oneTask.body?.data?.initiative_name === sectionName, oneTask.body?.data?.initiative_name);
     const tagged = await runTool(s.keys.agent, s.agent, 'search_tasks', { initiative_id: web });
     const taggedIds = ((tagged.data ?? []) as Loose[]).map((t) => t.id);
     check('search_tasks: the initiative filter, subtasks included', tagged.ok === true && [tA, tB, tC, tC1].every((x) => taggedIds.includes(x)) && !taggedIds.includes(tLoose), taggedIds);
+    check('search_tasks: each names the section it is in', (tagged.data as Loose[]).every((t) => t.initiative_id === web && t.initiative_name === sectionName), tagged.data);
     const looseOne = await task('Update the footer');
     const untagged = await v1(v1Tasks.GET, 'GET', `/api/v1/tasks?project_id=${s.launch}&initiative_id=none`, {}, s.keys.owner);
-    check('GET /tasks: initiative_id=none lists tasks in no initiative', untagged.status === 200 && untagged.body.data.every((t: Loose) => t.initiative_id === null) && untagged.body.data.some((t: Loose) => t.id === looseOne), untagged.body?.data?.length);
+    check('GET /tasks: initiative_id=none lists tasks in no initiative', untagged.status === 200 && untagged.body.data.every((t: Loose) => t.initiative_id === null) && untagged.body.data.every((t: Loose) => t.initiative_name === null) && untagged.body.data.some((t: Loose) => t.id === looseOne), untagged.body?.data?.length);
     const createdEvent = (await q("SELECT payload FROM pm.webhook_events WHERE event_type = 'task.created' AND resource_id = $1", [v1Create.body?.data?.id]))[0];
     check('webhooks: task.* payloads carry initiative_id', createdEvent?.payload?.data?.task?.initiative_id === web, createdEvent?.payload?.data?.task);
 

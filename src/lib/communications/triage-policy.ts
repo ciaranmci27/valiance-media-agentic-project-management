@@ -40,7 +40,7 @@ import type { SenderStanding } from './sender-standing';
  * 5. Strangers and prospects reach no client work: their items propose.
  * 6. A finished project takes no new tasks; a project outside the message's
  *    scope is proposed, never refused.
- * 7. Each type's own rule: facts and mappings and leads propose; field
+ * 7. Each type's own rule: facts, mappings, leads and contacts propose; field
  *    changes are allowed when the agent set the old value, proposed when a
  *    person did.
  * 8. Low confidence, or work aimed at someone other than the Owner or the
@@ -56,7 +56,7 @@ export const PLAN_ITEM_TYPES = [
   'create_task', 'update_task', 'comment', 'attach_file',
   'add_reminder', 'update_reminder', 'complete_reminder',
   'link_task', 'file_project', 'reply_owed', 'revert_item', 'mute_conversation',
-  'add_context', 'propose_mapping', 'create_lead', 'log_interaction', 'ask',
+  'add_context', 'propose_mapping', 'create_lead', 'create_contact', 'log_interaction', 'ask',
 ] as const;
 export type PlanItemType = typeof PLAN_ITEM_TYPES[number];
 
@@ -95,7 +95,7 @@ export const ITEM_REACH: Record<PlanItemType, 'internal' | 'outward' | 'destruct
   create_task: 'internal', update_task: 'internal', comment: 'internal', attach_file: 'internal',
   add_reminder: 'internal', update_reminder: 'internal', complete_reminder: 'internal',
   link_task: 'internal', file_project: 'internal', reply_owed: 'internal', revert_item: 'destructive', mute_conversation: 'internal',
-  add_context: 'internal', propose_mapping: 'internal', create_lead: 'internal', log_interaction: 'internal', ask: 'internal',
+  add_context: 'internal', propose_mapping: 'internal', create_lead: 'internal', create_contact: 'internal', log_interaction: 'internal', ask: 'internal',
 };
 
 /**
@@ -347,7 +347,7 @@ function decideByRules(message: PolicyMessage, item: PolicyItem): RuleDecision {
   }
 
   // 5. Strangers and prospects.
-  if (message.speaker === 'stranger' && !['ask', 'propose_mapping', 'create_lead', 'reply_owed'].includes(item.type)) {
+  if (message.speaker === 'stranger' && !['ask', 'propose_mapping', 'create_lead', 'create_contact', 'reply_owed'].includes(item.type)) {
     return decided('propose', 'An unknown sender cannot change client work without your OK.');
   }
   if (message.speaker === 'prospect' && ['create_task', 'update_task', 'revert_item'].includes(item.type)) {
@@ -368,7 +368,8 @@ function decideByRules(message: PolicyMessage, item: PolicyItem): RuleDecision {
     case 'add_context':
     case 'propose_mapping':
     case 'create_lead':
-      decision = decided('propose', 'Notes, sender mappings and new leads wait for your OK.');
+    case 'create_contact':
+      decision = decided('propose', 'Notes, sender mappings, new leads and contacts wait for your OK.');
       break;
     case 'update_task': {
       const changes = item.changes ?? [];

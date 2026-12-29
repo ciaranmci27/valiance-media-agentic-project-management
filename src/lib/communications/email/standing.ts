@@ -22,8 +22,8 @@ import type { SenderSignal, StandingAnswer } from '../sender-standing';
  * - reply_to_elsewhere: Reply-To is on another domain than From, unless it
  *   is ours, a known client's, a known service's, or the mail is automated;
  * - lookalike_domain: the From domain is one letter off a known client's
- *   domain, or the same once look-alike letters are folded (rn for m, 0 for o,
- *   Cyrillic a for Latin a).
+ *   domain, the same once look-alike letters are folded (rn for m, 0 for o,
+ *   Cyrillic a for Latin a), or the same with a word like "billing" added.
  * An address a person confirmed ("This is really them") drops the three
  * identity signals (name, reply-to, lookalike: the person vouched for the
  * address). It also outranks a failed signature or DMARC check: such an
@@ -173,6 +173,27 @@ function editDistance(a: string, b: string): number {
   return rows[a.length][b.length];
 }
 
+/**
+ * Words a fake domain adds to a real name ("crest-billing.com") to look like
+ * its accounts or support desk. Not "mail" or "team": companies send their
+ * own newsletters from those.
+ */
+const LURE_WORDS = new Set([
+  'billing', 'invoice', 'invoices', 'invoicing', 'payment', 'payments', 'pay', 'account', 'accounts', 'accounting', 'finance',
+  'secure', 'security', 'login', 'verify', 'support',
+]);
+
+/** `domain` is the known one's name with only lure words added, before or after it. */
+function addsLureWord(domain: string, known: string): boolean {
+  const [name, knownName] = [domain, known].map((value) => value.split('.')[0]);
+  // A short name ("pay", "acme") turns up inside unrelated ones.
+  if (knownName.length < 5) return false;
+  const at = name.indexOf(knownName);
+  if (at === -1) return false;
+  const added = [...name.slice(0, at).split('-'), ...name.slice(at + knownName.length).split('-')].filter(Boolean);
+  return added.length > 0 && added.every((word) => LURE_WORDS.has(word));
+}
+
 /** The known domain this one imitates, or null. Never a domain we know, ours, or a public mail service. */
 export function lookalikeOf(domain: string, known: readonly string[], own: readonly string[] = []): string | null {
   const org = organizationalDomain(domain);
@@ -181,9 +202,36 @@ export function lookalikeOf(domain: string, known: readonly string[], own: reado
   for (const candidate of knownOrgs) {
     const shorter = Math.min(org.length, candidate.length);
     const allowed = shorter >= 12 ? 2 : shorter >= 6 ? 1 : 0;
-    if (skeleton(org) === skeleton(candidate) || (allowed > 0 && editDistance(org, candidate) <= allowed)) return candidate;
+    if (skeleton(org) === skeleton(candidate) || (allowed > 0 && editDistance(org, candidate) <= allowed) || addsLureWord(org, candidate)) return candidate;
   }
   return null;
+}
+
+/** A sender as they present themselves: a From, or the original sender of a forward. */
+export interface ClaimedSender extends Pick<StandingFacts, 'sameName' | 'knownDomains' | 'ownDomains'> {
+  address: string;
+  name: string;
+}
+
+/** The known person whose name this sender uses from an address that is nobody's of that name, or null. */
+export function borrowedName(sender: ClaimedSender): StandingFacts['sameName'][number] | null {
+  if (!matchableName(sender.name)) return null;
+  const wanted = normalizeName(sender.name);
+  const people = sender.sameName.filter((person) => person.addresses.length > 0 && normalizeName(person.name) === wanted);
+  // One person can be stored twice, as a contact and a teammate or under two companies.
+  const theirs = people.some((person) => person.addresses.some((address) => address.toLowerCase() === sender.address));
+  return theirs ? null : people[0] ?? null;
+}
+
+/** The signs that a sender poses as someone we know, from who they say they are alone. */
+export function identitySignals(sender: ClaimedSender): SenderSignal[] {
+  const signals: SenderSignal[] = [];
+  const person = borrowedName(sender);
+  if (person) signals.push({ code: 'name_on_new_address', text: `The name matches ${person.name} but the address is new.` });
+  const domain = domainOf(sender.address);
+  const imitated = lookalikeOf(domain, sender.knownDomains, sender.ownDomains);
+  if (imitated) signals.push({ code: 'lookalike_domain', text: `${organizationalDomain(domain)} looks like ${imitated}, a domain you work with, but it is a different one.` });
+  return signals;
 }
 
 export function evaluateStanding(facts: StandingFacts): StandingAnswer {
@@ -210,11 +258,8 @@ export function evaluateStanding(facts: StandingFacts): StandingAnswer {
   }
 
   // Who it claims to be. A confirmed address keeps these quiet: a person vouched for it.
-  if (!facts.confirmed && !facts.verifiedTeammate && facts.fromAddress && matchableName(facts.fromName)) {
-    const wanted = normalizeName(facts.fromName);
-    const match = facts.sameName.find((person) => normalizeName(person.name) === wanted
-      && person.addresses.length > 0 && !person.addresses.map((a) => a.toLowerCase()).includes(facts.fromAddress!));
-    if (match) warnings.push({ code: 'name_on_new_address', text: `The name matches ${match.name} but the address is new.` });
+  if (!facts.confirmed && !facts.verifiedTeammate && facts.fromAddress) {
+    warnings.push(...identitySignals({ ...facts, address: facts.fromAddress, name: facts.fromName }));
   }
   // A confirmed address whose signature failed may be forged: replies sent elsewhere still count then.
   const signatureFailed = warnings.some((warning) => SIGNATURE_WARNINGS.includes(warning.code));
@@ -222,10 +267,6 @@ export function evaluateStanding(facts: StandingFacts): StandingAnswer {
     const elsewhere = facts.replyTo.map((address) => organizationalDomain(domainOf(address)))
       .find((org) => org && org !== fromOrg && !ownOrgs.has(org) && !knownOrgs.has(org) && !SERVICE_DOMAINS.has(org));
     if (elsewhere) warnings.push({ code: 'reply_to_elsewhere', text: `Replies would go to ${elsewhere}, not ${fromOrg}.` });
-  }
-  if (!facts.confirmed && fromDomain) {
-    const imitated = lookalikeOf(fromDomain, facts.knownDomains, facts.ownDomains);
-    if (imitated) warnings.push({ code: 'lookalike_domain', text: `${fromOrg} looks like ${imitated}, a domain you work with, but it is a different one.` });
   }
 
   // A person's word on the address outranks a failed signature or DMARC check: known, the failure kept for Details.

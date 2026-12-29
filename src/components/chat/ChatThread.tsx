@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { ArrowDown } from 'lucide-react';
 import { useRead } from '@/lib/query-cache';
 import { assistantExamples } from '@/lib/assistant-setup';
-import { appChatThreadRead, myAssistantRead, useAssistantAccessRefresh, useOpenQuestions } from '@/lib/reads';
+import { myAssistantRead, useAssistantAccessRefresh, useOpenQuestions } from '@/lib/reads';
 import { useAuth } from '@/lib/auth-context';
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
@@ -15,9 +15,12 @@ import {
   APP_CHAT_SEEN_EVERY_MS, groupChatMessages,
   type AppChatAgent, type AppChatAroundPage, type AppChatContext, type AppChatMessageView, type AppChatQuoteView, type AppChatRef, type AppChatRefItem, type AppChatThread, type AppChatWait,
 } from '@/lib/chat/app-chat';
-import { markAppChatRead, makeChatMessage, postChatMessage, takeBackAppChat, useOutbox } from '@/lib/chat/app-chat-client';
-import { findQuoteRange, firstUnreadId, joinPages, refsOfMessage, sortMessages } from '@/lib/chat/chat-ui';
-import type { QuoteDraft } from '@/lib/chat/compose';
+import {
+  chatThreadRead, emailOnScreen, emailPath, markAppChatRead, makeChatMessage, postChatMessage, showPlan, takeBackAppChat, undoPlanChanges, useAskAbout, useOutbox,
+} from '@/lib/chat/app-chat-client';
+import { cutGroups, emailTurns, findQuoteRange, firstUnreadId, joinPages, newestEmail, planLinesOf, refsOfMessage, sortMessages } from '@/lib/chat/chat-ui';
+import { quotesAsShown, quoteToResend } from '@/lib/chat/compose';
+import { ASK_DOCK_PX, openLink } from '@/lib/panels';
 import { composeQuotedText, ownWords } from '@/lib/chat/plain-text';
 import { Button } from '@/components/ui/Button';
 import { toast } from '@/components/ui/Toast';
@@ -34,7 +37,7 @@ import { beginThreadReveal, ensureHighlightStyles, highlightsSupported, rangesIn
 import { SelectionQuote } from './SelectionQuote';
 import { useThreadScroll } from './useThreadScroll';
 import { useLiveRefs } from './useLiveRefs';
-import { AgentIntro, AppLine, DayLabel, NewDivider, ThreadSkeleton, UnavailableBar, UnavailableState } from './ThreadPieces';
+import { AgentIntro, AppLine, DayLabel, EmailIntro, EmailLine, NewDivider, ThreadSkeleton, UnavailableBar, UnavailableState } from './ThreadPieces';
 import { unavailableWords } from './chat-ui';
 import { ThreadWait } from './ThreadWait';
 import { NewTopicChip, TopicDivider, useNewTopic } from './Topics';
@@ -55,6 +58,9 @@ import './chat.css';
  * - Quotes: select words in a message to quote them (SelectionQuote), or
  *   Quote a whole message (its hover row, long press, Q on a focused message);
  *   a sent quote jumps to its source and lights up the words.
+ * - The email open in the Inbox (useAskAbout): a chip in the message box that
+ *   follows it, a line above the first message about another one, and what a
+ *   tap could ask. An answer that changed its plan offers Undo and the plan.
  * - Search: Ctrl/Cmd+F while focus is in the conversation (ThreadSearch);
  *   pressing it again in the search field is the browser's own find. With
  *   nothing typed it lists the topics (Jump to topic).
@@ -75,9 +81,13 @@ import './chat.css';
  */
 
 const NO_REFS: ReadonlyMap<string, Readonly<Record<string, AppChatRefItem>>> = new Map();
+/** A task or a project as the chip that points at it (an email has its own). */
+const asRef = (context: AppChatContext | null | undefined): AppChatRef | null => (context && context.kind !== 'inbox' ? { ...context, kind: context.kind, agent_can_open: true } : null);
+/** Whether the chat sits beside the page now, rather than over it. */
+const besideThePage = () => window.matchMedia(`(min-width: ${ASK_DOCK_PX}px)`).matches;
 const isFind = (event: React.KeyboardEvent | KeyboardEvent) => (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f';
 
-export function ChatThread({ agentId, agentHint, target, context, pageContext, onClearContext, prefill = null, onPrefillUsed, autoFocus = false, searchOpen = false, onSearchOpen, onSearchClose, onScreen = true }: {
+export function ChatThread({ agentId, agentHint, target, context, pageContext, onClearContext, prefill = null, onPrefillUsed, autoFocus = false, searchOpen = false, onSearchOpen, onSearchClose, onScreen = true, onStepAside }: {
   agentId: string;
   /** The agent as the list already knows it, to paint the header and empty state before the thread loads. */
   agentHint?: AppChatAgent | null;
@@ -100,6 +110,8 @@ export function ChatThread({ agentId, agentHint, target, context, pageContext, o
   onSearchClose?: () => boolean;
   /** False while the Ask panel is put away with its state kept (a task opened from it on a small screen): nothing is marked read or seen then. */
   onScreen?: boolean;
+  /** Puts the chat away where it covers the page, so what it points at shows. */
+  onStepAside?: () => void;
 }) {
   const { teamMemberId } = useAuth();
   const { team } = useApp();
@@ -108,19 +120,23 @@ export function ChatThread({ agentId, agentHint, target, context, pageContext, o
   const person = me ? firstName(me.name) : null;
   // While the agent cannot answer until reconnected, its state changes refresh the thread too (see below).
   const [watchAgent, setWatchAgent] = useState(false);
-  const { data: thread, loading, failed, reload, settled } = useRead(appChatThreadRead(agentId, watchAgent));
+  const { data: thread, loading, failed, reload, settled } = useRead(chatThreadRead(agentId, watchAgent));
   const outbox = useOutbox(agentId);
   const agent = thread?.agent ?? agentHint ?? null;
   const agentName = agent?.name ?? null;
   const personal = agent?.kind === 'assistant';
-  useAssistantAccessRefresh(personal && onScreen);
+  useAssistantAccessRefresh(personal && onScreen && !isDemoMode);
   const view = useRead(personal ? myAssistantRead(isDemoMode) : null).data;
   const capabilities = view?.assistant?.id === agentId && view.assistant.state === 'working' ? view.capabilities : undefined;
   const assistantActions = agent?.kind === 'company' ? undefined : capabilities?.actions ?? [];
-  const canAttach = !!agent && (!assistantActions || assistantActions.includes('chat.attachments.read'));
+  // The demo keeps no files, and its voice typing and search stay away with them.
+  const canAttach = !!agent && !isDemoMode && (!assistantActions || assistantActions.includes('chat.attachments.read'));
   const canReference = (kind: string) => !assistantActions
     || (kind === 'task' && assistantActions.includes('tasks.read'))
-    || (kind === 'project' && assistantActions.includes('projects.read'));
+    || (kind === 'project' && assistantActions.includes('projects.read'))
+    || (kind === 'inbox' && assistantActions.includes('inbox.read'));
+  const asked = useAskAbout();
+  const about = asked && canReference('inbox') ? asked : null;
   const composer = useRef<ComposerHandle>(null);
   const attachInput = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -162,7 +178,7 @@ export function ChatThread({ agentId, agentHint, target, context, pageContext, o
       if (known.has(item.clientId) || (item.interruptOf && item.state === 'sending')) continue;
       pending.push({
         id: item.clientId, from: 'me', text: item.text, at: item.at, provider: 'app', status: null, hold: null, context: item.context,
-        refs: item.refs, quote_of: item.quoteOf, quotes: item.quotes ?? [], reply_to: null, client_id: item.clientId, attachments: item.previews ?? [], delivery: item.state, error: item.error, sendStatus: item.status,
+        refs: item.refs, quote_of: item.quoteOf, quotes: quotesAsShown(item.quotes ?? []), reply_to: null, client_id: item.clientId, attachments: item.previews ?? [], delivery: item.state, error: item.error, sendStatus: item.status,
       });
     }
     return pending.length ? [...loadedMessages, ...pending] : loadedMessages;
@@ -176,15 +192,8 @@ export function ChatThread({ agentId, agentHint, target, context, pageContext, o
   if (thread && settled && unreadMark?.agentId !== agentId) setUnreadMark({ agentId, id: firstUnreadId(thread.messages, thread.read_at) });
   const newId = unreadMark?.agentId === agentId ? unreadMark.id : null;
 
-  const groups = useMemo(() => {
-    const all = groupChatMessages(items);
-    // The divider sits between two bubbles of one run: the run splits there.
-    const at = newId ? all.findIndex((group) => group.messages.findIndex((m) => m.id === newId) > 0) : -1;
-    if (at < 0) return all;
-    const group = all[at];
-    const cut = group.messages.findIndex((m) => m.id === newId);
-    return [...all.slice(0, at), { ...group, messages: group.messages.slice(0, cut) }, { ...group, key: newId!, day: null, messages: group.messages.slice(cut) }, ...all.slice(at + 1)];
-  }, [items, newId]);
+  const turns = useMemo(() => emailTurns(items), [items]);
+  const groups = useMemo(() => cutGroups(groupChatMessages(items), (message) => message.id === newId || turns.has(message.id)), [items, newId, turns]);
   const hasMore = windowed ? windowed.hasMore : olderMore ?? thread?.has_more ?? false;
 
   // ── Records named in answers: the page's, with a task's status live from the app.
@@ -360,8 +369,8 @@ export function ChatThread({ agentId, agentHint, target, context, pageContext, o
   };
 
   // ── The actions every bubble gets: one object for the thread's life.
-  const reach = useRef({ reveal, flashFor, agentName, agentId });
-  useLayoutEffect(() => { reach.current = { reveal, flashFor, agentName, agentId }; }, [reveal, flashFor, agentName, agentId]);
+  const reach = useRef({ reveal, flashFor, agentName, agentId, onStepAside });
+  useLayoutEffect(() => { reach.current = { reveal, flashFor, agentName, agentId, onStepAside }; }, [reveal, flashFor, agentName, agentId, onStepAside]);
   const actions = useMemo<BubbleActions>(() => ({
     addQuote: (quote) => composer.current?.addQuote(quote),
     quoteWhole: (message) => {
@@ -411,7 +420,35 @@ export function ChatThread({ agentId, agentHint, target, context, pageContext, o
       const lostFiles = [...uploads.slice(restored).map((file) => file.name), ...(back.retryOf ? (back.previews ?? []).map((file) => file.name ?? 'A file') : [])];
       composer.current?.restore({ text: back.text, quotes: back.quotes ?? [], refs: back.refs, lostFiles });
     },
+    undoPlan: async (message) => {
+      try {
+        await undoPlanChanges(reach.current.agentId, message);
+      } catch (error) {
+        toast('error', error instanceof Error && error.message ? error.message : 'Could not undo it. Try again.');
+      }
+    },
+    seePlan: (message) => {
+      const lines = planLinesOf(message);
+      if (!lines) return;
+      if (!besideThePage()) reach.current.onStepAside?.();
+      if (!emailOnScreen(lines.threadId)) { openLink(emailPath(lines.threadId)); return; }
+      // Once the chat is off the page, which cannot scroll under it.
+      requestAnimationFrame(() => requestAnimationFrame(() => showPlan(lines.threadId, lines.ids, true)));
+    },
   }), []);
+
+  // ── An answer that changed the plan beside the chat: its lines light up as it arrives. Narrower, See the plan does it.
+  const answeredUntil = useRef<string | null>(null);
+  useEffect(() => {
+    if (!thread || !settled || windowed) return;
+    const answer = items.findLast((message) => message.from === 'agent');
+    const before = answeredUntil.current;
+    answeredUntil.current = answer?.at ?? '';
+    // What was there when the conversation opened is not news.
+    if (!answer || before === null || answer.at <= before || !onScreen || !besideThePage()) return;
+    const lines = planLinesOf(answer);
+    if (lines?.ids.length) showPlan(lines.threadId, lines.ids);
+  }, [items, thread, settled, windowed, onScreen]);
 
   // ── Read and seen: one call on open (read when something is unread, else seen), then a quiet heartbeat.
   const newestUnread = useMemo(() => {
@@ -482,8 +519,8 @@ export function ChatThread({ agentId, agentHint, target, context, pageContext, o
     for (const id of Object.keys(live.getSnapshot().entries)) live.dispatch({ type: 'clear', messageId: id });
     // The same words, quotes and what they were about, as a new request; with files, the same stored files (the server says when one is gone).
     // The words of a quote that is no message here (made in Telegram or Discord) go in the text: the server takes no other.
-    const quotes = (mine.quotes ?? []).filter((quote): quote is QuoteDraft => quote.message_id !== null);
-    const text = composeQuotedText({ text: mine.text, quotes: (mine.quotes ?? []).filter((quote) => quote.message_id === null) });
+    const quotes = (mine.quotes ?? []).map(quoteToResend).filter((quote) => !!quote);
+    const text = composeQuotedText({ text: mine.text, quotes: (mine.quotes ?? []).filter((quote) => !quoteToResend(quote)) });
     postChatMessage(teamMemberId, makeChatMessage(agentId, text, mine.context ?? null, {
       refs: mine.refs, quotes: quotes.length ? quotes : undefined, quoteOf: mine.quote_of,
       ...(mine.attachments.length ? { retryOf: mine.id, previews: mine.attachments } : {}),
@@ -543,9 +580,9 @@ export function ChatThread({ agentId, agentHint, target, context, pageContext, o
   const trayFiles = useChatTray(queue.trayKey);
   const trayState = trayStatus(trayFiles);
   const empty = !loading && !failed && items.length === 0;
-  const pageRef = useMemo<AppChatRef | null>(() => (pageContext ? { ...pageContext, agent_can_open: true } : null), [pageContext]);
-  const initialRef = useMemo<AppChatRef | null>(() => (context ? { ...context, agent_can_open: true } : null), [context]);
-  const about = composerRefs.find(ref => (ref.kind === 'task' || ref.kind === 'project') && canReference(ref.kind));
+  const pageRef = useMemo<AppChatRef | null>(() => asRef(pageContext), [pageContext]);
+  const initialRef = useMemo<AppChatRef | null>(() => asRef(context), [context]);
+  const aboutRecord = composerRefs.find(ref => (ref.kind === 'task' || ref.kind === 'project') && canReference(ref.kind));
   const examples = personal ? assistantExamples(capabilities) : thread?.examples ?? [];
   const blockedFiles = !canAttach && trayFiles.length > 0;
 
@@ -593,7 +630,7 @@ export function ChatThread({ agentId, agentHint, target, context, pageContext, o
         data-chat-thread=""
         className="relative flex h-full min-h-0 flex-col"
         onKeyDown={(event) => {
-          if (!isFind(event)) return;
+          if (isDemoMode || !isFind(event)) return;
           // Again in the search field: the browser's own find.
           if ((event.target as HTMLElement).closest('[data-thread-search] input')) return;
           event.preventDefault();
@@ -616,14 +653,14 @@ export function ChatThread({ agentId, agentHint, target, context, pageContext, o
           {failed && !thread && (
             <EmptyState variant="error" compact title="This conversation did not load" description="Check your connection and try again." onRetry={reload} />
           )}
-          {empty && agent && !down && (
+          {empty && agent && !down && (about ? <EmailIntro email={about.email} /> : (
             <AgentIntro
               agent={agent}
               person={person}
-              examples={about ? [`What's the latest on "${about.name}"?`, ...examples] : examples}
+              examples={aboutRecord ? [`What's the latest on "${aboutRecord.name}"?`, ...examples] : examples}
               onPick={(text) => composer.current?.sendNow(text)}
             />
-          )}
+          ))}
           {hasMore && (
             <div ref={sentinel} className="mb-3 flex justify-center">
               <Button variant="ghost" size="sm" onClick={() => void showOlder()} disabled={loadingOlder}>{loadingOlder ? 'Loading' : retryOlder ? 'Retry loading earlier messages' : 'Show earlier messages'}</Button>
@@ -643,6 +680,7 @@ export function ChatThread({ agentId, agentHint, target, context, pageContext, o
               <li key={group.key} className="chat-group">
                 {group.day && <DayLabel day={group.day} />}
                 {newId && group.messages[0]?.id === newId && <NewDivider />}
+                {turns.has(group.messages[0]?.id) && <EmailLine email={turns.get(group.messages[0].id)!} />}
                 {group.from === 'app'
                   ? group.messages[0].topic ? <TopicDivider message={group.messages[0]} agentName={agentName} /> : <AppLine message={group.messages[0]} />
                   : (
@@ -710,6 +748,10 @@ export function ChatThread({ agentId, agentHint, target, context, pageContext, o
               agent={agent}
               memberId={teamMemberId}
               assistantActions={assistantActions}
+              about={about}
+              aboutIsNew={!!about && newestEmail(items) !== about.email.id}
+              working={queue.queueing || hasLive || waitKind === 'typing'}
+              canDictate={!isDemoMode}
               initialRef={initialRef && canReference(initialRef.kind) ? initialRef : null}
               pageRef={pageRef && canReference(pageRef.kind) ? pageRef : null}
               onClearContext={onClearContext}
@@ -734,12 +776,12 @@ export function ChatThread({ agentId, agentHint, target, context, pageContext, o
               onAttach={canAttach ? () => attachInput.current?.click() : undefined}
               files={{ count: trayFiles.length, ready: trayState.ready, blocked: blockedFiles || trayState.uploading || trayState.failed }}
               onFiles={canAttach ? (files) => addChatFiles(queue.trayKey, files, { pasted: true }) : undefined}
-              onSend={({ text, refs, quotes }, interrupt) => {
+              onSend={({ text, refs, quotes, context: email }, interrupt) => {
                 if (blockedFiles) return false;
                 // Every file is uploaded (Send waits otherwise): they go with this message and leave the tray.
                 const accepted = queue.submit(() => {
                   const attached = takeChatFiles(queue.trayKey);
-                  return attached && makeChatMessage(agentId, text, null, { refs, quotes, ...attached });
+                  return attached && makeChatMessage(agentId, text, email, { refs, quotes, ...attached });
                 }, interrupt);
                 if (!accepted) return false;
                 if (queue.edit) return true;

@@ -103,7 +103,7 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       'inbox_access', 'inbox_group_access', 'inbox_handlers', 'inboxes', 'maintenance_runs',
       'meetings', 'message_candidates', 'message_endpoints',
       'messages', 'own_domains', 'participants',
-      'plan_items', 'plans', 'reply_drafts',
+      'plan_items', 'plans', 'reply_drafts', 'inbox_habits', 'plan_changes',
       'reply_points', 'sender_rules', 'task_links',
       'triage',
     ],

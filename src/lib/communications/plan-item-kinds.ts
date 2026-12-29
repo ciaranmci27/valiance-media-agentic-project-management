@@ -3,7 +3,7 @@
  * card groups it, the one verb its waiting row offers, whether a person can
  * take it back (undo) and put it back again (restore), and the words its row
  * uses. The server (plans.ts) and the
- * thread view (ThreadAgentCard.tsx) both read it, so a new kind is one entry here
+ * Inbox's card (components/inbox/assistant) both read it, so a new kind is one entry here
  * plus its apply and undo cases in plans.ts; TypeScript refuses a kind that
  * is in PLAN_ITEM_TYPES but missing here. Client-safe: no server imports.
  */
@@ -65,6 +65,7 @@ export const PLAN_ITEM_KINDS: Record<PlanItemType, PlanItemKind> = {
   update_reminder: { group: 'reminder', verb: 'Apply', undo: true, restore: false },
   complete_reminder: { group: 'reminder', verb: 'Apply', undo: true, restore: false },
   create_lead: { group: 'lead', verb: 'Add lead', undo: true, restore: true, undoWords: { tip: TRASH_TIP, trash: true } },
+  create_contact: { group: 'lead', verb: 'Save contact', undo: true, restore: true, undoWords: { tip: TRASH_TIP, trash: true } },
   log_interaction: { group: 'lead', verb: 'Add note', undo: true, restore: true },
   link_task: { group: 'other', verb: 'Link', undo: true, restore: true, opensTask: true, undoWords: { tip: 'Takes this email off the task. The task stays.' } },
   add_context: { group: 'other', verb: 'File', undo: true, restore: false },

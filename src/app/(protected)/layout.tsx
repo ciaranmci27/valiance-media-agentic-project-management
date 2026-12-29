@@ -1,4 +1,5 @@
 import type { Viewport } from 'next';
+import { BrowserBars } from '@/components/layout/BrowserBars';
 import { ProtectedShell } from './shell';
 
 // The workspace paints behind the cutout. Leave public pages and the portal
@@ -15,8 +16,9 @@ export default function ProtectedLayout({
   return (
     <>
       <ProtectedShell>{children}</ProtectedShell>
-      {/* Keep the same status bar surface through boot, navigation and drawer transitions. */}
+      {/* The page's colour at the status bar, through boot and navigation. A tablet's open drawer puts its own there (Sidebar). */}
       <div className="app-top-edge lg:hidden" aria-hidden="true" />
+      <BrowserBars />
     </>
   );
 }

@@ -10,6 +10,8 @@ import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { canEditTask, canManageAllTasks } from '@/lib/access-control';
 import { TASK_STATUS_LABELS } from '@/lib/task-copy';
+import { taskPlace } from '@/lib/project-sections';
+import { useProjectSectionNames } from '@/components/project-sections/useProjectSectionNames';
 import type { Task } from '@/lib/types';
 
 /**
@@ -23,9 +25,11 @@ export function MakeSubtaskDialog({ task, isOpen, onClose }: { task: Task; isOpe
   const { access, teamMemberId } = useAuth();
   const [parentId, setParentId] = useState('');
   const [saving, setSaving] = useState(false);
+  const sections = useProjectSectionNames();
   const acrossProjects = canManageAllTasks(access);
 
   const options = useMemo(() => {
+    const place = (task: Task) => taskPlace(task.initiative_id ? sections.get(task.initiative_id) : null, projectName(task.project_id));
     const projectName = (id: string) => projects.find((project) => project.id === id)?.name ?? '';
     return tasks
       .filter((candidate) => candidate.id !== task.id && !candidate.parent_task_id
@@ -37,10 +41,10 @@ export function MakeSubtaskDialog({ task, isOpen, onClose }: { task: Task; isOpe
       .map((candidate) => ({
         value: candidate.id,
         label: candidate.title,
-        detail: `${projectName(candidate.project_id)} · ${TASK_STATUS_LABELS[candidate.status]}`,
-        keywords: projectName(candidate.project_id),
+        detail: `${place(candidate)} · ${TASK_STATUS_LABELS[candidate.status]}`,
+        keywords: place(candidate),
       }));
-  }, [tasks, projects, task.id, task.project_id, acrossProjects, access, teamMemberId]);
+  }, [tasks, projects, sections, task.id, task.project_id, acrossProjects, access, teamMemberId]);
 
   const parent = tasks.find((candidate) => candidate.id === parentId);
   const elsewhere = parent && parent.project_id !== task.project_id

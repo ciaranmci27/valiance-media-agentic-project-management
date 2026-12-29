@@ -41,7 +41,7 @@ export function TaskLinks({ options: given, value, onChange, readOnly = false, c
   const suggested = readOnly || linked.length ? [] : options.filter((task) => task.suggested && !back.some((one) => one.value === task.value)).slice(0, Math.max(SUGGESTIONS - back.length, 0));
   const needle = query.trim().toLowerCase();
   const choices = menu ?? [];
-  const matches = needle ? choices.filter((task) => task.label.toLowerCase().includes(needle)) : choices;
+  const matches = needle ? choices.filter((task) => `${task.label} ${task.detail ?? ''}`.toLowerCase().includes(needle)) : choices;
   const shown = matches.slice(0, WINDOW);
 
   const toggle = (id: string) => {
@@ -111,7 +111,10 @@ export function TaskLinks({ options: given, value, onChange, readOnly = false, c
                 onClick={() => toggle(task.value)} onMouseMove={() => { if (active !== i) setActive(i); }}
                 className={`${MENU_ITEM} ${i === active ? 'bg-white/[0.06]' : ''} ${on ? 'text-white' : 'text-zinc-300'}`}
               >
-                <span className="min-w-0 flex-1 truncate">{task.label}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{task.label}</span>
+                  {task.detail && <span className="block text-xs text-zinc-400 wrap-anywhere">{task.detail}</span>}
+                </span>
                 {task.done && <span className="flex-shrink-0 text-xs text-zinc-400">Done</span>}
                 <Check size={14} className={`flex-shrink-0 ${on ? 'text-brand-300' : 'invisible'}`} aria-hidden="true" />
               </button>

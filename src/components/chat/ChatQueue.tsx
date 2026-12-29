@@ -2,11 +2,11 @@
 
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { useRead, peekRead, peekReadBase, readSettled, warmRead } from '@/lib/query-cache';
-import { appChatThreadRead } from '@/lib/reads';
 import { activeRequest, queueDecision } from '@/lib/chat/chat-queue';
 import { readQueue, replaceQueue, useQueues, type Queue } from '@/lib/chat/chat-queue-store';
-import { pendingChat, postChatMessage, useOutbox, type ChatMeta, type OutboxItem } from '@/lib/chat/app-chat-client';
+import { chatThreadRead, pendingChat, postChatMessage, useOutbox, type ChatMeta, type OutboxItem } from '@/lib/chat/app-chat-client';
 import type { AppChatMessageView } from '@/lib/chat/app-chat';
+import { isDemoAgent } from '@/lib/chat/demo-chat';
 import { stopLiveAnswer } from '@/lib/chat/live-subscribe';
 import { discardQueueFiles, restoreChatFiles } from '@/lib/chat/app-files-client';
 import { toast } from '@/components/ui/Toast';
@@ -37,7 +37,7 @@ export function ChatQueueHost({ member }: { member: string }) {
 }
 
 function FollowUp({ member, agent, queue }: { member: string; agent: string; queue: Queue }) {
-  const { data, failed, settled, reload } = useRead(appChatThreadRead(agent));
+  const { data, failed, settled, reload } = useRead(chatThreadRead(agent));
   const pending = useOutbox(agent);
   useEffect(() => {
     if (!data || failed || !settled || data.agent.id !== agent) return;
@@ -61,7 +61,7 @@ function FollowUp({ member, agent, queue }: { member: string; agent: string; que
     const sync = () => { if (!document.hidden && navigator.onLine) reload(); };
     const timer = window.setInterval(async () => {
       if (document.hidden || !navigator.onLine) return;
-      const read = appChatThreadRead(agent);
+      const read = chatThreadRead(agent);
       const thread = await warmRead(read, { force: true });
       if (disposed || !thread || thread.agent.id !== agent || peekReadBase(read) !== thread || !readSettled(read)) return;
       if (queueDecision(queue.after, thread.messages, pendingChat(agent)).kind === 'missing') {
@@ -110,9 +110,10 @@ export function useChatQueue(member: string | null, agent: string, messages: rea
     };
   }, [member, agent, editId, editKey]);
 
-  const current = () => activeRequest(peekRead(appChatThreadRead(agent))?.messages ?? messages, pendingChat(agent));
+  const current = () => activeRequest(peekRead(chatThreadRead(agent))?.messages ?? messages, pendingChat(agent));
   const target = active?.interrupt;
-  const stop: LiveStop | null = target && !sending ? {
+  // The demo's answer is there before a hand reaches Stop.
+  const stop: LiveStop | null = target && !sending && !isDemoAgent(agent) ? {
     key: live?.key ?? target,
     stopping: !!live?.stopping || stopping === target,
     async stop() {
@@ -132,7 +133,7 @@ export function useChatQueue(member: string | null, agent: string, messages: rea
     },
   } : null;
 
-  const canInterrupt = !!target && !stop?.stopping && !queue?.paused && !sending;
+  const canInterrupt = !!stop && !stop.stopping && !queue?.paused;
 
   function submit(make: () => ChatMeta | null, interrupt = false) {
     if (!member) return false;

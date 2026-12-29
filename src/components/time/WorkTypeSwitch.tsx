@@ -1,6 +1,8 @@
 'use client';
 
 import { useId } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { fieldLabelClass } from '@/components/ui/inputs/_shared';
 import { isModuleEnabled, type AccessContext } from '@/lib/access-control';
 import { billsClient } from '@/lib/project-billing';
@@ -12,6 +14,19 @@ export type WorkType = 'client' | 'internal';
 export const hasWorkTypes = (access: AccessContext | null | undefined, project: Project | undefined) => isModuleEnabled(access, 'billing') && billsClient(project);
 
 const OPTIONS: Array<{ value: WorkType; label: string }> = [{ value: 'client', label: 'Billable' }, { value: 'internal', label: 'Non-billable' }];
+
+/** The same choice as a quiet word that opens it, where the switch would crowd a phone. */
+export function WorkTypeMenu({ value, onChange }: { value: WorkType; onChange: (value: WorkType) => void }) {
+  const current = OPTIONS.find((option) => option.value === value)!.label;
+  return (
+    <RowActionsMenu
+      label={`Kind of time: ${current}`}
+      actions={OPTIONS.map((option) => ({ label: option.label, checked: value === option.value, oneOf: true, onClick: () => { if (value !== option.value) onChange(option.value); } }))}
+      triggerClassName="inline-flex h-8 flex-shrink-0 items-center gap-1 whitespace-nowrap px-0! text-xs hover:bg-transparent!"
+      icon={<>{current}<ChevronDown size={14} aria-hidden="true" /></>}
+    />
+  );
+}
 
 /** Billable or Non-billable, in one tap. With a label it is a field, the size of the ones beside it. */
 export function WorkTypeSwitch({ value, onChange, disabled, label, description, className = '' }: {

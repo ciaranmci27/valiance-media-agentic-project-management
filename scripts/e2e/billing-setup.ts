@@ -336,6 +336,43 @@ async function time(page: Page) {
   assert.deepEqual(await last(), { what: 'start', body: { description: undefined, taskIds: ['chat', 'dates'] } });
   await page.getByRole('button', { name: 'Pause' }).waitFor();
   await capture(page, 'time-started');
+  if (phone) {
+    // The clock leads with its two buttons on its row; when it started opens to its parts, and the kind of time is one menu.
+    await at('hours&running');
+    const [clock, stop] = await Promise.all([page.getByRole('timer').first().boundingBox(), page.getByRole('button', { name: 'Stop', exact: true }).boundingBox()]);
+    assert(stop!.y < clock!.y + clock!.height && stop!.y + stop!.height > clock!.y, 'Stop sits beside the clock');
+    assert.equal(await page.getByRole('list', { name: 'Worked' }).count(), 0);
+    await page.getByRole('button', { name: /^Started .*, 2 parts$/ }).click();
+    await page.getByRole('list', { name: 'Worked' }).waitFor();
+    await capture(page, 'time-parts');
+    // A part is a full-width line; tapping it opens its two times, inside the card.
+    const worked = page.getByRole('list', { name: 'Worked' });
+    await worked.getByRole('button', { name: /^Edit times, / }).first().click();
+    await worked.getByRole('button', { name: 'Remove', exact: true }).waitFor();
+    const [box, saveBox] = await Promise.all([worked.boundingBox(), worked.getByRole('button', { name: 'Save', exact: true }).boundingBox()]);
+    assert(saveBox!.x + saveBox!.width <= box!.x + box!.width, 'The times and their buttons fit the card');
+    await capture(page, 'time-part-edit');
+    await worked.getByRole('button', { name: 'Cancel', exact: true }).click();
+    // Save hands the parts over; taking the first off ends the edit, so the next one never opens in its place.
+    const parts = async () => ((await last())!.body as unknown as { segments: Array<{ start: string; end: string | null }> }).segments;
+    await worked.getByRole('button', { name: /^Edit times, / }).first().click();
+    await worked.getByRole('button', { name: 'Save', exact: true }).click();
+    await worked.getByRole('button', { name: 'Save', exact: true }).waitFor({ state: 'detached' });
+    assert.equal((await parts()).length, 2);
+    await worked.getByRole('button', { name: /^Edit times, / }).first().click();
+    await worked.getByRole('button', { name: 'Remove', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Remove stretch?' }).getByRole('button', { name: 'Remove', exact: true }).click();
+    await worked.getByRole('button', { name: /^Edit start, .* to now$/ }).waitFor();
+    assert.deepEqual((await parts()).map((part) => part.end), [null]);
+    const kind = page.getByRole('button', { name: 'Kind of time: Billable' });
+    assert((await kind.boundingBox())!.y >= stop!.y + stop!.height + 4, 'The kind of time keeps clear of Stop');
+    await kind.click();
+    await page.getByRole('menuitemradio', { name: 'Non-billable' }).click();
+    await page.getByRole('menu').waitFor({ state: 'detached' });
+    assert.deepEqual(await last(), { what: 'time', body: { id: 'now', work_type: 'internal' } });
+    await page.getByRole('button', { name: 'Kind of time: Non-billable' }).waitFor();
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'The timer fits the width');
+  }
   await at('hours');
   if (phone) await row('No description').click();
   await page.getByRole('button', { name: 'Resume' }).click();
@@ -350,7 +387,7 @@ async function time(page: Page) {
   await window.getByRole('button', { name: 'Unlink Tidy help article 1', exact: true }).waitFor();
 }
 
-/** On a phone, one line at the top counts the open timers and opens them, and each button acts on its own. */
+/** On a phone, one line at the top has a timer with its controls and counts the others, which it opens. Each button acts on its own. */
 async function timers(page: Page) {
   const phone = page.viewportSize()!.width < 1024;
   const at = async (state: string) => {
@@ -363,11 +400,16 @@ async function timers(page: Page) {
   if (phone) {
     let region = await at('timers=4&rested&old');
     await region.waitFor();
-    const order = ['Museum tour app', 'Bakery ordering site', 'Clinic intake forms and appointment reminders', 'Studio rebrand', 'Warehouse labels'];
-    assert.deepEqual(await names(region), []);
+    const order = ['Bakery ordering site', 'Museum tour app', 'Clinic intake forms and appointment reminders', 'Studio rebrand', 'Warehouse labels'];
+    assert.deepEqual(await names(region), order.slice(0, 1), 'The newest that runs, not the newer paused one');
     await capture(page, 'timers');
-    await region.getByRole('button', { name: '4 timers running, 1 paused' }).click();
-    assert.deepEqual(await names(region), order, 'Newest first; a timer paused another day stays out');
+    // Its own controls work without opening the rest, and pausing keeps it in the line.
+    await region.getByRole('button', { name: 'Pause Bakery ordering site', exact: true }).click();
+    assert.deepEqual(await last(), { what: 'pause', body: { id: 'open1' } });
+    await region.getByRole('button', { name: 'Resume Bakery ordering site', exact: true }).click();
+    assert.deepEqual(await names(region), order.slice(0, 1));
+    await region.getByRole('button', { name: '3 other timers running, 1 paused', expanded: false }).click();
+    assert.deepEqual(await names(region), order, 'Then newest first; a timer paused another day stays out');
     await capture(page, 'timers-all');
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'It fits the width');
     // Pausing one leaves the others running and every row where it was.
@@ -386,12 +428,16 @@ async function timers(page: Page) {
     const focused = () => page.evaluate(() => document.activeElement?.textContent ?? '');
     await page.waitForFunction(() => document.activeElement !== document.body);
     assert.match(await focused(), /^Warehouse labels/, 'Focus goes to the row in its place');
-    await region.getByRole('button', { name: '3 timers running, 1 paused' }).click();
-    assert.equal((await names(region)).length, 0);
+    await region.getByRole('button', { name: '2 other timers running, 1 paused', expanded: true }).click();
+    assert.deepEqual(await names(region), order.slice(0, 1));
+    // Stopping the one in the line brings up the next that runs.
+    await region.getByRole('button', { name: 'Stop Bakery ordering site', exact: true }).click();
+    await region.getByRole('link', { name: /^Museum tour app/ }).waitFor();
+    await region.getByRole('button', { name: '1 other timer running, 1 paused' }).waitFor();
 
     // The closed line says when one is likely forgotten.
     region = await at('timers=4&forgotten');
-    await region.getByRole('button', { name: /^5 timers running ?, 1 over 8 hours$/ }).click();
+    await region.getByRole('button', { name: '4 other timers running, 1 over 8 hours' }).click();
     await capture(page, 'timers-forgotten');
     await region.getByRole('button', { name: 'Stop at a time, Museum tour app' }).click();
     const ending = page.getByRole('dialog', { name: 'Stop timer' });
@@ -410,10 +456,10 @@ async function timers(page: Page) {
     region = await at('one-timer&timers=1&rested');
     assert.deepEqual(await names(region), ['Bakery ordering site'], 'Held to one timer: only that one');
     await capture(page, 'timers-one');
-    assert.equal(await region.getByRole('button', { name: /more/ }).count(), 0);
+    assert.equal(await region.getByRole('button', { name: /other timer/ }).count(), 0);
     assert.equal(await (await at('')).count(), 0);
 
-    // The one its own Time tab shows is not counted again.
+    // The line does not change on the Time tab of a project with a timer.
     await page.goto('/projects/p1?tab=time&timers=3', { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: '2 other timers running' }).waitFor();
   }

@@ -18,12 +18,10 @@
  * has no meeting row to record a dismissal on.
  */
 import { z } from 'zod';
-import { afterResponseOrNow } from '@/lib/api/after-response';
 import { comms } from '../db';
-import { assertId, InboxError, loadTriageableThread, many, markThreadHandled, one, type InboxContext } from '../inbox-service';
+import { InboxError, loadTriageableThread, many, markThreadHandled, one, undoThreadHandled, type InboxContext } from '../inbox-service';
 import { acceptPlanItem } from '../inbox-plans';
-import type { MeetingAddAllResult, MeetingDismissResult, MeetingDismissUndo, MeetingHandledMessage } from '../inbox-types';
-import { inboxAgentName, syncWaitingNotification, type PlanMessage } from '../plans';
+import type { MeetingAddAllResult, MeetingDismissResult, MeetingDismissUndo } from '../inbox-types';
 
 type Row = Record<string, unknown>;
 
@@ -91,28 +89,15 @@ export async function addAllSuggestions(ctx: InboxContext, threadId: string): Pr
 /** Nothing to do: skip what waits, mark the messages handled, record the dismissal. */
 export async function dismissMeeting(ctx: InboxContext, threadId: string): Promise<MeetingDismissResult> {
   const thread = await meetingThread(ctx, threadId);
+  // Done, without the replies owed and the reminders: this receipt has no place for them, so its Undo could not reopen them.
+  const { undo } = await markThreadHandled(ctx, thread.id, { replies: false });
   const now = new Date().toISOString();
-  const waiting = await waitingItems(ctx, thread.id);
-  const skipped = waiting.length
-    ? await many<{ id: string }>(comms(ctx.service).from('plan_items')
-        .update({ state: 'dismissed', resolved_by: ctx.memberId, resolved_at: now })
-        .in('id', waiting.map((item) => item.id)).eq('state', 'pending').select('id'))
-    : [];
-  // What the messages were, so Undo puts back exactly what this changed.
-  const messages = await many<PlanMessage & Row & { status: string; reviewed_at: string | null }>(comms(ctx.service).from('messages')
-    .select('id, thread_id, inbox_id, subject, status, reviewed_at').eq('thread_id', thread.id).neq('status', 'receiving'));
-  const handled: MeetingHandledMessage[] = messages
-    .filter((m) => m.status === 'new' || m.status === 'needs_human' || (m.status === 'handled' && !m.reviewed_at))
-    .map((m) => ({ id: m.id, status: m.status as MeetingHandledMessage['status'], unreviewed: !m.reviewed_at }));
-  // Only the messages: Nothing to do closes no reminder, so its Undo has nothing else to reopen.
-  await markThreadHandled(ctx, thread.id, { closeReplyReminders: false });
   const marked = await one<{ dismissed_at: string }>(comms(ctx.service).from('meetings')
     .update({ dismissed_at: now, dismissed_by: ctx.memberId }).eq('conversation_id', thread.id).select('dismissed_at').maybeSingle());
-  await syncNotifications(ctx, thread.inbox_id, messages);
   const me = await one<{ name: string }>(ctx.service.from('team_members').select('name').eq('id', ctx.memberId).maybeSingle());
   return {
-    skipped: skipped.map((row) => row.id),
-    handled,
+    skipped: undo.suggestions,
+    handled: undo.messages,
     dismissed: { at: marked?.dismissed_at ?? now, by: { id: ctx.memberId, name: me?.name ?? 'You' } },
   };
 }
@@ -125,41 +110,8 @@ export async function dismissMeeting(ctx: InboxContext, threadId: string): Promi
  */
 export async function undoMeetingDismissal(ctx: InboxContext, threadId: string, undo: MeetingDismissUndo): Promise<{ cleared: boolean }> {
   const thread = await meetingThread(ctx, threadId);
-  const itemIds = [...new Set(undo.skipped)].map((id) => assertId(id, 'item id'));
-  const handled = undo.handled.map((m) => {
-    if (!['new', 'needs_human', 'handled'].includes(m.status)) throw new InboxError(422, 'A message can only go back to New, Decision needed or Handled');
-    return { ...m, id: assertId(m.id, 'message id') };
-  });
-  if (itemIds.length) {
-    const ours = await many<{ id: string }>(comms(ctx.service).from('plan_items').select('id').in('id', itemIds).eq('conversation_id', thread.id));
-    if (ours.length !== itemIds.length) throw new InboxError(422, 'Those suggestions are not on this meeting');
-  }
-  if (handled.length) {
-    const ours = await many<{ id: string }>(comms(ctx.service).from('messages').select('id').in('id', handled.map((m) => m.id)).eq('thread_id', thread.id));
-    if (ours.length !== handled.length) throw new InboxError(422, 'Those messages are not on this meeting');
-  }
-  if (itemIds.length) {
-    const { error } = await comms(ctx.service).from('plan_items').update({ state: 'pending', resolved_by: null, resolved_at: null })
-      .in('id', itemIds).eq('state', 'dismissed').eq('resolved_by', ctx.memberId);
-    if (error) throw error;
-  }
-  for (const message of handled) {
-    const { error } = await comms(ctx.service).from('messages')
-      .update({ status: message.status, ...(message.unreviewed ? { reviewed_at: null, reviewed_by: null } : {}) })
-      .eq('id', message.id).eq('status', 'handled').eq('reviewed_by', ctx.memberId);
-    if (error) throw error;
-  }
+  await undoThreadHandled(ctx, thread.id, { messages: undo.handled, reminders: [], suggestions: undo.skipped });
   const rows = await many<{ conversation_id: string }>(comms(ctx.service).from('meetings')
     .update({ dismissed_at: null, dismissed_by: null }).eq('conversation_id', thread.id).not('dismissed_at', 'is', null).select('conversation_id'));
-  const messages = await many<PlanMessage & Row>(comms(ctx.service).from('messages').select('id, thread_id, inbox_id, subject').eq('thread_id', thread.id));
-  await syncNotifications(ctx, thread.inbox_id, messages);
   return { cleared: rows.length > 0 };
-}
-
-/** The "needs you" notifications follow what waits, once the answer is out. Bookkeeping only: the change itself stands. */
-async function syncNotifications(ctx: InboxContext, inboxId: string, messages: PlanMessage[]) {
-  await afterResponseOrNow('inbox: meeting notification sync', async () => {
-    const agentName = await inboxAgentName(ctx.service, inboxId);
-    for (const message of messages) await syncWaitingNotification(ctx.service, message, agentName);
-  });
 }

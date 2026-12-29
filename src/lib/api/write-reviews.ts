@@ -38,7 +38,7 @@ async function lookup(ctx: QuestionsContext, kind: ReviewReference, ids: string[
     case 'entityFile': case 'lead': case 'leadContact': case 'leadField': case 'interaction': case 'proposal':
     case 'reminder': case 'schedule': case 'asanaPerson':
       return workNames(ctx, kind, ids);
-    case 'message': case 'conversation': case 'emailFile': case 'sorted': case 'planItem': case 'replyPoint': case 'replyDraft': case 'senderRule': case 'chatMessage':
+    case 'message': case 'conversation': case 'emailFile': case 'sorted': case 'planItem': case 'planChange': case 'replyPoint': case 'replyDraft': case 'senderRule': case 'chatMessage':
     case 'activity': case 'communication': case 'suggestion': case 'templateDraft': case 'templateRun': case 'templateRunChange': case 'delay': case 'delayReason': case 'templateGroup': case 'importJob': case 'trash': case 'dateChange':
       return everydayNames(ctx, kind, ids);
     case 'member': case 'agent': case 'inboxMember': case 'group': {

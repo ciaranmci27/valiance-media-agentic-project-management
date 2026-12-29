@@ -10,7 +10,7 @@ import type { QuestionsContext } from './questions';
 import { listTemplateGroups } from './template-groups';
 import { listTrashForApi } from './trash-api';
 
-export type EverydayRef = 'message' | 'conversation' | 'emailFile' | 'sorted' | 'planItem' | 'replyPoint' | 'replyDraft' | 'senderRule' | 'chatMessage'
+export type EverydayRef = 'message' | 'conversation' | 'emailFile' | 'sorted' | 'planItem' | 'planChange' | 'replyPoint' | 'replyDraft' | 'senderRule' | 'chatMessage'
   | 'activity' | 'communication' | 'suggestion' | 'templateDraft' | 'templateRun' | 'templateRunChange' | 'delay' | 'delayReason' | 'templateGroup' | 'importJob' | 'trash' | 'dateChange';
 
 type Label = { name: string; parent?: string };
@@ -78,17 +78,20 @@ export async function everydayNames(ctx: QuestionsContext, kind: EverydayRef, id
       break;
     }
     case 'planItem':
+    case 'planChange':
     case 'replyPoint': {
       if (!has('inbound_email.read', 'inbound_email.manage')) break;
-      const found = await rows(comms(db).from(kind === 'planItem' ? 'plan_items' : 'reply_points')
-        .select(kind === 'planItem' ? 'id, conversation_id, type, created_at' : 'id, conversation_id, who, what').in('id', ids));
+      const [table, columns] = kind === 'planItem' ? ['plan_items', 'id, conversation_id, type, created_at']
+        : kind === 'planChange' ? ['plan_changes', 'id, conversation_id, created_at'] : ['reply_points', 'id, conversation_id, who, what'];
+      // trash-checked: an inbox plan's parts have no Trash.
+      const found = await rows(comms(db).from(table).select(columns).in('id', ids));
       if (!found.length) break;
       const allowed = new Set(await readableInboxIdsFor(db, memberId, access, channel));
       const open = new Set((await rows(comms(db).from('conversations').select('id, inbox_id').in('id', found.map(row => row.conversation_id as string))))
         .filter(row => allowed.has(row.inbox_id as string)).map(row => row.id));
       for (const row of found) {
         if (!open.has(row.conversation_id as string)) continue;
-        names.set(row.id, { name: kind === 'planItem' ? `${text(row.type).replaceAll('_', ' ')} · ${at(row.created_at)}` : `${text(row.who)}: ${text(row.what)}` });
+        names.set(row.id, { name: kind === 'planItem' ? `${text(row.type).replaceAll('_', ' ')} · ${at(row.created_at)}` : kind === 'planChange' ? `Asked for in the chat · ${at(row.created_at)}` : `${text(row.who)}: ${text(row.what)}` });
       }
       break;
     }

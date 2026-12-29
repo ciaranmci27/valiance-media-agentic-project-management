@@ -19,6 +19,7 @@ import { billsClient, billsHourly, defaultWorkType } from '@/lib/project-billing
 import { startOfWeek } from '@/lib/region';
 import { sessionBilling } from '@/lib/session-billing';
 import { useApp } from '@/lib/store';
+import { useProjectSectionNames } from '@/components/project-sections/useProjectSectionNames';
 import { approvedEntryLocked } from '@/lib/time-entry-lock';
 import { clientInternalHours, isPaused, isRunning, isStalePause } from '@/lib/time-entry-utils';
 import { appTimeZone, dayKeyIn } from '@/lib/time-zone';
@@ -58,7 +59,8 @@ export function TimeTrackingPanel({ projectId }: { projectId: string }) {
   const elsewhere = hasPermission(access, 'time.run_several') ? undefined : timeEntries.find((entry) => entry.member_id === teamMemberId && entry.project_id !== projectId && !entry.instance_id && isRunning(entry));
 
   const taskTitles = useMemo(() => new Map(tasks.filter((task) => task.project_id === projectId).map((task) => [task.id, task.title])), [tasks, projectId]);
-  const taskChoices = useMemo(() => timeTaskChoices(tasks.filter((task) => task.project_id === projectId), entries, teamMemberId, openedAt), [tasks, projectId, entries, teamMemberId, openedAt]);
+  const sections = useProjectSectionNames();
+  const taskChoices = useMemo(() => timeTaskChoices(tasks.filter((task) => task.project_id === projectId), entries, teamMemberId, openedAt, sections), [tasks, projectId, entries, teamMemberId, openedAt, sections]);
   const taskTitle = useCallback((id: string) => taskTitles.get(id), [taskTitles]);
   // A linked task that is gone stays in the list, so saving never drops it.
   const taskOptions = useCallback((linked: string[]): TaskChoice[] => [

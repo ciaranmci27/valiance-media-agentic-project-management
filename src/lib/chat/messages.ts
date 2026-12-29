@@ -11,6 +11,7 @@ import { assertChatLease, ensureConversation, messageLease } from './claims';
 import { clearWorkingAfter } from './working';
 import { APP_CHAT_PROVIDER, APP_CHAT_TEXT_MAX } from './app-chat';
 import { composeQuotedText, readStoredQuotes } from './plain-text';
+import type { InboxNote } from './inbox-context';
 import { topicContext } from './topics';
 import type { ChatStep } from './steps';
 
@@ -139,6 +140,18 @@ interface Lookups {
   identities: Map<string, Row>;
   /** Contexts stored without agent_can_open that the message's agent may open today ("agentId:kind:id"). */
   openContexts: Set<string>;
+  /** What each message's agent may be told about the email it is about (inbox-context.ts inboxNoteKey). */
+  inbox: InboxNotes | null;
+}
+
+/** The Inbox side of the chat, loaded only when a message is about an email. */
+interface InboxNotes { of: (row: Row, id: string) => InboxNote | undefined; line: typeof import('./inbox-context').inboxLine }
+const isAboutEmail = (row: Row) => row.app_context?.kind === 'inbox' && typeof row.app_context.id === 'string';
+async function inboxNotesFor(service: SupabaseClient, rows: Row[]): Promise<InboxNotes | null> {
+  if (!rows.some(isAboutEmail)) return null;
+  const { inboxLine, inboxNoteKey, inboxNotes } = await import('./inbox-context');
+  const notes = await inboxNotes(service, rows);
+  return { of: (row, id) => notes.get(inboxNoteKey(row, id)), line: inboxLine };
 }
 
 async function lookups(service: SupabaseClient, rows: Row[]): Promise<Lookups> {
@@ -167,7 +180,8 @@ async function lookupsWithThreads(service: SupabaseClient, rows: Row[], threads:
     unflagged.length ? import('./app').then(({ agentOpensRecords }) => agentOpensRecords(service, unflagged)) : Promise.resolve(new Set<string>()),
     interruptedMessages(service, rows),
   ]);
-  return { found: { connections, people, channels, identities, openContexts, interrupted }, threads: threadList };
+  const inbox = await inboxNotesFor(service, [...rows, ...interrupted.values()]);
+  return { found: { connections, people, channels, identities, openContexts, interrupted, inbox }, threads: threadList };
 }
 
 function channelInfo(row: Row, kind: ChatConnectionKind, channels: Map<string, Row>): ChatChannelInfo {
@@ -206,9 +220,10 @@ export function attachmentViews(row: Row): ChatAttachmentView[] {
   }));
 }
 
-function agentWords(row: Row, open: Set<string>, interrupted: Map<string, Row>): string {
+function agentWords(row: Row, { openContexts: open, interrupted, inbox }: Pick<Lookups, 'openContexts' | 'interrupted' | 'inbox'>): string {
   const words = (part: Row) => {
-    const line = appContextOf(part, open)?.line;
+    // Only the message to answer says what waits on its email and how to answer: an earlier one would repeat it, or tell what was.
+    const line = appContextOf(part, open, inbox, part === row && isOpenRequest(row))?.line;
     const text = composeQuotedText(part);
     return line ? `${text}\n\n[${line}]` : text;
   };
@@ -231,7 +246,8 @@ export async function checkInterrupt(service: SupabaseClient, row: Row, id: stri
   if (error) fail(error);
   if (!data) throw notFound('Message');
   const next = { ...row, turn_guard: { prior: [...priorIds(data), data.id] } };
-  if (agentWords(next, new Set(), await interruptedMessages(service, [next])).length > APP_CHAT_TEXT_MAX) {
+  const interrupted = await interruptedMessages(service, [next]);
+  if (agentWords(next, { openContexts: new Set(), interrupted, inbox: null }).length > APP_CHAT_TEXT_MAX) {
     throw new ApiError(422, 'VALIDATION_ERROR', 'These messages are too long to combine. Shorten the addition or send it separately.', { reason: 'combined_too_long' });
   }
 }
@@ -239,10 +255,10 @@ export async function checkInterrupt(service: SupabaseClient, row: Row, id: stri
 function present(row: Row, found: Lookups): AssistantChatMessage {
   const connection = found.connections.get(row.connection_id);
   const kind = connection?.kind ?? 'personal';
-  const context = appContextOf(row, found.openContexts);
+  const context = appContextOf(row, found.openContexts, found.inbox);
   const quotes = readStoredQuotes(row.quotes);
   // What it quotes goes with its words too (composeQuotedText), so a harness that reads only text reads the quotes and the replies to them.
-  const words = agentWords(row, found.openContexts, found.interrupted);
+  const words = agentWords(row, found);
   // The first quoted message, for harnesses that read quote_of (deprecated: read quotes).
   const quoteOf = context?.quoteOf ?? quotes[0]?.message_id ?? null;
   return {
@@ -276,7 +292,8 @@ function present(row: Row, found: Lookups): AssistantChatMessage {
     ...(context?.view ? { context: context.view } : {}),
     ...(context?.refs.length ? { refs: context.refs } : {}),
     ...(quoteOf ? { quote_of: quoteOf } : {}),
-    ...(quotes.length ? { quotes: quotes.map((quote) => ({ message_id: quote.message_id, from: quote.from === 'agent' ? 'agent' as const : 'person' as const, author: quote.author, excerpt: quote.excerpt, note: quote.note })) } : {}),
+    ...(quotes.length ? { quotes: quotes.map((quote) => ({ message_id: quote.message_id, from: quote.from === 'agent' ? 'agent' as const : 'person' as const, author: quote.author, excerpt: quote.excerpt, note: quote.note,
+      ...(quote.source ? { source: quote.source, thread_id: quote.thread_id, inbox_message_id: quote.inbox_message_id } : {}) })) } : {}),
   };
 }
 
@@ -292,9 +309,19 @@ const REF_KINDS = new Set(['task', 'project', 'initiative', 'person']);
 /** What an agent reads for something the person pointed at that it can't open, in place of its name. */
 const CANNOT_OPEN = "(an item you can't open)";
 
-function appContextOf(row: Row, openContexts: Set<string>): { view: NonNullable<AssistantChatMessage['context']> | null; refs: RefView[]; quoteOf: string | null; line: string | null } | null {
+/** A request the agent has still to answer. */
+const isOpenRequest = (row: Row) => row.direction === 'inbound' && ['pending', 'notified', 'unrouted', 'unanswered'].includes(row.status);
+
+function appContextOf(row: Row, openContexts: Set<string>, inbox: InboxNotes | null, answering = false): { view: NonNullable<AssistantChatMessage['context']> | null; refs: RefView[]; quoteOf: string | null; line: string | null } | null {
   const value = row.app_context as Row | null | undefined;
   if (!value || typeof value !== 'object') return null;
+  const quoteOf = typeof value.quote_of === 'string' ? value.quote_of : null;
+  const email = isAboutEmail(row) && inbox ? { id: value.id as string, name: String(value.name ?? ''), meeting: value.meeting === true } : null;
+  const note = email ? inbox!.of(row, email.id) : undefined;
+  const emailView = email && {
+    kind: 'inbox' as const, id: email.id, name: note ? email.name : CANNOT_OPEN, path: note ? String(value.path ?? '') : '', ...(email.meeting ? { meeting: true } : {}),
+    newest_message_id: note?.newestMessageId ?? null, waiting: note?.waiting ?? [],
+  };
   const view = (value.kind === 'task' || value.kind === 'project') && typeof value.id === 'string'
     ? { kind: value.kind as 'task' | 'project', id: value.id as string, name: String(value.name ?? ''), path: String(value.path ?? '') }
     : null;
@@ -311,12 +338,12 @@ function appContextOf(row: Row, openContexts: Set<string>): { view: NonNullable<
     closed.add(view.id);
     Object.assign(view, { name: CANNOT_OPEN, path: '' });
   }
-  const quoteOf = typeof value.quote_of === 'string' ? value.quote_of : null;
-  if (!view && !refs.length && !quoteOf) return null;
-  const line = refs.length
+  if (!view && !emailView && !refs.length && !quoteOf) return null;
+  const pointed = refs.length
     ? `About: ${refs.map((ref) => (ref.agent_can_open ? `${ref.kind} "${ref.name}" (id ${ref.id})` : `${ref.kind} (id ${ref.id}) ${CANNOT_OPEN}`)).join(', ')}`
     : view ? (closed.has(view.id) ? `About the ${view.kind} (id ${view.id}) ${CANNOT_OPEN}` : `About the ${view.kind} "${view.name}" (id ${view.id})`) : null;
-  return { view, refs, quoteOf, line };
+  const line = [email ? inbox!.line(email, note, answering ? row.id : null) : null, pointed].filter(Boolean).join('\n') || null;
+  return { view: emailView ?? view, refs, quoteOf, line };
 }
 
 /** Rows recorded before the update get their conversation on first read (requests only). */

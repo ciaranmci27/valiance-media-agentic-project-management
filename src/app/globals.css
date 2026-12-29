@@ -146,6 +146,7 @@
   /* Glass system ; panels sit LIGHTER than the base so they read as floating
      frosted surfaces, with a crisp bright top edge (the glass rim). */
   --glass-bg: rgba(26, 28, 35, 0.55);
+  --glass-solid: color-mix(in srgb, rgb(26, 28, 35) 55%, var(--color-surface)); /* --glass-bg on the page */
   --glass-bg-strong: rgba(17, 19, 25, 0.66);
   --glass-highlight: rgba(255, 255, 255, 0.09);
   --glass-blur: 22px;
@@ -313,6 +314,7 @@
   --color-text-muted: #71717a;
 
   --glass-bg: rgba(26, 28, 35, 0.55);
+  --glass-solid: color-mix(in srgb, rgb(26, 28, 35) 55%, var(--color-surface)); /* --glass-bg on the page */
   --glass-bg-strong: rgba(17, 19, 25, 0.66);
   --glass-highlight: rgba(255, 255, 255, 0.09);
 
@@ -754,51 +756,81 @@ body::after {
   padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
 }
 
-/* Sidebar glass ; the SAME fill as .glass-card (var(--glass-bg)), but composited over a
-   solid var(--color-surface) base. The sidebar is fixed chrome over the page, so using
-   the translucent fill alone would let the light-mode page bleed through and wash it out
-   to grey. Painting the glass over an opaque surface reproduces the exact glass-card
-   colour while staying opaque. Both tokens resolve to their dark values because the
-   sidebar carries data-theme="dark", so it stays a matching dark glass in BOTH themes. */
+/* Sidebar glass ; the colour .glass-card has over the page (--glass-bg on
+   --color-surface), as one solid fill (--glass-solid). The sidebar is fixed chrome over
+   the page, so the translucent fill alone would let the light-mode page bleed through and
+   wash it out to grey, and Safari reads a plain background-color to tint its bars. The
+   sidebar carries data-theme="dark", so it is the same dark glass in BOTH themes, except
+   over the whole of a phone, where it is the page's own colour (below). */
 .glass-sidebar {
-  background-color: var(--color-surface);
-  background-image: linear-gradient(var(--glass-bg), var(--glass-bg));
+  background-color: var(--glass-solid);
   border-right: 1px solid var(--color-surface-border);
 }
 
-/* iOS can retain the color it sampled with the drawer open. Keep one
-   page-colored surface above the drawer even when the browser has already
-   reserved the status bar and reports a zero inset. Fade into the artwork
-   on an opaque base so the grain blends the same way across the join. */
+/* The browser's bars on a phone or tablet. Safari tints its top bar with a full-width fixed
+   element at the edge and keeps that colour until the element stops being
+   rendered. A phone's menu covers the screen in the page's colours under the
+   page's own edge, so nothing changes. A tablet's drawer has an edge of its
+   own: each goes (display: none, or unmounted) as the other comes, and the menu itself is
+   display: none when closed. lib/browser-bars.ts does the same for browsers
+   that read theme-color. The page's edge fades into the artwork on an opaque
+   base so the grain blends the same way across the join. */
 @media (width < 64rem) {
+  :root {
+    /* Fixed layers run this far below the screen, so a see-through toolbar has them behind it. */
+    --under-bar: 7.5rem;
+  }
   body:has(.app-top-edge) {
     --workspace-top: calc(env(safe-area-inset-top, 0px) + 12px);
     --workspace-edge: color-mix(in srgb, var(--color-brand-500) 7%, var(--color-surface));
+    --workspace-fade: linear-gradient(var(--workspace-edge) var(--workspace-top), transparent calc(var(--workspace-top) + 2.75rem));
     background-color: var(--workspace-edge);
   }
   body:has(.app-top-edge)::before {
-    --workspace-fade: linear-gradient(var(--workspace-edge) var(--workspace-top), transparent calc(var(--workspace-top) + 2.75rem));
     --glow-top: 6%;
     --glow-strength: 15%;
+    bottom: calc(-1 * var(--under-bar));
     background-color: var(--color-surface);
   }
-  .app-top-edge {
+  .app-top-edge,
+  .app-menu-edge {
     position: fixed;
     inset: 0 0 auto;
     height: var(--workspace-top);
     pointer-events: none;
-    background-color: var(--workspace-edge);
-    /* Keep the very top solid. Let scrolling content fade into it. */
+    /* Keep the very top solid. Let what is below fade into it. */
     mask-image: linear-gradient(black calc(100% - 8px), transparent);
     z-index: var(--z-nav);
   }
+  .app-top-edge {
+    background-color: var(--workspace-edge);
+  }
+  .app-menu-edge {
+    background-color: var(--glass-solid);
+  }
+  body:has(.app-menu-edge) .app-top-edge {
+    display: none;
+  }
   .app-sidebar {
-    top: var(--workspace-top);
-    padding-top: 0;
-    border-top-right-radius: var(--radius-2xl);
+    bottom: calc(-1 * var(--under-bar));
+    padding-bottom: calc(var(--under-bar) + env(safe-area-inset-bottom, 0px));
+    touch-action: none;
   }
   .app-sidebar-shade {
-    background: linear-gradient(transparent var(--workspace-top), color-mix(in srgb, var(--color-black) 50%, transparent) calc(var(--workspace-top) + 1.5rem));
+    bottom: calc(-1 * var(--under-bar));
+    /* An image, not a background-color: Safari would tint its bar with that, over the menu's edge. */
+    --shade: color-mix(in srgb, var(--color-black) 55%, transparent);
+    background-image: linear-gradient(var(--shade), var(--shade));
+    /* The page stays put behind the menu, and so do the browser's bars. */
+    touch-action: none;
+  }
+}
+@media (width < 40rem) {
+  .app-sidebar {
+    width: 100%;
+    padding-right: env(safe-area-inset-right, 0px);
+    border: 0;
+    background: var(--workspace-fade), var(--color-surface);
   }
 }
 
@@ -902,6 +934,19 @@ a.bg-brand-500 {
   padding-inline: 6px;
   border-radius: 6px;
   font-size: var(--text-xs);
+}
+/* On a phone a tab's segments share the whole row (TabToolbar), on one line. */
+@media (width < 40rem) {
+  .seg-fill > .seg-track {
+    display: flex;
+    flex-wrap: nowrap;
+    max-width: none;
+    min-width: max-content;
+  }
+  .seg-fill .seg-item {
+    flex: 1 1 auto;
+    padding-inline: 6px;
+  }
 }
 @media (max-width: 359px) {
   .seg-compact .seg-item { padding-inline: 4px; }

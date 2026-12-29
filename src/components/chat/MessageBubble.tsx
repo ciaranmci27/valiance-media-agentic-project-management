@@ -21,6 +21,7 @@ import { ChatMarkdown, copyText } from './ChatMarkdown';
 import { ActionSheet, HoverActions, messageActions, useActionSheet, useLongPress, type MessageAction } from './MessageActions';
 import { MessageFiles, MessageTranscript } from './Attachments';
 import { MessageQuotes } from './MessageQuotes';
+import { PlanChanges } from './PlanChanges';
 import { QuoteReaderSheet } from './QuoteReaderSheet';
 import { RefCard } from './RefCard';
 import { openRefRecord, RefPreview } from './RefPreview';
@@ -63,6 +64,10 @@ export interface BubbleActions {
   jumpToQuote: (quote: AppChatQuoteView) => Promise<boolean>;
   /** A message the server refused, back into the message box to change. */
   editFailed: (message: ThreadItem) => void;
+  /** Takes back what an answer changed on an email's plan. */
+  undoPlan: (message: ThreadItem) => Promise<void>;
+  /** Brings that plan into view, its changed lines lit up. */
+  seePlan: (message: ThreadItem) => void;
 }
 
 export const itemKey = (message: Pick<AppChatMessageView, 'id' | 'client_id'>) => message.client_id ?? message.id;
@@ -232,7 +237,9 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, last, 
   const openRow = useCallback((item: AppChatRefItem, anchor: HTMLElement) => { if (!openRefRecord(item)) setPreview({ item, anchor }); }, []);
   // A tight stack: the corners between your bubbles of one group are small.
   const shape = `rounded-2xl rounded-br-md ${first ? '' : 'rounded-tr-md'}`;
-  const tags: AppChatRef[] = message.refs?.length ? message.refs : message.context ? [{ ...message.context, agent_can_open: true }] : [];
+  // The email it is about is named once, above the first message that turns to it (EmailLine).
+  const { context } = message;
+  const tags: AppChatRef[] = message.refs?.length ? message.refs : context && context.kind !== 'inbox' ? [{ ...context, kind: context.kind, agent_can_open: true }] : [];
   const author = mine ? 'You' : agent?.name ?? 'Agent';
   // Clicks focus the bubble too. Only keyboard focus should keep the controls visible after the pointer leaves.
   const reveal = `motion-safe:transition-opacity duration-150 opacity-0 pointer-events-none group-hover/msg:opacity-100 group-hover/msg:pointer-events-auto group-has-[:focus-visible]/msg:opacity-100 group-has-[:focus-visible]/msg:pointer-events-auto ${pinned ? '[@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto' : ''}`;
@@ -271,6 +278,7 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, last, 
           )}
         </div>
       )}
+      {!!message.plan_changes?.length && <PlanChanges message={message} newest={pinned} onUndo={actions.undoPlan} onSee={actions.seePlan} />}
       {pointsAt.map((question) => (
         <div key={question.id} className="w-full min-w-[260px] max-w-md">
           <QuestionCard question={question} variant="card" dense onOpenTask={openTask} />

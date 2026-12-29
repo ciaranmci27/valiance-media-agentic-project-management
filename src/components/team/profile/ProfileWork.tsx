@@ -6,6 +6,7 @@ import { Card, CardRow } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import type { ProfileProject, ProfileWork as Work } from '@/lib/team/profile';
 import { formatDueDate } from './format';
+import { taskPlace } from '@/lib/project-sections';
 import { taskPath } from '@/lib/task-path';
 
 /** A card title's count, the calm way (as on /design). */
@@ -99,9 +100,9 @@ export function ProfileWork({
                   >
                     <span className="flex-1 min-w-0">
                       <span className="block text-sm text-zinc-100 truncate">{task.title}</span>
-                      <span className="flex items-center gap-1.5 text-[11px] text-zinc-500 min-w-0">
-                        <span className="h-1.5 w-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: task.project_color }} aria-hidden="true" />
-                        <span className="truncate">{task.project_name}{task.is_subtask ? ', subtask' : ''}</span>
+                      <span className="flex items-baseline gap-1.5 text-[11px] text-zinc-500 min-w-0">
+                        <span className="h-1.5 w-1.5 rounded-full flex-shrink-0 self-start mt-1" style={{ backgroundColor: task.project_color }} aria-hidden="true" />
+                        <span className="min-w-0 wrap-anywhere">{taskPlace(task.initiative_name, task.project_name)}{task.is_subtask ? ', subtask' : ''}</span>
                       </span>
                     </span>
                     <span className="flex items-center gap-2 flex-shrink-0">

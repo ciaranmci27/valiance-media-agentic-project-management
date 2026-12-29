@@ -7,6 +7,7 @@ import { accessAllows } from '@/lib/api/access';
 import { createTaskWithRules } from '@/lib/api/create-task';
 import { liveTaskIds } from '@/lib/api/task-guards';
 import { subtaskSummaries } from '@/lib/api/subtasks';
+import { projectSectionNames } from '@/lib/api/project-sections';
 import { hiddenSubtaskIds, postgrestList, trashedProjectIds } from '@/lib/supabase/trash';
 import { badRequest } from '@/lib/api/errors';
 import { projectSectionsMigrationPending, missingProjectSectionsSchema } from '@/lib/api/project-sections';
@@ -130,8 +131,10 @@ export const GET = withApi(async ({ supabase, searchParams, access, scopes, team
   const liveBlockers = await liveTaskIds(supabase, (data || []).flatMap((t: { task_dependencies?: { blocked_by_task_id: string }[] | null }) =>
     (t.task_dependencies || []).map((d) => d.blocked_by_task_id)));
   const subtasks = await subtaskSummaries(supabase, (data || []).map((t: { id: string }) => t.id));
+  const sections = await projectSectionNames(supabase, data || []);
   type TaskRow = {
     id: string;
+    initiative_id?: string | null;
     task_assignees?: { member_id: string }[];
     comments?: { created_at: string }[];
     criteria?: { sort_order: number }[];
@@ -139,6 +142,7 @@ export const GET = withApi(async ({ supabase, searchParams, access, scopes, team
   };
   const tasks = (data || []).map((t: TaskRow) => ({
     ...t,
+    initiative_name: t.initiative_id ? sections.get(t.initiative_id) ?? null : null,
     assignee_ids: (t.task_assignees || []).map((ta) => ta.member_id),
     subtasks: subtasks.get(t.id) ?? [],
     comments: includeComments ? (t.comments || []).sort((a, b) =>

@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { trustedAuthservIds } from './auth-results';
-import { ATTACHED_HEAD_BYTES, fromRfc822Head, inlineForwardedSender, isAttachedMessage, type ForwardedSender } from './forwarded';
+import { ATTACHED_HEAD_BYTES, forwardedBody, fromRfc822Head, inlineForwardedSender, isAttachedMessage, type ForwardedSender } from './forwarded';
 import { mapAddresses } from '../map-addresses';
 import type { InboundEmail, InboundFile } from './normalized';
 import { prepareEmail, readableBody, type PreparedEmail } from './prepare';
+import { extractNewText } from './quoted';
+import { riskyAsk } from '../risky-ask';
 import { canRepeatAlert, filterRepeatAlert, REPEAT_ALERT_HOURS, repeatAlertKey, sameAlertText, sortEmail, type MailTopic, type SenderRule } from '../sorting';
 import { UNSUBSCRIBE_FOOTER_REASON } from './auto-mail';
 import { readRules, ruleAppliesTo } from '../sender-rules';
@@ -483,6 +485,17 @@ async function attachedForwardSender(supabase: SupabaseClient, messageId: string
   }
 }
 
+/**
+ * The subject and the new text of whoever wrote the email: the sender, or the
+ * original sender of a teammate's forward, never the teammate's note above
+ * it. A forward attached whole has only its subject here.
+ */
+function theirWords(prepared: PreparedEmail, original: ForwardedSender | null): string {
+  const { subject, new_text: newText, text_body: text, html_body: html } = prepared.message;
+  const words = original ? extractNewText(forwardedBody(subject, readableBody(text, html))) : newText;
+  return `${subject ?? ''}\n\n${words}`;
+}
+
 type RoutingBasis = 'sender' | 'forwarded_original' | 'team_recipients';
 
 async function finalize(
@@ -662,7 +675,8 @@ async function finalize(
   }
   // The sender's standing (verified, known, unverified, suspicious) beside the
   // check, before the message is filed, so its first reader and the agent see
-  // it. A failure here leaves it to be read from the check (standingOf).
+  // it, with what the impostor warning needs (impostor.ts). A failure here
+  // leaves the standing to be read from the check (standingOf).
   try {
     const standing = await senderStandingFor(supabase, {
       messageId,
@@ -673,9 +687,18 @@ async function finalize(
       verifiedTeammate: !!teamSender,
       mapped: basis === 'sender' && (senderContactIds.length > 0 || senderProjectIds.length > 0),
       machine: !!message.auto_mail_reason || sorted.kind === 'notification' || sorted.kind === 'marketing',
+      original,
     });
-    const { error: standingError } = await comms(supabase).from('messages')
-      .update({ auth: { ...prepared.message.auth, standing: standing.standing, signals: standing.signals } }).eq('id', messageId);
+    // What the email asks for, checked on whoever wrote it from outside the team (risky-ask.ts).
+    const outside = basis === 'sender' || (!!original && isClient(original.address));
+    const asks = outside ? riskyAsk(theirWords(prepared, original)) : null;
+    const { error: standingError } = await comms(supabase).from('messages').update({
+      auth: {
+        ...prepared.message.auth, standing: standing.standing, signals: standing.signals,
+        ...(standing.impostor ? { impostor: standing.impostor } : {}),
+        ...(asks ? { risky_ask: asks } : {}),
+      },
+    }).eq('id', messageId);
     if (standingError) throw standingError;
   } catch (standingError) {
     console.warn(`[inbound-email] could not work out the sender's standing for ${messageId}`, standingError);

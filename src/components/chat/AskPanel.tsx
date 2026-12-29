@@ -10,10 +10,9 @@ import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { isModuleEnabled } from '@/lib/access-control';
 import { useRead } from '@/lib/query-cache';
-import { appChatsRead } from '@/lib/reads';
 import type { AppChatContext } from '@/lib/chat/app-chat';
 import { ChatQueueHost } from './ChatQueue';
-import { OPEN_ASK_EVENT, type OpenAskDetail } from '@/lib/chat/app-chat-client';
+import { askAbout, askAboutEmail, chatsRead, OPEN_ASK_EVENT, type OpenAskDetail } from '@/lib/chat/app-chat-client';
 import { isAskShortcut, isMacPlatform } from '@/lib/chat/app-chat';
 import {
   askMode, type AskMode, useTaskPeekId,
@@ -30,7 +29,7 @@ import { ICONS } from '@/lib/icons';
 import { AgentChooser, AgentSwitcher, ChatHeaderMenu, ChatListSkeleton, useAwayAction, useConversationSearch } from './AgentChooser';
 import { ChatThread } from './ChatThread';
 import { useNewTopicAction } from './Topics';
-import type { ChatPrefill } from './Composer';
+import { canHover, type ChatPrefill } from './Composer';
 
 /** The agent last talked to, per browser (AI > Chats opens it on a wide screen). */
 const LAST_AGENT_KEY = 'pm.ask.agent';
@@ -70,7 +69,8 @@ export const ASK_STATE_EVENT = 'pm:ask-state';
  * conversation this session, and from Ask AI, it opens on the agent chooser;
  * otherwise on the conversation, whose title is the agent's name as the
  * switcher (back to the chooser). Opened from a task or project it carries "About: <name>"
- * (removable) with the next message. The header holds two buttons: More
+ * (removable) with the next message. The email open in the Inbox goes with it
+ * the same way and follows it (setAskContext). The header holds two buttons: More
  * (Search, Open full screen: AI > Chats) and Close.
  * Mounted once in the app shell, so moving between pages never remounts it;
  * its page context follows the page. While it shows, a task opens as its own
@@ -82,8 +82,7 @@ export const ASK_STATE_EVENT = 'pm:ask-state';
  */
 export function AskHost() {
   const { access, teamMemberId } = useAuth();
-  const { isDemoMode } = useDemo();
-  const enabled = !!access && access.role !== 'agent' && isModuleEnabled(access, 'agents') && !isDemoMode;
+  const enabled = !!access && access.role !== 'agent' && isModuleEnabled(access, 'agents');
   return enabled && teamMemberId ? <MemberAskHost key={teamMemberId} teamMemberId={teamMemberId} /> : null;
 }
 
@@ -108,6 +107,9 @@ function MemberAskHost({ teamMemberId }: { teamMemberId: string }) {
   const [restored, setRestored] = useState(open);
   const [dockWidth, setDockWidth] = useState(saved.width);
   const router = useRouter();
+  // What had focus when it was opened: closing gives focus back to it.
+  const opener = useRef<HTMLElement | null>(null);
+  const openedFrom = useCallback(() => opener.current, []);
   // The page the panel last took its context from: moving to another page updates it.
   const routeKey = `${pathname}?${searchParams.toString()}`;
   if (skipContextFor !== null && skipContextFor !== routeKey) setSkipContextFor(null);
@@ -127,15 +129,18 @@ function MemberAskHost({ teamMemberId }: { teamMemberId: string }) {
   }, [open, skipContextFor, routeKey, pathname, searchParams, allTasks, getProject]);
 
   const show = useCallback((detail: OpenAskDetail = {}) => {
+    const from = document.activeElement;
+    if (from instanceof HTMLElement && from !== document.body && !from.closest('[data-ask-dock], [data-panel-slot="chat"]')) opener.current = from;
     setRestored(false);
     setParked(false);
     writeDock({ open: true });
     // Opened from a task or project (Ask AI): it is already added. Otherwise the page on screen is offered.
-    const given = detail.context;
+    const given = detail.context?.kind === 'inbox' ? undefined : detail.context;
+    if (detail.context?.kind === 'inbox') askAboutEmail(detail.context, detail.quote ? undefined : detail.ideas);
     const task = given?.kind === 'task' ? allTasks.find((t) => t.id === given.id) : null;
     setContext(given ? { ...given, path: given.kind === 'task' ? (task ? taskPath(task.id) : '') : `/projects/${given.id}` } : null);
     setSkipContextFor(given === null ? routeKey : null);
-    setPrefill(detail.text?.trim() ? { text: detail.text.trim(), n: Date.now() } : null);
+    setPrefill(detail.text?.trim() || detail.quote ? { text: detail.text?.trim() ?? '', quote: detail.quote, ideas: detail.ideas, n: Date.now() } : null);
     if (detail.choose) {
       setAgentId(detail.agentId ?? null);
       setChoosing(true);
@@ -214,6 +219,7 @@ function MemberAskHost({ teamMemberId }: { teamMemberId: string }) {
         dockWidth={dockWidth}
         onResize={resize}
         restored={restored}
+        openedFrom={openedFrom}
         agentId={agentId}
         choosing={choosing}
         onChoose={() => setChoosing(true)}
@@ -236,7 +242,7 @@ function MemberAskHost({ teamMemberId }: { teamMemberId: string }) {
   );
 }
 
-function AskPanel({ mode, dockWidth, onResize, restored, agentId, choosing, onChoose, onAgent, context, pageContext, onClearContext, prefill, onPrefillUsed, onClose }: {
+function AskPanel({ mode, dockWidth, onResize, restored, openedFrom, agentId, choosing, onChoose, onAgent, context, pageContext, onClearContext, prefill, onPrefillUsed, onClose }: {
   agentId: string | null;
   choosing: boolean;
   onChoose: () => void;
@@ -251,9 +257,12 @@ function AskPanel({ mode, dockWidth, onResize, restored, agentId, choosing, onCh
   dockWidth: number;
   onResize: (width: number) => void;
   restored: boolean;
+  /** What to give focus back to on closing. */
+  openedFrom: () => HTMLElement | null;
 }) {
   const router = useRouter();
-  const { data: chats, loading, failed, reload } = useRead(appChatsRead(false));
+  const { isDemoMode } = useDemo();
+  const { data: chats, loading, failed, reload } = useRead(chatsRead(isDemoMode));
   const list = useMemo(() => chats ?? [], [chats]);
   // A shortcut or a remembered conversation must still belong to this person.
   const hint = list.find((chat) => chat.agent.id === agentId)?.agent ?? null;
@@ -272,7 +281,8 @@ function AskPanel({ mode, dockWidth, onResize, restored, agentId, choosing, onCh
   const away = useAwayAction();
   // The header's More menu (at most two buttons: More and Close). Ctrl/Cmd+F still opens search from the conversation.
   const newTopic = useNewTopicAction(showChooser ? null : chosen, !!hint?.unavailable);
-  const moreActions: RowAction[] = chosen ? [
+  // The demo has no saved history to search and no page of its own, so no menu.
+  const moreActions: RowAction[] = chosen && !isDemoMode ? [
     ...(newTopic ? [newTopic] : []),
     search.action,
     phone ? {
@@ -331,7 +341,7 @@ function AskPanel({ mode, dockWidth, onResize, restored, agentId, choosing, onCh
   useEffect(() => {
     const back = wasParked.current && mode !== 'parked';
     wasParked.current = mode === 'parked';
-    if (!back || restored) return;
+    if (!back || restored || (askAbout() && !canHover())) return;
     const frame = requestAnimationFrame(() => bodyEl.querySelector<HTMLElement>('textarea, [contenteditable="true"]')?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
   }, [mode, bodyEl, restored]);
@@ -353,6 +363,7 @@ function AskPanel({ mode, dockWidth, onResize, restored, agentId, choosing, onCh
         onSearchClose={search.closeSearch}
         autoFocus={!restored}
         onScreen={mode !== 'parked'}
+        onStepAside={onClose}
       />
     ) : loading && !chats ? (
       <ChatListSkeleton label="Loading chats" />
@@ -378,7 +389,7 @@ function AskPanel({ mode, dockWidth, onResize, restored, agentId, choosing, onCh
     <>
       {createPortal(content, bodyEl)}
       {mode === 'docked' && (
-        <AskDock width={dockWidth} onResize={onResize} onClose={onClose} animate={!restored}>
+        <AskDock width={dockWidth} onResize={onResize} onClose={onClose} animate={!restored} openedFrom={openedFrom}>
           <TaskPanelShell labelledBy={headingId} onClose={onClose} mode="docked" dockClassName="w-full" header={header}>
             <div ref={placeBody} className="contents" />
           </TaskPanelShell>
@@ -410,11 +421,13 @@ function AskPanel({ mode, dockWidth, onResize, restored, agentId, choosing, onCh
  * ends. Escape closes it
  * only while focus is inside; closing gives focus back to what opened it.
  */
-function AskDock({ width, onResize, onClose, animate: animateIn, children }: {
+function AskDock({ width, onResize, onClose, animate: animateIn, openedFrom, children }: {
   width: number;
   onResize: (width: number) => void;
   onClose: () => void;
   animate: boolean;
+  /** What to give focus back to on closing. */
+  openedFrom: () => HTMLElement | null;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -449,7 +462,6 @@ function AskDock({ width, onResize, onClose, animate: animateIn, children }: {
   // Closing with focus inside hands it back to what opened the panel.
   useEffect(() => {
     const el = ref.current;
-    const opener = document.activeElement instanceof HTMLElement && !el?.contains(document.activeElement) ? document.activeElement : null;
     let inside = false;
     const track = () => { inside = !!el?.contains(document.activeElement); };
     const left = () => requestAnimationFrame(track);
@@ -462,10 +474,11 @@ function AskDock({ width, onResize, onClose, animate: animateIn, children }: {
       requestAnimationFrame(() => {
         const now = document.activeElement;
         if (now && now !== document.body && now.isConnected) return;
-        if (opener?.isConnected && opener !== document.body && !opener.closest('[inert]')) opener.focus({ preventScroll: true });
+        const back = openedFrom();
+        if (back?.isConnected && !back.closest('[inert]')) back.focus({ preventScroll: true });
       });
     };
-  }, []);
+  }, [openedFrom]);
 
   const widthAt = (clientX: number) => clampAskDock(document.documentElement.clientWidth - clientX);
   const handle = {

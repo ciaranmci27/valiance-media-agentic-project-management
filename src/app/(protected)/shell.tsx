@@ -174,7 +174,7 @@ function StoreGate({ children }: { children: React.ReactNode }) {
           <main className={`app-main lg:ml-60 ${pathname === '/ai' ? '' : 'min-h-dvh'}`}>
             <DemoBanner />
             <LoadErrorBanner />
-            <Suspense fallback={null}><PhoneTimer /></Suspense>
+            <PhoneTimer />
             <Suspense fallback={null}><WorkspaceNotices /></Suspense>
             {waitForInvoices ? (
               <div className="p-4 lg:p-6">

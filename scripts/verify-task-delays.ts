@@ -397,8 +397,8 @@ async function main() {
   check('asked: not at night', await ask((await q<{ t: string }>("SELECT (('2031-09-08'::date + time '06:30') AT TIME ZONE $1)::text AS t", [zone]))[0].t) === 0);
   check('asked: the first working day after, once', await ask(await noon('2031-09-08')) === 1 && await ask(await noon('2031-09-08')) === 0 && await ask(await noon('2031-09-09')) === 1);
   const [ninaHeard, morganHeard] = [await heard(p.nina), await heard(p.morgan)];
-  check('asked: whoever has the step, in one message that opens it', ninaHeard.length === 1 && ninaHeard[0].title === 'When will this be done?' && ninaHeard[0].message === 'Sketch it was due September 5.' && ninaHeard[0].link.startsWith('/tasks/') && morganHeard.length === 1 && /Photograph it/.test(morganHeard[0].message), { ninaHeard, morganHeard });
-  check('asked: its owner is told after two working days without an answer', (await heard(p.owner)).length === 0 && await ask(await noon('2031-09-10')) > 0 && (await heard(p.owner)).length === 1 && (await heard(p.owner))[0].message === 'Sketch it was due September 5.' && (await heard(p.owner))[0].title === 'A late step has no new date', await heard(p.owner));
+  check('asked: whoever has the step, in one message that opens it', ninaHeard.length === 1 && ninaHeard[0].title === 'When will this be done?' && ninaHeard[0].message === 'Station mural: Sketch it was due September 5.' && ninaHeard[0].link.startsWith('/tasks/') && morganHeard.length === 1 && /Photograph it/.test(morganHeard[0].message), { ninaHeard, morganHeard });
+  check('asked: its owner is told after two working days without an answer', (await heard(p.owner)).length === 0 && await ask(await noon('2031-09-10')) > 0 && (await heard(p.owner)).length === 1 && (await heard(p.owner))[0].message === 'Station mural: Sketch it was due September 5.' && (await heard(p.owner))[0].title === 'A late step has no new date', await heard(p.owner));
   const askedSteps = await w.stepsOf(asked);
   await report(askedSteps.photo.id, { details: 'Rained off' });
   check('asked: a step someone explained is not told about', await ask(await noon('2031-09-11')) >= 0 && await ask(await noon('2031-09-12')) >= 0 && !(await heard(p.owner)).some((n) => /Photograph/.test(n.message)), await heard(p.owner));
@@ -415,6 +415,7 @@ async function main() {
   await q('DELETE FROM pm.task_assignees WHERE task_id IN ($1, $2)', [looseSteps.sketch.id, looseSteps.photo.id]);
   await q('INSERT INTO pm.task_assignees (task_id, member_id) VALUES ($1, $2)', [looseSteps.photo.id, p.rex]);
   check('asked: a step nobody has, or only an agent, goes to its owner, two of them in one message', await ask(await noon('2031-10-14')) === 1 && (await heard(p.owner))[0].title === '2 steps need a new date' && (await heard(p.owner))[0].link === '/my-tasks', await heard(p.owner));
+  check('asked: with several late, it says which piece of work the first is in', /^Library mural: .+ was due .+, and 1 more\.$/.test((await heard(p.owner))[0].message), await heard(p.owner));
   check('asked: an owner who was asked is not told the same again', await ask(await noon('2031-10-16')) >= 0 && await ask(await noon('2031-10-17')) >= 0 && (await heard(p.owner)).length === 1, await heard(p.owner));
   await q("UPDATE pm.tasks SET status = 'done' WHERE template_run_id = $1 AND id NOT IN ($2, $3)", [loose, looseSteps.sketch.id, looseSteps.photo.id]);
   // The same day, another step turns late: one message a day, so it waits for the next.

@@ -156,7 +156,9 @@ export async function filterAssistantMail<T>(
   db: SupabaseClient, access: AccessContext | null | undefined, rows: T[], threadOf: (row: T) => unknown,
 ): Promise<T[]> {
   if (!access || !actingForOf(access)) return rows;
-  const ids = [...new Set(rows.map(threadOf).filter((id): id is string => typeof id === 'string' && !!id))];
+  // Asked about one conversation, it reads that one: anything else in the same inbox stays hidden.
+  const only = access.asked_conversation?.id;
+  const ids = [...new Set(rows.map(threadOf).filter((id): id is string => typeof id === 'string' && !!id && (!only || id === only)))];
   const seen = new Set<unknown>();
   const hidden = new Set<unknown>();
   for (let i = 0; i < ids.length; i += 100) {

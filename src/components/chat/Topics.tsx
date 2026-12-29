@@ -3,10 +3,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { MessageSquarePlus, X } from 'lucide-react';
 import { useRead } from '@/lib/query-cache';
-import { appChatThreadRead } from '@/lib/reads';
 import { formatDay, formatTime } from '@/lib/time-format';
 import { offerNewTopic, topicHasMessages, type AppChatMessageView, type AppChatTopic } from '@/lib/chat/app-chat';
-import { listAppChatTopics, startAppChatTopic } from '@/lib/chat/app-chat-client';
+import { chatThreadRead, listAppChatTopics, startAppChatTopic } from '@/lib/chat/app-chat-client';
+import { isDemoAgent } from '@/lib/chat/demo-chat';
 import { GroupLabel } from '@/components/ui/GroupLabel';
 import { IconButton } from '@/components/ui/IconButton';
 import type { RowAction } from '@/components/ui/RowActionsMenu';
@@ -21,9 +21,10 @@ import { toast } from '@/components/ui/Toast';
 
 /** Starts a new topic, once at a time; says so when it fails. */
 export function useNewTopic(agentId: string | null) {
-  const { data: thread } = useRead(agentId ? appChatThreadRead(agentId) : null);
+  const { data: thread } = useRead(agentId ? chatThreadRead(agentId) : null);
   const [starting, setStarting] = useState(false);
-  const canStart = !!thread && topicHasMessages(thread.messages);
+  // A demo agent remembers nothing between messages, so there is nothing to start fresh from.
+  const canStart = !!thread && !isDemoAgent(agentId) && topicHasMessages(thread.messages);
   const start = useCallback(async () => {
     if (!agentId || starting) return;
     setStarting(true);

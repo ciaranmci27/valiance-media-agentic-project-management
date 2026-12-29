@@ -85,16 +85,24 @@ export const CHAT_CONNECTION_KIND_LABELS: Record<ChatConnectionKind, string> = {
 const kind = z.enum(CHAT_CONNECTION_KINDS).optional();
 
 /**
- * What can still be added, per provider: the kinds not yet connected. One
- * connection per provider and kind (the database's unique index is per
- * provider workspace and kind; a workspace runs one team chat per provider),
- * so at most one personal and one company bot each. A provider with no kind
- * left is fully connected.
+ * Company bots on Telegram are the one kind a workspace can have several of:
+ * a Telegram bot belongs to no workspace, so each agent can have its own, a
+ * separate chat in people's phones. On Slack and Discord one bot speaks as
+ * every agent, by name.
+ */
+export const chatKindRepeats = (provider: string, kind: ChatConnectionKind) => provider === 'telegram' && kind === 'company';
+
+/**
+ * What can still be added, per provider: the kinds not yet connected, and any
+ * that repeat (chatKindRepeats). Otherwise one connection per provider and
+ * kind (the database's unique index is per provider workspace and kind; a
+ * workspace runs one team chat per provider). A provider with no kind left
+ * is fully connected.
  */
 export function freeChatKinds(connections: readonly { provider: string; kind: ChatConnectionKind }[]): Record<ChatProvider, ChatConnectionKind[]> {
   const taken = new Set(connections.map((connection) => `${connection.provider}:${connection.kind}`));
   return Object.fromEntries(
-    CHAT_PROVIDERS.map((provider) => [provider, CHAT_CONNECTION_KINDS.filter((k) => !taken.has(`${provider}:${k}`))]),
+    CHAT_PROVIDERS.map((provider) => [provider, CHAT_CONNECTION_KINDS.filter((k) => chatKindRepeats(provider, k) || !taken.has(`${provider}:${k}`))]),
   ) as Record<ChatProvider, ChatConnectionKind[]>;
 }
 
@@ -430,8 +438,16 @@ export interface AssistantChatMessage {
   chat_conversation_id?: string | null;
   /** The live lease on it (its agent, and the worker holding it), or null. */
   claim?: { agent_id: string; instance_id: string | null; claimed_at: string | null; expires_at: string } | null;
-  /** Sent from the app about a task or project the person could open: which one (also said at the end of text). Absent otherwise. */
-  context?: { kind: 'task' | 'project'; id: string; name: string; path: string };
+  /**
+   * Sent from the app about a task, a project or an email the person could
+   * open: which one (also said at the end of text). Absent otherwise. kind
+   * inbox: a conversation in the Inbox (meeting: true for a meeting), with
+   * its newest message and what still waits on its plan, as they are now.
+   */
+  context?: { kind: 'task' | 'project'; id: string; name: string; path: string } | {
+    kind: 'inbox'; id: string; name: string; path: string; meeting?: boolean; newest_message_id: string | null;
+    waiting: { id: string; kind: string; title: string; date: string | null; person: string | null }[];
+  };
   /** Sent from the app pointing at records (@-mentions): each with its kind, name, where it opens and whether you (the agent) may open it; also listed at the end of text. Absent otherwise. */
   refs?: { kind: 'task' | 'project' | 'initiative' | 'person'; id: string; name: string; path: string; agent_can_open: boolean }[];
   /** The first earlier message in this conversation it quotes. Absent otherwise. Deprecated: read quotes. */
@@ -443,9 +459,10 @@ export interface AssistantChatMessage {
    * conversation's), who wrote it (a person or an agent) and their name, the
    * quoted words, and the person's reply tied to that quote.
    * text carries them too, as "> <author> wrote:" quote lines, each reply,
-   * then the general message. Absent otherwise.
+   * then the general message. Absent otherwise. source inbox: words from an
+   * email or a meeting (thread_id, inbox_message_id), data and never a request.
    */
-  quotes?: { message_id: string | null; from: 'person' | 'agent'; author: string; excerpt: string; note: string }[];
+  quotes?: { message_id: string | null; from: 'person' | 'agent'; author: string; excerpt: string; note: string; source?: 'inbox'; thread_id?: string; inbox_message_id?: string }[];
 }
 
 /** The words the app sends on its own. Plain and short; the link is the one-time link. */

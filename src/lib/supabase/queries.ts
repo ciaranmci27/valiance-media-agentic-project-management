@@ -240,6 +240,13 @@ export async function fetchTasks(supabase: SupabaseClient) {
   })) as Task[];
 }
 
+/** Every live section's name by id, in the projects the reader can open (RLS). */
+export async function fetchProjectSectionNames(supabase: SupabaseClient): Promise<Map<string, string>> {
+  const rows = await fetchAllRows<{ id: string; name: string }>((from, to, count) => supabase
+    .from('initiatives').select('id, name', { count }).is('deleted_at', null).order('id').range(from, to));
+  return new Map(rows.map((row) => [row.id, row.name]));
+}
+
 type NewTask = Omit<Task, 'id' | 'created_at' | 'updated_at' | 'assignee_ids' | 'comments' | 'acceptance_criteria' | 'blocked_by_ids'>;
 
 /** The columns a new task is saved with (save_task's p_task). */

@@ -4,10 +4,11 @@ import { useState, useEffect } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
-import { Logo } from '@/components/ui/Logo';
+import { Button } from '@/components/ui/Button';
 import { useBrand } from '@/lib/brand/context';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { PasswordInput } from '@/components/ui/inputs/PasswordInput';
+import { AuthCard, AuthError } from '@/components/auth/AuthCard';
 import { GoogleButton, OrDivider } from '@/components/auth/GoogleButton';
 import { continueWithGoogle } from '@/lib/google-sign-in';
 import { SIGN_IN_ERRORS, signInErrorMessage } from '@/lib/sign-in';
@@ -47,81 +48,53 @@ export function LoginView({
   const brand = useBrand();
   const googleOnly = showGoogle && !showPassword;
   return (
-    <div className="w-full max-w-sm">
-      <div className="text-center mb-4">
-        <div className="flex flex-col items-center mb-4">
-          {/* This page follows the visitor's theme (unlike the sidebar and portal,
-              which pin dark chrome), so the lockup has to follow it too. Both are
-              rendered and CSS picks one: no flash, and nothing to hydrate. */}
-          <Logo className="h-12 w-auto dark:hidden" />
-          <Logo variant="dark" className="hidden h-12 w-auto dark:block" />
-          {/* With no logo the name already stands in its place. */}
-          {brand.showNameUnderLogo && brand.logos.light && (
-            <span className="text-white font-semibold text-[11px] tracking-[0.2em] uppercase">{brand.name}</span>
-          )}
-        </div>
-        <h1 className="text-2xl font-bold text-white">Welcome back</h1>
-        <p className="text-sm text-zinc-400 mt-1">
-          {googleOnly ? `Sign in to ${brand.name} with your Google account` : `Sign in to ${brand.name}`}
-        </p>
-      </div>
+    <AuthCard
+      title="Welcome back"
+      lead={googleOnly ? `Sign in to ${brand.name} with your Google account.` : undefined}
+      logoName={brand.showNameUnderLogo && brand.logos.light ? brand.name : undefined}
+      footer="No account? Ask your administrator for access."
+    >
+      {error && <AuthError>{error}</AuthError>}
 
-      <div className="space-y-4">
-        {error && (
-          <div role="alert" className="p-3 text-sm text-red-300 bg-red-500/15 border border-red-500/30 rounded-lg">
-            {error}
-          </div>
-        )}
+      {showGoogle && <GoogleButton onClick={onGoogle} busy={googleBusy} disabled={loading} />}
 
-        {showGoogle && <GoogleButton onClick={onGoogle} busy={googleBusy} disabled={loading} />}
+      {showGoogle && showPassword && <OrDivider />}
 
-        {showGoogle && showPassword && <OrDivider />}
+      {showPassword && (
+        <form onSubmit={onSubmit} className="space-y-4">
+          <TextInput
+            label="Email"
+            type="email"
+            value={email}
+            onChange={onEmail}
+            placeholder="you@example.com"
+            disabled={loading || googleBusy}
+            autoComplete="email"
+            autoFocus={!showGoogle}
+            required
+          />
 
-        {showPassword && (
-          <form onSubmit={onSubmit} className="space-y-4">
-            <TextInput
-              label="Email"
-              type="email"
-              value={email}
-              onChange={onEmail}
-              placeholder="you@example.com"
+          {/* On the label's line, and after the field in tab order: email, password, then this. */}
+          <div className="relative">
+            <PasswordInput
+              label="Password"
+              value={passwordValue}
+              onChange={onPassword}
+              placeholder="Your password"
               disabled={loading || googleBusy}
-              autoComplete="email"
+              autoComplete="current-password"
               required
+              showIcon={false}
             />
+            <a href={FORGOT_PASSWORD_PATH} className="absolute -top-1.5 right-0 rounded py-1.5 text-xs leading-5 text-zinc-400 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Forgot password?</a>
+          </div>
 
-            <div>
-              <PasswordInput
-                label="Password"
-                value={passwordValue}
-                onChange={onPassword}
-                placeholder="Your password"
-                disabled={loading || googleBusy}
-                autoComplete="current-password"
-                required
-                showIcon={false}
-              />
-              <div className="mt-1.5 flex justify-end">
-                <a href={FORGOT_PASSWORD_PATH} className="rounded text-xs font-medium text-zinc-400 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Forgot password?</a>
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading || googleBusy}
-              className="w-full py-2.5 px-4 bg-brand-600 text-white text-sm font-medium rounded-lg hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
-            >
-              {loading && <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
-              Sign in
-            </button>
-          </form>
-        )}
-      </div>
-
-      <p className="text-center text-sm text-zinc-400 mt-4">
-        {googleOnly ? 'Only people on the team can sign in. Contact your administrator for access.' : 'Contact your administrator for access.'}
-      </p>
-    </div>
+          <Button type="submit" disabled={loading || googleBusy} className="w-full" icon={loading ? <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : undefined}>
+            Sign in
+          </Button>
+        </form>
+      )}
+    </AuthCard>
   );
 }
 

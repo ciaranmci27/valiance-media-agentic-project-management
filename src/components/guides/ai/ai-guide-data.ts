@@ -23,7 +23,7 @@ export function useAiGuide() {
   const { isDemoMode } = useDemo();
   const hub = useAiHub();
   const state = useAiHomeState(hub);
-  // The Ask panel opens for a person with AI agents on, outside the demo (AskHost's own rule).
+  // Real chats, for a person with AI agents on (AskHost's own rule). The demo's chat has nothing to read here.
   const canChat = !!teamMemberId && !!access && access.role !== 'agent' && isModuleEnabled(access, 'agents') && !isDemoMode;
   const chats = useRead(canChat ? appChatsRead(false) : null);
   const tree = useRead(hub.access.companyAgents ? agentTreeRead(isDemoMode) : null).data ?? null;

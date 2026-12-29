@@ -125,11 +125,11 @@ assert.deepEqual(otherMonthMatches(jump, 2026, 1), { count: 2, nearest: '2026-03
 assert.deepEqual(otherMonthMatches(jump, 2026, 3), { count: 4, nearest: '2026-03-01' });
 
 const layoutToolbar = renderToStaticMarkup(createElement(TabToolbar, {
-  extra: 'List by section', actions: 'Filter tasks',
+  view: 'Board', extra: 'List by section', actions: 'Filter tasks',
   search: { value: '', placeholder: 'Search tasks', onChange: () => {} },
   primary: 'Add task',
 }));
-const controls = ['Search tasks', 'List by section', 'Filter tasks', 'Add task'].map(text => layoutToolbar.indexOf(text));
+const controls = ['Search tasks', 'Board', 'List by section', 'Filter tasks', 'Add task'].map(text => layoutToolbar.indexOf(text));
 assert.ok(controls.every((offset, index) => offset >= 0 && (!index || offset > controls[index - 1])));
 
 import { deliveryChanges, deliveryRows, deliveryValues, projectPeople } from '../src/components/projects/project-delivery';

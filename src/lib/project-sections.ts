@@ -34,6 +34,14 @@ export const PROJECT_SECTION_LABEL = {
   lowerPlural: 'sections',
 } as const;
 
+/**
+ * Where a task is, for a row or notice outside its project: "Harbor launch · Acme",
+ * or the project alone. Many sections made from one template have tasks by the
+ * same name, so the section comes first.
+ */
+export const taskPlace = (section: string | null | undefined, project: string | null | undefined): string =>
+  [section, project].filter(Boolean).join(' · ');
+
 export const PROJECT_SECTION_NAME_MAX = 120;
 export const PROJECT_SECTION_DESCRIPTION_MAX = 5000;
 export const PROJECT_SECTION_ENTRY_TITLE_MAX = 200;

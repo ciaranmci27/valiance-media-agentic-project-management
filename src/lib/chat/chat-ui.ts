@@ -1,4 +1,5 @@
-import type { AppChatMessageView, AppChatRefItem, AppChatRefKind, AppChatThread, AppChatThreadSince } from './app-chat';
+import type { PlanChangeReceipt } from '@/lib/communications/inbox-types';
+import type { AppChatContext, AppChatMessageView, AppChatRefItem, AppChatRefKind, AppChatThread, AppChatThreadSince, ChatGroup } from './app-chat';
 import { chatPlainText, refIdsIn } from './plain-text';
 
 /**
@@ -31,6 +32,8 @@ function sameMessage(a: AppChatMessageView, b: AppChatMessageView): boolean {
   if ((a.link?.path ?? null) !== (b.link?.path ?? null)) return false;
   // A voice note's transcript arrives after the note itself.
   if ((a.transcript ?? null) !== (b.transcript ?? null)) return false;
+  // What it changed on a plan can be undone from the plan as well.
+  if (!sameJson(a.plan_changes ?? [], b.plan_changes ?? [])) return false;
   const files = (m: AppChatMessageView) => (m.attachments ?? []).map((f) => `${f.name}:${f.size}`).join('|');
   return files(a) === files(b);
 }
@@ -85,6 +88,60 @@ export function mergeSince(cached: AppChatThread, since: AppChatThreadSince): Ap
   const same = next.agent === cached.agent && next.messages === cached.messages && next.read_at === cached.read_at
     && next.working_until === cached.working_until && next.working_since === cached.working_since && next.ref_items === cached.ref_items;
   return same ? cached : next;
+}
+
+// ── Runs of messages ─────────────────────────────────────────────────────
+
+/** Runs of messages, cut in two wherever something is drawn between two bubbles of one run (the New divider, the email a message is about). */
+export function cutGroups<M extends Pick<AppChatMessageView, 'id' | 'from' | 'at'>>(groups: readonly ChatGroup<M>[], startsAt: (message: M) => boolean): ChatGroup<M>[] {
+  return groups.flatMap((group) => {
+    const parts: ChatGroup<M>[] = [];
+    for (const message of group.messages) {
+      if (!parts.length) parts.push({ ...group, messages: [message] });
+      else if (startsAt(message)) parts.push({ key: message.id, from: group.from, day: null, messages: [message] });
+      else parts[parts.length - 1].messages.push(message);
+    }
+    return parts.length > 1 ? parts : [group];
+  });
+}
+
+// ── The email a conversation is about ────────────────────────────────────
+
+type About = Pick<AppChatMessageView, 'id' | 'from' | 'context'>;
+const emailOf = (message: Pick<AppChatMessageView, 'context'>) => (message.context?.kind === 'inbox' ? message.context : null);
+
+/** Your messages that turn to an email the one before was not about, by id: a small line above each names it. */
+export function emailTurns(messages: readonly About[]): ReadonlyMap<string, AppChatContext> {
+  const turns = new Map<string, AppChatContext>();
+  let before: string | null = null;
+  for (const message of messages) {
+    if (message.from !== 'me') continue;
+    const email = emailOf(message);
+    if (email && email.id !== before) turns.set(message.id, email);
+    before = email?.id ?? null;
+  }
+  return turns;
+}
+
+/** The email your newest message was about, or null. An answer is about what it answers. */
+export function newestEmail(messages: readonly About[]): string | null {
+  const mine = messages.findLast((message) => message.from === 'me');
+  return (mine && emailOf(mine)?.id) ?? null;
+}
+
+// ── What an answer changed on a plan ─────────────────────────────────────
+
+/** The changes Undo still has something to take back in; one that found everything already there changed nothing. */
+export const undoablePlanChanges = (message: Pick<AppChatMessageView, 'plan_changes'>): PlanChangeReceipt[] =>
+  (message.plan_changes ?? []).filter((change) => !change.undone && change.added.length + change.changed.length + change.removed.length > 0);
+
+/** The lines an answer is about, new, changed or already there, on the plan it touched last; null when it touched none. */
+export function planLinesOf(message: Pick<AppChatMessageView, 'plan_changes'>): { threadId: string; ids: string[] } | null {
+  const changes = message.plan_changes ?? [];
+  const last = changes[changes.length - 1];
+  if (!last) return null;
+  const ids = changes.filter((change) => change.thread_id === last.thread_id && !change.undone).flatMap((change) => [...change.added, ...change.changed, ...change.already]);
+  return { threadId: last.thread_id, ids: [...new Set(ids)] };
 }
 
 // ── Opening at the first unread ──────────────────────────────────────────

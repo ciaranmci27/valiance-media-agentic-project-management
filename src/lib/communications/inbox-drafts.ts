@@ -1,3 +1,5 @@
+import { afterResponseOrNow } from '@/lib/api/after-response';
+import { wakeInboxAgent } from './inbox-wake';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import type { InboxReplyDraft } from './inbox-types';
@@ -106,6 +108,7 @@ export async function requestReplyDraft(ctx: InboxContext, threadId: string, req
     instructions: request.instructions,
   }).select(DRAFT_COLUMNS).single());
   if (!row) throw new InboxError(500, 'Could not ask for a draft');
+  await afterResponseOrNow('inbox: wake the agent', () => wakeInboxAgent(ctx.service, thread.inbox_id, 'reply'));
   return (await presentDrafts(ctx.service, [row]))[0];
 }
 

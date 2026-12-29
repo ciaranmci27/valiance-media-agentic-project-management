@@ -2,11 +2,14 @@ import { filterAssistantMail } from '@/lib/communications/assistant-mail';
 /**
  * What a triage agent reads before planning a message, in one call: the
  * message as the agent API shows it, who is speaking and how it reached us,
- * what earlier plans on the conversation did, what is still owed or asked,
- * each project in scope with its open tasks, what was finished there lately
- * and its recent plan items (from any conversation, so a request sent twice
- * becomes one task, and finished work is not suggested again), who can be
- * given work (team), and today's date in the workspace's time zone.
+ * what earlier plans on the conversation did, what still waits on it (its
+ * suggestions, replies owed and question, with the ids a new plan names to
+ * update them), who outside the team is on it and whether they are a contact,
+ * each project in scope with its sections, its open tasks, what was finished
+ * there lately and its recent plan items (from any conversation, so a request
+ * sent twice becomes one task, and finished work is not suggested again), what
+ * people lately approved, changed or left out on the conversation's projects,
+ * who can be given work (team), and today's date in the workspace's time zone.
  *
  * In shadow mode the bundle leaves out what this message itself already
  * caused (the old triage ran first): its task links and the tasks they
@@ -25,6 +28,7 @@ import { messageFacts } from './speaker';
 import type { AccessibleMessage } from './agent-access';
 import type { AccessContext } from '@/lib/access-control';
 import { accessAllowsProject } from '@/lib/api/access';
+import { ownAddresses } from './inbox-service';
 import { actingForOf, isMissingColumn } from './inbox-visibility';
 import { workspaceZone } from '@/lib/api/schedules';
 import { dateInZone } from '@/lib/schedules';
@@ -33,6 +37,9 @@ type Row = Record<string, unknown>;
 
 /** A conversation is planned once it has been quiet this long (bursts, corrections, edits). */
 export const QUIET_MINUTES = 3;
+/** A project's pinned notes an email's plan follows, and how much of each. */
+const RULES_PER_PROJECT = 10;
+const RULE_TEXT = 300;
 /** Machine mail about these topics skips the wait. */
 const URGENT_TOPICS = ['account_risk', 'security'];
 const OPEN_TASKS_PER_PROJECT = 40;
@@ -41,6 +48,36 @@ const RECENT_DAYS = 14;
 const RECENTLY_DONE_PER_PROJECT = 10;
 /** The team list stays small: the people and agents work can go to, not everyone who ever joined. */
 const TEAM_LIMIT = 100;
+/** What waits on the conversation, the people on it and each project's sections: a plan rarely needs more. */
+const WAITING_LIMIT = 40;
+const WAITING_TEXT = 500;
+/** Why the agent suggested it, which its new version says again for itself. */
+const NOT_SHOWN_WAITING: ReadonlySet<string> = new Set(['evidence', 'addressee', 'addressee_member_id', 'confidence', 'replaces_item_id']);
+const PEOPLE_LIMIT = 25;
+const SECTIONS_PER_PROJECT = 40;
+/** What people chose lately: enough to see a pattern, on the few projects the conversation is about. */
+const CHOICES = 20;
+const CHOICE_PROJECTS = 3;
+const CHOICE_TEXT = 120;
+
+/** A suggestion's own words, whatever its type calls them. */
+const nameOf = (payload: Row) => payload.title ?? payload.name ?? payload.what ?? payload.question ?? null;
+
+/** A suggestion a person settled: what the agent said, and what they made of it. */
+function choiceOf(item: Row): Row {
+  const payload = (item.payload ?? {}) as Row;
+  // An update_task's own fields sit under changes.
+  const chosen = { ...payload, ...((payload.changes ?? {}) as Row) };
+  const suggested = (((item.result ?? {}) as Row).suggested ?? {}) as Row;
+  const short = (value: unknown) => (typeof value === 'string' && value.length > CHOICE_TEXT ? `${value.slice(0, CHOICE_TEXT)}...` : value ?? null);
+  const changed = Object.entries(suggested).map(([field, from]) => ({ field, suggested: short(from), chosen: short(chosen[field]) }));
+  return {
+    type: item.type,
+    title: short(suggested.title ?? nameOf(payload)),
+    choice: item.state === 'dismissed' ? 'left_out' : 'approved',
+    ...(changed.length ? { changed } : {}),
+  };
+}
 
 async function rows<T = Row>(query: PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
   const { data, error } = await query;
@@ -71,19 +108,21 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
   const ownCreated = new Set(ownLinks.filter((l) => l.relation === 'created').map((l) => l.task_id));
 
   // Every message of the conversation, not only those the bounded read kept.
-  const conversationMessageIds = (await rows<{ id: string }>(comms(supabase).from('messages').select('id').eq('thread_id', conversationId))).map((m) => m.id);
-  const [conversation, plans, allPoints, allReminders] = await Promise.all([
+  const conversationMessageIds = (await rows<{ id: string }>(comms(supabase).from('messages').select('id').eq('thread_id', conversationId)
+    .order('received_at', { ascending: false }))).map((m) => m.id);
+  const [conversation, plans, allPoints, allReminders, people] = await Promise.all([
     rows<Row>(comms(supabase).from('conversations').select('muted_at').eq('id', conversationId)),
     rows<Row>(comms(supabase).from('plans').select('id, message_id, mode, status, summary, created_at').eq('conversation_id', conversationId).eq('mode', 'live').order('created_at')),
     rows<Row>(comms(supabase).from('reply_points').select('id, who, what, kind, project_id, by_when, urgent, to_agent, created_at').eq('conversation_id', conversationId).eq('state', 'open').order('created_at')),
     rows<Row>(supabase.from('reminders').select('id, title, remind_on, status, task_id, project_id, source_message_id')
       .eq('status', 'open').is('deleted_at', null)
       .in('source_message_id', conversationMessageIds)),
+    outsidePeople(supabase, conversationMessageIds),
   ]);
   const points = allPoints.filter(inReach);
   const reminders = allReminders.filter(inReach);
   const planItems = (plans.length
-    ? await rows<Row>(comms(supabase).from('plan_items').select('id, plan_id, type, intent, project_id, task_id, decision, state, payload, resolved_by, result')
+    ? await rows<Row>(comms(supabase).from('plan_items').select('id, plan_id, position, type, intent, project_id, task_id, decision, state, payload, resolved_by, result')
       .in('plan_id', plans.map((p) => p.id as string)).order('position'))
     : []).filter(inReach);
   // A person sent this message back: it is New again after a live plan of
@@ -98,6 +137,9 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
     : null;
   const sentBack = ownPlans.length > 0
     && (!lastAnswer || Date.parse(lastAnswer.created_at) < Math.max(...ownPlans.map((p) => Date.parse(p.created_at as string))));
+  const waiting = plans.flatMap((plan) => planItems
+    .filter((i) => i.plan_id === plan.id && i.type !== 'ask' && (i.state === 'pending' || i.state === 'accepting'))
+    .map((item) => ({ item, plan }))).slice(-WAITING_LIMIT);
   const itemTaskIds = [...new Set(planItems.map((i) => i.task_id as string | null).filter((id): id is string => !!id))];
   const liveItemTasks = itemTaskIds.length
     ? new Set((await rows<{ id: string }>(supabase.from('tasks').select('id').in('id', itemTaskIds).is('deleted_at', null))).map((t) => t.id))
@@ -114,7 +156,17 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
   // Each project's own reads, side by side, so one busy project cannot crowd the others out.
   const perProject = <T>(read: (projectId: string) => PromiseLike<{ data: unknown; error: unknown }>) =>
     Promise.all(projectIds.map((projectId) => rows<T>(read(projectId)))).then((lists) => lists.flat());
-  const [projectRows, taskRows, doneRows, recentItems, team, zone] = await Promise.all([
+  // The projects the conversation is on, else the ones it could go on.
+  const filedIds = ((detail.projects ?? []) as { id: string }[]).map((p) => p.id).filter((id) => projectIds.includes(id));
+  const choiceProjects = (filedIds.length ? filedIds : projectIds).slice(0, CHOICE_PROJECTS);
+  const chosenBy = () => {
+    // Settled by a person: an agent settling its own says nothing about what people want.
+    const query = comms(supabase).from('plan_items').select('type, project_id, state, payload, result, resolver:team_members!plan_items_resolved_by_fkey!inner(role)')
+      .in('project_id', choiceProjects).eq('mode', 'live').in('state', ['accepted', 'dismissed']).neq('type', 'ask').neq('resolver.role', 'agent');
+    // A personal agent learns from its own person's choices alone.
+    return (narrow ? query.eq('resolved_by', actingForOf(access!)!) : query).order('resolved_at', { ascending: false }).limit(CHOICES);
+  };
+  const [projectRows, taskRows, doneRows, recentItems, team, zone, sectionRows, choiceRows, ruleRows] = await Promise.all([
     projectIds.length ? rows<Row>(supabase.from('projects').select('id, name, status, archived_at').in('id', projectIds).is('deleted_at', null)) : [],
     // Top-level tasks only: subtasks come under their parent, below, so a
     // task split into many cannot crowd the others out.
@@ -132,6 +184,12 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
     rows<{ id: string; name: string }>(supabase.from('team_members').select('id, name').eq('status', 'active').neq('role', 'guest')
       .order('name').limit(TEAM_LIMIT)),
     workspaceZone(supabase),
+    perProject<Row>((projectId) => supabase.from('initiatives').select('id, project_id, name')
+      .eq('project_id', projectId).is('deleted_at', null).neq('status', 'done').order('sort_order').order('created_at').limit(SECTIONS_PER_PROJECT)),
+    choiceProjects.length ? rows<Row>(chosenBy()) : [],
+    // What people pinned to the project, the habits they said yes to included: these are rules.
+    perProject<{ project_id: string; content: string }>((projectId) => supabase.from('project_context').select('project_id, content')
+      .eq('project_id', projectId).eq('is_active', true).eq('pinned', true).order('created_at', { ascending: false }).limit(RULES_PER_PROJECT)),
   ]);
   // Each open task's open subtasks, in order.
   const parentIds = taskRows.filter((t) => !ownCreated.has(t.id as string)).map((t) => t.id as string);
@@ -149,7 +207,7 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
     project_id: item.project_id,
     task_id: item.task_id,
     state: item.state,
-    title: ((item.payload ?? {}) as Row).title ?? ((item.payload ?? {}) as Row).what ?? ((item.payload ?? {}) as Row).question ?? null,
+    title: nameOf((item.payload ?? {}) as Row),
   });
   // Said only when true, so every other item reads as before.
   const earlier = (item: Row) => ({
@@ -207,9 +265,27 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
         items: planItems.filter((i) => i.plan_id === p.id).map(earlier),
         ...(sentBack && p.message_id === message.id && p.status !== 'applying' ? { superseded: true } : {}),
       })),
+      // Waiting for a person's OK, from any of its messages, oldest first. A new plan names these ids: replaces_item_id on the
+      // item that takes one's place, withdraw_item_ids for one that no longer holds. Never suggest one again.
+      waiting: waiting.map(({ item, plan }) => {
+        const { parent_item: parentItem, ...payload } = (item.payload ?? {}) as Row;
+        const details: Row = Object.fromEntries(Object.entries(payload).filter(([key]) => !NOT_SHOWN_WAITING.has(key)));
+        const parent = typeof parentItem === 'number' ? planItems.find((i) => i.plan_id === plan.id && i.position === parentItem) : null;
+        const description = details.description as string | undefined;
+        return {
+          ...details,
+          id: item.id, message_id: plan.message_id, type: item.type, intent: item.intent,
+          // A piece of another suggestion: that one's id.
+          ...(parent ? { under_item_id: parent.id } : {}),
+          ...(description && description.length > WAITING_TEXT ? { description: `${description.slice(0, WAITING_TEXT)}...` } : {}),
+        };
+      }),
+      // Replies a person owes, each with its id: settled_reply_ids closes one that no longer needs an answer.
       reply_owed: points,
       open_question: planItems.find((i) => i.type === 'ask' && i.state === 'pending') ? brief(planItems.find((i) => i.type === 'ask' && i.state === 'pending')!) : null,
       reminders: reminders.filter((r) => mode === 'live' || r.source_message_id !== message.id),
+      // Everyone on it from outside the team; contact_id is null for somebody not in Contacts yet.
+      people,
     },
     // Who a new task can be suggested for (suggested_assignee_id): a person adding it gives it to them.
     team: team.map((member) => ({ id: member.id, name: member.name })),
@@ -224,13 +300,45 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
           subtasks: subtaskRows.filter((s) => s.parent_task_id === t.id && !ownCreated.has(s.id as string)).slice(0, SUBTASKS_PER_TASK)
             .map((s) => ({ id: s.id, title: s.title, status: s.status, due_date: s.due_date })),
         })),
+      // The sections a new task can go in (section_id).
+      sections: sectionRows.filter((section) => section.project_id === project.id).map((section) => ({ id: section.id, name: section.name })),
+      // Pinned to the project by its people: follow these.
+      rules: ruleRows.filter((rule) => rule.project_id === project.id).map((rule) => (rule.content.length > RULE_TEXT ? `${rule.content.slice(0, RULE_TEXT)}...` : rule.content)),
       // Finished in the last RECENT_DAYS, newest first: not to be suggested again.
       recently_done: doneRows.filter((t) => t.project_id === project.id).map((t) => ({ id: t.id, title: t.title, completed_at: t.completed_at })),
       // What triage did on it lately, from any conversation and channel.
       recent: recentItems.filter((i) => (!narrow || i.conversation_id === conversationId) && i.project_id === project.id && (mode === 'live' || i.conversation_id !== conversationId || !ownCreated.has(i.task_id as string)))
         .slice(0, 20).map((i) => ({ ...brief(i), conversation_id: i.conversation_id, created_at: i.created_at })),
     })),
+    // What people did with the latest suggestions on the conversation's projects, newest first.
+    recent_choices: {
+      note: 'One-offs, not rules: each was one person\'s choice on one suggestion. Quiet background, never something to mention or to ask about.',
+      choices: choiceRows.map((item) => ({ project_id: item.project_id, ...choiceOf(item) })),
+    },
   };
+}
+
+/** Everyone on these messages (newest first) from outside the team, and the contact they are, if any. */
+async function outsidePeople(supabase: SupabaseClient, messageIds: string[]): Promise<Row[]> {
+  if (!messageIds.length) return [];
+  const [participants, originals, own] = await Promise.all([
+    rows<{ message_id: string; address: string; name: string }>(comms(supabase).from('participants').select('message_id, address, name')
+      .in('message_id', messageIds).in('kind', ['from', 'to', 'cc', 'attendee']).order('position').limit(1000)),
+    // Whoever wrote what a teammate forwarded is on it too, never as a participant.
+    rows<{ original_from_address: string; original_from_name: string | null }>(comms(supabase).from('messages').select('original_from_address, original_from_name')
+      .in('id', messageIds).not('original_from_address', 'is', null).limit(PEOPLE_LIMIT)),
+    ownAddresses(supabase),
+  ]);
+  const names = new Map<string, string>();
+  for (const { address, name } of [...originals.map((row) => ({ address: row.original_from_address, name: row.original_from_name ?? '' })), ...participants.sort((a, b) => messageIds.indexOf(a.message_id) - messageIds.indexOf(b.message_id))]) {
+    if (!own.has(address) && !names.get(address)) names.set(address, name);
+  }
+  const shown = [...names].slice(0, PEOPLE_LIMIT);
+  if (!shown.length) return [];
+  const contacts = await rows<{ contact_id: string; email: string }>(supabase.from('contact_emails').select('contact_id, email, contact:contacts!inner(id)')
+    .in('email', shown.map(([address]) => address)).is('contact.deleted_at', null));
+  const contactOf = new Map(contacts.map((row) => [row.email, row.contact_id]));
+  return shown.map(([address, name]) => ({ address, name, contact_id: contactOf.get(address) ?? null }));
 }
 
 /** Inboxes by triage mode, among those given. */
@@ -242,8 +350,9 @@ export async function inboxModes(supabase: SupabaseClient, inboxIds: string[]): 
 
 /**
  * What a triage job works through, oldest first. plans: new messages in plan
- * inboxes whose conversation has been quiet for QUIET_MINUTES (urgent machine
- * mail and meetings at once), in conversations nobody muted. shadow: messages in shadow
+ * inboxes whose conversation has been quiet for QUIET_MINUTES (at once: urgent
+ * machine mail, meetings, and mail a person sent back or answered), in
+ * conversations nobody muted. shadow: messages in shadow
  * inboxes the old triage already handled, with no shadow plan yet, from the
  * last 14 days.
  */
@@ -296,8 +405,9 @@ async function readyToPlan(supabase: SupabaseClient, inboxIds: string[], wanted:
   const ready = candidates.filter((m) => {
     const conversation = byId.get(m.thread_id as string);
     if (!conversation || conversation.muted_at) return false;
-    // A meeting arrives whole (one package), so it never waits for its conversation to go quiet.
-    const urgent = m.channel === 'meeting' || (m.kind === 'notification' && URGENT_TOPICS.includes(m.topic as string));
+    // A meeting arrives whole (one package), so it never waits for its conversation to go quiet. Nor does
+    // one a person sent back or answered (requeued_at): they are waiting for the plan.
+    const urgent = m.channel === 'meeting' || !!m.requeued_at || (m.kind === 'notification' && URGENT_TOPICS.includes(m.topic as string));
     return urgent || !conversation.last_message_at || Date.parse(conversation.last_message_at) <= quietBefore;
   });
   return (await filterAssistantMail(supabase, access, ready, m => m.thread_id)).slice(0, limit);

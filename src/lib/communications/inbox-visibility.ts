@@ -24,7 +24,10 @@ import { comms } from '@/lib/communications/db';
  *   (derived here, never copied into inbox_access, so leaving ends it).
  * - An agent acting for a person (a personal agent: access.principal_id) reads
  *   only that person's own personal inboxes it was shared with ("Sort my
- *   inbox"), never a shared inbox, so it never reads more than its person.
+ *   inbox"), never a shared inbox, so it never reads more than its person. A
+ *   company agent acting for a person reads the inbox of the one conversation
+ *   that person asked it about (access.asked_conversation, already checked for
+ *   both of them), and of it only that conversation (assistant-mail.ts).
  */
 
 export interface InboxReadRow {
@@ -54,15 +57,23 @@ export interface InboxReader {
   granted: ReadonlySet<string>;
   /** A personal agent: only this person's personal inboxes it was granted. */
   onlyOwnedBy?: string | null;
+  /** Acting for a person: the inbox of the one conversation they asked about. */
+  asked?: string | null;
 }
 
 /** The person whose own inboxes alone an agent acting for them may reach, or null. */
 export const actingForOf = (access: AccessContext): string | null => (access.role === 'agent' && access.principal_id ? access.principal_id : null);
 
+/** The inbox of the one conversation a person asked about, to read, and to act on when both of them may. */
+export const askedInboxOf = (access: AccessContext): { reads: string | null; triages: string | null } => {
+  const asked = access.asked_conversation;
+  return { reads: asked?.inbox_id ?? null, triages: asked?.triage ? asked.inbox_id : null };
+};
+
 /** The one rule, as a pure function. */
 export function readsInbox(inbox: InboxReadRow, reader: InboxReader): boolean {
   if (!reader.moduleOn) return false;
-  if (reader.onlyOwnedBy) return inbox.owner_member_id === reader.onlyOwnedBy && reader.granted.has(inbox.id);
+  if (reader.onlyOwnedBy) return reader.asked === inbox.id || inbox.owner_member_id === reader.onlyOwnedBy && reader.granted.has(inbox.id);
   if (!inbox.owner_member_id) return (reader.granted.has(inbox.id) && (reader.sharedGrants || reader.manage)) || (!!reader.manageReadsShared && reader.manage);
   return inbox.owner_member_id === reader.memberId
     || reader.granted.has(inbox.id)
@@ -262,6 +273,7 @@ export async function inboxReader(db: SupabaseClient, memberId: string, access: 
     manageReadsShared: !applied,
     granted,
     onlyOwnedBy: actingForOf(access),
+    asked: askedInboxOf(access).reads,
   };
 }
 
@@ -299,11 +311,13 @@ export interface InboxTriager {
   handles?: ReadonlySet<string>;
   /** A personal agent: only this person's personal inboxes it was granted. */
   onlyOwnedBy?: string | null;
+  /** Acting for a person: the inbox of the one conversation they asked about. */
+  asked?: string | null;
 }
 
 export function triagesInbox(inbox: InboxReadRow, triager: InboxTriager): boolean {
   if (!triager.moduleOn) return false;
-  if (triager.onlyOwnedBy) return inbox.owner_member_id === triager.onlyOwnedBy && triager.granted.has(inbox.id) && triager.triage;
+  if (triager.onlyOwnedBy) return triager.asked === inbox.id || inbox.owner_member_id === triager.onlyOwnedBy && triager.granted.has(inbox.id) && triager.triage;
   if (!inbox.owner_member_id) return triager.manage || triager.triage || !!triager.handles?.has(inbox.id);
   if (inbox.owner_member_id === triager.memberId) return triager.personal;
   return triager.granted.has(inbox.id) && triager.triage;
@@ -320,6 +334,7 @@ export async function inboxTriager(db: SupabaseClient, memberId: string, access:
     // Whoever triages or manages acts on every shared inbox they read; only someone without either needs their handler roles.
     ...await inboxLinks(db, memberId, { personId: actingForOf(access), handles: !(hasPermission(access, 'inbound_email.manage', channel) || hasPermission(access, 'inbound_email.triage', channel)) }),
     onlyOwnedBy: actingForOf(access),
+    asked: askedInboxOf(access).triages,
   };
 }
 

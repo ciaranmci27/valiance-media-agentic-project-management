@@ -233,6 +233,17 @@ export interface AccessContext {
    * holds an agent acting for a guest to what the guest may see.
    */
   principal_role?: TeamRole;
+  /**
+   * With principal_id, on one request of a company agent: the one email
+   * conversation this person asked it about in the app's chat, in a shared
+   * inbox both may read (lib/api/act-for-inbox.ts). triage: both may act on it.
+   */
+  asked_conversation?: { id: string; inbox_id: string; triage: boolean };
+  /**
+   * With principal_id: the Inbox permissions the agent itself holds. They open
+   * nothing: MCP offers the tools for the conversation asked about by them.
+   */
+  asked_mail?: PermissionKey[];
 }
 
 export const EMPTY_ACCESS_CONTEXT: AccessContext | null = null;

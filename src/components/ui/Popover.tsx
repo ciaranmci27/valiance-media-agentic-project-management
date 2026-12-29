@@ -1,15 +1,22 @@
 'use client';
 
 import { useOverlayHost } from './OverlayScope';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 interface PopoverProps {
   /** Ref to the trigger element the menu anchors to. Read inside effects, never during render. */
   anchorRef: { readonly current: HTMLElement | null };
   open: boolean;
-  /** Read-only help can use the same placement and dismissal as a menu. */
-  role?: 'menu' | 'tooltip';
+  /**
+   * Read-only help can use the same placement and dismissal as a menu. A
+   * dialog takes the focus when it opens, keeps Tab inside, and finds its
+   * place again when what it loads changes its height; the caller gives the
+   * focus back on close.
+   */
+  role?: 'menu' | 'tooltip' | 'dialog';
+  /** What a dialog is called. */
+  label?: string;
   onClose: () => void;
   /** Horizontal alignment relative to the anchor. */
   align?: 'start' | 'end';
@@ -42,6 +49,7 @@ export function Popover({
   anchorRef,
   open,
   role = 'menu',
+  label,
   onClose,
   align = 'end',
   width = 256,
@@ -102,6 +110,26 @@ export function Popover({
     if (mounted) place();
   }, [mounted, place]);
 
+  const dialog = role === 'dialog';
+  useEffect(() => {
+    const menu = menuRef.current;
+    if (!mounted || !dialog || !menu) return;
+    menu.focus({ preventScroll: true });
+    const resized = new ResizeObserver(() => place());
+    for (const child of menu.children) resized.observe(child);
+    return () => resized.disconnect();
+  }, [mounted, dialog, place]);
+
+  const keepTab = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Tab' || !menuRef.current) return;
+    const stops = [...menuRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled])')];
+    const at = document.activeElement;
+    const [first, last] = [stops[0], stops[stops.length - 1]];
+    if (first && (e.shiftKey ? at !== first && at !== menuRef.current : at !== last)) return;
+    e.preventDefault();
+    (e.shiftKey ? last : first)?.focus();
+  };
+
   useEffect(() => {
     if (!open) return;
     const onPointer = (e: MouseEvent | TouchEvent) => {
@@ -134,7 +162,9 @@ export function Popover({
     <div
       ref={menuRef}
       role={role}
-      className={`fixed z-(--z-popover) overflow-y-auto animate-scaleIn ${className}`}
+      aria-label={label}
+      {...(dialog ? { tabIndex: -1, onKeyDown: keepTab } : {})}
+      className={`fixed z-(--z-popover) ${dialog ? 'outline-none' : ''} overflow-y-auto animate-scaleIn ${className}`}
       style={{
         top: pos.top,
         bottom: pos.bottom,

@@ -1,6 +1,8 @@
 'use client';
 
 import { projectProgress, taskDueWindow } from '@/lib/project-metrics';
+import { taskPlace } from '@/lib/project-sections';
+import { useProjectSectionNames } from '@/components/project-sections/useProjectSectionNames';
 import { Suspense, useState, useMemo, useEffect, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { useApp } from '@/lib/store';
@@ -267,10 +269,11 @@ function DashboardContent() {
   const pipelineTotal = pipelineData.reduce((sum, s) => sum + s.count, 0);
 
   const projectById = useMemo(() => new Map(projects.map(p => [p.id, p])), [projects]);
+  const sectionNames = useProjectSectionNames();
 
-  /** One task line, the same in every list here: status dot, title, project and date, priority. Opens the task in the side panel. */
+  /** One task line, the same in every list here: status dot, title, section, project and date, priority. Opens the task in the side panel. */
   const taskRow = (task: typeof tasks[number], detail?: ReactNode) => {
-    const project = projectById.get(task.project_id);
+    const place = taskPlace(task.initiative_id ? sectionNames.get(task.initiative_id) : null, projectById.get(task.project_id)?.name);
     return (
       <button key={task.id} type="button" onClick={() => openTask(task.id)} className={ROW_CLASS} {...warmTask(task.id)}>
         <span
@@ -279,9 +282,8 @@ function DashboardContent() {
         />
         <span className="min-w-0 flex-1">
           <span className="block text-sm text-zinc-200 truncate">{task.title}</span>
-          <span className="flex items-center gap-1.5 text-xs text-zinc-500 min-w-0">
-            <span className="truncate">{project?.name}</span>
-            {detail && <><span aria-hidden="true">·</span><span className="flex-shrink-0">{detail}</span></>}
+          <span className="block text-xs text-zinc-500 [overflow-wrap:anywhere]">
+            {place}{place && detail && '\u00a0· '}{detail && <span className="whitespace-nowrap">{detail}</span>}
           </span>
         </span>
         <span className="flex-shrink-0"><PriorityBadge priority={task.priority} /></span>

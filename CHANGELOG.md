@@ -9,6 +9,50 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.151 (2026-12-29)
+
+### Added
+
+- **One plan for each email and meeting.** Your assistant keeps one list per conversation. Untick what you don't want, change a date or a person on the line, and approve the rest in one go. A newer email updates the list instead of adding a second one. API: `POST /inbox/threads/{threadId}/approve` and `.../approve/undo`, MCP `approve_inbox_plan` and `undo_approve_inbox_plan`.
+- **Approve from the list.** The "5 to approve" pill opens the plan without opening the email.
+- **Ask about an email.** Ask opens the chat with that email as its subject. Pick any words in an email, notes or a transcript to ask about just those. Ask for a change and the plan changes beside the chat, with Undo. API: `POST /inbox/threads/{threadId}/plan-changes` and `POST /inbox/plan-changes/{id}/undo`, MCP `change_inbox_plan` and `undo_plan_change`.
+- **Make a plan** on an email your assistant hasn't read or thought needed nothing. API: `POST /inbox/threads/{threadId}/plan-now`.
+- **I replied**, for a reply you sent from your own mail. API: `POST /inbox/threads/{threadId}/replied`.
+- Email your assistant should have read and didn't moves to Needs you, and says why.
+- A plan can save somebody as a contact, and put a task in a section of its project.
+- Change an email's project beside its subject and the plan follows, with Undo. API: `POST /inbox/threads/{threadId}/change-project`.
+- Make the same choice three times in a row for a project and your assistant asks once whether to always do it.
+- Undo says when somebody already started on a task, and lets you keep those.
+- Search finds words said in a meeting, and file names. Filter by meetings or attachments.
+- Files show under the email they came with, and open in the app.
+- Give an agent its own Telegram bot: connect as many company bots as you like. The app asks who answers as soon as one connects.
+
+### Changed
+
+- **Mark handled is now Done.** It sets aside what you didn't approve, stays on the email, and can be undone.
+- An email reads as the page itself, with your assistant's card at the end.
+- Warnings about a sender are one small shield, shown only when the sender looks like somebody else and asks for money, bank details, a password or a code.
+- The reply button that opened your mail app is gone: it could not tell which of your accounts to use. Copy the reply your assistant wrote instead.
+- Make a plan and Draft reach a hosted agent at once instead of at its next check.
+- The sign-in, password and invite pages share one simpler card.
+- A task shown outside its project says which section it is in, before the project: My Tasks, Team work, the dashboard, a person's page, search, reminders, agent questions, and the lists you pick a task from. Steps by the same name from one template can be told apart, and a section's name finds its tasks in Team work.
+- Notices about a task name its section, and the one asking for a new date says which piece of work the late step is in.
+- Work started with `notify: false` no longer shows its steps as new. What changes on them afterwards still does.
+- API and MCP: tasks carry `initiative_name`, and `search_tasks` answers with `initiative_id` too.
+- On a phone, the menu is the whole screen in your theme, with larger rows, so it blends into the browser's bars.
+- On a phone, a project's running timer is a smaller card: the clock with Pause and Stop beside it, when it started and Billable under it, then what you are working on and its tasks. Tap when it started to see its times, and one of them to correct it.
+- The dot for a running timer sits right after the project's name in the sidebar.
+- On a phone, the timer line at the top always has a timer with its Pause and Stop, and is the same on every page. With several, a count beside them opens the others, and turns amber when one has run over 8 hours.
+- On a phone, a project's tabs keep their buttons beside the search, and Received and Sent, the file types and the time periods share one full-width row. The line under the project's name is shorter, so less of the screen is empty.
+- An agent more than one chat connection reaches writes first from the bot the person uses, or from the one where it answers. API: `POST /chat/messages` answers `409 choose_connection` only when that leaves no single one.
+- Approving your own assistant's suggestion no longer fails when its key was replaced or the plan is older.
+- Connecting a Telegram bot that is already connected no longer cuts it off.
+
+### Database
+
+- `20261228074326_quiet_starts_and_step_places.sql`
+- `20261228204500_inbox_assistant.sql`
+
 ## 2.0.150 (2026-12-27)
 
 ### Added

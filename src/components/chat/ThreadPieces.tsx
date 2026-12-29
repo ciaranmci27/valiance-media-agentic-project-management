@@ -1,7 +1,8 @@
 'use client';
 
 import { formatDay } from '@/lib/time-format';
-import { noticeParts, type AppChatAgent, type AppChatMessageView } from '@/lib/chat/app-chat';
+import { noticeParts, type AppChatAgent, type AppChatContext, type AppChatMessageView } from '@/lib/chat/app-chat';
+import type { AskEmail } from '@/lib/chat/app-chat-client';
 import { openLink } from '@/lib/panels';
 import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { GroupLabel } from '@/components/ui/GroupLabel';
@@ -9,6 +10,7 @@ import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ICONS } from '@/lib/icons';
 import { unavailableWords } from './chat-ui';
+import { RefIcon } from './RefPicker';
 
 /** The conversation's quiet pieces around the messages (ChatThread): the loading shape, day labels, the New divider, lines the app said, the first look at an agent. */
 
@@ -45,6 +47,26 @@ export function NewDivider() {
       <span className="h-px flex-1 bg-brand-500/50" />
       <span className="text-[11px] font-medium text-brand-300">New</span>
       <span className="h-px flex-1 bg-brand-500/50" />
+    </div>
+  );
+}
+
+/** Above your first message about another email than the one before: which one it is. */
+export function EmailLine({ email }: { email: AppChatContext }) {
+  return (
+    <p className="mb-3 mt-1 flex items-center gap-1.5 text-[11px] text-zinc-400">
+      <RefIcon kind={email.kind} meeting={email.meeting} />
+      <span className="truncate">{email.name}</span>
+    </p>
+  );
+}
+
+/** Before anything is said, with an email open: what the agent has in front of it. What to ask waits above the message box. */
+export function EmailIntro({ email }: { email: AskEmail }) {
+  const what = email.meeting ? email.name : email.from ? `${email.from}’s email` : `“${email.name}”`;
+  return (
+    <div className="flex min-h-full flex-col justify-end pb-2">
+      <p className="text-sm leading-relaxed text-zinc-300 [overflow-wrap:anywhere]">I have {what} open. Ask me about it, or tell me what to change.</p>
     </div>
   );
 }

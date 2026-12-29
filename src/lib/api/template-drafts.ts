@@ -11,7 +11,7 @@ import {
 import type { DayOff, TemplateInput } from '@/lib/template-dates';
 import { accessAllows, accessAllowsProject, resolveMemberAccess } from './access';
 import { callerChannel, type AgentCaller } from './agent-owners';
-import { assistantJobOrigin, checkAssistantJob } from './assistant-jobs';
+import { assistantJobOrigin, checkAssistantJob, decidesForThemself } from './assistant-jobs';
 import { currentActorVia } from './request-context';
 import { ApiError, forbidden, notFound } from './errors';
 import { answerQuestion, expireDueQuestions, requestApproval, type QuestionsContext } from './questions';
@@ -617,8 +617,8 @@ export async function decideDraftForApproval(ctx: QuestionsContext, questionId: 
   if (prepared.errors.length) {
     throw templateErrors(prepared.errors, prepared.errors.some((issue) => issue.code === 'cannot_assign_others') ? 403 : 422);
   }
-  // Approval cannot supply access the originating assistant no longer holds.
-  const assistant = await checkAssistantJob(service, row.proposed_by, row, 'POST',
+  // Approval cannot supply access the originating assistant no longer holds, unless it is their own assistant's draft.
+  const assistant = await decidesForThemself(service, ctx.access, row.proposed_by, row) ? null : await checkAssistantJob(service, row.proposed_by, row, 'POST',
     '/api/v1/task-templates/{id}/drafts', input, row.project_id);
   if (assistant) {
     const own = await prepareRun(service, assistant, row.template_id, input, { draft: source });

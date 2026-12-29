@@ -221,8 +221,8 @@ function AddFlow({ initialProvider, free, onBusy, onAdded }: {
               </>
             ) : (
               <ol className="list-decimal space-y-1 pl-4 text-sm text-zinc-300 marker:text-zinc-500">
-                <li>In Telegram, message @BotFather and send /newbot.</li>
-                <li>Pick a name; BotFather sends you a token.</li>
+                <li>In Telegram, message @BotFather and send /newbot. For a bot you already have, send /mybots and choose it.</li>
+                <li>Copy the bot&apos;s token from BotFather.</li>
                 {kind === 'company' && <li>Add the bot to your groups. To hear every message, send BotFather /setprivacy and choose Disable.</li>}
                 <li>Paste the token below. We do the rest.</li>
               </ol>

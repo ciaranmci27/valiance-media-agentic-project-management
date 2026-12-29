@@ -1,46 +1,42 @@
 'use client';
 
-import { ShowMore } from '@/components/ui/ShowMore';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
-import { AlertTriangle, Check, Filter, Inbox as InboxIcon, KeyRound, Mail, MessageSquare, RefreshCw, Search, SearchX, SquareCheck, Video, X } from 'lucide-react';
-import { ICONS } from '@/lib/icons';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AlertTriangle, Check, Filter, Inbox as InboxIcon, Mail, RefreshCw, SearchX, SquareCheck, X } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
 import { useAuth } from '@/lib/auth-context';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
-import { TextInput } from '@/components/ui/inputs/TextInput';
-import { SubNav } from '@/components/ui/Tabs';
-import { FilterButton, FilterOption, FilterSection } from '@/components/ui/FilterButton';
-import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
-import { SelectCheckbox, SelectionBar, useSelectMode } from '@/components/ui/SelectionBar';
+import { SelectionBar, useSelectMode } from '@/components/ui/SelectionBar';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { GroupLabel } from '@/components/ui/GroupLabel';
-import { Avatar } from '@/components/ui/Avatar';
-import { Tooltip } from '@/components/ui/Tooltip';
+import { ShowMore } from '@/components/ui/ShowMore';
 import { toast } from '@/components/ui/Toast';
 import { inboxClient } from '@/lib/communications/inbox-client';
-import { INBOX_TAB_LABELS, inboxDisplayName, OWNERS_READ_PERSONAL_LINE, type InboxFilter, type InboxTab, type InboxThreadSummary, type ThreadHandledUndo } from '@/lib/communications/inbox-types';
-import { CODE_PIN_MINUTES, isInboxFilter, isInboxTab, waitsOnYou } from '@/lib/communications/inbox-view';
+import { inboxDisplayName, OWNERS_READ_PERSONAL_LINE, type InboxFilter, type InboxTab, type InboxThreadList, type InboxThreadSummary, type ThreadHandledResult } from '@/lib/communications/inbox-types';
+import { isInboxFilter, isInboxTab, waitsOnYou } from '@/lib/communications/inbox-view';
 import { rowWaiting } from '@/lib/communications/inbox-optimistic';
-import { changeRows, changeThread, undoRows } from '@/lib/communications/inbox-actions';
-import { CopyValueButton } from '@/components/settings/EmailConnectChecklist';
+import { changeRows, undoRows } from '@/lib/communications/inbox-actions';
 import { sortIssue } from '@/lib/communications/inbox-waiting';
-import { RowStatusPill, formatMeetingTime, rowStatus } from './inbox-badges';
 import { ThreadView } from './ThreadView';
+import { doneToast } from './thread-parts';
 import { appendInboxPage, currentInboxPage, type InboxPage } from './inbox-page';
-import type { InboxLatestCode, InboxThreadList } from '@/lib/communications/inbox-types';
-import { INBOX_PAGE_SIZE, inboxThreadRead, inboxThreadsRead, useIntent } from '@/lib/reads';
+import { InboxRows, InboxRowsLoading } from './list/InboxRows';
+import type { RowHandlers } from './list/InboxRow';
+import { InboxToolbar, type PickOne } from './list/InboxToolbar';
+import { PinnedCode } from './list/PinnedCode';
+import { placeRows, type Placement } from './list/placement';
+import { MORE_PLACES, VIEW_EMPTY, doneWords } from './list/row-words';
+import { INBOX_PAGE_SIZE, inboxThreadsRead } from '@/lib/reads';
 import { answerSeq, beginSeq, loadRead, peekReadBase, readSession, useOptimisticVersion, warmRead, withOptimistic } from '@/lib/query-cache';
 import { SenderRulesManager } from './SenderRulesManager';
 import { InboxEmptyState } from './InboxEmptyState';
 import { useInboxUpdates } from './use-inbox-updates';
-import { formatAgo, formatFull } from '@/lib/time-format';
 
 const PAGE_SIZE = INBOX_PAGE_SIZE;
 /** The most a quiet refresh re-reads at once (the route's cap). */
 const MAX_REFRESH = 1000;
+const NO_ROWS: InboxThreadSummary[] = [];
 /** Where the Owners-read line was dismissed, in this browser. */
 const OWNERS_READ_SEEN = 'pm:inbox:owners-read-seen';
 
@@ -73,30 +69,8 @@ export interface InboxLink {
   task?: string | null;
 }
 
-/** The views a person switches between (SubNav); FYI, Codes and every email are places in the filter. */
-const NAV_VIEWS = ['all', 'updates', 'ignored'] as const satisfies readonly InboxTab[];
-const MORE_PLACES = ['fyi', 'codes', 'everything'] as const satisfies readonly InboxTab[];
-const PLACE_WORDS: Record<(typeof MORE_PLACES)[number], string> = { fyi: 'FYI', codes: 'Codes', everything: 'All email' };
-/** States to narrow a view to; what waits on you is already the first group. */
-const STATE_FILTERS: { key: InboxFilter; label: string }[] = [
-  { key: 'needs_reply', label: 'Needs reply' },
-  { key: 'new', label: 'New' },
-  { key: 'handled', label: 'Handled' },
-  { key: 'unassigned', label: 'No project' },
-];
-/** What an empty view holds, said in its empty state. */
-const VIEW_EMPTY: Partial<Record<InboxTab, { title: string; description: string }>> = {
-  all: { title: 'Nothing in your Inbox', description: 'New mail from your connected inboxes appears here.' },
-  fyi: { title: 'Nothing in FYI', description: 'Conversations that need nothing from you land here.' },
-  updates: { title: 'No updates', description: 'Automatic mail nobody needs to act on lands here.' },
-  codes: { title: 'No codes', description: 'One-time sign-in and verification codes land here. No agent reads them.' },
-  ignored: { title: 'Nothing filtered', description: 'Pitches, bulk mail and mail your rules filter land here.' },
-  everything: { title: 'No email yet', description: 'Every email, wherever it was sorted.' },
-};
-/** A search result's place, when it is not the Inbox. */
-const PLACE_LABEL: Record<NonNullable<InboxThreadSummary['place']>, string | null> = {
-  all: null, fyi: 'In FYI', updates: 'In Updates', codes: 'In Codes', ignored: 'In Filtered',
-};
+/** The one waiting rule (inbox-view.ts): the sidebar badge, the first group and the bold rows all follow it. */
+const waits = (row: InboxThreadSummary) => waitsOnYou(rowWaiting(row));
 
 const isTyping = (target: EventTarget | null) => {
   const el = target as HTMLElement | null;
@@ -106,22 +80,20 @@ const isTyping = (target: EventTarget | null) => {
 };
 
 /**
- * The Inbox: threads on the left, the selected thread on the right (one pane
- * at a time on phones). What waits on you comes first ("Review first"), by the
- * same rule as the sidebar badge (waitsOnYou), then everything else by date.
+ * The Inbox: conversations on the left, the open one on the right (one pane
+ * at a time on phones). What waits on you comes first ("Needs you"), by the
+ * same rule as the sidebar badge (waitsOnYou), then everything else by date;
+ * one you just finished keeps its place (list/placement.ts).
  * There is no compose, reply, forward or New Email here, by rule.
  */
 export function InboxView({ projectId, embedded = false, emptyState, searchQuery, onClearSearch, link }: InboxViewProps) {
   const { isDemoMode } = useDemo();
   const { projects, visibleProjects, tasks } = useApp();
   const { access } = useAuth();
-  // Rules for one inbox: managing inboxes. Rules for every inbox: receiving setup. The list shows each person their own kind.
+  // Rules for one inbox: managing inboxes. Rules for every inbox: receiving setup.
   const canManageRules = hasPermission(access, 'inbound_email.manage') || hasPermission(access, 'inbound_email.setup');
-  const canRuleEveryInbox = hasPermission(access, 'inbound_email.setup');
   const client = useMemo(() => inboxClient(isDemoMode), [isDemoMode]);
   const [rulesOpen, setRulesOpen] = useState(false);
-  // Pointing at a thread warms it, so it opens with its messages.
-  const intent = useIntent();
 
   const [inboxId, setInboxId] = useState('');
   const [projectFilter, setProjectFilter] = useState(projectId ?? '');
@@ -154,16 +126,8 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
   const savedScroll = useRef(0);
   const restoreScroll = useRef(false);
   const listRef = useRef<HTMLUListElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
   /** The next URL write adds a history entry (a thread opened from the list), so Back closes it. */
   const pushNext = useRef(false);
-  const searchTrigger = useRef<HTMLButtonElement>(null);
-  const closeSearch = () => {
-    setSearchInput('');
-    setSearch('');
-    setSearchOpen(false);
-    requestAnimationFrame(() => searchTrigger.current?.focus());
-  };
 
   useEffect(() => {
     if (!ownersReadKey) return;
@@ -243,7 +207,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
       pushNext.current = false;
       window.history.pushState({ pmInboxThread: selectedId }, '', url.toString());
     } else {
-      // A thread opened from the list and then switched (Mark handled opens the next): Back still closes it.
+      // A thread opened from the list and then switched (a link to another one): Back still closes it.
       const current = window.history.state as { pmInboxThread?: string } | null;
       window.history.replaceState(current?.pmInboxThread && selectedId ? { ...current, pmInboxThread: selectedId } : current, '', url.toString());
     }
@@ -347,32 +311,28 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
   // mailbox or typing in search must not start requests for unseen lists.
   const warmTab = (key: InboxTab) => {
     if (!urlReady || searching || key === tab) return;
-    void warmRead(inboxThreadsRead({ ...listQuery, tab: key, state: key === 'all' ? stateFilter : null }, isDemoMode));
+    void warmRead(inboxThreadsRead({ ...listQuery, tab: key, state: null }, isDemoMode));
   };
 
   // Live updates, one source: realtime and actions both fire the inbox event.
   useInboxUpdates(() => { void load({ mode: 'refresh' }); });
 
-  // A thread acted on (Mark handled, Send back, an answer) moves here in the
+  // A thread acted on (Done, Approve, an answer) changes here in the
   // same frame, on this list's own copy and every page of it, as on every
   // cached read (query-cache.ts optimistic changes).
   const optimisticVersion = useOptimisticVersion();
   const shownList = useMemo(() => currentPage
     ? withOptimistic<InboxThreadList>(listKey, currentPage.data, currentPage.seq)
     : null, [listKey, currentPage, optimisticVersion]); // eslint-disable-line react-hooks/exhaustive-deps -- an optimistic change was added or removed
-  // One rule decides what waits on you: the sidebar badge, this group and bold rows (inbox-view.ts).
-  const waits = useCallback((row: InboxThreadSummary) => waitsOnYou(rowWaiting(row)), []);
-  // What waits on you first, each part in the server's order: a row handled a moment ago (not yet re-read) joins the rest at once.
-  const threads = useMemo(() => {
-    const rows = shownList?.threads ?? [];
-    const waiting = rows.filter(waits);
-    return waiting.length === 0 || waiting.length === rows.length ? rows : [...waiting, ...rows.filter((row) => !waits(row))];
-  }, [shownList?.threads, waits]);
+  // Where each row sits, worked out while rendering from what it was: a finished row keeps its place.
+  const [placed, setPlaced] = useState<Placement | null>(null);
+  const placement = placeRows(placed, { key: listKey, server: currentPage?.data.threads ?? NO_ROWS, shown: shownList?.threads ?? NO_ROWS, waits });
+  if (placement !== placed) setPlaced(placement);
+  const threads = placement.rows;
   const counts = shownList?.counts;
   const total = shownList?.total ?? 0;
   const retry = () => void load(failedRef.current);
 
-  const waitingCount = shownList?.waiting ?? threads.filter(waits).length;
   const ids = useMemo(() => threads.map((t) => t.id), [threads]);
   const select = useSelectMode(ids);
   const exitSelection = select.exit;
@@ -390,16 +350,23 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
     setInboxId(id);
   };
 
-  const projectColor = useCallback((id: string) => projects.find((p) => p.id === id)?.color, [projects]);
+  const projectColor = useMemo(() => {
+    const colors = new Map(projects.map((p) => [p.id, p.color]));
+    return lockedProject ? null : (id: string) => colors.get(id);
+  }, [projects, lockedProject]);
   const projectOptions = useMemo(() => visibleProjects
     .filter((p) => p.status !== 'archived')
     .sort((a, b) => a.name.localeCompare(b.name)), [visibleProjects]);
   // One inbox needs no inbox filter; keep it while one is picked so it can be cleared.
   const showInboxFilter = inboxes.length > 1 || !!inboxId;
-  const morePlace = (MORE_PLACES as readonly InboxTab[]).includes(tab) ? tab : null;
-  const restrictions = Number(!!stateFilter) + Number(!lockedProject && !!projectFilter) + Number(!!inboxId);
-  const activeFilters = restrictions + Number(!!morePlace);
-  const filtersActive = restrictions > 0 || searching || !!taskFilter;
+  const morePlace = (MORE_PLACES as readonly InboxTab[]).includes(tab);
+  const filtersActive = !!stateFilter || (!lockedProject && !!projectFilter) || !!inboxId || searching || !!taskFilter;
+  const clearPicks = () => {
+    setStateFilter(null);
+    if (morePlace) setTab('all');
+    if (!lockedProject) setProjectFilter('');
+    chooseInbox('');
+  };
   const clearFilters = () => {
     onClearSearch?.();
     setStateFilter(null);
@@ -460,131 +427,57 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
     scrollRef.current.scrollTop = savedScroll.current;
   }, [selectedId]);
 
-  const issueFor = useCallback((row: InboxThreadSummary) => isModuleEnabled(access, 'agents') ? sortIssue(inboxes.find(inbox => inbox.id === row.inbox_id)?.sorting_state) : null, [access, inboxes]);
-  const agentOf = useCallback((row: InboxThreadSummary) => inboxes.find((inbox) => inbox.id === row.inbox_id)?.handler?.name ?? 'the agent', [inboxes]);
+  // Why nobody sorts a row's inbox, by inbox: one answer per inbox, so a row renders only when its own changes.
+  const issueOf = useMemo(() => {
+    const issues = new Map(isModuleEnabled(access, 'agents') ? inboxes.map((inbox) => [inbox.id, sortIssue(inbox.sorting_state)]) : []);
+    return (row: InboxThreadSummary) => issues.get(row.inbox_id) ?? null;
+  }, [access, inboxes]);
 
-  /** The thread to open after one is handled: the next that waits on you after it, else the next row, else none. */
-  const nextAfter = useCallback((id: string): string | null => {
-    const index = ids.indexOf(id);
-    if (index < 0) return null;
-    const rest = [...threads.slice(index + 1), ...threads.slice(0, index)];
-    return (rest.find((row) => waits(row)) ?? threads[index + 1] ?? threads[index - 1])?.id ?? null;
-  }, [ids, threads, waits]);
-  const advanceFrom = useCallback((id: string) => {
-    if (selectedId !== id) return;
-    const next = nextAfter(id);
-    setFocusMessageId(null);
-    setSelectedId((current) => current === id ? next : current);
-  }, [selectedId, nextAfter]);
-
-  // ── Acting on rows: at once on every read, the write behind, Undo on the toast ──
-
-  const markHandled = useCallback(async (rows: InboxThreadSummary[]) => {
-    const acting = rows.filter((row) => row.can_triage !== false);
+  /** Done, on one row or every ticked one: at once on every read, the write behind, one Undo for all of it. */
+  const finish = useCallback(async (rows: InboxThreadSummary[]) => {
+    // One that is done already has nothing to finish; a draft or a question can still wait on it.
+    const acting = rows.filter((row) => row.can_triage !== false && (!row.reviewed || waits(row)));
     if (acting.length === 0) return;
-    const advance = acting.some((row) => row.id === selectedId) ? selectedId : null;
-    if (advance) advanceFrom(advance);
-    let receipts: { id: string; undo: ThreadHandledUndo | undefined }[] = [];
     try {
       const { result, moves } = await changeRows(isDemoMode, acting, { kind: 'handled', at: new Date().toISOString(), by: null }, async () => {
         const settled = await Promise.allSettled(acting.map((row) => client.markHandled(row.id)));
-        const failed = settled.filter((outcome) => outcome.status === 'rejected');
-        if (failed.length === acting.length) throw (failed[0] as PromiseRejectedResult).reason;
-        return settled.map((outcome, i) => ({ id: acting[i].id, ok: outcome.status === 'fulfilled', undo: outcome.status === 'fulfilled' ? outcome.value.undo : undefined }));
+        const done = settled.flatMap((outcome, i): { id: string; answer: ThreadHandledResult }[] => (outcome.status === 'fulfilled' ? [{ id: acting[i].id, answer: outcome.value }] : []));
+        if (done.length === 0) throw (settled[0] as PromiseRejectedResult).reason;
+        return done;
       });
-      receipts = result.filter((r) => r.ok);
-      const failed = result.length - receipts.length;
-      const word = receipts.length === 1 ? 'Marked handled' : `Marked ${receipts.length} handled`;
-      toast(failed ? 'info' : 'success', failed ? `${word}. ${failed} could not be marked; try again.` : word, {
+      const failed = acting.length - result.length;
+      const words = result.length === 1 ? doneToast(result[0].answer) : doneWords(result.length, result.reduce((sum, { answer }) => sum + (answer.suggestions_left ?? 0), 0));
+      toast(failed ? 'info' : 'success', failed ? `${words}. ${failed} didn’t go through. Try again.` : words, {
         action: {
           label: 'Undo',
           onClick: () => {
-            const done = new Set(receipts.map((r) => r.id));
-            void undoRows(isDemoMode, moves.filter((move) => done.has(move.threadId)), () => Promise.all(receipts
-              .filter((r) => r.undo)
-              .map((r) => client.undoHandled(r.id, r.undo!))))
-              .catch((err) => toast('error', err instanceof Error ? err.message : 'Could not undo it'));
+            const ids = new Set(result.map(({ id }) => id));
+            void undoRows(isDemoMode, moves.filter((move) => ids.has(move.threadId)), () => Promise.all(result
+              .flatMap(({ id, answer }) => (answer.undo ? [client.undoHandled(id, answer.undo)] : []))))
+              .catch((err) => toast('error', err instanceof Error && err.message ? err.message : 'Could not undo it'));
           },
         },
       });
     } catch (err) {
-      toast('error', err instanceof Error && err.message ? err.message : 'Could not mark it handled');
-    }
-  }, [client, isDemoMode, selectedId, advanceFrom]);
-
-  const sendBack = useCallback(async (rows: InboxThreadSummary[]) => {
-    const acting = rows.filter((row) => row.can_triage !== false && !row.has_new);
-    if (acting.length === 0) return;
-    if (acting.some(issueFor)) {
-      toast('info', 'Nothing sent back. Open the affected thread to check its sorting settings first.');
-      return;
-    }
-    const agents = [...new Set(acting.map(agentOf))];
-    const to = agents.length === 1 ? agents[0] : 'their agents';
-    try {
-      const { result } = await changeRows(isDemoMode, acting, { kind: 'send_back', messageId: null }, async () => {
-        const settled = await Promise.allSettled(acting.map((row) => client.sendBack(row.id, null)));
-        const failed = settled.filter((outcome) => outcome.status === 'rejected');
-        if (failed.length === acting.length) throw (failed[0] as PromiseRejectedResult).reason;
-        return failed.length;
-      });
-      const sent = acting.length - result;
-      toast(result ? 'info' : 'success', `${sent === 1 ? 'Sent back' : `Sent ${sent} back`} to ${to}. Waiting for a new plan.${result ? ` ${result} could not be sent.` : ''}`);
-    } catch (err) {
-      toast('error', err instanceof Error && err.message ? err.message : 'Could not send it back');
-    }
-  }, [client, isDemoMode, agentOf, issueFor]);
-
-  /** A filtered thread back to the Inbox: the agent reads its newest filtered email in full, and its sender always from now on. */
-  const moveToInbox = useCallback(async (row: InboxThreadSummary) => {
-    try {
-      const detail = await loadRead(inboxThreadRead(row.id, isDemoMode));
-      const filtered = [...detail.messages].reverse().find((message) => message.status === 'ignored');
-      if (!filtered) return;
-      await changeThread(isDemoMode, detail, { kind: 'send_back', messageId: filtered.id }, () => client.moveToInbox(row.id, filtered.id));
-      toast('success', 'Moved to the Inbox.');
-    } catch (err) {
-      toast('error', err instanceof Error && err.message ? err.message : 'Could not move it to the Inbox');
+      toast('error', err instanceof Error && err.message ? err.message : 'Could not mark it done');
     }
   }, [client, isDemoMode]);
+  const finishChosen = () => {
+    void finish(threads.filter((row) => select.isSelected(row.id)));
+    select.exit();
+  };
 
-  /** Mail from this sender goes straight to Filtered from now on; Undo switches the rule off. */
-  const alwaysFilter = useCallback(async (row: InboxThreadSummary) => {
-    const address = row.sender?.address;
-    if (!address) return;
-    try {
-      const { rule } = await client.createSenderRule({
-        match_kind: 'address', match_value: address, topic: null, action: 'ignore', reason: 'Filtered from the Inbox list.',
-        ...(canRuleEveryInbox ? {} : { scope: 'inbox' as const, inbox_id: row.inbox_id }),
-      });
-      toast('success', `Mail from ${address} goes to Filtered from now on.`, {
-        action: {
-          label: 'Undo',
-          onClick: () => void client.updateSenderRule(rule.id, { enabled: false })
-            .then(() => toast('success', `Mail from ${address} reaches the Inbox again`))
-            .catch((err) => toast('error', err instanceof Error ? err.message : 'Could not undo it')),
-        },
-      });
-    } catch (err) {
-      toast('error', err instanceof Error && err.message ? err.message : 'Could not make the rule');
-    }
-  }, [client, canRuleEveryInbox]);
+  // What the rows call: the same functions for the list's whole life, always reading what is on screen now.
+  const now = useRef({ threads, select, selectThread, finish });
+  useLayoutEffect(() => { now.current = { threads, select, selectThread, finish }; });
+  const [on] = useState<RowHandlers>(() => ({
+    open: (id) => now.current.selectThread(id),
+    done: (id) => void now.current.finish(now.current.threads.filter((row) => row.id === id)),
+    toggle: (id, range) => now.current.select.toggle(id, range),
+    startWith: (id) => { now.current.select.start(); now.current.select.toggle(id); },
+  }));
 
-  const rowActions = useCallback((row: InboxThreadSummary): RowAction[] => {
-    if (row.can_triage === false) return [];
-    const agent = agentOf(row);
-    return [
-      ...(row.state !== 'handled' || waits(row) ? [{ label: 'Mark handled', icon: <Check size={14} aria-hidden="true" />, onClick: () => void markHandled([row]) }] : []),
-      ...(row.place === 'ignored' && !row.meeting
-        ? [{ label: 'Move to Inbox', icon: <InboxIcon size={14} aria-hidden="true" />, onClick: () => void moveToInbox(row) }]
-        : !row.has_new && !issueFor(row) ? [{ label: `Send back to ${agent}`, icon: <ICONS.sendBack size={14} aria-hidden="true" />, onClick: () => void sendBack([row]) }] : []),
-      ...(canManageRules && !isDemoMode && !row.meeting && row.sender?.address && row.place !== 'ignored'
-        ? [{ label: 'Always filter this sender', icon: <Filter size={14} aria-hidden="true" />, onClick: () => void alwaysFilter(row), divider: true }]
-        : []),
-    ];
-  }, [agentOf, issueFor, waits, markHandled, moveToInbox, sendBack, canManageRules, isDemoMode, alwaysFilter]);
-
-  // ── Keyboard: J/K or the arrows move, Enter opens, E marks handled, X selects, Escape clears ──
+  // ── Keyboard: J/K or the arrows move, Enter opens, E is Done, X selects, Escape clears ──
 
   const focusRow = useCallback((index: number) => {
     const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('[data-row-open]');
@@ -618,7 +511,8 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
         const row = threads[at] ?? threads.find((t) => t.id === selectedId);
         if (!row) return;
         event.preventDefault();
-        void markHandled(select.active && select.chosen.length ? threads.filter((t) => select.isSelected(t.id)) : [row]);
+        if (select.active && select.chosen.length) finishChosen();
+        else void finish([row]);
       } else if (key === 'x') {
         const row = threads[current];
         if (!row) return;
@@ -631,113 +525,37 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const rowKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
-    // Arrow keys stay in the list; the window handler moves focus.
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') event.preventDefault();
-  };
-
   // ── The list ──
 
-  const subNavActive = (NAV_VIEWS as readonly InboxTab[]).includes(tab) ? tab : ('' as InboxTab);
-  const showSearchBox = searchQuery === undefined && (searchOpen || !!searchInput);
-  const toolbarMenu: RowAction[] = [
-    ...(canManageRules && !isDemoMode ? [{ label: 'Mail rules', icon: <Filter size={14} aria-hidden="true" />, onClick: () => setRulesOpen(true), description: 'Who goes straight to Filtered, FYI or always to the agent' }] : []),
-    ...(threads.length ? [{ label: select.active ? 'Done selecting' : 'Select threads', icon: <SquareCheck size={14} aria-hidden="true" />, onClick: () => (select.active ? select.exit() : select.start()), divider: canManageRules && !isDemoMode }] : []),
+  const picks: PickOne[] = [
+    ...(lockedProject ? [] : [{ label: 'Project', value: projectFilter, options: projectOptions, onChange: setProjectFilter }]),
+    ...(showInboxFilter ? [{
+      label: 'Inbox', value: inboxId, onChange: chooseInbox,
+      options: inboxes.map((inbox) => {
+        const name = inboxDisplayName(inbox, access?.member_id);
+        return { id: inbox.id, name: inbox.enabled ? name : `${name} (off)` };
+      }),
+    }] : []),
   ];
-
-  const toolbar = (
-    <div className="flex shrink-0 items-center gap-1 border-b border-white/[0.06] px-1 py-2 max-[360px]:gap-0.5 sm:p-3">
-      {showSearchBox ? (
-        <div className="min-w-0 flex-1">
-          <TextInput
-            ref={searchRef}
-            type="text"
-            inputMode="search"
-            value={searchInput}
-            onChange={setSearchInput}
-            placeholder="Search all email"
-            leftIcon={Search}
-            autoFocus={searchOpen && !searchInput}
-            aria-label="Search subject, sender, project, summary and text, in every view"
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.preventDefault();
-                closeSearch();
-              }
-            }}
-          />
-        </div>
-      ) : (
-        <div className="flex min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&>div]:min-w-max">
-          <SubNav
-            size="sm"
-            label="Views"
-            active={subNavActive}
-            onChange={(key) => { setTab(key); setStateFilter((current) => (key === 'all' ? current : null)); }}
-            items={NAV_VIEWS.map((key) => ({ key, label: INBOX_TAB_LABELS[key], warm: () => warmTab(key) }))}
-          />
-        </div>
-      )}
-      {searchQuery === undefined && (showSearchBox ? (
-        <IconButton label="Close search" icon={<X />} onClick={closeSearch} />
-      ) : (
-        <IconButton ref={searchTrigger} label="Search all email" icon={<Search />} onClick={() => setSearchOpen(true)} />
-      ))}
-      <FilterButton activeCount={activeFilters} onClear={() => { setStateFilter(null); if (morePlace) setTab('all'); if (!lockedProject) setProjectFilter(''); chooseInbox(''); }} iconOnly="toolbar" focusPanel label="Filter email" title="Filter email">
-        <FilterSection label="Show only">
-          {STATE_FILTERS.filter((f) => !(lockedProject && f.key === 'unassigned')).map((f) => (
-            <FilterOption key={f.key} selected={stateFilter === f.key} onToggle={() => setStateFilter(stateFilter === f.key ? null : f.key)}>
-              {f.label}
-              {!!counts?.[f.key] && <span className="tabular-nums text-zinc-500">{counts[f.key]}</span>}
-            </FilterOption>
-          ))}
-        </FilterSection>
-        <FilterSection label="Also in">
-          {MORE_PLACES.map((key) => (
-            <FilterOption key={key} selected={tab === key} onToggle={() => setTab(tab === key ? 'all' : key)}>
-              {PLACE_WORDS[key]}
-              {!!counts?.[key] && <span className="tabular-nums text-zinc-500">{counts[key]}</span>}
-            </FilterOption>
-          ))}
-        </FilterSection>
-        {!lockedProject && projectOptions.length > 0 && (
-          <FilterSection label="Project">
-            <div className="flex max-h-40 w-full flex-wrap gap-1.5 overflow-y-auto">
-              {projectOptions.map((p) => (
-                <FilterOption key={p.id} selected={projectFilter === p.id} onToggle={() => setProjectFilter(projectFilter === p.id ? '' : p.id)}>
-                  {p.name}
-                </FilterOption>
-              ))}
-            </div>
-          </FilterSection>
-        )}
-        {showInboxFilter && (
-          <FilterSection label="Inbox">
-            {inboxes.map((inbox) => {
-              const name = inboxDisplayName(inbox, access?.member_id);
-              return (
-                <FilterOption key={inbox.id} selected={inboxId === inbox.id} onToggle={() => chooseInbox(inboxId === inbox.id ? '' : inbox.id)}>
-                  {inbox.enabled ? name : `${name} (off)`}
-                </FilterOption>
-              );
-            })}
-          </FilterSection>
-        )}
-      </FilterButton>
-      {toolbarMenu.length > 0 && (
-        <Tooltip content="More. Keys: J and K move, Enter opens, E marks handled, X selects, ? lists them all">
-          <RowActionsMenu actions={toolbarMenu} triggerClassName="inline-flex h-8 w-8 items-center justify-center" label="More inbox actions" icon={<ICONS.more size={16} aria-hidden="true" />} />
-        </Tooltip>
-      )}
-    </div>
-  );
-
-  const showGroups = waitingCount > 0 && !stateFilter;
-  const firstOther = showGroups ? threads.findIndex((row) => !waits(row)) : -1;
+  const setsRules = canManageRules && !isDemoMode;
 
   const list = (
     <div className="flex h-full min-h-0 flex-col">
-      {toolbar}
+      <InboxToolbar
+        tab={tab}
+        onTab={(key) => { setTab(key); setStateFilter(null); }}
+        onWarmTab={warmTab}
+        filter={stateFilter}
+        onFilter={setStateFilter}
+        onClearFilters={clearPicks}
+        counts={counts}
+        inProject={!!lockedProject}
+        picks={picks}
+        search={searchQuery === undefined ? { text: searchInput, onChange: setSearchInput, open: searchOpen, onOpen: setSearchOpen } : null}
+        selecting={threads.length ? select.active : null}
+        onSelect={() => (select.active ? select.exit() : select.start())}
+        onRules={setsRules ? () => setRulesOpen(true) : null}
+      />
 
       {/* The one task this list is narrowed to, shaped like a field: cleared with its X. */}
       {taskFilter && (
@@ -770,35 +588,21 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto" aria-busy={loading}>
         {loading && !hasLoaded ? (
-          <ul className="space-y-1 p-2" aria-label="Loading email">
-            {Array.from({ length: 7 }).map((_, i) => (
-              <li key={i} className="flex gap-3 rounded-lg px-3 py-3">
-                <div className="h-7 w-7 flex-shrink-0 animate-pulse rounded-full bg-white/[0.06] motion-reduce:animate-none" />
-                <div className="min-w-0 flex-1 space-y-2">
-                  <div className="flex justify-between gap-3">
-                    <div className="h-3.5 w-32 animate-pulse rounded bg-white/[0.08] motion-reduce:animate-none" />
-                    <div className="h-3 w-10 animate-pulse rounded bg-white/[0.06] motion-reduce:animate-none" />
-                  </div>
-                  <div className="h-3 w-48 animate-pulse rounded bg-white/[0.06] motion-reduce:animate-none" />
-                  <div className="h-3 w-full animate-pulse rounded bg-white/[0.04] motion-reduce:animate-none" />
-                </div>
-              </li>
-            ))}
-          </ul>
+          <InboxRowsLoading />
         ) : error && !hasLoaded ? (
           <EmptyState variant="error" title="Couldn't load your email" description={error} onRetry={retry} retrying={loading} />
         ) : threads.length === 0 ? (
           <>
             {filtersActive ? (
-              <EmptyState variant="filtered" icon={<SearchX />} title={searching ? 'No email matches your search' : 'No email matches these filters'}
-                description={searching ? 'Search looks in every view: subject, sender, project, summary and text.' : 'Try another state, project or inbox.'}
+              <EmptyState variant="filtered" icon={<SearchX />} title={searching ? 'Nothing found' : 'Nothing here'}
+                description={searching ? 'Try a name, a subject or a word someone said.' : 'Turn the filter off to see everything.'}
                 onClearFilters={clearFilters} />
             ) : (
               <EmptyState
-                icon={<Mail />}
-                title={tab === 'all' && hiddenCount ? 'Nothing that needs reading' : VIEW_EMPTY[tab]?.title ?? 'No email here'}
+                icon={tab === 'all' ? <Check /> : <Mail />}
+                title={VIEW_EMPTY[tab]?.title ?? 'Nothing here'}
                 description={lockedProject && tab === 'all' ? 'Email about this project will appear here.' : VIEW_EMPTY[tab]?.description}
-                action={tab === 'ignored' && canManageRules && !isDemoMode
+                action={tab === 'ignored' && setsRules
                   ? <Button size="sm" variant="secondary" icon={<Filter size={13} aria-hidden="true" />} onClick={() => setRulesOpen(true)}>Mail rules</Button>
                   : undefined}
               />
@@ -807,141 +611,36 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
           </>
         ) : (
           <div data-select-list="">
-            <ul ref={listRef} className="p-1.5" aria-label="Email threads">
-              {threads.map((thread, index) => {
-                const active = thread.id === selectedId;
-                const waiting = waits(thread);
-                const agent = agentOf(thread);
-                const status = rowStatus(thread, waiting, agent, issueFor(thread));
-                const checked = select.isSelected(thread.id);
-                const actions = rowActions(thread);
-                const place = searching && thread.place ? PLACE_LABEL[thread.place] : null;
-                const sender = thread.meeting ? thread.meeting.title : thread.sender?.name || thread.sender?.address || 'Unknown sender';
-                const projectsLine = !lockedProject && thread.projects.length > 0
-                  ? `${thread.projects[0].name}${thread.projects.length > 1 ? ` +${thread.projects.length - 1}` : ''}`
-                  : null;
-                const inboxLine = !inboxId && inboxes.length > 1 ? thread.inbox_name : null;
-                return (
-                  <li key={thread.id} data-thread-id={thread.id}>
-                    {showGroups && index === 0 && firstOther !== 0 && (
-                      <GroupLabel as="h3" className="px-3 pb-1 pt-2">Review first</GroupLabel>
-                    )}
-                    {showGroups && index === firstOther && firstOther > 0 && (
-                      <GroupLabel as="h3" className="mt-2 px-3 pb-1 pt-2">Everything else</GroupLabel>
-                    )}
-                    <div className={`group relative flex items-start gap-1 rounded-xl transition-colors ${
-                      active
-                        ? 'bg-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] ring-1 ring-inset ring-white/[0.08]'
-                        : checked ? 'bg-brand-500/[0.08]' : 'hover:bg-white/[0.035]'
-                    }`}>
-                      {/* The face, or the checkbox while selecting (hover or focus shows it too). */}
-                      <span className="relative flex h-11 w-10 flex-shrink-0 items-center justify-center pl-2 pt-1">
-                        {select.active || checked ? (
-                          <SelectCheckbox checked={checked} label={thread.subject || sender} onToggle={(range) => select.toggle(thread.id, range)} />
-                        ) : (
-                          <>
-                            <span className="group-hover:invisible group-focus-within:invisible">
-                              {thread.meeting
-                                ? <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/[0.06]"><Video size={14} className="text-zinc-400" aria-hidden="true" /></span>
-                                : <Avatar name={sender} size="sm" />}
-                            </span>
-                            <span className="invisible absolute inset-0 flex items-center justify-center pl-2 pt-1 group-hover:visible group-focus-within:visible">
-                              <SelectCheckbox checked={false} label={thread.subject || sender} onToggle={() => { select.start(); select.toggle(thread.id); }} />
-                            </span>
-                          </>
-                        )}
-                      </span>
-                      <button
-                        type="button"
-                        data-row-open=""
-                        onClick={() => (select.active ? select.toggle(thread.id) : selectThread(thread.id))}
-                        onKeyDown={rowKeyDown}
-                        {...intent(() => void warmRead(inboxThreadRead(thread.id, isDemoMode)))}
-                        aria-current={active ? 'true' : undefined}
-                        className="min-w-0 flex-1 rounded-xl py-2.5 pl-1 pr-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500"
-                      >
-                        <span className="flex items-baseline justify-between gap-2">
-                          <span className={`flex min-w-0 items-center gap-1.5 text-sm ${waiting ? 'font-semibold text-white' : 'font-medium text-zinc-300'}`}>
-                            <span className="truncate">{sender}</span>
-                            {thread.message_count > 1 && (
-                              <span className="inline-flex flex-shrink-0 items-center gap-1 text-[11px] font-normal text-zinc-400">
-                                {thread.meeting ? <MessageSquare size={11} aria-hidden="true" /> : <Mail size={11} aria-hidden="true" />}
-                                <span className="sr-only">{thread.message_count} {thread.meeting ? 'messages' : 'emails'}</span>
-                                <span aria-hidden="true">{thread.message_count}</span>
-                              </span>
-                            )}
-                            {waiting && <span className="sr-only">, waits on you</span>}
-                          </span>
-                          <time dateTime={thread.last_message_at} className="flex-shrink-0 text-xs tabular-nums text-zinc-400">
-                            {formatAgo(thread.last_message_at)}
-                            <span className="sr-only">, {formatFull(thread.last_message_at)}</span>
-                          </time>
-                        </span>
-                        {/* A meeting's title leads its row; this line says when it ran. */}
-                        <span className={`mt-0.5 block truncate text-sm ${waiting ? 'text-zinc-100' : 'text-zinc-400'}`}>
-                          {thread.meeting
-                            ? formatMeetingTime(thread.meeting.starts_at, thread.meeting.ends_at) ?? 'Meeting'
-                            : thread.subject || '(no subject)'}
-                        </span>
-                        {/* Where it stands, when the agent has said; else the newest email's opening. */}
-                        {(thread.summary || thread.snippet) && (
-                          <span className="mt-0.5 line-clamp-1 text-xs text-zinc-400">
-                            {thread.summary && <span className="sr-only">Where it stands: </span>}
-                            {thread.summary || thread.snippet}
-                          </span>
-                        )}
-                        {(status || projectsLine || inboxLine || place) && (
-                          <span className="mt-1.5 flex min-w-0 items-center gap-2 pr-7">
-                            {status && <RowStatusPill status={status} />}
-                            <span className="flex min-w-0 items-center gap-1.5 truncate text-[11px] text-zinc-400">
-                              {projectsLine && (
-                                <>
-                                  <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full" style={{ backgroundColor: projectColor(thread.projects[0].id) ?? 'currentColor' }} aria-hidden="true" />
-                                  <span className="truncate">{projectsLine}</span>
-                                </>
-                              )}
-                              {[inboxLine, place].filter(Boolean).map((text) => (
-                                <span key={text} className="truncate before:mr-1.5 before:content-['·'] first:before:hidden">{text}</span>
-                              ))}
-                            </span>
-                          </span>
-                        )}
-                      </button>
-                      {actions.length > 0 && !select.active && (
-                        <span className="absolute bottom-2 right-2 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
-                          <RowActionsMenu actions={actions} label={`Actions for ${thread.subject || sender}`} icon={<ICONS.more size={16} aria-hidden="true" />} triggerClassName="!p-1" />
-                        </span>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+            <InboxRows
+              listRef={listRef}
+              rows={threads}
+              needs={placement.needs}
+              grouped={tab === 'all' && !searching}
+              activeId={selectedId}
+              picked={select.selected}
+              selecting={select.active}
+              searching={searching}
+              issueOf={issueOf}
+              colorOf={projectColor}
+              isDemo={isDemoMode}
+              on={on}
+            />
             <ShowMore
-              shown={threads.length}
+              shown={loadedCount}
               total={total}
               step={PAGE_SIZE}
-              noun="threads"
+              noun="emails"
               busy={loadingMore}
               className="border-t border-white/[0.06]"
               onMore={() => { if (!loadingMore) void load({ mode: 'append', offset: loadedCount }); }}
             />
-            {threads.length >= total && filteredNote}
+            {loadedCount >= total && filteredNote}
             {/* Pinned to the bottom of the scroll area while selecting (its wrapper spans the list, so it can stick). */}
             {select.active && (
               <div className="sticky bottom-0 z-(--z-sticky) px-2 pb-1">
-                <SelectionBar count={select.chosen.length} total={threads.length} onSelectAll={select.toggleAll} onExit={select.exit} label="Selected threads">
+                <SelectionBar count={select.chosen.length} total={threads.length} onSelectAll={select.toggleAll} onExit={select.exit} label="Selected emails">
                   {select.chosen.length > 0 && (
-                    <>
-                      <Button size="sm" variant="ghost" icon={<ICONS.sendBack size={13} aria-hidden="true" />}
-                        onClick={() => { void sendBack(threads.filter((t) => select.isSelected(t.id))); select.exit(); }}>
-                        Send back
-                      </Button>
-                      <Button size="sm" icon={<Check size={13} aria-hidden="true" />}
-                        onClick={() => { void markHandled(threads.filter((t) => select.isSelected(t.id))); select.exit(); }}>
-                        Mark {select.chosen.length} handled
-                      </Button>
-                    </>
+                    <Button size="sm" icon={<Check size={13} aria-hidden="true" />} onClick={finishChosen}>Done</Button>
                   )}
                 </SelectionBar>
               </div>
@@ -954,12 +653,14 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
 
   return (
     <div
-      // On the Inbox page it fills the space under the header (the page is a full-height column).
-      className={embedded ? 'min-h-0 flex-1 overflow-hidden' : 'glass-card min-h-0 flex-1 overflow-hidden rounded-xl'}
+      // On the Inbox page it fills the space under the header (the page is a full-height column);
+      // below lg an open email drops the card and the header (page.tsx) and has the screen to itself.
+      data-email-open={!embedded && selectedId ? '' : undefined}
+      className={embedded ? 'min-h-0 flex-1 overflow-hidden' : `glass-card min-h-0 flex-1 overflow-hidden rounded-xl ${selectedId ? 'max-lg:rounded-none! max-lg:border-0! max-lg:shadow-none!' : ''}`}
     >
       <SenderRulesManager isOpen={rulesOpen} onClose={() => setRulesOpen(false)} onChanged={() => void load({ mode: 'refresh' })} />
       {neverHadEmail ? (embedded ? emptyState : <InboxEmptyState />) : (
-      <div className="grid h-full grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(320px,380px)_minmax(0,1fr)]">
+      <div className="grid h-full grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(300px,350px)_minmax(0,1fr)] lg:in-data-ask-docked:grid-cols-[312px_minmax(0,1fr)]">
         <div className={`h-full min-h-0 lg:border-r lg:border-white/[0.06] ${selectedId ? 'hidden lg:block' : 'block'}`}>{list}</div>
         <div className={`h-full min-h-0 flex-col ${selectedId ? 'flex' : 'hidden lg:flex'}`}>
           {selectedId ? (
@@ -970,46 +671,14 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
                 focusMessageId={focusMessageId}
                 onMissing={clearSelection}
                 onBack={closeThread}
-                onHandled={() => advanceFrom(selectedId)}
               />
             </div>
           ) : (
-            <EmptyState className="h-full" icon={<InboxIcon />} title="Pick a thread" description="Read the email and what the agent did with it." />
+            <EmptyState className="h-full" icon={<InboxIcon />} title="Pick an email" description="It opens here, with what the agent suggests." />
           )}
         </div>
       </div>
       )}
-    </div>
-  );
-}
-
-/**
- * The newest one-time code, pinned above the Inbox while it is fresh, so
- * signing in never means opening Codes. It hides itself when it expires.
- */
-function PinnedCode({ code, onOpen }: { code: InboxLatestCode; onOpen: () => void }) {
-  const expiresAt = new Date(code.received_at).getTime() + CODE_PIN_MINUTES * 60_000;
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    // Ticks each minute for the age, and once more when it expires.
-    const tick = setInterval(() => setNow(new Date()), 60_000);
-    const expire = setTimeout(() => setNow(new Date()), Math.max(0, expiresAt - Date.now()));
-    return () => { clearInterval(tick); clearTimeout(expire); };
-  }, [expiresAt]);
-  if (now.getTime() >= expiresAt) return null;
-  const from = code.sender?.name || code.sender?.address || 'A sender';
-  return (
-    <div className="flex items-center gap-2 border-b border-white/[0.06] bg-brand-500/10 px-3 py-2">
-      <KeyRound size={14} className="flex-shrink-0 text-brand-300" aria-hidden="true" />
-      <button
-        type="button"
-        onClick={onOpen}
-        className="min-w-0 flex-1 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-      >
-        <span className="block truncate text-[11px] text-zinc-300">{from} code, {formatAgo(code.received_at, { now, midSentence: true })}</span>
-        <span className="block font-mono text-sm tracking-wider text-white">{code.code ?? 'Open to see the code'}</span>
-      </button>
-      {code.code && <CopyValueButton value={code.code} label={`Copy the code from ${from}`} />}
     </div>
   );
 }

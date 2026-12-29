@@ -62,6 +62,12 @@ export function isMissingSchema(error: unknown): boolean {
   return code === '42P01' || code === '42703' || code === 'PGRST205' || code === 'PGRST204';
 }
 
+/** For a read or stamp the database may not have yet: `.catch(ifMissing([]))` answers that instead, any other error still throws. */
+export const ifMissing = <T>(instead: T) => (error: unknown): T => {
+  if (isMissingSchema(error)) return instead;
+  throw error;
+};
+
 /** A defaults row as read: a column the database lacks (undefined) reads as unset. */
 export function readDefaults(row: Record<string, unknown> | null | undefined): InboxDefaults {
   const value = (key: keyof InboxDefaults) => (typeof row?.[key] === 'string' ? (row[key] as string) : null);

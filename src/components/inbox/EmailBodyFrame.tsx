@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import DOMPurify from 'dompurify';
 import { normalizeContentId } from '@/lib/communications/email/display';
+import { useReading } from './thread/Reading';
 
 /**
  * Renders inbound email HTML (untrusted, from strangers) inside a sandboxed
@@ -11,7 +12,8 @@ import { normalizeContentId } from '@/lib/communications/email/display';
  * images over https), and links open in a new tab. Images load so the email
  * reads as designed, without a referrer. Inline images (cid:) point at the
  * stored attachment. The markup is sanitized first as a second fence.
- * Height follows the document so the frame reads as inline content.
+ * Height follows the document so the frame reads as inline content. This page
+ * (never the email) listens for picked words and lights them inside the frame.
  */
 
 function policy(origin: string): string {
@@ -138,6 +140,11 @@ export function EmailBodyFrame({ html, title, inlineImages = NO_IMAGES, hideQuot
   const [height, setHeight] = useState(160);
   const srcDoc = useMemo(() => buildDocument(html, inlineImages, hideQuoted), [html, inlineImages, hideQuoted]);
 
+  // Each load is a new document: words are picked and lit in the one on screen.
+  const [loads, setLoads] = useState(0);
+  const reading = useReading();
+  useEffect(() => (loads && frameRef.current ? reading?.frameLoaded(frameRef.current) : undefined), [reading, loads]);
+
   const observer = useRef<ResizeObserver | null>(null);
   useEffect(() => () => observer.current?.disconnect(), []);
 
@@ -161,12 +168,12 @@ export function EmailBodyFrame({ html, title, inlineImages = NO_IMAGES, hideQuot
     <iframe
       ref={frameRef}
       title={title}
-      // allow-same-origin only lets this page measure the height; without
-      // allow-scripts nothing inside can run.
+      // allow-same-origin only lets this page measure the height and read what
+      // is selected; without allow-scripts nothing inside can run.
       sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
       referrerPolicy="no-referrer"
       srcDoc={srcDoc}
-      onLoad={syncHeight}
+      onLoad={() => { syncHeight(); setLoads((count) => count + 1); }}
       className="block w-full rounded-lg border border-white/[0.08]"
       // Not bg-white: the light theme remaps white to ink, which flashed dark before the email painted.
       style={{ height, backgroundColor: PAPER, colorScheme: 'light' }}

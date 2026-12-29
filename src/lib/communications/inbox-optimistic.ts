@@ -1,6 +1,8 @@
-import type { InboxAnswer, InboxFilter, InboxLinkedTask, InboxMessage, InboxPlanItem, InboxTab, InboxThreadDetail, InboxThreadList, InboxThreadSummary, MeetingHandledMessage, ThreadProject, ThreadState } from './inbox-types';
+import type { InboxAnswer, InboxFilter, InboxLinkedTask, InboxMessage, InboxPlan, InboxPlanItem, InboxReplyPoint, InboxTab, InboxThreadDetail, InboxThreadList, InboxThreadSummary, ThreadHandledUndo, ThreadProject, ThreadRepliedResult, ThreadState } from './inbox-types';
 import { INBOX_TABS, isAgentChoice } from './inbox-types';
-import { attentionLevel, draftWaiting, threadFlags, threadInTab, waitsOnYou, type InboxAttention, type MessageState, type ThreadFlags, type WaitingThread } from './inbox-view';
+import { PROJECT_ITEM_TYPES, TASK_ITEM_TYPES } from './project-change';
+import { openQuestion, openReplies, plansOf, waitingLines } from './live-plan';
+import { attentionLevel, draftWaiting, messagesNeedingReply, threadFlags, threadInTab, waitingOf, waitsOnYou, type InboxAttention, type MessageState, type ThreadExtras, type ThreadFlags, type WaitingThread } from './inbox-view';
 
 /**
  * What an action on a thread does to it, worked out in the browser the
@@ -14,10 +16,20 @@ import { attentionLevel, draftWaiting, threadFlags, threadInTab, waitsOnYou, typ
  */
 
 export type ThreadChange =
-  /** Mark handled: what waited on the agent or a person is handled, and every email counts as reviewed. */
-  | { kind: 'handled'; at: string; by: { id: string; name: string } | null }
-  /** Mark handled taken back with its receipt: each email it changed goes back to its status, unreviewed again where it was. */
-  | { kind: 'handled_undo'; messages: readonly MeetingHandledMessage[] }
+  /** Done: what waited on the agent or a person is handled, every email counts as reviewed, and suggestions and replies owed are set aside. */
+  | { kind: 'handled'; at: string; by: Person }
+  /** Done taken back with its receipt: each email goes back to its status, unreviewed again where it was, and what it set aside waits again. */
+  | ({ kind: 'handled_undo' } & Pick<ThreadHandledUndo, 'messages' | 'suggestions' | 'reply_points'>)
+  /** Approved: each line as it reads after, and the conversation is done when nothing else waits. */
+  | { kind: 'approve'; patches: readonly PlanItemPatch[]; at: string; by: Person }
+  /** "I replied": nobody waits for an answer any more, and the conversation is done when nothing else waits. */
+  | { kind: 'replied'; at: string; by: Person }
+  /** "I replied" taken back with its receipt. */
+  | { kind: 'replied_undo'; undo: ThreadRepliedResult['undo'] }
+  /** Another project in place of the one shown first: the waiting plan follows it. */
+  | { kind: 'change_project'; project: ThreadProject }
+  /** That taken back: the projects and the suggestions as they were (projectChangeUndo). */
+  | { kind: 'change_project_undo'; projects: readonly ThreadProject[]; patches: readonly PlanItemPatch[] }
   /** Back to the agent (Send back, Move to the Inbox): the email (the newest by default) is New again. */
   | { kind: 'send_back'; messageId: string | null }
   /** The agent's question answered: the email goes back to the agent with the answer. */
@@ -33,26 +45,35 @@ export type ThreadChange =
   /** A task unlinked from every email of the thread. */
   | { kind: 'unlink_task'; taskId: string };
 
+type Person = { id: string; name: string } | null;
+/** An email as the server marks it once a person said they answered it. */
+type Replied = { replied_at?: string | null };
+
 /** One suggestion as it reads after an action, merged over the item. */
 export type PlanItemPatch = Partial<InboxPlanItem> & { id: string };
 
-/** The thread with these items changed, wherever they show (each email's plan, and the plan it replaced). */
+/** The thread with each of its suggestions put through `change`, wherever it shows (each email's plan, and the ones it replaced). */
+function changeItems(detail: InboxThreadDetail, change: (item: InboxPlanItem) => InboxPlanItem): InboxThreadDetail {
+  const inPlan = (plan: InboxPlan): InboxPlan => {
+    const items = plan.items.map(change);
+    const earlier = plan.earlier ? inPlan(plan.earlier) : plan.earlier;
+    return earlier === plan.earlier && items.every((item, i) => item === plan.items[i]) ? plan : { ...plan, items, ...(earlier ? { earlier } : {}) };
+  };
+  const messages = detail.messages.map((message) => {
+    const plan = message.plan ? inPlan(message.plan) : message.plan;
+    return plan === message.plan ? message : { ...message, plan };
+  });
+  return messages.every((message, i) => message === detail.messages[i]) ? detail : { ...detail, messages };
+}
+
+/** The thread with these items changed, wherever they show. */
 export function patchThreadItems(detail: InboxThreadDetail, patches: readonly PlanItemPatch[]): InboxThreadDetail {
   if (!patches.length) return detail;
   const byId = new Map(patches.map((p) => [p.id, p] as const));
-  let changed = false;
-  const patchItems = (items: InboxPlanItem[]) => items.map((item) => {
+  return changeItems(detail, (item) => {
     const next = byId.get(item.id);
-    if (!next) return item;
-    changed = true;
-    return { ...item, ...next };
+    return next && Object.entries(next).some(([key, value]) => item[key as keyof InboxPlanItem] !== value) ? { ...item, ...next } : item;
   });
-  const messages = detail.messages.map((message) => {
-    if (!message.plan) return message;
-    const plan = { ...message.plan, items: patchItems(message.plan.items), ...(message.plan.earlier ? { earlier: { ...message.plan.earlier, items: patchItems(message.plan.earlier.items) } } : {}) };
-    return { ...message, plan };
-  });
-  return changed ? { ...detail, messages } : detail;
 }
 
 /** What a list row shows of a thread besides its state: its projects, linked tasks and waiting suggestions. */
@@ -62,15 +83,11 @@ export interface ThreadFacts {
   suggestion_count: number;
 }
 
-/** A suggestion still waiting for a person to add or skip, as the server counts them. */
-const waitingSuggestion = (item: InboxPlanItem) =>
-  (item.state === 'pending' || item.state === 'accepting') && item.type !== 'ask' && item.type !== 'reply_owed';
-
 export function threadFacts(detail: InboxThreadDetail): ThreadFacts {
   return {
     projects: detail.projects,
     task_count: new Set(detail.messages.flatMap((m) => m.linked_tasks.map((t) => t.task_id))).size,
-    suggestion_count: detail.messages.reduce((total, m) => total + (m.plan?.items ?? []).filter(waitingSuggestion).length, 0),
+    suggestion_count: waitingLines(detail.messages).length,
   };
 }
 
@@ -96,6 +113,21 @@ export interface ThreadMove {
   sorting?: { before: ThreadSorting; after: ThreadSorting };
   /** How the one waiting rule (waitsOnYou) reads it before and after: the Needs you group, bold rows and the badge. */
   waiting?: { before: WaitingThread; after: WaitingThread };
+  /** What its row's pill reads from besides that. */
+  shown?: { before: ThreadShown; after: ThreadShown };
+}
+
+/** What a row says of a thread that waits: how much there is to approve, the agent's question, what they asked, and mail nobody read. */
+export type ThreadShown = Pick<InboxThreadSummary, 'suggestion_count' | 'question' | 'asked' | 'unread'>;
+
+function detailShown(detail: InboxThreadDetail): ThreadShown {
+  const asked = openReplies(detail.messages)[0];
+  return {
+    suggestion_count: waitingLines(detail.messages).length,
+    question: !!openQuestion(detail.messages),
+    asked: asked ? { who: asked.who, what: asked.what } : null,
+    unread: detail.messages.some((message) => message.status === 'new') ? detail.unread ?? null : null,
+  };
 }
 
 /** The sorted views a thread can read as, which its list row does not show. */
@@ -115,15 +147,23 @@ function messageState(message: InboxMessage): MessageState {
     category: message.triage?.category ?? null,
     // The thread shows each email's latest triage only: one read as work counts as ever work.
     ever_work: message.triage?.category === 'work',
+    replied_at: (message as Replied).replied_at,
+    ...(message.plan ? { reply_open: openReplies([message]).length > 0 } : {}),
+  };
+}
+
+/** What an open thread holds beyond its emails. */
+function extrasOf(detail: Pick<InboxThreadDetail, 'messages' | 'reply_draft'>): ThreadExtras {
+  return {
+    draft_ready: draftWaiting(detail.reply_draft ? [detail.reply_draft] : [], detail.messages.map((m) => ({
+      received_at: m.received_at, reviewed_at: m.reviewed_at, reviewed_by_person: !!m.reviewed_by,
+    }))),
   };
 }
 
 /** Which sorted view an open thread reads as, by the server's rule (a written draft waiting keeps it in the Inbox). */
 export function detailSorting(detail: Pick<InboxThreadDetail, 'messages' | 'reply_draft'>): ThreadSorting {
-  const draftReady = draftWaiting(detail.reply_draft ? [detail.reply_draft] : [], detail.messages.map((m) => ({
-    received_at: m.received_at, reviewed_at: m.reviewed_at, reviewed_by_person: !!m.reviewed_by,
-  })));
-  const flags = threadFlags(detail.messages.map(messageState), { draft_ready: draftReady });
+  const flags = threadFlags(detail.messages.map(messageState), extrasOf(detail));
   return { update: flags.update, fyi: flags.fyi, code: flags.code };
 }
 
@@ -133,21 +173,12 @@ const faceOf = (flags: Pick<ThreadFlags, keyof ThreadFace>): ThreadFace => ({
 
 /** How the waiting rule reads an open thread: its emails, its draft, waiting suggestions, and a project its reader may confirm. */
 export function detailWaiting(detail: InboxThreadDetail): WaitingThread {
-  const draftReady = draftWaiting(detail.reply_draft ? [detail.reply_draft] : [], detail.messages.map((m) => ({
-    received_at: m.received_at, reviewed_at: m.reviewed_at, reviewed_by_person: !!m.reviewed_by,
-  })));
-  const flags = threadFlags(detail.messages.map(messageState), { draft_ready: draftReady });
-  return {
-    state: flags.state,
-    needs_you: flags.needs_you,
-    needs_reply: flags.needs_reply,
-    draft_ready: flags.draft_ready,
-    urgent: flags.urgent,
-    suggestion_count: threadFacts(detail).suggestion_count,
+  const flags = threadFlags(detail.messages.map(messageState), extrasOf(detail));
+  return waitingOf(flags, {
+    suggestion_count: waitingLines(detail.messages).length,
     confirm_project: detail.can_triage !== false && isAgentChoice(detail.projects[0]?.source ?? detail.project?.source),
-    reviewed: flags.reviewed,
-    in_inbox: threadInTab(flags, null, 'all'),
-  };
+    unread: flags.has_new && !!detail.unread,
+  });
 }
 
 /** How the waiting rule reads a list row. */
@@ -162,6 +193,7 @@ export function rowWaiting(row: InboxThreadSummary): WaitingThread {
     confirm_project: !!row.confirm_project,
     reviewed: !!row.reviewed,
     in_inbox: (row.place ?? 'all') === 'all',
+    unread: !!row.unread,
   };
 }
 
@@ -189,10 +221,130 @@ export function reopenChange(messages: readonly Pick<InboxMessage, 'id' | 'statu
   return target ? { kind: 'handled_undo', messages: [{ id: target.id, status: 'needs_human', unreviewed: true }] } : null;
 }
 
+/** The thread with every email put through `change`, and the state its emails now add up to. */
+function changeMessages(detail: InboxThreadDetail, change: (message: InboxMessage) => InboxMessage): InboxThreadDetail {
+  const messages = detail.messages.map(change);
+  if (messages.every((message, i) => message === detail.messages[i])) return detail;
+  const face = detailFace({ messages });
+  return { ...detail, messages, state: face.state, urgent: face.urgent };
+}
+
+/** The replies owed that `which` picks, moved to a state. */
+function settlePoints(message: InboxMessage, which: (point: InboxReplyPoint) => boolean, state: InboxReplyPoint['state']): InboxMessage {
+  if (!message.reply_points?.some((point) => point.state !== state && which(point))) return message;
+  return { ...message, reply_points: message.reply_points.map((point) => (point.state !== state && which(point) ? { ...point, state } : point)) };
+}
+
+const isOpen = (point: InboxReplyPoint) => point.state === 'open';
+
+/** Done, as markThreadHandled leaves the thread: the emails handled and reviewed, what waited set aside. */
+function finished(detail: InboxThreadDetail, at: string, by: Person): InboxThreadDetail {
+  const left = changeItems(detail, (item) => (item.state === 'pending' ? { ...item, state: 'dismissed' } : item));
+  return changeMessages(left, (message) => {
+    let next = settlePoints(message, isOpen, 'resolved');
+    if (next.status === 'new' || next.status === 'needs_human') next = { ...next, status: 'handled' };
+    if (next.status === 'handled' && !next.reviewed_at) next = { ...next, reviewed_at: at, reviewed_by: by };
+    return next;
+  });
+}
+
+/** The same when nothing in it waits for anyone any more: no suggestion, question, reply owed or unread email. */
+function finishedIfSettled(detail: InboxThreadDetail, at: string, by: Person): InboxThreadDetail {
+  const waits = waitingLines(detail.messages).length > 0 || !!openQuestion(detail.messages)
+    || messagesNeedingReply(detail.messages.map(messageState)).length > 0 || detail.messages.some((message) => message.status === 'new');
+  return waits ? detail : finished(detail, at, by);
+}
+
+const holdsPlan = (message: InboxMessage) => plansOf(message.plan).some((plan) => plan.items.some((item) => item.state === 'pending' || item.state === 'accepting'));
+
+/**
+ * Approving or skipping a plan's lines, or moving it to another project, settles an email only
+ * its suggestions held, unless the agent asked something on it; taken back,
+ * it needs a person again (the server's settleMessages).
+ */
+function followPlan(before: InboxThreadDetail, after: InboxThreadDetail): InboxThreadDetail {
+  if (before === after) return after;
+  const held = new Set(before.messages.filter(holdsPlan).map((message) => message.id));
+  return changeMessages(after, (message) => {
+    const holds = holdsPlan(message);
+    if (held.has(message.id) === holds) return message;
+    if (holds) return message.status === 'handled' ? { ...message, status: 'needs_human', reviewed_at: null, reviewed_by: null } : message;
+    return message.status === 'needs_human' && !openQuestion([message]) ? { ...message, status: 'handled' } : message;
+  });
+}
+
+/** What a plan line waits to make on a project: these follow the conversation to another one. */
+const FOLLOWS_PROJECT: ReadonlySet<string> = new Set(PROJECT_ITEM_TYPES);
+const ON_A_TASK: ReadonlySet<string> = new Set(TASK_ITEM_TYPES);
+
+/** A waiting suggestion after its conversation moved from one project to another: it goes along, or lapses when it is about a task there. */
+function movedItem(item: InboxPlanItem, from: string, to: ThreadProject): InboxPlanItem {
+  if (item.state !== 'pending' || item.project_id !== from) return item;
+  if (ON_A_TASK.has(item.type)) return { ...item, state: 'expired' };
+  if (!FOLLOWS_PROJECT.has(item.type)) return item;
+  const { under_task: _parent, section: _section, ...rest } = item;
+  return { ...rest, project_id: to.id, project_name: to.name };
+}
+
+/** What puts a changed project back: the thread as it showed before. */
+export function projectChangeUndo(before: InboxThreadDetail): Extract<ThreadChange, { kind: 'change_project_undo' }> {
+  return {
+    kind: 'change_project_undo',
+    projects: before.projects,
+    patches: before.messages.flatMap((message) => plansOf(message.plan)).flatMap((plan) => plan.items).filter((item) => item.state === 'pending'),
+  };
+}
+
 /** The open thread as it reads once the change is made. */
 export function changeThreadDetail(detail: InboxThreadDetail, change: ThreadChange): InboxThreadDetail {
   switch (change.kind) {
-    case 'plan_items': return patchThreadItems(detail, change.patches);
+    case 'plan_items': return followPlan(detail, patchThreadItems(detail, change.patches));
+    case 'approve': return finishedIfSettled(followPlan(detail, patchThreadItems(detail, change.patches)), change.at, change.by);
+    case 'handled': return finished(detail, change.at, change.by);
+    case 'handled_undo': {
+      const back = new Set(change.suggestions);
+      const points = new Set(change.reply_points);
+      const restored = back.size ? changeItems(detail, (item) => (back.has(item.id) && item.state === 'dismissed' ? { ...item, state: 'pending' } : item)) : detail;
+      return changeMessages(restored, (message) => {
+        let next = settlePoints(message, (point) => points.has(point.id) && point.state === 'resolved', 'open');
+        // Only an email still as Done left it goes back (the server's rule too).
+        const was = change.messages.find((m) => m.id === message.id);
+        if (was && next.status === 'handled') {
+          if (was.status !== 'handled') next = { ...next, status: was.status };
+          if (was.unreviewed && next.reviewed_at) next = { ...next, reviewed_at: null, reviewed_by: null };
+        }
+        return next;
+      });
+    }
+    case 'replied': {
+      const drafted = detail.reply_draft?.status === 'ready' && !detail.reply_draft.copied_at ? { ...detail, reply_draft: { ...detail.reply_draft, copied_at: change.at } } : detail;
+      const replied = changeMessages(drafted, (message) => {
+        const next = settlePoints(message, (point) => isOpen(point) && !point.to_agent, 'resolved');
+        return (next as Replied).replied_at ? next : { ...next, replied_at: change.at };
+      });
+      return finishedIfSettled(replied, change.at, change.by);
+    }
+    case 'replied_undo': {
+      const { undo } = change;
+      const back = undo.handled ? changeThreadDetail(detail, { kind: 'handled_undo', ...undo.handled }) : detail;
+      const points = new Set(undo.reply_points);
+      return changeMessages(back, (message) => {
+        const next = settlePoints(message, (point) => points.has(point.id) && point.state === 'resolved', 'open');
+        return undo.messages.includes(message.id) && (next as Replied).replied_at ? { ...next, replied_at: null } : next;
+      });
+    }
+    case 'change_project': {
+      const from = detail.projects[0];
+      const to = { ...change.project, source: 'person' as const };
+      if (from?.id === to.id) return from.source === 'person' ? detail : changeThreadDetail(detail, { kind: 'confirm_project', project: to });
+      const projects = [to, ...detail.projects.slice(1).filter((project) => project.id !== to.id)];
+      return { ...(from ? followPlan(detail, changeItems(detail, (item) => movedItem(item, from.id, to))) : detail), projects, project: to };
+    }
+    case 'change_project_undo': {
+      const same = detail.projects.length === change.projects.length && detail.projects.every((project, i) => project.id === change.projects[i].id && project.source === change.projects[i].source);
+      const back = followPlan(detail, patchThreadItems(detail, change.patches));
+      return same ? back : { ...back, projects: [...change.projects], project: change.projects[0] ?? null };
+    }
     case 'confirm_project': {
       const first = detail.projects[0];
       if (first?.id === change.project.id && first.source === 'person') return detail;
@@ -215,30 +367,14 @@ export function changeThreadDetail(detail: InboxThreadDetail, change: ThreadChan
     }
     default: break;
   }
-  let changed = false;
   const target = change.kind === 'send_back' ? sendBackTarget(detail.messages, change.messageId) : change.kind === 'answer' ? change.messageId : null;
-  const messages = detail.messages.map((message) => {
+  return changeMessages(detail, (message) => {
+    if (message.id !== target) return message;
     let next = message;
-    if (change.kind === 'handled') {
-      if (next.status === 'new' || next.status === 'needs_human') next = { ...next, status: 'handled' };
-      if (next.status === 'handled' && !next.reviewed_at) next = { ...next, reviewed_at: change.at, reviewed_by: change.by };
-    } else if (change.kind === 'handled_undo') {
-      // Only an email still as Mark handled left it goes back (the server's rule too).
-      const back = change.messages.find((m) => m.id === message.id);
-      if (back && next.status === 'handled') {
-        if (back.status !== 'handled') next = { ...next, status: back.status };
-        if (back.unreviewed && next.reviewed_at) next = { ...next, reviewed_at: null, reviewed_by: null };
-      }
-    } else if (message.id === target) {
-      if (change.kind === 'answer' && !next.answer) next = { ...next, answer: change.answer };
-      if (next.status !== 'new') next = { ...next, status: 'new', reviewed_at: null, reviewed_by: null };
-    }
-    if (next !== message) changed = true;
+    if (change.kind === 'answer' && !next.answer) next = { ...next, answer: change.answer };
+    if (next.status !== 'new') next = { ...next, status: 'new', reviewed_at: null, reviewed_by: null };
     return next;
   });
-  if (!changed) return detail;
-  const face = detailFace({ messages });
-  return { ...detail, messages, state: face.state, urgent: face.urgent };
 }
 
 /** How the thread moves, read from the open thread before the change. */
@@ -251,6 +387,7 @@ export function threadMove(detail: InboxThreadDetail, change: ThreadChange): Thr
     facts: { before: threadFacts(detail), after: threadFacts(after) },
     sorting: { before: detailSorting(detail), after: detailSorting(after) },
     waiting: { before: detailWaiting(detail), after: detailWaiting(after) },
+    shown: { before: detailShown(detail), after: detailShown(after) },
   };
 }
 
@@ -260,9 +397,9 @@ export type RowChange = Extract<ThreadChange, { kind: 'handled' } | { kind: 'sen
 /**
  * How a thread moves when acted on from its list row: the row holds its
  * state but not its emails, so the move is read the way the server would
- * leave it. Mark handled settles everything that waited (a ready draft too:
- * a person marked it handled after it was written); Send back puts the
- * newest email back to the agent, New. A realtime refresh corrects any
+ * leave it. Done settles everything that waited (suggestions and replies
+ * owed are set aside, a ready draft too: a person marked it done after it was
+ * written); Send back puts the newest email back to the agent, New. A realtime refresh corrects any
  * detail the row could not know.
  */
 export function rowMove(row: InboxThreadSummary, change: RowChange): ThreadMove {
@@ -271,14 +408,17 @@ export function rowMove(row: InboxThreadSummary, change: RowChange): ThreadMove 
   const after: ThreadFace = change.kind === 'handled'
     ? { state: row.state === 'ignored' ? 'ignored' : 'handled', needs_you: false, needs_reply: false, has_new: false, urgent: false }
     : { state: 'new', needs_you: false, needs_reply: false, has_new: true, urgent: false };
+  const shown: ThreadShown = { suggestion_count: row.suggestion_count, question: row.question, asked: row.asked, unread: row.unread };
+  const done = change.kind === 'handled';
   return {
     threadId: row.id,
     before,
     after,
     waiting: {
       before: waitingBefore,
-      after: { ...waitingBefore, ...after, draft_ready: change.kind === 'handled' ? false : row.draft_ready, reviewed: change.kind === 'handled' },
+      after: { ...waitingBefore, ...after, draft_ready: done ? false : row.draft_ready, reviewed: done, unread: false, ...(done ? { suggestion_count: 0 } : {}) },
     },
+    shown: { before: shown, after: { ...shown, question: false, unread: null, ...(done ? { suggestion_count: 0, asked: null } : {}) } },
   };
 }
 
@@ -290,6 +430,7 @@ export function invertMove(move: ThreadMove): ThreadMove {
     after: move.before,
     ...(move.waiting ? { waiting: { before: move.waiting.after, after: move.waiting.before } } : {}),
     ...(move.sorting ? { sorting: { before: move.sorting.after, after: move.sorting.before } } : {}),
+    ...(move.shown ? { shown: { before: move.shown.after, after: move.shown.before } } : {}),
   };
 }
 
@@ -333,6 +474,8 @@ function rowFlags(row: InboxThreadSummary, face: ThreadFace, sorting: ThreadSort
     standing: row.standing ?? (row.untrusted ? 'unverified' : 'verified'),
     draft_ready: row.draft_ready,
     reviewed: !!row.reviewed,
+    meeting: row.channel === 'meeting',
+    has_files: row.attachment_count > 0,
   };
 }
 
@@ -367,6 +510,7 @@ export function moveThreadInList(list: InboxThreadList, move: ThreadMove, tab: I
   const moved: InboxThreadSummary = {
     ...row,
     ...move.after,
+    ...move.shown?.after,
     draft_ready: draftAfter,
     ...(move.waiting ? { confirm_project: move.waiting.after.confirm_project, reviewed: move.waiting.after.reviewed, waits_on_you: waitingNow } : {}),
   };

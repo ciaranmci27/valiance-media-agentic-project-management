@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { Check, CalendarClock, CalendarX, Sunrise, CalendarDays, Trash2, Pencil, Users } from 'lucide-react';
 import type { Reminder } from '@/lib/types';
 import { useApp } from '@/lib/store';
+import { taskPlace } from '@/lib/project-sections';
+import { useProjectSectionNames } from '@/components/project-sections/useProjectSectionNames';
 import { useAuth } from '@/lib/auth-context';
 import { canManageAllTasks } from '@/lib/access-control';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
@@ -38,6 +40,7 @@ interface ReminderRowProps {
 
 export function ReminderRow({ reminder, showContext = false, withinProjectId, variant = 'compact', onOpenTask }: ReminderRowProps) {
   const { updateReminder, deleteReminder, tasks, getProject, getTeamMember, team } = useApp();
+  const sectionNames = useProjectSectionNames();
   const { teamMemberId, access } = useAuth();
   const [editingTitle, setEditingTitle] = useState(false);
   const [title, setTitle] = useState(reminder.title);
@@ -99,6 +102,7 @@ export function ReminderRow({ reminder, showContext = false, withinProjectId, va
   // context line, meta on the right). The square is the tick-off button.
   if (variant === 'band') {
     const bandTask = reminder.task_id ? tasks.find(t => t.id === reminder.task_id) : undefined;
+    const bandSection = bandTask?.initiative_id ? sectionNames.get(bandTask.initiative_id) : undefined;
     const bandProject = reminder.project_id ? getProject(reminder.project_id) : undefined;
     const tone = done
       ? 'bg-emerald-500/15 text-emerald-300'
@@ -153,7 +157,7 @@ export function ReminderRow({ reminder, showContext = false, withinProjectId, va
                   {bandProject.color && (
                     <span className="w-1.5 h-1.5 rounded-full inline-block flex-shrink-0" style={{ backgroundColor: bandProject.color }} aria-hidden="true" />
                   )}
-                  <span className="truncate max-w-[min(80%,180px)] text-zinc-400">{bandProject.name}</span>
+                  <span className={`${bandSection ? 'min-w-0 max-w-[calc(100%-1rem)] wrap-anywhere' : 'truncate max-w-[min(80%,180px)]'} text-zinc-400`}>{taskPlace(bandSection, bandProject.name)}</span>
                   <span className="hidden @md:inline text-zinc-600" aria-hidden="true">·</span>
                 </>
               )}

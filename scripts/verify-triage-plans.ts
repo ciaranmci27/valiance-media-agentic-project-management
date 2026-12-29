@@ -1129,11 +1129,7 @@ async function main() {
       [forward.message, ids.owner, JSON.stringify({ trust: 'untrusted', dkim: 'fail', from_domain: 'mail.example' })]);
       const forwardList = await inboxService.listThreads(ownerCtx, { inboxId: null, projectId: null, tab: 'everything', search: '', limit: 200, offset: 0 });
       const forwardPill = forwardList.threads.find((t) => t.id === forward.conversation)?.sender_warning;
-      const forwardMessage = (await inboxService.threadDetail(ownerCtx, forward.conversation)).messages[0];
-      const { senderShield } = await import('../src/components/inbox/thread-parts');
-      const forwardShield = senderShield(forwardMessage);
-      check('forward: the list pill and the thread\'s shield name the forwarder the same way, by their member name',
-        forwardPill?.label === 'About the forwarder, Morgan Lee' && forwardShield?.headline === forwardPill.label, [forwardPill, forwardShield?.headline]);
+      check('forward: the list\'s warning names the forwarder by their member name', forwardPill?.label === 'About the forwarder, Morgan Lee', forwardPill);
 
       // Repeats: a suggestion already waiting is not suggested twice, and its pieces go with it;
       // a lookalike of an open task waits, saying so.
@@ -1263,6 +1259,33 @@ async function main() {
     const blocked = await plans.acceptItem(person, waitingItem.id).then(() => false, (error) => error.statusCode === 403);
     const [afterTransfer] = await q("SELECT count(*)::int AS n FROM pm.tasks WHERE title = 'Task after transfer'");
     check('a pending inbox proposal cannot run after losing a personal binding', waitingItem.state === 'pending' && blocked && afterTransfer.n === 0, afterTransfer);
+
+    const worksFor = async (person: string | null) => {
+      await q("SELECT set_config('pm.delegate_change', 'on', false)");
+      await q('UPDATE pm.team_members SET delegate_of = $1 WHERE id = $2', [person, ids.planner]);
+      await q("SELECT set_config('pm.delegate_change', '', false)");
+    };
+    // The person whose assistant it is approves with their own access, whatever became of the key since.
+    const ownPlan = async (title: string, person_id: string | null, key: 'none' | 'revoked') => {
+      const mail = await message(db);
+      const made = await plan(mail.message, { summary: title, items: [{ type: 'create_task', intent: 'new_work', project_id: ids.birch, title }, { type: 'add_reminder', intent: 'new_work', title: `Remember: ${title}`, remind_on: '2027-01-20', project_id: ids.birch }] });
+      const revoked = key === 'none' ? null : (await q<{ id: string }>(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions, revoked_at)
+        VALUES ('Old', 'pk_live', $1, $2, '{}', 'scoped', now()) RETURNING id`, [`old key ${title}`, ids.planner]))[0].id;
+      await q('UPDATE pm.plans SET assistant_person_id = $2, assistant_key_id = $3 WHERE message_id = $1', [mail.message, person_id, revoked]);
+      return (made.body.data?.items ?? []) as Row[];
+    };
+    const own: [string, Row[]][] = [];
+    for (const [when, madeFor, key] of [['from before its person was recorded', null, 'none'], ['whose key was replaced', ids.owner, 'revoked']] as const) own.push([when, await ownPlan(`Own plan ${when}`, madeFor, key)]);
+    const [others] = await ownPlan('Made for somebody else', ids.tom, 'revoked');
+    await worksFor(ids.owner);
+    for (const [when, [task, reminder]] of own) {
+      const [result, second] = [await plans.acceptItem(person, String(task.id)).catch((error) => error), await plans.acceptItem(person, String(reminder.id)).catch((error) => error)];
+      const [row] = await q<{ created_by: string; people: string[] | null; reminds: string | null }>("SELECT t.created_by, (SELECT array_agg(a.member_id) FROM pm.task_assignees a WHERE a.task_id = t.id) AS people, (SELECT owner_id FROM pm.reminders WHERE title = 'Remember: ' || $1) AS reminds FROM pm.tasks t WHERE title = $1", [`Own plan ${when}`]);
+      check(`its own person approves an assistant's plan ${when}`, row?.people?.[0] === ids.owner && row.reminds === ids.owner, [String(result?.message ?? ''), String(second?.message ?? ''), row]);
+    }
+    const elses = await plans.acceptItem(person, String(others.id)).then(() => 0, (error) => error.statusCode);
+    check('a plan made for somebody else is not theirs to run', elses === 403, elses);
+    await worksFor(null);
 
     // ---- Nobody signed in writes plans ------------------------------------------------------
     await db.exec(`RESET ROLE; INSERT INTO auth.users (id, email) VALUES ('${id(90)}', 'rae@agency.example')`);

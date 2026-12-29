@@ -21,6 +21,8 @@ import { CardLink, Skeleton } from '@/components/projects/TabLayout';
 import { ShowMore, SHOW_MORE_STEP } from '@/components/ui/ShowMore';
 import { Pill } from '@/components/ui/Pill';
 import { taskIsOverdue } from '@/lib/project-metrics';
+import { taskPlace } from '@/lib/project-sections';
+import { useProjectSectionNames } from '@/components/project-sections/useProjectSectionNames';
 import { Button } from '@/components/ui/Button';
 import { NewDatePanel } from '@/components/delays/NewDatePanel';
 import { QueueRows } from './QueueRows';
@@ -96,6 +98,8 @@ function RadarPageContent() {
   );
   const projectById = useMemo(() => new Map(projects.map(p => [p.id, p])), [projects]);
   const taskById = useMemo(() => new Map(tasks.map(t => [t.id, t])), [tasks]);
+  const sectionNames = useProjectSectionNames();
+  const sectionOf = (task: Task) => (task.initiative_id ? sectionNames.get(task.initiative_id) : undefined);
 
   const needsState = useNeedsYou();
   const { items, review, dueReminders, laterReminders, doneReminders, count: needsYouCount, failed, loading } = needsState;
@@ -141,7 +145,7 @@ function RadarPageContent() {
       )
     : null;
   // ── The one row anatomy every band uses ────────────────────────────────
-  //    [icon square] [title / project · context]        [meta] [affordance]
+  //    [icon square] [title / section · project · context]        [meta] [affordance]
 
   const iconSquare = (Icon: typeof Zap, tone: string) => (
     <span className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${tone}`}>
@@ -173,17 +177,11 @@ function RadarPageContent() {
               <span className="flex min-w-0 max-w-full overflow-hidden"><UnreadLabel task={opts.task} /></span>
             )}
           </span>
-          <span className="flex items-center gap-1.5 mt-0.5 min-w-0 text-xs text-zinc-500">
-            {project && (
-              <>
-                {project.color && (
-                  <span className="w-1.5 h-1.5 rounded-full inline-block flex-shrink-0" style={{ backgroundColor: project.color }} />
-                )}
-                <span className="truncate max-w-[min(45%,180px)] text-zinc-400">{project.name}</span>
-                <span className="text-zinc-600" aria-hidden="true">·</span>
-              </>
-            )}
-            <span className="truncate">{opts.context}</span>
+          {/* Wraps, never cuts: the section is what tells steps by the same name apart. */}
+          <span className="mt-0.5 block text-xs text-zinc-500 [overflow-wrap:anywhere]">
+            {project?.color && <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full align-middle" style={{ backgroundColor: project.color }} aria-hidden="true" />}
+            {project && <><span className="text-zinc-400">{taskPlace(sectionOf(opts.task), project.name)}</span>{'\u00a0· '}</>}
+            {opts.context}
           </span>
         </span>
         <span className="col-start-2 col-span-2 row-start-2 flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0 empty:hidden @md:max-w-[50%] @md:flex-shrink-0">
@@ -261,7 +259,7 @@ function RadarPageContent() {
           key={task.id}
           task={task}
           parent={parent}
-          context={[project?.name, parent.title, flag.context].filter(Boolean).join(' · ')}
+          context={[taskPlace(sectionOf(task), project?.name), parent.title, flag.context].filter(Boolean).join(' · ')}
           showPriority={showPriority}
           onOpen={child => setViewingTaskId(child.id)}
           review={flag.onOpen}
@@ -461,7 +459,7 @@ function RadarPageContent() {
       <MergeReviewModal
         task={reviewingTask}
         profile={reviewingProfile}
-        projectName={reviewingTask ? projectById.get(reviewingTask.project_id)?.name ?? null : null}
+        projectName={reviewingTask ? taskPlace(sectionOf(reviewingTask), projectById.get(reviewingTask.project_id)?.name) || null : null}
         open={!!reviewingTask}
         onClose={() => setReviewingTaskId(null)}
         onOpenTask={(task) => setViewingTaskId(task.id)}

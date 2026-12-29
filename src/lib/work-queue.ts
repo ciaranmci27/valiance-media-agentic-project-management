@@ -15,13 +15,15 @@ export function canSeeTeamWork(access: AccessContext | null) {
     && hasPermission(access, 'tasks.read') && hasPermission(access, 'projects.read');
 }
 
-export type WorkTask = Pick<Task, 'id' | 'title' | 'project_id' | 'parent_task_id' | 'due_date' | 'start_date'
+export type WorkTask = Pick<Task, 'id' | 'title' | 'project_id' | 'initiative_id' | 'parent_task_id' | 'due_date' | 'start_date'
   | 'assignee_ids' | 'status' | 'priority' | 'milestone' | 'blocked_by_ids' | 'delayed_since'>;
 type WorkProject = Pick<Project, 'id' | 'name' | 'status'>;
 
 interface WorkRow {
   task: WorkTask;
   parent?: string;
+  /** The section it is in, by name. */
+  section?: string;
   project: WorkProject;
   flags: WorkFilter[];
 }
@@ -29,7 +31,7 @@ interface WorkRow {
 const rank = { urgent: 0, high: 1, medium: 2, low: 3 };
 
 /** Each open task has its own dates. Parent context and blockers must be in reach too. */
-export function workRows(access: AccessContext | null, projects: WorkProject[], tasks: WorkTask[], today: string): WorkRow[] {
+export function workRows(access: AccessContext | null, projects: WorkProject[], tasks: WorkTask[], today: string, sections: ReadonlyMap<string, string> = new Map()): WorkRow[] {
   if (!canSeeTeamWork(access)) return [];
   const active = new Map(projects.filter(project => project.status === 'active' && canAccessProject(access, project.id))
     .map(project => [project.id, project]));
@@ -48,7 +50,7 @@ export function workRows(access: AccessContext | null, projects: WorkProject[], 
     if (soon(task.due_date)) flags.push('due');
     if (task.milestone) flags.push('milestone');
     const parent = task.parent_task_id ? visible.get(task.parent_task_id) : undefined;
-    rows.push({ task, flags, project: active.get(task.project_id)!, parent: parent?.project_id === task.project_id ? parent.title : undefined });
+    rows.push({ task, flags, section: task.initiative_id ? sections.get(task.initiative_id) : undefined, project: active.get(task.project_id)!, parent: parent?.project_id === task.project_id ? parent.title : undefined });
   }
   return rows.sort(({ task: a }, { task: b }) => (a.due_date || a.start_date || 'z').localeCompare(b.due_date || b.start_date || 'z')
     || rank[a.priority] - rank[b.priority] || a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
@@ -56,9 +58,9 @@ export function workRows(access: AccessContext | null, projects: WorkProject[], 
 
 export function matchingWork(rows: WorkRow[], filters: WorkFilter[], projectId: string, search: string, assigneeId = '') {
   const needle = search.trim().toLowerCase();
-  return rows.filter(({ task, project, parent, flags }) =>
+  return rows.filter(({ task, project, parent, section, flags }) =>
     (!projectId || project.id === projectId)
     && (!assigneeId || task.assignee_ids.includes(assigneeId))
     && (!filters.length || filters.some(filter => flags.includes(filter)))
-    && (!needle || [task.title, project.name, parent].some(text => text?.toLowerCase().includes(needle))));
+    && (!needle || [task.title, project.name, parent, section].some(text => text?.toLowerCase().includes(needle))));
 }

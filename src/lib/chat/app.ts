@@ -30,10 +30,12 @@ import { guestPeerIds, isGuestReader } from '@/lib/team/guest-reach';
 import { taskPath } from '@/lib/task-path';
 import {
   APP_CHAT_AWAY_HOURLY_LIMIT, APP_CHAT_AWAY_MS, APP_CHAT_DEFAULT_EXAMPLES, APP_CHAT_PAGE, APP_CHAT_PROVIDER, APP_CHAT_REF_KINDS, APP_CHAT_REF_NAME_MAX, APP_CHAT_WORDS, APP_TYPING_LASTS_SECONDS,
-  type AppChatAgent, type AppChatBudgetWait, type AppChatAroundPage, type AppChatContext, type AppChatRef, type AppChatRefInput, type AppChatRefItem, type AppChatRefKind, type AppChatMessageView, type AppChatSearchResult, type AppChatSendInput, type AppChatSettingsView,
+  type AppChatAgent, type AppChatBudgetWait, type AppChatInboxQuote, type AppChatQuote, type AppChatAroundPage, type AppChatContext, type AppChatRef, type AppChatRefInput, type AppChatRefItem, type AppChatRefKind, type AppChatMessageView, type AppChatSearchResult, type AppChatSendInput, type AppChatSettingsView,
   type AppChatSummary, type AppChatThread, type AppChatThreadSince, type AppChatTopic, type AppChatTopics, type AppChatTopicStart, type AppChatUnavailable, type AppChatUnavailableReason, noticeParts, unavailableReason,
 } from './app-chat';
 import { isTopicDivider, readContextResetAt, startTopic, APP_TOPIC_MARK } from './topics';
+import { openForAgent, resolveInboxContext, resolveInboxQuote } from './inbox-context';
+import { receiptsForChatMessages } from '@/lib/communications/plan-changes';
 import { chatPlainText, excerptInMessageWords, previewWords, quoteExcerpt, readStoredQuotes, refIdsIn, type StoredChatQuote } from './plain-text';
 
 /**
@@ -77,6 +79,8 @@ export interface AppChatPerson {
   access: AccessContext;
   /** 'app' for a signed-in session, 'api' for a person's own key: the channel their access is checked on. */
   channel: 'app' | 'api';
+  /** Through the API: their key's scopes, for what the key itself must also carry (reading an email). */
+  scopes?: string[];
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -501,8 +505,26 @@ async function directRequestsOf(service: SupabaseClient, rows: Row[], connection
 function readContext(value: unknown): AppChatContext | null {
   if (!value || typeof value !== 'object') return null;
   const v = value as Row;
-  if ((v.kind !== 'task' && v.kind !== 'project') || typeof v.id !== 'string') return null;
-  return { kind: v.kind, id: v.id, name: typeof v.name === 'string' ? v.name : '', path: typeof v.path === 'string' ? v.path : '' };
+  if ((v.kind !== 'task' && v.kind !== 'project' && v.kind !== 'inbox') || typeof v.id !== 'string') return null;
+  return { kind: v.kind, id: v.id, name: typeof v.name === 'string' ? v.name : '', path: typeof v.path === 'string' ? v.path : '', ...(v.kind === 'inbox' && v.meeting === true ? { meeting: true } : {}) };
+}
+
+/**
+ * What the agent changed on an email's waiting plan because of the messages
+ * these rows answer, put on each answer: one read for the page. Changes made
+ * for a message the person then interrupted belong to the answer that came.
+ */
+async function withPlanChanges(service: SupabaseClient, rows: readonly Row[], messages: AppChatMessageView[]): Promise<void> {
+  const asked = new Map(rows.map((row) => [row.id as string, [...(row.turn_guard?.prior ?? []), row.id] as string[]]));
+  const answers = messages.filter((message) => message.from === 'agent' && message.reply_to);
+  const asksOf = (message: AppChatMessageView) => asked.get(message.reply_to!) ?? [message.reply_to!];
+  const ids = [...new Set(answers.flatMap(asksOf))];
+  if (!ids.length) return;
+  const receipts = await receiptsForChatMessages(service, ids);
+  for (const message of answers) {
+    const changes = asksOf(message).flatMap((id) => receipts.get(id) ?? []);
+    if (changes.length) message.plan_changes = changes;
+  }
 }
 
 /** The messages among these rows whose managers were asked first: the app's ask-first line answers them. */
@@ -1071,6 +1093,7 @@ export async function getAppThread(service: SupabaseClient, person: AppChatPerso
     refItemsFor(service, person, page),
     examplesFor(service, person, target.row, target.kind),
     signAppChatFiles(service, person, page, messages),
+    withPlanChanges(service, page, messages),
   ]);
   return {
     agent,
@@ -1127,6 +1150,7 @@ async function sinceChanges(service: SupabaseClient, person: AppChatPerson, agen
     presentAgents(service, [at.target], working, person),
     refItemsFor(service, person, page),
     signAppChatFiles(service, person, page, messages),
+    withPlanChanges(service, page, messages),
   ]);
   return {
     agent,
@@ -1173,6 +1197,7 @@ async function aroundPage(service: SupabaseClient, person: AppChatPerson, agentI
     refItemsFor(service, person, rows),
     examplesFor(service, person, at.target.row, at.target.kind),
     signAppChatFiles(service, person, rows, messages),
+    withPlanChanges(service, rows, messages),
   ]);
   return {
     agent,
@@ -1288,6 +1313,7 @@ export async function markAppChatRead(service: SupabaseClient, person: AppChatPe
 /** Resolves what a message is about, only when the person may open it; 404 otherwise (nobody learns what exists). */
 async function resolveContext(service: SupabaseClient, person: AppChatPerson, input: AppChatSendInput['context']): Promise<AppChatContext | null> {
   if (!input) return null;
+  if ('conversation_id' in input) return resolveInboxContext(service, person, input.conversation_id);
   if ('task_id' in input) {
     const ok = await accessAllowsEntity(service, person.access, person.id, 'task', input.task_id, person.channel);
     if (!ok) throw notFound('Task');
@@ -1339,9 +1365,26 @@ function jsonbTextLength(value: unknown): number {
  * under one of its quotes: excerptInMessageWords); else 422
  * quote_not_found, the same for a message that does not exist, so nobody
  * learns what exists. Nothing of a message they can't see is ever stored. The quote keeps who wrote it.
+ * Words from an email (source inbox) are checked against that email, and
+ * refused the same way (inbox-context.ts resolveInboxQuote).
  */
 async function resolveQuotes(service: SupabaseClient, person: AppChatPerson, agent: Row, quotes: NonNullable<AppChatSendInput['quotes']>): Promise<StoredChatQuote[]> {
-  const ids = [...new Set(quotes.map((quote) => quote.message_id.toLowerCase()))];
+  const isEmail = (quote: AppChatQuote | AppChatInboxQuote): quote is AppChatInboxQuote => 'source' in quote;
+  const [ofChat, ofMail] = await Promise.all([
+    resolveChatQuotes(service, person, agent, quotes.map((quote) => (isEmail(quote) ? null : quote))),
+    Promise.all(quotes.map((quote) => (isEmail(quote) ? resolveInboxQuote(service, person, quote) : null))),
+  ]);
+  return quotes.map((_, index) => {
+    const quote = ofChat[index] ?? ofMail[index];
+    if (!quote) throw quoteNotHere(index);
+    return quote;
+  });
+}
+
+/** The quotes of this conversation's own messages, each in its place; null for one that is not here. */
+async function resolveChatQuotes(service: SupabaseClient, person: AppChatPerson, agent: Row, quotes: (AppChatQuote | null)[]): Promise<(StoredChatQuote | null)[]> {
+  const ids = [...new Set(quotes.flatMap((quote) => (quote ? [quote.message_id.toLowerCase()] : [])))];
+  if (!ids.length) return quotes.map(() => null);
   const { data, error } = await service.from('chat_messages').select('id, connection_id, direction, member_id, agent_id, is_request, is_direct, reply_to_id, dedupe_key, text, quotes').in('id', ids);
   if (error) fail(error);
   const rows = (data ?? []) as Row[];
@@ -1349,10 +1392,11 @@ async function resolveQuotes(service: SupabaseClient, person: AppChatPerson, age
   const direct = await directRequestsOf(service, rows, connections);
   const byId = new Map(rows.map((row) => [String(row.id).toLowerCase(), row]));
   const mine = rows.some((row) => row.direction === 'inbound') ? await personName(service, person.id) : '';
-  return quotes.map((quote, index) => {
+  return quotes.map((quote) => {
+    if (!quote) return null;
     const source = byId.get(quote.message_id.toLowerCase());
     if (!source || source.member_id !== person.id || source.agent_id !== agent.id || isNotice(source)
-      || !inTimeline(source, connections, direct) || !excerptInMessageWords(quote.excerpt, source, source.direction === 'inbound')) throw quoteNotHere(index);
+      || !inTimeline(source, connections, direct) || !excerptInMessageWords(quote.excerpt, source, source.direction === 'inbound')) return null;
     const from = source.direction === 'inbound' ? 'me' as const : 'agent' as const;
     return { message_id: source.id as string, excerpt: quote.excerpt, note: quote.note, from, author: from === 'me' ? mine : String(agent.name ?? 'Agent') };
   });
@@ -1447,6 +1491,7 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
     statesOf(service, [target.row]).then((states) => states.get(target.row.id)!),
     kind === 'personal' ? readAssistantSettings(service) : Promise.resolve(null),
     !context ? Promise.resolve(false) : contextRef ? Promise.resolve(contextRef.agent_can_open)
+      : context.kind === 'inbox' ? openForAgent(service, target.row.id, person.id, context.id).then((open) => !!open)
       : agentOpensRecords(service, [{ agentId: target.row.id, kind: context.kind, id: context.id }]).then((open) => open.has(`${target.row.id}:${context.kind}:${context.id}`)),
     kind === 'company' ? personName(service, person.id) : Promise.resolve(''),
   ] as const);

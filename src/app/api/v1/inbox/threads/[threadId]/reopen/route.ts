@@ -7,8 +7,9 @@ import { reopenThread } from '@/lib/communications/inbox-service';
 export const dynamic = 'force-dynamic';
 
 /**
- * Reopen a handled conversation, without Mark handled's receipt: its newest handled email waits on a person
- * again, unreviewed. Nothing else changes (reminders that closed stay closed). 409 while something already waits.
+ * Reopen a conversation that is done, without Done's receipt: its newest handled email waits on a person again,
+ * unreviewed, with the suggestions and replies owed the last Done set aside. Reminders that closed stay closed.
+ * 409 while something already waits.
  * A person's own decision: their own key or connected AI tool; agents, company or personal, are refused (403 people_only).
  */
 export const POST = withApi(async (ctx) => {

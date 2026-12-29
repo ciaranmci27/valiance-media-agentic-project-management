@@ -401,7 +401,7 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
           onChange: v => setFilters({ ...filters, search: v }),
           placeholder: 'Search tasks',
         }}
-        extra={<>
+        view={(
           <ProjectViewOptions projectId={projectId} layout={viewMode} onLayout={setViewMode} group={group}
             completed={completedCount ? {
               count: completedCount,
@@ -417,6 +417,8 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
               onOpenView(id);
             })}
             onSections={onSections} onAddSection={() => setSectionPanel('new')} />
+        )}
+        extra={<>
           {/* Bulk Actions (desktop-only, like the selection that feeds it) */}
           {selectedTaskIds.size > 0 && (
             <div ref={bulkMenuRef} className="relative hidden lg:block">

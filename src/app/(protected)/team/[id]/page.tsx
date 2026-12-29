@@ -14,6 +14,7 @@ import { ProfileNumbers, ProfileUsage } from '@/components/team/profile/ProfileS
 import { ProfileActivity } from '@/components/team/profile/ProfileActivity';
 import { ProfileError, ProfileNotFound, ProfileSkeleton } from '@/components/team/profile/ProfileStates';
 import { firstName } from '@/components/team/profile/format';
+import { demoProjectSections } from '@/lib/demo-data';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
@@ -63,6 +64,7 @@ function demoProfile(member: TeamMember | undefined, tasks: Task[], projects: Pr
           due_date: task.due_date,
           project_id: task.project_id,
           project_name: byProject.get(task.project_id)?.name ?? '',
+          initiative_name: demoProjectSections.find((section) => section.id === task.initiative_id)?.name ?? null,
           project_color: byProject.get(task.project_id)?.color ?? '#6366F1',
           is_subtask: !!task.parent_task_id,
         })),

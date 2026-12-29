@@ -119,7 +119,8 @@ import { isTelemetryEvent } from '@/lib/agent-events';
 import { agentReadScopes, reduceAgentRows, type AgentReadScope } from '@/lib/agent-read-scope';
 import { AGENT_TURNS_CACHE_TABLE } from '@/lib/agent-runs';
 import { clearReads, invalidateAllReads, invalidateTables, loadRead, peekRead, useRead } from '@/lib/query-cache';
-import { projectsModeRead, workspaceDaysRead } from '@/lib/reads';
+import { projectSectionNamesRead, projectsModeRead, workspaceDaysRead } from '@/lib/reads';
+import { taskPlace } from '@/lib/project-sections';
 import { projectDays } from '@/lib/working-days';
 import { MONDAY_TO_FRIDAY } from '@/lib/work-calendar';
 import { homeOnlyProject, homeOnlyScope, type ProjectsModeView } from '@/lib/home-project';
@@ -823,6 +824,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }).catch(() => {});
   };
 
+  /** " in Harbor launch · Acme", for a notice about a task, and the same as rows of its email. */
+  const placeOf = (task: Pick<Task, 'project_id' | 'initiative_id'>) => {
+    const project = projects.find(p => p.id === task.project_id)?.name;
+    const section = task.initiative_id ? peekRead(projectSectionNamesRead(isDemoMode))?.get(task.initiative_id) : undefined;
+    const place = taskPlace(section, project);
+    return {
+      where: place ? ` in ${place}` : '',
+      rows: [...(project ? [{ label: 'Project', value: project }] : []), ...(section ? [{ label: 'Section', value: section }] : [])],
+    };
+  };
+
   // Fire-and-forget: the server writes the notice about something this person
   // just added (a comment, a file) from the record itself and sends it to
   // whoever can open it. Guests' comments and uploads reach the team this way.
@@ -1006,6 +1018,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const projectsModeRequest = canReadProjects
           ? loadRead(projectsModeRead(isDemoMode)).catch(() => null)
           : Promise.resolve(null);
+        // Section names too, so a row says which section it is in from its first paint.
+        const sectionNamesRequest = canReadTaskRows
+          ? loadRead(projectSectionNamesRead(isDemoMode)).catch(() => null)
+          : Promise.resolve(null);
         const [projectsData, tasksData, teamData, contactsData, projectContactsData, leadsData, leadInteractionsData, leadProposalsData, leadFieldsData, leadContactsData, activitiesData, portalSettingsData, portalUpdatesData, portalUpdateAttachmentsData, entityFilesData, apiKeysData, timeEntriesData, projectCredentialsData, businessSettingsData] = await Promise.all([
           canReadProjects ? safeLoad('projects', 'projects', workspaceData<Project[]>('/api/workspace/projects'), []) : Promise.resolve([]),
           canReadTaskRows ? safeLoad('tasks', 'tasks', fetchTasks(supabase), []) : Promise.resolve([]),
@@ -1035,6 +1051,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         ]);
 
         const mode = await projectsModeRequest;
+        await sectionNamesRequest;
         if (disposed) return;
         setBootProjectsMode(mode);
         setProjects(projectsData);
@@ -1765,14 +1782,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // A subtask is news on its parent, not a new task in the project.
       const parent = task.parent_task_id ? tasks.find(t => t.id === task.parent_task_id) : undefined;
       if (parent) {
-        notify(allMemberIds(), `"${parent.title}" was updated`, `${actorName()} added a subtask.`, `/projects/${parent.project_id}`, 'task', parent.id, 'task_subtasks');
+        notify(allMemberIds(), `"${parent.title}" was updated`, `${actorName()} added a subtask${placeOf(parent).where}.`, `/projects/${parent.project_id}`, 'task', parent.id, 'task_subtasks');
         return newTask;
       }
+      const place = placeOf(newTask);
       const truncTitle = newTask.title.length > 50 ? newTask.title.slice(0, 50) + '...' : newTask.title;
-      notify(allMemberIds(), `New task: "${newTask.title}"`, `${actorName()} created a task${project ? ` in ${project.name}` : ''}.`, `/projects/${task.project_id}`, 'task', newTask.id, 'task_created', {
+      notify(allMemberIds(), `New task: "${newTask.title}"`, `${actorName()} created a task${place.where}.`, `/projects/${task.project_id}`, 'task', newTask.id, 'task_created', {
         subject: `New task${project ? ` in ${project.name}` : ''}: ${truncTitle}`,
         details: [
-          ...(project ? [{ label: 'Project', value: project.name }] : []),
+          ...place.rows,
           { label: 'Task', value: newTask.title },
           { label: 'Created by', value: actorName() },
         ],
@@ -1839,15 +1857,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (existingTask && !reorderOnly) {
         const project = projects.find(p => p.id === existingTask.project_id);
         const projectLink = `/projects/${existingTask.project_id}`;
+        const place = placeOf({ ...existingTask, ...(projectSectionChange !== undefined ? { initiative_id: projectSectionChange } : {}) });
 
         if (updates.status && updates.status !== existingTask.status) {
           const statusLabel = updates.status.replace('_', ' ').replace(/\b\w/g, l => l.toUpperCase());
           const oldStatusLabel = existingTask.status.replace('_', ' ').replace(/\b\w/g, l => l.toUpperCase());
           const truncTitle = existingTask.title.length > 40 ? existingTask.title.slice(0, 40) + '...' : existingTask.title;
-          notify(allMemberIds(), `"${existingTask.title}" moved to ${statusLabel}`, `${actorName()} updated the task status.`, projectLink, 'task', id, 'task_status', {
+          notify(allMemberIds(), `"${existingTask.title}" moved to ${statusLabel}`, `${actorName()} updated the task status${place.where}.`, projectLink, 'task', id, 'task_status', {
             subject: `Task moved to ${statusLabel}: ${truncTitle}`,
             details: [
-              ...(project ? [{ label: 'Project', value: project.name }] : []),
+              ...place.rows,
               { label: 'Task', value: existingTask.title },
               { label: 'Status', value: `${oldStatusLabel} \u2192 ${statusLabel}` },
               { label: 'Updated by', value: actorName() },
@@ -1856,18 +1875,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
         } else if (updates.assignee_ids) {
           const newAssignees = updates.assignee_ids.filter(aid => !existingTask.assignee_ids.includes(aid));
           if (newAssignees.length > 0) {
-            notify(allMemberIds(), `"${existingTask.title}" assignees changed`, `${actorName()} updated task assignments${project ? ` in ${project.name}` : ''}.`, projectLink, 'task', id, 'task_assignments', {
+            notify(allMemberIds(), `"${existingTask.title}" assignees changed`, `${actorName()} updated task assignments${place.where}.`, projectLink, 'task', id, 'task_assignments', {
               subject: `Task assignments updated${project ? ` in ${project.name}` : ''}`,
               details: [
-                ...(project ? [{ label: 'Project', value: project.name }] : []),
+                ...place.rows,
                 { label: 'Task', value: existingTask.title },
                 { label: 'Updated by', value: actorName() },
               ],
             });
           }
-          notify(allMemberIds(), `"${existingTask.title}" was updated`, `${actorName()} updated the task.`, projectLink, 'task', id, 'task_updates');
+          notify(allMemberIds(), `"${existingTask.title}" was updated`, `${actorName()} updated the task${place.where}.`, projectLink, 'task', id, 'task_updates');
         } else {
-          notify(allMemberIds(), `"${existingTask.title}" was updated`, `${actorName()} updated the task.`, projectLink, 'task', id, 'task_updates');
+          notify(allMemberIds(), `"${existingTask.title}" was updated`, `${actorName()} updated the task${place.where}.`, projectLink, 'task', id, 'task_updates');
         }
       }
       return true;
@@ -1949,7 +1968,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       await removeTask(supabase, id);
       kickWorkWebhooks();
       if (deletedTask) {
-        notify(allMemberIds(), `Task "${deletedTask.title}" was moved to Trash`, `${actorName()} moved a task to Trash.`, deletedTask.project_id ? `/projects/${deletedTask.project_id}` : null, 'task', id, 'task_deleted');
+        notify(allMemberIds(), `Task "${deletedTask.title}" was moved to Trash`, `${actorName()} moved a task${placeOf(deletedTask).where} to Trash.`, deletedTask.project_id ? `/projects/${deletedTask.project_id}` : null, 'task', id, 'task_deleted');
       }
       // Its reminders and time-entry links leave the screen with it.
       (TRASH_SIDE_SLICES.tasks ?? []).forEach(slice => { void refreshSlice(slice); });
@@ -2375,7 +2394,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       const task = tasks.find(t => t.id === taskId);
       if (task) {
-        notify(allMemberIds(), `"${task.title}" was updated`, `${actorName()} added an acceptance criterion.`, `/projects/${task.project_id}`, 'task', taskId, 'task_updates');
+        notify(allMemberIds(), `"${task.title}" was updated`, `${actorName()} added an acceptance criterion${placeOf(task).where}.`, `/projects/${task.project_id}`, 'task', taskId, 'task_updates');
       }
     } catch (err) {
       setTasks(prev => prev.map(t =>

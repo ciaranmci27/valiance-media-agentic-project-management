@@ -105,6 +105,8 @@ export function withSegments(entry: TimeEntry, segments: TimeEntry['segments']):
 export interface TaskChoice {
   value: string;
   label: string;
+  /** The section it is in. */
+  detail?: string;
   done?: boolean;
   /** Offered in one tap. */
   suggested?: boolean;
@@ -118,7 +120,7 @@ const JUST_DONE_MS = 14 * DAY;
  * worked on or finished, their open tasks, what others just finished, the
  * other open tasks, then everything finished longer ago.
  */
-export function timeTaskChoices(tasks: Task[], entries: TimeEntry[], memberId: string | null | undefined, now: number): TaskChoice[] {
+export function timeTaskChoices(tasks: Task[], entries: TimeEntry[], memberId: string | null | undefined, now: number, sections: ReadonlyMap<string, string> = new Map()): TaskChoice[] {
   const worked = new Map<string, number>();
   for (const entry of entries) {
     if (!memberId || entry.member_id !== memberId) continue;
@@ -138,5 +140,5 @@ export function timeTaskChoices(tasks: Task[], entries: TimeEntry[], memberId: s
       suggested: theirs || (mine && going),
     };
   }).sort((a, b) => b.rank - a.rank || b.at - a.at)
-    .map(({ task, done, suggested }) => ({ value: task.id, label: task.title, ...(done ? { done } : {}), ...(suggested ? { suggested } : {}) }));
+    .map(({ task, done, suggested }) => ({ value: task.id, label: task.title, ...(task.initiative_id && sections.has(task.initiative_id) ? { detail: sections.get(task.initiative_id) } : {}), ...(done ? { done } : {}), ...(suggested ? { suggested } : {}) }));
 }

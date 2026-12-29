@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { headers } from 'next/headers';
 import { Check, ShieldAlert } from 'lucide-react';
-import { Logo } from '@/components/ui/Logo';
+import { AuthLogo } from '@/components/auth/AuthCard';
 import { ConsentActions } from '@/components/connect-ai/ConsentActions';
 import { requireSessionAccess } from '@/lib/api/access';
 import { authorizeParamsFrom, checkAuthorizeRequest, connectAiState } from '@/lib/api/connect-ai';
@@ -67,10 +67,7 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
 
   return (
     <div className="w-full max-w-md">
-      <div className="mb-5 flex justify-center">
-        <Logo className="h-10 w-auto dark:hidden" />
-        <Logo variant="dark" className="hidden h-10 w-auto dark:block" />
-      </div>
+      <AuthLogo />
       <main className="glass-card rounded-xl p-5 lg:p-5" aria-labelledby="consent-heading">
         {/* Where it returns sits beside the name: the name is the tool's own claim, the address is not. */}
         <h1 id="consent-heading" className="text-lg font-semibold tracking-tight text-zinc-100">

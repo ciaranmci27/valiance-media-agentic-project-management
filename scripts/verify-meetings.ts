@@ -130,6 +130,19 @@ async function main() {
     check('a meeting is ready to plan at once (no quiet wait), in a legacy inbox too, never in the shadow queue',
       planned.some((row) => row.id === first.message_id) && !shadowed.some((row) => row.id === first.message_id), { planned, shadowed });
 
+    // ---- Its words are searched, in the inboxes read ------------------------
+    const found = async (word: string, inboxes = [ids.inbox]) => ((await supabase.rpc('inbox_body_search', { p_inbox_ids: inboxes, p_query: `'${word}':*` })).data ?? []) as string[];
+    check('a word only the transcript says finds its meeting, by its start too', (await found('proposal')).join() === first.conversation_id && (await found('propos')).join() === first.conversation_id, await found('proposal'));
+    check('the header lines are searched as before', (await found('organizer')).includes(first.conversation_id));
+    check('another inbox\'s meetings are not found', (await found('proposal', [randomUUID()])).length === 0);
+    const { catchUpMeetingSearch } = await import('../src/lib/communications/meeting/search');
+    await db.query('UPDATE pm.attachments SET search_text = NULL');
+    storage.objects.delete(`pm-inbound-email/${(await rows(db, 'SELECT storage_path FROM pm.attachments WHERE message_id = $1', [late.message_id]))[0].storage_path}`);
+    check('older meetings are not found by their words until the nightly run', (await found('proposal')).length === 0);
+    const caught = await catchUpMeetingSearch(supabase);
+    check('the nightly run keeps every one it can read, and one unreadable file stops nothing', caught.failed === 1 && caught.done === 3 && (await found('proposal')).join() === first.conversation_id, caught);
+    check('and leaves the ones it did alone the next night', (await catchUpMeetingSearch(supabase)).done === 0);
+
     // ---- Refusals and links -----------------------------------------------
     const before = (await rows(db, 'SELECT count(*)::int AS n FROM pm.messages'))[0].n;
     let tooLarge = false;

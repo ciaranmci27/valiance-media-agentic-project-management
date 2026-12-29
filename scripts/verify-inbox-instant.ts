@@ -78,7 +78,7 @@ function rowOf(detail: InboxThreadDetail, project: string | null = 'p1'): InboxT
 function listOf(rows: InboxThreadSummary[]): InboxThreadList {
   const counts = tabCounts(rows.map((row) => ({
     project_id: row.project?.id ?? null,
-    flags: { state: row.state, needs_you: row.needs_you, needs_reply: row.needs_reply, has_new: row.has_new, urgent: row.urgent, untrusted: false, standing: 'verified', update: false, fyi: false, code: false, draft_ready: false, reviewed: false },
+    flags: { state: row.state, needs_you: row.needs_you, needs_reply: row.needs_reply, has_new: row.has_new, urgent: row.urgent, untrusted: false, standing: 'verified', update: false, fyi: false, code: false, draft_ready: false, reviewed: false, meeting: false, has_files: false },
   })));
   return { inboxes: [], threads: rows, total: rows.length, counts, latest_code: null };
 }

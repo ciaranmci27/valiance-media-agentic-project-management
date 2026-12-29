@@ -10,7 +10,7 @@ import { assistantPending, missingAssistantSchema } from '@/lib/api/assistant';
 import { chatAdapter, ChatProviderError, type ChatCredentials } from './providers';
 import { newRelaySecret } from './providers/discord';
 import {
-  chatActionsUrl, chatConnectionHealth, chatInboundUrl, chatProviderLabel, CHAT_TOKEN_SHAPES, SLACK_SIGNING_SECRET_SHAPE,
+  chatActionsUrl, chatConnectionHealth, chatInboundUrl, chatKindRepeats, chatProviderLabel, CHAT_TOKEN_SHAPES, SLACK_SIGNING_SECRET_SHAPE,
   type ChatChannelRouteView, type ChatConnectionHealth, type ChatConnectionAgentsInput, type ChatConnectionAgentView, type ChatConnectionKind, type ChatConnectionView,
   type ChatListenMode, type ChatProvider, type CreateChatChannelInput, type CreateChatConnection, type UpdateChatChannelInput, type UpdateChatConnection,
 } from './types';
@@ -26,9 +26,9 @@ import {
  * A connection is one of two bots: personal (DMs only, to each person's own
  * assistant) or company (channels and DMs, to the company agents chosen
  * here, one of them the default, with channels mapped to an agent and a
- * listen mode each). One connection per provider and kind (freeChatKinds):
- * a second personal Telegram bot, say, is refused here, not only hidden on
- * the screen. A wrong or leaked token or signing secret is replaced on the
+ * listen mode each). One connection per provider and kind, except company
+ * Telegram bots, as many as wanted (freeChatKinds): a second personal
+ * Telegram bot, say, is refused here, not only hidden on the screen. A wrong or leaked token or signing secret is replaced on the
  * same connection (its Request URL, history and people's links stay).
  * Server only.
  */
@@ -255,16 +255,33 @@ export async function listChatConnections(service: SupabaseClient, access: Acces
     : {}));
 }
 
-/** One per provider and kind: the second personal (or company) bot of a provider is refused. */
+/** One per provider and kind, unless the kind repeats: a second personal bot, or company Slack app, is refused. */
 async function requireFreeSlot(service: SupabaseClient, provider: string, kind: ChatConnectionKind): Promise<void> {
+  if (chatKindRepeats(provider, kind)) return;
   let { data, error }: { data: unknown; error: { code?: string; message?: string } | null } = await service.from('chat_connections').select('id, kind').eq('provider', provider);
   if (missingColumn(error)) ({ data, error } = await service.from('chat_connections').select('id').eq('provider', provider));
   if (error) fail(error);
   if (((data ?? []) as Row[]).some((row) => connectionKind(row) === kind)) {
-    throw new ApiError(409, 'CONFLICT', `${chatProviderLabel(provider)} already has a ${kind} connection. Each app has one personal and one company connection: replace its token instead, or disconnect it first.`, {
+    throw new ApiError(409, 'CONFLICT', `${chatProviderLabel(provider)} already has a ${kind} connection. Replace its token instead, or disconnect it first.`, {
       reason: 'slot_taken', provider, kind,
     });
   }
+}
+
+const alreadyConnected = (provider: string, kind: ChatConnectionKind) => {
+  const [what, where] = provider === 'slack' ? ['app', 'workspace'] : ['bot', 'bot'];
+  return new ApiError(409, 'CONFLICT', `That ${chatProviderLabel(provider)} ${what} is already connected, or this ${where} already has a ${kind} connection. A personal and a company connection each need their own ${what}.`, { reason: 'connection_exists' });
+};
+
+/**
+ * A Telegram bot has one webhook, so connecting one that is already here
+ * would point it away from its live connection, then remove it. Its token
+ * starts with its id: refuse before Telegram is asked anything.
+ */
+async function requireNewTelegramBot(service: SupabaseClient, token: string, kind: ChatConnectionKind): Promise<void> {
+  const { data, error } = await service.from('chat_connections').select('id').eq('provider', 'telegram').eq('external_workspace_id', token.split(':')[0]).limit(1);
+  if (error) fail(error);
+  if ((data ?? []).length > 0) throw alreadyConnected('telegram', kind);
 }
 
 const providerError = (error: unknown): never => {
@@ -286,6 +303,7 @@ export async function createChatConnection(
   }
   const kind: ChatConnectionKind = input.kind ?? 'personal';
   await requireFreeSlot(service, input.provider, kind);
+  if (input.provider === 'telegram') await requireNewTelegramBot(service, input.bot_token, kind);
   const adapter = chatAdapter(input.provider)!;
   const id = randomUUID();
   // Each adapter's connect returns what is stored (Telegram adds its secret token, Discord its relay secret).
@@ -316,8 +334,7 @@ export async function createChatConnection(
   }
   if (error?.code === '23505') {
     await adapter.disconnect(connected.credentials);
-    const what = input.provider === 'slack' ? 'app' : 'bot';
-    throw new ApiError(409, 'CONFLICT', `That ${chatProviderLabel(input.provider)} ${what} is already connected, or this ${input.provider === 'slack' ? 'workspace' : 'bot'} already has a ${kind} connection. A personal and a company connection each need their own ${what}.`, { reason: 'connection_exists' });
+    throw alreadyConnected(input.provider, kind);
   }
   if (error) fail(error);
   await audit(service, memberId, 'POST', id, { provider: input.provider, kind, workspace: connected.workspaceId });

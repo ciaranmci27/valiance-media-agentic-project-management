@@ -9,6 +9,7 @@ import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { demoQuickSearch } from '@/lib/demo-quick-search';
 import { useDemo } from '@/lib/demo-context';
+import { useProjectSectionNames } from '@/components/project-sections/useProjectSectionNames';
 import {
   emptyQuickSearchResult,
   flattenQuickSearch,
@@ -56,6 +57,7 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
   const { isDemoMode } = useDemo();
   const { access } = useAuth();
   const { tasks, visibleProjects } = useApp();
+  const sections = useProjectSectionNames();
   const [query, setQuery] = useState('');
   const [state, setState] = useState<State>({ kind: 'idle' });
   // The last answer stays on screen while the next one loads, so nothing jumps.
@@ -65,8 +67,8 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
   const optionId = (index: number) => `${listId}-option-${index}`;
 
   const q = quickSearchTerm(query);
-  const demo = useMemo(() => open && isDemoMode ? demoQuickSearch(q, access, visibleProjects, tasks) : null,
-    [q, access, visibleProjects, tasks, open, isDemoMode]);
+  const demo = useMemo(() => open && isDemoMode ? demoQuickSearch(q, access, visibleProjects, tasks, sections) : null,
+    [q, access, visibleProjects, tasks, sections, open, isDemoMode]);
   const result = demo ?? shown;
   const rows = useMemo(() => flattenQuickSearch(result), [result]);
 
@@ -222,7 +224,7 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
                         <Icon size={16} aria-hidden={true} className={selected ? 'shrink-0 text-brand-300' : 'shrink-0 text-zinc-500'} />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm text-zinc-200">{hit.title || 'Untitled'}</span>
-                          {hit.detail && <span className="block truncate text-xs text-zinc-500">{hit.detail}</span>}
+                          {hit.detail && <span className={`${group === 'tasks' ? 'line-clamp-3 wrap-anywhere' : 'block truncate'} text-xs text-zinc-500`}>{hit.detail}</span>}
                         </span>
                       </div>
                     );

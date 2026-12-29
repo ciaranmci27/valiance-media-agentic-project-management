@@ -22,6 +22,8 @@ import { agentWriteRow } from '@/lib/autonomy-levels';
 import { getReviewProfile } from '@/lib/autonomy';
 import type { AttentionRow as Row } from '@/lib/my-attention';
 import { waitedWords } from '@/lib/ai-home';
+import { taskPlace } from '@/lib/project-sections';
+import { useProjectSectionNames } from '@/components/project-sections/useProjectSectionNames';
 import { Textarea } from '@/components/ui/inputs/Textarea';
 import { timeAgo } from '@/lib/task-times';
 import { formatAgo, formatDateTime, formatFull } from '@/lib/time-format';
@@ -71,6 +73,11 @@ export function NeedsYouView({ items, onOpenTask, limit, review = false }: {
   });
 
   const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
+  const sectionNames = useProjectSectionNames();
+  const sectionOfTask = (taskId: string | null) => {
+    const id = taskId && tasks.find((task) => task.id === taskId)?.initiative_id;
+    return id ? sectionNames.get(id) : null;
+  };
   const memberById = useMemo(() => new Map(team.map((m) => [m.id, m])), [team]);
   const rows = items.slice(0, limit);
   /** Rows whose Reply box is open (an agent's blocked comment), and what is typed in each. */
@@ -152,7 +159,7 @@ export function NeedsYouView({ items, onOpenTask, limit, review = false }: {
    */
   const decisionRow = (row: Row, opts: {
     icon: ReactNode; title: string; context: string; taskId?: string | null; taskTitle?: string | null; unblocks?: boolean;
-    projectId?: string | null; action: ReactNode; details?: string | null; below?: ReactNode;
+    projectId?: string | null; sectionId?: string | null; action: ReactNode; details?: string | null; below?: ReactNode;
     /** The meta line in place of who asked and how long it waited (a row no agent raised). */
     meta?: ReactNode;
   }) => {
@@ -190,7 +197,7 @@ export function NeedsYouView({ items, onOpenTask, limit, review = false }: {
                 </button>
               </>
             )}
-            {project && <><span className="text-zinc-600" aria-hidden="true">·</span><span className="truncate">{project.name}</span></>}
+            {project && <><span className="text-zinc-600" aria-hidden="true">·</span><span className="wrap-anywhere">{taskPlace(opts.sectionId ? sectionNames.get(opts.sectionId) : null, project.name)}</span></>}
             </>}
           </p>
           {opts.details && open && <p id={detailsId} className="mt-1 whitespace-pre-wrap break-words text-sm text-zinc-300">{opts.details}</p>}
@@ -222,7 +229,7 @@ export function NeedsYouView({ items, onOpenTask, limit, review = false }: {
         const question = row.payload.question;
         const agent = memberById.get(question.asked_by);
         return (
-          <QuestionCard question={question} variant="hub" review={review} place onOpenTask={onOpenTask} menu={snoozeMenu(row)} menuActions={snoozeActions(row)}
+          <QuestionCard question={question} variant="hub" review={review} place section={sectionOfTask(question.task_id)} onOpenTask={onOpenTask} menu={snoozeMenu(row)} menuActions={snoozeActions(row)}
             lead={agent?.role === 'agent'
               ? <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar || null} size="sm" />
               : agent && <Avatar id={agent.id} name={agent.name} src={agent.avatar ?? undefined} size="sm" />} />
@@ -243,7 +250,7 @@ export function NeedsYouView({ items, onOpenTask, limit, review = false }: {
           details: more.join('\n').trim() || null,
           context: commentId ? 'Stuck, said on the task' : 'Stuck',
           taskId: task.id, taskTitle: task.title, unblocks: true,
-          projectId: task.project_id,
+          projectId: task.project_id, sectionId: task.initiative_id,
           action: commentId ? (
             <>
               <Button size="sm" variant={replyOpen ? 'secondary' : 'primary'} aria-expanded={replyOpen} aria-controls={replyId} onClick={() => toggleReplying(row.key)}>{replyOpen ? 'Close reply' : 'Reply'}</Button>
@@ -280,7 +287,7 @@ export function NeedsYouView({ items, onOpenTask, limit, review = false }: {
           icon: <GitMerge size={16} className="text-emerald-300" aria-hidden="true" />,
           title: task.title,
           context,
-          projectId: task.project_id,
+          projectId: task.project_id, sectionId: task.initiative_id,
           action: <Button size="sm" onClick={() => setReviewingTaskId(task.id)}>Review changes</Button>,
         });
       }
@@ -290,7 +297,7 @@ export function NeedsYouView({ items, onOpenTask, limit, review = false }: {
           icon: <Eye size={16} className="text-brand-300" aria-hidden="true" />,
           title: task.title,
           context: 'Finished, waiting on review',
-          projectId: task.project_id,
+          projectId: task.project_id, sectionId: task.initiative_id,
           action: <Button size="sm" variant="secondary" onClick={() => onOpenTask(task.id)} {...warmTask(task.id)}>Review</Button>,
         });
       }

@@ -23,6 +23,9 @@ import {
   Search,
   LayoutTemplate,
 } from 'lucide-react';
+import { paintBrowserBars } from '@/lib/browser-bars';
+import { lockPageScroll } from '@/lib/panels';
+import { PHONE_QUERY, useMedia } from '@/lib/use-media';
 import { useApp } from '@/lib/store';
 import { ICONS } from '@/lib/icons';
 import { AI_HOME, aiNavEntry } from '@/lib/ai-home';
@@ -93,6 +96,12 @@ export function Sidebar() {
   const listedProjects = useMemo(() => sidebarProjects(activeProjects, myRunningProjectIds), [activeProjects, myRunningProjectIds]);
   const { isEnvForcedDemo, isDemoMode } = useDemo();
   const [isOpen, setIsOpen] = useState(false);
+  // A phone's menu is the whole screen in the page's own colours, so the browser's
+  // bars have nothing to follow. A tablet's is a dark drawer beside the page.
+  const phone = useMedia(PHONE_QUERY);
+  const sidebar = useRef<HTMLElement>(null);
+  /** What had focus when the menu opened: it goes back there. */
+  const opener = useRef<Element | null>(null);
   // With projects as a menu (Settings > Workspace > Sidebar), the Projects item
   // folds every active project under it. Closed each time the app loads; it
   // stays as set while moving between pages. The active projects section is
@@ -101,11 +110,28 @@ export function Sidebar() {
   const showActiveProjects = brand.sidebarActiveProjects;
   const [projectsOpen, setProjectsOpen] = useState(false);
 
-  const closeButton = useRef<HTMLButtonElement>(null);
+  // The full-screen menu covers the page: nothing under it scrolls or takes focus.
+  // Before the focus effect: closing has to free the menu button before focus goes back to it.
+  useEffect(() => {
+    if (!isOpen || !phone) return;
+    const release = lockPageScroll();
+    const covered: Element[] = [];
+    for (let el = sidebar.current?.nextElementSibling; el; el = el.nextElementSibling) {
+      if (!el.hasAttribute('inert')) covered.push(el);
+    }
+    covered.forEach((el) => el.setAttribute('inert', ''));
+    return () => {
+      covered.forEach((el) => el.removeAttribute('inert'));
+      release();
+    };
+  }, [isOpen, phone]);
+
   useEffect(() => {
     if (!isOpen) return;
-    const trigger = document.activeElement;
-    closeButton.current?.focus();
+    const trigger = opener.current;
+    // The menu itself, not its first button: iOS would draw a focus ring on that after a tap.
+    sidebar.current?.focus({ preventScroll: true });
+    paintBrowserBars();
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) setIsOpen(false);
     };
@@ -116,13 +142,14 @@ export function Sidebar() {
     return () => {
       window.removeEventListener('keydown', escape);
       desktop.removeEventListener('change', reset);
+      paintBrowserBars();
       if (trigger instanceof HTMLElement && !desktop.matches && trigger.isConnected) trigger.focus({ preventScroll: true });
     };
   }, [isOpen]);
 
   // Listen for the Header's hamburger button event
   useEffect(() => {
-    const open = () => setIsOpen(true);
+    const open = () => { opener.current = document.activeElement; setIsOpen(true); };
     window.addEventListener('open-sidebar', open);
     return () => window.removeEventListener('open-sidebar', open);
   }, []);
@@ -234,12 +261,12 @@ export function Sidebar() {
       onClick={() => { closeSidebar(); openQuickSearch(); }}
       aria-haspopup="dialog"
       aria-keyshortcuts="Control+K Meta+K"
-      className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+      className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 max-sm:py-3 text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
     >
       <span className="relative flex-shrink-0 leading-none">
         <Search size={18} aria-hidden="true" />
       </span>
-      <span className="text-sm font-medium flex-1 text-left">Search</span>
+      <span className="text-sm max-sm:text-base font-medium flex-1 text-left">Search</span>
     </button>
   );
 
@@ -263,7 +290,7 @@ export function Sidebar() {
             type="button"
             onClick={() => setProjectsOpen(!projectsOpen)}
             aria-expanded={projectsOpen}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+            className={`w-full flex items-center gap-3 px-3 py-2.5 max-sm:py-3 rounded-lg transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
               isActive
                 ? 'bg-brand-500/15 text-brand-300 glow-brand-soft'
                 : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
@@ -273,7 +300,7 @@ export function Sidebar() {
               <item.icon size={18} aria-hidden="true" />
               {item.count && <CountBadge {...badgeProps(item.count)} placement="icon" />}
             </span>
-            <span className="text-sm font-medium flex-1 text-left">{item.label}</span>
+            <span className="text-sm max-sm:text-base font-medium flex-1 text-left">{item.label}</span>
             <ChevronDown
               size={14}
               className={`flex-shrink-0 transition-transform ${projectsOpen ? '' : '-rotate-90'}`}
@@ -301,12 +328,12 @@ export function Sidebar() {
                     onClick={closeSidebar}
                     {...projectIntent(project)}
                     aria-current={current ? 'page' : undefined}
-                    className={`relative flex items-center pl-[21.5px] pr-3 py-1.5 rounded-md text-sm font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 gap-2 ${current ? 'text-brand-300' : 'text-zinc-500 hover:text-zinc-200'}`}
+                    className={`relative flex items-center pl-[21.5px] pr-3 py-1.5 max-sm:py-2.5 rounded-md text-sm max-sm:text-base font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 gap-2 ${current ? 'text-brand-300' : 'text-zinc-500 hover:text-zinc-200'}`}
                   >
                     {current && <span className="absolute -left-[0.5px] top-1/2 -translate-y-1/2 h-4 w-[2px] rounded-full bg-brand-400" aria-hidden="true" />}
                     {/* No color picked: the brand color, so every name lines up. */}
                     <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: project.color || 'var(--color-brand-500)' }} aria-hidden="true" />
-                    <span className="truncate flex-1 min-w-0">{project.name}</span>
+                    <span className="truncate min-w-0">{project.name}</span>
                     {myRunningProjectIds.has(project.id) && (
                       <Tooltip content="Time tracker is active" position="right">
                         <LivePulse label="Time tracker is active for this project" />
@@ -320,7 +347,7 @@ export function Sidebar() {
                 href="/projects"
                 onClick={closeSidebar}
                 aria-current={onProjectsIndex ? 'page' : undefined}
-                className={`relative flex items-center pl-[21.5px] pr-3 py-1.5 rounded-md text-sm font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${onProjectsIndex ? 'text-brand-300' : 'text-zinc-500 hover:text-zinc-200'}`}
+                className={`relative flex items-center pl-[21.5px] pr-3 py-1.5 max-sm:py-2.5 rounded-md text-sm max-sm:text-base font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${onProjectsIndex ? 'text-brand-300' : 'text-zinc-500 hover:text-zinc-200'}`}
               >
                 {onProjectsIndex && <span className="absolute -left-[0.5px] top-1/2 -translate-y-1/2 h-4 w-[2px] rounded-full bg-brand-400" aria-hidden="true" />}
                 All projects
@@ -337,7 +364,7 @@ export function Sidebar() {
         onClick={closeSidebar}
         {...warmTab(item.href)}
         aria-current={isActive ? 'page' : undefined}
-        className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+        className={`flex items-center gap-3 px-3 py-2.5 max-sm:py-3 rounded-lg transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
           isActive
             ? 'bg-brand-500/15 text-brand-300 glow-brand-soft'
             : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
@@ -347,51 +374,58 @@ export function Sidebar() {
           <item.icon size={18} aria-hidden="true" />
           {item.count && <CountBadge {...badgeProps(item.count)} placement="icon" />}
         </span>
-        <span className="text-sm font-medium flex-1">{item.label}</span>
+        <span className="text-sm max-sm:text-base font-medium flex-1">{item.label}</span>
       </Link>
     );
   };
 
   return (
     <>
-      {/* Overlay */}
-      {isOpen && (
-        <div
-          className="app-sidebar-shade lg:hidden fixed inset-0 z-(--z-nav)"
-          onClick={closeSidebar}
-        />
+      {/* Beside a tablet's drawer */}
+      {isOpen && !phone && (
+        <>
+          <div
+            className="app-sidebar-shade lg:hidden fixed inset-0 z-(--z-nav) animate-fadeIn"
+            onClick={closeSidebar}
+          />
+          <div data-theme="dark" className="app-menu-edge lg:hidden" aria-hidden="true" />
+        </>
       )}
 
-      {/* Sidebar — always dark chrome, even in light mode (data-theme="dark" re-asserts
-          the dark neutral tokens for this subtree). */}
+      {/* Dark chrome beside the page, even in light mode (data-theme="dark" re-asserts
+          the dark neutral tokens for this subtree). Over the whole of a phone it is the page's theme. */}
       <aside
-        data-theme="dark"
+        ref={sidebar}
+        tabIndex={-1}
+        data-theme={phone ? undefined : 'dark'}
+        {...(phone && isOpen ? { role: 'dialog', 'aria-modal': true, 'aria-label': 'Menu' } : {})}
         className={`
-        fixed inset-y-0 left-0 app-sidebar glass-sidebar flex flex-col z-(--z-nav)
-        transform duration-200 ease-out lg:translate-x-0
-        ${isOpen ? 'translate-x-0 transition-transform' : '-translate-x-full invisible transition-[transform,translate,visibility] lg:visible'}
+        fixed inset-y-0 left-0 app-sidebar glass-sidebar flex flex-col z-(--z-nav) outline-none
+        transition-[translate,display] transition-discrete duration-200 ease-out motion-reduce:transition-none lg:translate-x-0
+        ${isOpen ? 'translate-x-0 starting:-translate-x-full' : '-translate-x-full max-lg:hidden'}
       `}>
         {/* Logo — pinned to h-16 so its bottom border aligns with the header's */}
         <div className="flex items-center justify-between h-16 px-5 border-b border-white/[0.06]">
           <Link href="/dashboard" className="flex flex-col" onClick={closeSidebar}>
-            <Logo variant="dark" className="h-9 w-full flex items-center text-lg text-white" invert={brand.invertLogoInSidebar} />
+            {/* On a phone in light mode the menu is light, and so is its logo. */}
+            {phone && <Logo className={`${LOGO} dark:hidden`} />}
+            <Logo variant="dark" className={`${LOGO} not-dark:hidden`} invert={brand.invertLogoInSidebar} />
             {/* With no logo the name already stands in its place. */}
             {brand.showNameUnderLogo && brand.logos.dark && (
-              <span className="text-white font-semibold text-[11px] tracking-[0.2em] uppercase w-full text-center">{brand.name}</span>
+              <span className={`text-white font-semibold text-[11px] tracking-[0.2em] uppercase w-full text-center ${brand.logos.light ? '' : 'not-dark:hidden'}`}>{brand.name}</span>
             )}
           </Link>
           <button
-            ref={closeButton}
             aria-label="Close menu"
             onClick={closeSidebar}
-            className="lg:hidden p-1 text-zinc-400 hover:text-white"
+            className="lg:hidden -mr-2.5 rounded-lg p-2.5 text-zinc-400 transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
           >
             <X size={20} />
           </button>
         </div>
 
         {/* Main nav */}
-        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto sidebar-scroll">
+        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto overscroll-contain touch-pan-y sidebar-scroll">
           {navItems.map((item) => item.href === '/notifications' && showSearch
             ? [renderEntry(item), searchEntry]
             : renderEntry(item))}
@@ -433,7 +467,7 @@ export function Sidebar() {
                         href={`/projects/${project.id}`}
                         onClick={closeSidebar}
                         {...projectIntent(project)}
-                        className={`flex items-center gap-2.5 px-3 py-2 rounded-lg transition-all duration-150 ${
+                        className={`flex items-center gap-2.5 px-3 py-2 max-sm:py-2.5 rounded-lg transition-all duration-150 ${
                           pathname === `/projects/${project.id}`
                             ? 'bg-white/10 text-white'
                             : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
@@ -444,7 +478,7 @@ export function Sidebar() {
                           style={{ backgroundColor: project.color || 'var(--color-brand-500)' }}
                           aria-hidden="true"
                         />
-                        <span className="text-sm truncate flex-1 min-w-0">{project.name}</span>
+                        <span className="text-sm max-sm:text-base truncate min-w-0">{project.name}</span>
                         {isClockedIn && (
                           <Tooltip content="Time tracker is active" position="right">
                             <LivePulse label="Time tracker is active for this project" />
@@ -458,7 +492,7 @@ export function Sidebar() {
                     <Link
                       href="/projects"
                       onClick={closeSidebar}
-                      className="flex items-center gap-2.5 px-3 py-2 text-sm text-zinc-500 hover:text-zinc-300 transition-colors"
+                      className="flex items-center gap-2.5 px-3 py-2 max-sm:py-2.5 text-sm max-sm:text-base text-zinc-500 hover:text-zinc-300 transition-colors"
                     >
                       <span>+{activeProjects.length - listedProjects.length} more</span>
                     </Link>
@@ -528,6 +562,8 @@ export function Sidebar() {
     </>
   );
 }
+
+const LOGO = 'h-9 w-full flex items-center text-lg text-white';
 
 type NavCount = { value: number; label: string; tone: CountBadgeTone };
 

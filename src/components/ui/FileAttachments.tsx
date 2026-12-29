@@ -55,6 +55,12 @@ function getFileIcon(mimeType: string) {
   return File;
 }
 
+/** A thumbnail's line is short: the year only when it is another one. */
+function tileDate(at: string, locale: string): string {
+  const date = new Date(at);
+  return date.toLocaleDateString(locale, { month: 'short', day: 'numeric', ...(date.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
+}
+
 interface FileAttachmentsProps {
   entityType: EntityFileType;
   entityId: string;
@@ -485,7 +491,7 @@ function AttachmentList({ entityType, entityId, layout = 'list' }: FileAttachmen
                     )}
                     <p className="text-xs text-zinc-500 mt-0.5">
                       {formatFileSize(file.file_size)} ·{' '}
-                      {new Date(file.created_at).toLocaleDateString(locale, { month: 'short', day: 'numeric', year: 'numeric' })}
+                      {tileDate(file.created_at, locale)}
                     </p>
                   </div>
                   {editingFileId !== file.id &&

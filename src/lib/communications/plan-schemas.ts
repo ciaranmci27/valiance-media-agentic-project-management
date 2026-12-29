@@ -18,9 +18,11 @@ const base = {
   addressee: z.enum(ADDRESSEES).default('owner'),
   /** The teammate it is aimed at, when addressee is teammate. */
   addressee_member_id: id.optional(),
-  /** The words (or "attachment <name>: what it shows") that justify it. */
+  /** The words (or "attachment <name>: what it shows") that justify it, exactly as written: the line points at them in the email. */
   evidence: z.string().trim().max(1000).optional(),
   confidence: z.enum(['sure', 'unsure']).default('sure'),
+  /** A suggestion still waiting on this conversation that this one takes the place of. */
+  replaces_item_id: id.optional(),
 };
 
 export const planItemSchema = z.discriminatedUnion('type', [
@@ -40,6 +42,8 @@ export const planItemSchema = z.discriminatedUnion('type', [
     description: z.string().max(20000).optional(),
     due_date: day.nullable().optional(),
     priority: z.enum(['low', 'medium', 'high', 'urgent']).optional(),
+    /** The section of the project it goes in. */
+    section_id: id.optional(),
     /** Who should do it: a person adding it gives it to them; applied on its own, the inbox's defaults hold. */
     suggested_assignee_id: id.optional(),
     /** The new task's tags, as POST /tasks takes them (an idea is ["idea"]). */
@@ -126,6 +130,17 @@ export const planItemSchema = z.discriminatedUnion('type', [
   }).strict(),
   z.object({
     ...base,
+    /** Someone new worth keeping: saved to Contacts, and on the project when one is named. */
+    type: z.literal('create_contact'),
+    name: text(200),
+    email: z.string().trim().toLowerCase().max(320).optional(),
+    phone: z.string().trim().max(50).optional(),
+    company: z.string().trim().max(200).optional(),
+    notes: z.string().max(5000).optional(),
+    project_id: id.optional(),
+  }).strict(),
+  z.object({
+    ...base,
     type: z.literal('log_interaction'),
     lead_id: id,
     kind: z.enum(['call', 'email', 'meeting', 'note', 'follow_up']),
@@ -149,6 +164,12 @@ export const planSchema = z.object({
   thread_summary: z.string().trim().max(300).optional(),
   urgent: z.boolean().default(false),
   suspicious: z.boolean().default(false),
+  /** It asks for money to move, new bank details, a password, a code or gift cards. */
+  risky_ask: z.boolean().default(false),
+  /** Suggestions still waiting on this conversation that no longer hold. */
+  withdraw_item_ids: z.array(id).max(30).default([]),
+  /** Replies owed on this conversation that no longer need an answer. */
+  settled_reply_ids: z.array(id).max(30).default([]),
   flags: z.array(z.enum(['context_incomplete', 'content_unreadable'])).max(2).default([]),
   items: z.array(planItemSchema).max(30).default([]),
   idempotency_key: z.string().trim().min(1).max(200).optional(),
@@ -157,3 +178,48 @@ export const planSchema = z.object({
   path: ['items'],
 });
 export type PlanRequest = z.infer<typeof planSchema>;
+
+/**
+ * A change to the plan waiting on a conversation, because a person asked for
+ * it in the chat: suggestions to add, waiting ones to change or take off.
+ * Nothing here approves anything.
+ */
+export const planChangesSchema = z.object({
+  add: z.array(planItemSchema).max(10).default([]),
+  change: z.array(z.object({
+    item_id: id,
+    title: text(500).optional(),
+    description: z.string().max(20000).optional(),
+    due_date: day.nullable().optional(),
+    remind_on: day.nullable().optional(),
+    remind_at: time.nullable().optional(),
+    priority: z.enum(['low', 'medium', 'high', 'urgent']).optional(),
+    project_id: id.optional(),
+    section_id: id.nullable().optional(),
+    suggested_assignee_id: id.nullable().optional(),
+    text: text(10000).optional(),
+  }).strict()).max(30).default([]),
+  remove: z.array(id).max(30).default([]),
+  /** The plan's summary, when the change makes the old one wrong. */
+  summary: text(4000).optional(),
+  /** The chat message that asked: its answer then offers Undo. */
+  chat_message_id: id.optional(),
+  idempotency_key: z.string().trim().min(1).max(200).optional(),
+}).strict().refine((body) => body.add.length + body.change.length + body.remove.length > 0, { message: 'Name at least one change' })
+  .refine((body) => !body.add.some((item) => item.type === 'ask'), { message: 'Ask in the chat instead', path: ['add'] });
+export type PlanChangesRequest = z.infer<typeof planChangesSchema>;
+
+/** Approve in one go: the lines kept, each with its changes, and the ones left out. */
+export const approvePlanSchema = z.object({
+  items: z.array(z.object({
+    id,
+    edits: z.object({
+      due_date: day.nullable().optional(),
+      remind_on: day.nullable().optional(),
+      remind_at: time.nullable().optional(),
+      suggested_assignee_id: id.nullable().optional(),
+      project_id: id.optional(),
+    }).strict().optional(),
+  }).strict()).max(100).default([]),
+  left_out: z.array(id).max(100).default([]),
+}).strict().refine((body) => body.items.length > 0, { message: 'Approve at least one', path: ['items'] });

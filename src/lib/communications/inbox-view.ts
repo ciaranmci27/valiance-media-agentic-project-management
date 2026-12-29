@@ -8,8 +8,10 @@ import { worstStanding, type SenderStanding } from './sender-standing';
  * How a thread reads in the Inbox, from its messages. Pure, so the session
  * routes and demo mode answer the same way. A message counts toward:
  * - Needs you: the agent (or an untrusted sender) put it at needs_human.
- * - Needs reply: its latest triage drafted a reply and nobody has marked it
- *   handled yet (reviewed_at). A message sent back to the agent waits as New.
+ * - Needs reply: something they wait for an answer on is still open (the
+ *   replies owed its plan noted; for mail the older triage read, its outcome
+ *   says so), and nobody replied to it (replied_at) or marked it done
+ *   (reviewed_at). A message sent back to the agent waits as New.
  * - New: the agent has not triaged it yet.
  * A thread whose every message was filtered as auto-mail is Ignored; the rest
  * are Handled.
@@ -45,12 +47,23 @@ export interface MessageState {
   category?: TriageCategory | null;
   /** Any triage of it, not only the latest, read it as work. */
   ever_work?: boolean;
+  /** When a person said they answered it from their own mail. */
+  replied_at?: string | null;
+  /**
+   * A plan read it: whether anything it noted they wait on a person for is
+   * still open. Left out when no plan did; then the outcome decides.
+   */
+  reply_open?: boolean;
 }
 
 /** What a thread holds beyond its messages. */
 export interface ThreadExtras {
   /** Its newest reply draft is written and nobody has copied it yet. */
   draft_ready?: boolean;
+  /** It is a meeting, not an email conversation. */
+  meeting?: boolean;
+  /** It has files (an image shown inside an email's text is not one). */
+  has_files?: boolean;
 }
 
 export interface ThreadFlags {
@@ -72,26 +85,42 @@ export interface ThreadFlags {
   draft_ready: boolean;
   /** A person marked every email in it handled (reviewed_at), since the newest arrived. */
   reviewed: boolean;
+  /** A meeting: the Meetings filter. */
+  meeting: boolean;
+  /** Has files: the With attachments filter. */
+  has_files: boolean;
 }
 
 const ALWAYS_INBOX_TOPICS: readonly (MailTopic | null | undefined)[] = ['money', 'account_risk', 'security'];
 
 export function messageNeedsReply(message: MessageState): boolean {
-  return message.outcome === 'needs_reply'
-    && !message.reviewed_at
-    && message.status !== 'new'
-    && message.status !== 'ignored';
+  if (message.reviewed_at || message.status === 'new' || message.status === 'ignored') return false;
+  // "I replied" closes every reply owed, so one that is open was asked since.
+  if (message.reply_open || message.replied_at) return !!message.reply_open;
+  return message.reply_open === undefined && message.outcome === 'needs_reply';
+}
+
+/**
+ * The messages of a thread that still wait for a reply, oldest first in,
+ * oldest first out. A plan says what is still owed on the whole conversation,
+ * so mail the older triage read before it stops counting: only what the plan
+ * left open does.
+ */
+export function messagesNeedingReply<M extends MessageState>(messages: readonly M[]): M[] {
+  const planned = messages.findLastIndex((message) => message.reply_open !== undefined && message.status !== 'new');
+  return messages.filter((message, index) => messageNeedsReply(message) && (message.reply_open !== undefined || index > planned));
 }
 
 /** Messages oldest first: FYI reads the latest one. */
 export function threadFlags(messages: readonly MessageState[], extras: ThreadExtras = {}): ThreadFlags {
   const draftReady = !!extras.draft_ready;
   const needsYou = messages.some((message) => message.status === 'needs_human');
-  const needsReply = messages.some(messageNeedsReply);
+  const owed = messagesNeedingReply(messages);
+  const needsReply = owed.length > 0;
   const hasNew = messages.some((message) => message.status === 'new');
   const allIgnored = messages.length > 0 && messages.every((message) => message.status === 'ignored');
   const state: ThreadState = needsYou ? 'needs_you' : hasNew ? 'new' : needsReply ? 'needs_reply' : allIgnored ? 'ignored' : 'handled';
-  const urgent = messages.some((message) => message.urgent && (message.status === 'needs_human' || messageNeedsReply(message)));
+  const urgent = messages.some((message) => message.urgent && (message.status === 'needs_human' || owed.includes(message)));
   const shown = messages.filter((message) => message.status !== 'ignored');
   const update = !draftReady && !needsYou && !needsReply && !urgent && shown.length > 0
     && shown.every((message) => (message.kind === 'notification' || message.kind === 'marketing') && !ALWAYS_INBOX_TOPICS.includes(message.topic));
@@ -113,6 +142,8 @@ export function threadFlags(messages: readonly MessageState[], extras: ThreadExt
     code: messages.length > 0 && messages.every((message) => message.topic === 'code'),
     draft_ready: draftReady,
     reviewed: shown.length > 0 && shown.every((message) => !!message.reviewed_at),
+    meeting: !!extras.meeting,
+    has_files: !!extras.has_files,
   };
 }
 
@@ -139,6 +170,9 @@ export function threadInTab(flags: ThreadFlags, projectId: string | null, tab: I
     case 'handled': return flags.state === 'handled' && inInbox(flags);
     // Auto-mail is noise, not a mapping gap.
     case 'unassigned': return !projectId && inInbox(flags);
+    // What it is, wherever it was sorted: a view narrows them further.
+    case 'meetings': return flags.meeting;
+    case 'attachments': return flags.has_files;
   }
 }
 
@@ -170,6 +204,8 @@ export interface WaitingThread {
   reviewed: boolean;
   /** It shows in the Inbox view (not FYI, Updates, Codes or Filtered), where the Needs you group is. */
   in_inbox: boolean;
+  /** An agent should have read it by now and has not (unread.ts). Left out: nothing is overdue. */
+  unread?: boolean;
 }
 
 /**
@@ -182,13 +218,15 @@ export interface WaitingThread {
  * - or, while it is in the Inbox view and until someone marks it handled,
  *   suggestions wait to be added or skipped, or the agent's choice of
  *   project waits for this person to confirm it.
- * New mail waits on the agent, not on a person; handled and filtered mail
- * waits on nobody.
+ * New mail waits on the agent, not on a person, until it is overdue (unread:
+ * the agent should have read it by now); handled and filtered mail waits on
+ * nobody.
  */
 export function waitsOnYou(thread: WaitingThread): boolean {
   if (thread.needs_you || thread.needs_reply || thread.draft_ready) return true;
-  // New mail waits on the agent; filtered mail and mail a person marked handled wait on nobody.
-  if (thread.state === 'new' || thread.state === 'ignored' || thread.reviewed) return false;
+  // New mail waits on the agent, until it should have been read; filtered mail and mail a person marked handled wait on nobody.
+  if (thread.state === 'new') return !!thread.unread && thread.in_inbox;
+  if (thread.state === 'ignored' || thread.reviewed) return false;
   // Left in FYI or Updates, suggestions and a guessed project wait for when someone opens it, not on the badge.
   if (!thread.in_inbox) return false;
   return thread.suggestion_count > 0 || thread.confirm_project;
@@ -205,7 +243,7 @@ export function attentionLevel(thread: WaitingThread): AttentionLevel | null {
   if (thread.urgent) return 'urgent';
   if (thread.needs_you) return 'decide';
   if (thread.needs_reply || thread.draft_ready) return 'reply';
-  // Suggestions to add or skip, a project to confirm: decisions too.
+  // Suggestions to add or skip, a project to confirm, mail nobody read: decisions too.
   return 'decide';
 }
 
@@ -229,7 +267,7 @@ export function attentionCounts(threads: readonly WaitingThread[]): InboxAttenti
 }
 
 /** A thread's flags as the waiting rule reads them, with what the list knows beside them. */
-export function waitingOf(flags: ThreadFlags, extras: { suggestion_count?: number; confirm_project?: boolean } = {}): WaitingThread {
+export function waitingOf(flags: ThreadFlags, extras: { suggestion_count?: number; confirm_project?: boolean; unread?: boolean } = {}): WaitingThread {
   return {
     state: flags.state,
     needs_you: flags.needs_you,
@@ -240,6 +278,7 @@ export function waitingOf(flags: ThreadFlags, extras: { suggestion_count?: numbe
     confirm_project: extras.confirm_project ?? false,
     reviewed: flags.reviewed,
     in_inbox: threadInTab(flags, null, 'all'),
+    unread: extras.unread ?? false,
   };
 }
 

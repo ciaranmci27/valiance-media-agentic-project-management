@@ -81,8 +81,8 @@ export function ProjectViewOptions(props: Props) {
   return (
     <div data-task-view="" className="flex">
       <RowActionsMenu label={title} actions={actions} align="start"
-        triggerClassName="liquid-glass h-9 !px-3 inline-flex items-center gap-2 text-sm font-medium !text-zinc-200 whitespace-nowrap"
-        icon={<><Icon size={16} aria-hidden="true" />{title}<ChevronDown size={14} aria-hidden="true" /></>} />
+        triggerClassName="liquid-glass h-9 !px-3 max-sm:w-9 max-sm:!px-0 justify-center inline-flex items-center gap-2 text-sm font-medium !text-zinc-200 whitespace-nowrap"
+        icon={<><Icon size={16} aria-hidden="true" /><span className="max-sm:hidden">{title}</span><ChevronDown size={14} className="max-sm:hidden" aria-hidden="true" /></>} />
       {open && onOpenView && <ViewsPanel key={props.projectId} {...props} onOpenView={onOpenView} close={() => setOpen(false)} />}
     </div>
   );

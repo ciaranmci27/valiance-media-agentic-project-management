@@ -13,7 +13,7 @@ import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { canOpenInbox, hasPermission, isModuleEnabled } from '@/lib/access-control';
 import {
-  fetchAgentActivity, fetchBillingForecast, fetchBillingPlan, fetchBillingRuns, fetchProjectInvoicePayments, fetchProjectRetainers,
+  fetchAgentActivity, fetchBillingForecast, fetchBillingPlan, fetchBillingRuns, fetchProjectInvoicePayments, fetchProjectRetainers, fetchProjectSectionNames,
   fetchProjectTeamActivity, type ProjectRetainerBundle,
 } from '@/lib/supabase/queries';
 import { useApp } from '@/lib/store';
@@ -1675,6 +1675,19 @@ export function projectSectionsRead(projectId: string, isDemo = false): Read<Pro
       if (isDemo) return sortProjectSections(demoProjectSections.filter((i) => i.project_id === projectId)).map(demoProjectSectionView);
       return allPages<ProjectSectionView>(`${projectSectionsPath(projectId)}?include_done=true`, 'initiatives');
     },
+  };
+}
+
+/**
+ * Section names by id, done ones included, across every project: what a task
+ * row outside its project says it is in. Loaded with the store's tasks, so a
+ * row never gains a line after it shows.
+ */
+export function projectSectionNamesRead(isDemo = false): Read<ReadonlyMap<string, string>> {
+  return {
+    key: `section-names${isDemo ? ':demo' : ''}`,
+    tables: ['initiatives'],
+    load: async () => (isDemo ? new Map(demoProjectSections.map((section) => [section.id, section.name])) : fetchProjectSectionNames(createClient())),
   };
 }
 

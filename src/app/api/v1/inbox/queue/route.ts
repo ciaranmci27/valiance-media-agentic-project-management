@@ -9,8 +9,10 @@ export const dynamic = 'force-dynamic';
 
 /**
  * The messages a triage job plans next, oldest first: mode=plans, new mail in
- * plan inboxes once its conversation has been quiet a few minutes; mode=shadow,
- * mail in shadow inboxes the old triage handled and no shadow plan covers yet.
+ * plan inboxes once its conversation has been quiet a few minutes (mail a
+ * person sent back or answered, meetings and urgent machine mail at once);
+ * mode=shadow, mail in shadow inboxes the old triage handled and no shadow
+ * plan covers yet.
  * handled=me keeps only the inboxes the key's member handles (as itself or
  * through a group).
  */

@@ -22,19 +22,20 @@ export const LONG_POLL = {
   leaseGraceSeconds: 10,
 };
 
-export const FEED_TYPES = ['chat.message', 'chat.stop', 'question.answered', 'question.cancelled', 'question.expired', 'run.updated', 'task.assigned', 'agent_event.created'] as const;
+export const FEED_TYPES = ['chat.message', 'chat.stop', 'question.answered', 'question.cancelled', 'question.expired', 'run.updated', 'task.assigned', 'inbox.requested', 'agent_event.created'] as const;
 export type FeedType = (typeof FEED_TYPES)[number];
 
 /** Read by member (routed to the caller); agent_event.created is read by project and is opt in. */
-export const FEED_MEMBER_TYPES: readonly FeedType[] = ['chat.message', 'chat.stop', 'question.answered', 'question.cancelled', 'question.expired', 'run.updated', 'task.assigned'];
+export const FEED_MEMBER_TYPES: readonly FeedType[] = ['chat.message', 'chat.stop', 'question.answered', 'question.cancelled', 'question.expired', 'run.updated', 'task.assigned', 'inbox.requested'];
 
 /**
  * Types read only when asked for by name (types=...), never in the default
  * list, so a harness built before them never meets a type it does not know:
- * chat.stop (a person stopped an answer its worker is on) and task.assigned
- * (a task was given to the agent).
+ * chat.stop (a person stopped an answer its worker is on), task.assigned
+ * (a task was given to the agent) and inbox.requested (a person asked for a
+ * plan or a reply on mail it handles).
  */
-export const FEED_OPT_IN_TYPES: readonly FeedType[] = ['chat.stop', 'task.assigned'];
+export const FEED_OPT_IN_TYPES: readonly FeedType[] = ['chat.stop', 'task.assigned', 'inbox.requested'];
 
 /** What each type needs, on key and member: the permission of the read it extends. */
 export const FEED_TYPE_PERMISSIONS: Record<FeedType, PermissionKey[]> = {
@@ -45,6 +46,7 @@ export const FEED_TYPE_PERMISSIONS: Record<FeedType, PermissionKey[]> = {
   'question.expired': ['tasks.read', 'questions.ask'],
   'run.updated': ['agent_activity.write', 'tasks.read', 'agents.manage'],
   'task.assigned': ['tasks.read'],
+  'inbox.requested': ['inbound_email.signal'],
   'agent_event.created': ['audit.read'],
 };
 
@@ -53,7 +55,7 @@ export const FEED_TYPE_PERMISSIONS: Record<FeedType, PermissionKey[]> = {
  * Written out (test:permission-scopes reads route permissions from source);
  * test:long-poll checks it is exactly every key above.
  */
-export const FEED_PERMISSIONS: PermissionKey[] = ['notifications.manage_own', 'tasks.read', 'questions.ask', 'agent_activity.write', 'agents.manage', 'audit.read', 'agents.host'];
+export const FEED_PERMISSIONS: PermissionKey[] = ['notifications.manage_own', 'tasks.read', 'questions.ask', 'agent_activity.write', 'agents.manage', 'inbound_email.signal', 'audit.read', 'agents.host'];
 
 /**
  * A host key (agents.host) reads the feed of the agents it serves: every

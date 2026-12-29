@@ -46,6 +46,7 @@ const COMPANY_SECRET = '0f9e8d7c6b5a49382716051f2e3d4c5b';
 const PERSONAL_TOKEN = 'xoxb-1111-2222-personalpersonal';
 const COMPANY_TOKEN = 'xoxb-3333-4444-companycompany';
 const TELEGRAM_TOKEN = '777000111:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDcomp';
+const FINANCE_BOT_TOKEN = '778000222:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDfina';
 const FINANCE_AVATAR = 'https://cdn.example.com/finance.png';
 
 let passed = 0;
@@ -121,11 +122,11 @@ function pureChecks() {
   const both = ['personal', 'company'];
   check('slots: nothing connected leaves both kinds on every app', slots([]) === JSON.stringify({ slack: both, telegram: both, discord: both }));
   check('slots: a connected kind is taken on its own app only', slots([{ provider: 'slack', kind: 'personal' }]) === JSON.stringify({ slack: ['company'], telegram: both, discord: both }));
-  check('slots: every kind on every app leaves nothing', slots([
+  check('slots: every kind on every app leaves only another company Telegram bot', slots([
     { provider: 'slack', kind: 'personal' }, { provider: 'slack', kind: 'company' },
     { provider: 'telegram', kind: 'personal' }, { provider: 'telegram', kind: 'company' },
     { provider: 'discord', kind: 'personal' }, { provider: 'discord', kind: 'company' },
-  ]) === JSON.stringify({ slack: [], telegram: [], discord: [] }));
+  ]) === JSON.stringify({ slack: [], telegram: ['company'], discord: [] }));
   check('chat apps: Slack, Telegram and Discord connect; each listed app is available',
     chatAppConnectable('slack') && chatAppConnectable('telegram') && chatAppConnectable('discord') && !chatAppConnectable('teams') && CHAT_APPS.every((app) => app.available));
 }
@@ -274,6 +275,7 @@ async function main() {
     if (url.endsWith('/conversations.open')) return json({ ok: true, channel: { id: `D_PRIVATE_${body.users}` } });
     if (url.endsWith('/conversations.list')) return json({ ok: true, channels: [{ id: 'C_GEN', name: 'general' }, { id: 'CFIN0001', name: 'finance' }], response_metadata: { next_cursor: '' } });
     if (url.endsWith('/conversations.info')) return json({ ok: true, channel: { id: body.channel, name: 'ops' } });
+    if (url.includes(FINANCE_BOT_TOKEN) && url.endsWith('/getMe')) return json({ ok: true, result: { id: 778000222, username: 'acme_finance_bot', first_name: 'Finance' } });
     if (url.endsWith('/getMe')) return json({ ok: true, result: { id: 777, username: 'acme_company_bot', first_name: 'Acme AI' } });
     if (url.endsWith('/setWebhook') || url.endsWith('/deleteWebhook')) return json({ ok: true, result: true });
     if (url.endsWith('/sendMessage')) return json({ ok: true, result: { message_id: 4242 } });
@@ -614,6 +616,46 @@ async function main() {
     const tgSent = providerCalls.find((call) => call.url.endsWith('/sendMessage'));
     check('telegram: the reply answers the message in the group, under the bot\'s own name', tgReply.status === 201 && tgSent?.body?.chat_id === '-300'
       && tgSent.body.reply_parameters?.message_id === 31 && !('username' in tgSent.body), { tgReply: tgReply.body, tgSent });
+
+    // ── A second company Telegram bot: an agent with a chat of its own ──
+    const botsPath = (id: string) => `/api/workspace/chat-connections/${id}/agents`;
+    await session(agentsRoute.PUT, 'PUT', botsPath(telegramId), { id: telegramId }, { agent_ids: [s.ops, s.finance], default_agent_id: s.ops });
+    providerCalls.length = 0;
+    const financeBot = await session(connectionsRoute.POST, 'POST', '/api/workspace/chat-connections', {}, { provider: 'telegram', kind: 'company', bot_token: FINANCE_BOT_TOKEN });
+    const financeBotId = financeBot.body?.data?.id as string;
+    const financeHookCall = providerCalls.find((call) => call.url.endsWith('/setWebhook'));
+    check('telegram: a second company bot connects, with its own webhook, beside the first', financeBot.status === 201 && financeBot.body.data.bot_handle === '@acme_finance_bot'
+      && financeHookCall?.url.includes(FINANCE_BOT_TOKEN) === true && financeHookCall.body?.url === `https://pm.example.com/api/chat/inbound/${financeBotId}`
+      && await count("SELECT count(*)::int AS n FROM pm.chat_connections WHERE provider = 'telegram' AND kind = 'company'") === 2, { body: financeBot.body, financeHookCall });
+    providerCalls.length = 0;
+    const sameBot = await session(connectionsRoute.POST, 'POST', '/api/workspace/chat-connections', {}, { provider: 'telegram', kind: 'company', bot_token: FINANCE_BOT_TOKEN });
+    check('telegram: the same bot twice is refused before Telegram is called, so the live one keeps its webhook', sameBot.status === 409 && reason(sameBot) === 'connection_exists'
+      && providerCalls.length === 0, { body: sameBot.body, providerCalls });
+    await session(agentsRoute.PUT, 'PUT', botsPath(financeBotId), { id: financeBotId }, { agent_ids: [s.finance], default_agent_id: s.finance });
+    // One person, one Telegram account: the chat id and message id are the same with both bots.
+    const direct = (update: number, text: string) => ({ update_id: update, message: { message_id: 51, from: { id: 5550001, username: 'ana' }, chat: { id: 5550001, type: 'private' }, text } });
+    const toOps = await inbound(telegramId, direct(910, 'is the release out?'), { 'x-telegram-bot-api-secret-token': hook?.body?.secret_token });
+    const inGroup = await inbound(financeBotId, { ...group, update_id: 909, message: { ...group.message, chat: { id: -301, type: 'supergroup' }, text: '@acme_finance_bot morning' } },
+      { 'x-telegram-bot-api-secret-token': financeHookCall?.body?.secret_token });
+    const early = await v1(v1Messages.POST, 'POST', '/api/v1/chat/messages', {}, s.keys.finance, { text: 'Early brief.', person_id: s.ana, provider: 'telegram' });
+    check('telegram: until the person opens the agent\'s own bot (a group does not count), it writes from the one they use', !!inGroup.body?.id && early.status === 201
+      && early.body.data.connection_id === telegramId, { inGroup: inGroup.body, early: early.body });
+    const toFinance = await inbound(financeBotId, direct(910, 'what did we spend?'), { 'x-telegram-bot-api-secret-token': financeHookCall?.body?.secret_token });
+    const [opsRow, financeRow] = [toOps.body?.id ? await row(toOps.body.id) : null, toFinance.body?.id ? await row(toFinance.body.id) : null];
+    check('telegram: each bot is its own chat, and the account linked once works with both', opsRow?.agent_id === s.ops && opsRow.member_id === s.ana && opsRow.connection_id === telegramId
+      && financeRow?.agent_id === s.finance && financeRow.member_id === s.ana && financeRow.connection_id === financeBotId, { opsRow, financeRow });
+    providerCalls.length = 0;
+    const brief = await v1(v1Messages.POST, 'POST', '/api/v1/chat/messages', {}, s.keys.finance, { text: 'Morning brief.', person_id: s.ana, provider: 'telegram' });
+    const briefSent = providerCalls.filter((call) => call.url.endsWith('/sendMessage'));
+    check('telegram: an agent two bots reach writes first from the one where it answers', brief.status === 201 && brief.body.data.connection_id === financeBotId
+      && briefSent.length === 1 && briefSent[0].url.includes(FINANCE_BOT_TOKEN), { brief: brief.body, briefSent });
+    const elsewhere = await v1(v1Messages.POST, 'POST', '/api/v1/chat/messages', {}, s.keys.finance, { text: 'Here instead.', person_id: s.ana, connection_id: telegramId });
+    check('telegram: naming the other bot still sends from it', elsewhere.status === 201 && elsewhere.body.data.connection_id === telegramId, elsewhere.body);
+    await session(agentsRoute.PUT, 'PUT', botsPath(financeBotId), { id: financeBotId }, { agent_ids: [s.finance, s.ops], default_agent_id: s.ops });
+    const unclear = await v1(v1Messages.POST, 'POST', '/api/v1/chat/messages', {}, s.keys.finance, { text: 'Which?', person_id: s.ana, provider: 'telegram' });
+    check('telegram: with no bot of its own, it is asked which', unclear.status === 409 && reason(unclear) === 'choose_connection' && unclear.body.error.details.options.length === 2, unclear.body);
+    const twoDefaults = await v1(v1Messages.POST, 'POST', '/api/v1/chat/messages', {}, s.keys.ops, { text: 'Which?', person_id: s.ana, provider: 'telegram' });
+    check('telegram: answering on both, it is asked which', twoDefaults.status === 409 && reason(twoDefaults) === 'choose_connection', twoDefaults.body);
 
     check('logs: no token was ever written to the audit log', await count("SELECT count(*)::int AS n FROM pm.api_audit_log WHERE request_body::text LIKE '%xoxb%' OR request_body::text LIKE '%AAHdq%'") === 0);
 

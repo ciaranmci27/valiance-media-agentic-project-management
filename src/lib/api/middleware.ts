@@ -24,6 +24,7 @@ import { success } from './response';
 import { assertApprovalReplay, autonomyGate, pendingResponse } from './autonomy';
 import { apiRequestContext } from './request-context';
 import { lookupActFor, verifyActFor } from './delegation';
+import { openAskedConversation } from './act-for-inbox';
 import { resolveConnection, type ConnectionContext } from './connect-ai';
 import { isConnectAccessToken } from '@/lib/connect-ai';
 import { aiSetupRoute, isAiSetupKey } from '@/lib/ai-setup';
@@ -466,6 +467,14 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
         access = derived.access;
         scopes = derived.scopes;
       }
+      // The one door in the Inbox for a company agent acting for a person:
+      // the email they asked it about in the app's chat (lib/api/act-for-inbox.ts).
+      const asked = principal && !principal.personal
+        ? await openAskedConversation(supabase, {
+          method, pathname: request.nextUrl.pathname, params: resolvedParams as Record<string, unknown>, agentId: keyRow.team_member_id, personId: principal.id,
+        })
+        : null;
+      if (asked) access = asked;
       // A host key (agents.host) does only what agents.host opens: the host
       // feed and leases in its agents' names. However else it is scoped, it
       // never replies, marks anything handled, reads content or acts for
@@ -546,12 +555,13 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
       // shared with it are closed, as for any agent acting for someone.
       // A personal agent reaches the Inbox too, but only its person's own
       // personal inboxes they gave it ("Sort my inbox"): inbox-visibility
-      // narrows what it reads to those.
+      // narrows what it reads to those. A company agent opens only the one
+      // email its person asked it about (asked, above).
       if (principal) {
         const path = request.nextUrl.pathname;
         const ownBell = principal.personal;
         const inboxPath = path.startsWith('/api/v1/inbox') || path.startsWith('/api/v1/inbound-emails') || /^\/api\/v1\/tasks\/[^/]+\/messages/.test(path);
-        const ownByGrant = (inboxPath && !principal.personal) || path.includes('/credentials')
+        const ownByGrant = (inboxPath && !principal.personal && !asked) || path.includes('/credentials')
           || (!ownBell && path.startsWith('/api/v1/notifications') && !(method === 'POST' && /^\/api\/v1\/notifications\/?$/.test(path)));
         if (ownByGrant) {
           throw forbidden('This is not available while acting for someone', {

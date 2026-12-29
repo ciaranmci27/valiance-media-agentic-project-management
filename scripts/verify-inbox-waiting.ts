@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { FilterButton } from '../src/components/ui/FilterButton';
-import { DraftBody } from '../src/components/inbox/ReplyDraft';
+import { ReplyBox } from '../src/components/inbox/assistant/ReplyBox';
 import { readFileSync } from 'node:fs';
 import { showWaitingCard, waitingForSort, sortIssue } from '../src/lib/communications/inbox-waiting';
 
@@ -31,8 +31,8 @@ for (const state of ['unavailable', 'missing_access', 'missing_handler', 'no_ass
   assert.ok(sortIssue(state)?.message);
   assert.doesNotMatch(waitingForSort(state), /reading|processing|working/i);
 }
-for (const screen of ['ReplyDraft', 'ThreadView', 'ThreadAgentCard', 'MessageCard', 'InboxView', 'agent-card']) {
-  const source = readFileSync('src/components/inbox/' + screen + '.tsx', 'utf8');
+for (const screen of ['ThreadView.tsx', 'MessageCard.tsx', 'InboxView.tsx', 'assistant/AssistantCard.tsx', 'assistant/ReplyBox.tsx', 'assistant/status.ts', 'assistant/plan-words.ts']) {
+  const source = readFileSync('src/components/inbox/' + screen, 'utf8');
   assert.doesNotMatch(source, /is writing it|shows here in a minute|Reading this email|will read it in full|Reading the notes|aria-busy=\{!!activity\}/);
 }
 // Inbox keeps the same icon target whether zero or all four filters are set.
@@ -50,19 +50,13 @@ assert.doesNotMatch(idle, /count-badge/);
 assert.match(filtered, /aria-label="Filter email, 4 active"/);
 assert.match(filtered, /absolute[^>]*>.*count-badge.*>4</);
 
-const body = 'Just checking in. Is <Friday> still good?';
-const ready = { status: 'ready', body } as const;
-const reviewed = renderToStaticMarkup(createElement(DraftBody, {
-  draft: { ...ready, avoided_phrases: ['just checking in', '<Friday>'] },
-}));
+const text = 'Just checking in. Is <Friday> still good?';
+const reviewed = renderToStaticMarkup(createElement(ReplyBox, { text, avoided: ['just checking in', '<Friday>'] }));
 assert.match(reviewed, /role="status"/);
 assert.match(reviewed, /“just checking in”, “&lt;Friday&gt;”/);
 assert.match(reviewed, /Just checking in. Is &lt;Friday&gt; still good/);
-for (const avoided_phrases of [undefined, []]) {
-  assert.doesNotMatch(renderToStaticMarkup(createElement(DraftBody, { draft: { ...ready, avoided_phrases } })), /role="status"/);
-}
-for (const status of ['requested', 'failed'] as const) {
-  assert.equal(renderToStaticMarkup(createElement(DraftBody, { draft: { status, body, avoided_phrases: ['checking'] } })), '');
+for (const avoided of [undefined, []]) {
+  assert.doesNotMatch(renderToStaticMarkup(createElement(ReplyBox, { text, avoided })), /role="status"/);
 }
 console.log('Inbox waiting, missing grants, manual handoff and unclaimed mail checks passed');
 

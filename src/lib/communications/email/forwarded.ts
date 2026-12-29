@@ -158,6 +158,25 @@ export function forwardNote(subject: string | null | undefined, text: string | n
   return note.join('\n');
 }
 
+/**
+ * What the original sender wrote: the text under an inline forward's header
+ * block. Null when the text is not an inline forward.
+ */
+export function forwardedBody(subject: string | null | undefined, text: string | null | undefined): string | null {
+  const sender = inlineForwardedSender(subject, text);
+  if (!sender) return null;
+  const lines = (text ?? '').replace(/\r\n?/g, '\n').split('\n').map((line) => line.trim());
+  const from = lines.findIndex((line) => {
+    const header = headerOf(line);
+    return !!header && FROM_KEYS.has(header.key) && parseForwardedFrom(header.value)?.address === sender.address;
+  });
+  const block = lines.slice(from, from + BLOCK_MAX_LINES);
+  const blank = block.indexOf('');
+  // With no blank line under it, the block ends at its last header.
+  const end = blank !== -1 ? blank : block.findLastIndex((line) => !!headerOf(line)) + 1;
+  return lines.slice(from + end).join('\n').trim();
+}
+
 /** A forward attached whole: message/rfc822, or an .eml file. */
 export function isAttachedMessage(contentType: string | null | undefined, filename: string | null | undefined): boolean {
   const type = (contentType ?? '').split(';')[0].trim().toLowerCase();

@@ -10,6 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual as same } from 'node:util';
 import { checker, day, LOGINS, reasonOf, templateWorld, type Answer, type Loose } from './lib/template-world';
+import { taskUnreadFor } from '@/lib/task-unread';
 
 const { check, finish } = checker('template-runs');
 const base = '/api/workspace/task-templates';
@@ -411,6 +412,23 @@ async function main() {
   const pv = (await read(partway)).body.data.run;
   check('nothing is out of date, and the finish it promised is the one it has', pv.dates_to_update.length === 0 && pv.finish.original === '2026-04-10' && pv.finish.days_late === 0 && pv.steps.find((s: Loose) => s.key === 'hang').status === 'skipped', pv.finish);
   check('told to tell nobody, it tells nobody', (await told(p.nina)).length === 0);
+  // Unread, as each person's screen works it out (lib/task-unread).
+  const unread = async (login: (typeof LOGINS)[keyof typeof LOGINS], memberId: string, runId: string) => {
+    const seen = new Set((await w.asBrowser<Loose>(login, 'SELECT task_id FROM pm.task_views')).map((row) => row.task_id));
+    const updates = new Map((await w.asBrowser<Loose>(login, 'SELECT * FROM pm.my_task_updates()')).map((row) => [row.task_id, row]));
+    const rows = await q<Loose>(`SELECT t.*, coalesce((SELECT array_agg(a.member_id) FROM pm.task_assignees a WHERE a.task_id = t.id), '{}') AS assignee_ids
+      FROM pm.tasks t WHERE t.template_run_id = $1 AND t.deleted_at IS NULL`, [runId]);
+    return rows.map((task) => [task.title, taskUnreadFor(task, { memberId, joinedAt: null }, { seen: seen.has(task.id), update: updates.get(task.id), parent: rows.find((one) => one.id === task.parent_task_id) })] as const)
+      .filter(([, state]) => state);
+  };
+  const loud = await start({ start_date: '2026-03-02', initiative: { name: 'Said aloud', owner_member_id: p.morgan } });
+  check('started as usual, its steps are new to whoever has them', (await unread(LOGINS.nina, p.nina, loud)).some(([, state]) => state === 'new'), await unread(LOGINS.nina, p.nina, loud));
+  const quietNina = await unread(LOGINS.nina, p.nina, partway);
+  check('started quietly, nothing in it is new to anyone, done steps included', quietNina.length === 0 && (await unread(LOGINS.owner, p.owner, partway)).length === 0 && (await unread(LOGINS.morgan, p.morgan, partway)).length === 0, quietNina);
+  const ninas = (await q<Loose>('SELECT t.id FROM pm.tasks t JOIN pm.task_assignees a ON a.task_id = t.id WHERE t.template_run_id = $1 AND a.member_id = $2 AND t.deleted_at IS NULL', [partway, p.nina]))[0]?.id;
+  await q("INSERT INTO pm.task_comments (task_id, user_id, text) VALUES ($1, $2, 'The van is booked')", [ninas, p.morgan]);
+  const later = await unread(LOGINS.nina, p.nina, partway);
+  check('what changes on such a step later still shows', later.length === 1 && later[0][1] === 'updated', later);
   const putBack = await send(partway, { steps: [{ step: 'hang', skipped: false }] });
   const w2 = await stepsOf(partway);
   check('put back, it gets its date and waits on what it should', putBack.status === 200 && w2.hang.due_date === '2026-03-23' && !w2.hang.deleted_at && await count('SELECT count(*)::int AS n FROM pm.task_dependencies WHERE task_id = $1 AND blocked_by_task_id = $2', [w2.hang.id, w2.print.id]) === 1, { ...said(putBack), hang: w2.hang });

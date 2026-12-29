@@ -192,6 +192,7 @@ function planItemActions(item: Body): string[] | null {
     case 'add_context': return ['project_context.write'];
     case 'create_lead':
     case 'log_interaction': return ['leads.edit'];
+    case 'create_contact': return ['contacts.edit'];
     case 'reply_owed':
     case 'ask':
     case 'mute_conversation':
@@ -201,17 +202,22 @@ function planItemActions(item: Body): string[] | null {
   }
 }
 
-allow((body) => {
+/** Triage, and what each suggested item takes. */
+function planActionsOf(items: unknown): string[] | null {
   const actions = ['inbox.read', 'inbox.triage'];
-  if (body.items === undefined) return actions;
-  if (!Array.isArray(body.items)) return null;
-  for (const value of body.items) {
+  if (items === undefined) return actions;
+  if (!Array.isArray(items)) return null;
+  for (const value of items) {
     const item = planItemActions(record(value));
     if (!item) return null;
     actions.push(...item);
   }
   return [...new Set(actions)];
-}, planRoute);
+}
+allow((body) => planActionsOf(body.items), planRoute);
+// Asked for in the chat: suggestions that wait, so the same as a plan's.
+allow((body) => planActionsOf(body.add), 'POST inbox/threads/:/plan-changes');
+allow(['inbox.read', 'inbox.triage'], 'POST inbox/plan-changes/:/undo');
 
 allow(['communications.read'], 'GET projects/:/communications');
 // Only the approved plain text to the verified primary contact. The schema

@@ -2,9 +2,10 @@
 
 import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { AlertCircle, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
-import { Logo } from '@/components/ui/Logo';
+import { AuthCard, AuthError } from '@/components/auth/AuthCard';
+import { Button } from '@/components/ui/Button';
 import { useBrand } from '@/lib/brand/context';
 import { PasswordInput } from '@/components/ui/inputs/PasswordInput';
 import { GoogleButton, OrDivider } from '@/components/auth/GoogleButton';
@@ -20,8 +21,6 @@ type View =
   | { kind: 'expired' }
   /** The password saved but signing in did not: they sign in on the login page. */
   | { kind: 'saved' };
-
-const BUTTON = 'flex w-full items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-brand-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50';
 
 /**
  * Where an invitation link lands. Opening it only reads who it is for (a
@@ -138,37 +137,22 @@ function SetPasswordForm() {
         : firstName ? `Choose a password to join ${brand.name}.` : 'Choose a password. You will use it with your email to sign in.';
 
   return (
-    <div className="w-full max-w-sm">
-      <div aria-live="polite" className="mb-6 text-center [overflow-wrap:anywhere]">
-        <div className="mb-5 flex justify-center">
-          <Logo className="h-12 w-auto dark:hidden" />
-          <Logo variant="dark" className="hidden h-12 w-auto dark:block" />
-        </div>
-        {view.kind === 'checking' ? (
-          <p role="status" className="flex items-center justify-center gap-2 text-sm text-zinc-400">
-            <Loader2 size={15} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-            Opening your invite
-          </p>
-        ) : (
-          <>
-            <h1 className="text-2xl font-bold tracking-tight text-white">{heading}</h1>
-            <p className="mt-1.5 text-sm text-zinc-400">{lead}</p>
-          </>
-        )}
-      </div>
-
+    <AuthCard
+      title={view.kind === 'checking' ? undefined : heading}
+      lead={view.kind === 'checking' ? (
+        <span role="status" className="flex items-center justify-center gap-2">
+          <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          Opening your invite
+        </span>
+      ) : lead}
+    >
       {(view.kind === 'expired' || view.kind === 'saved') && (
-        <a href="/login" className={BUTTON}>Go to sign in</a>
+        <Button href="/login" className="w-full">Go to sign in</Button>
       )}
 
       {view.kind === 'form' && (
         <div className="space-y-4">
-          {errors.form && (
-            <div role="alert" className="flex items-start gap-2 rounded-lg bg-red-500/[0.12] p-3 text-sm text-red-300">
-              <AlertCircle size={15} className="mt-0.5 flex-shrink-0" aria-hidden="true" />
-              {errors.form}
-            </div>
-          )}
+          {errors.form && <AuthError>{errors.form}</AuthError>}
           {view.google && <GoogleButton onClick={() => void joinWithGoogle()} busy={googleBusy} disabled={saving} label="Join with Google" />}
           {view.google && view.password && <OrDivider />}
           {view.password && (
@@ -194,15 +178,14 @@ function SetPasswordForm() {
                 error={errors.confirm}
                 disabled={saving || googleBusy}
               />
-              <button type="submit" disabled={saving || googleBusy} className={BUTTON}>
-                {saving && <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
+              <Button type="submit" disabled={saving || googleBusy} className="w-full" icon={saving ? <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : undefined}>
                 {saving ? 'Signing you in' : 'Set password and sign in'}
-              </button>
+              </Button>
             </form>
           )}
         </div>
       )}
-    </div>
+    </AuthCard>
   );
 }
 

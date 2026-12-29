@@ -210,6 +210,13 @@ Two answers about every email's sender, stored together on `messages.auth`:
 - `trust` (trusted, untrusted, unknown): what the email check proved, as before
   (`email/auth-results.ts`), or trusted once a person said "This is really
   them" (below), so every reader of trust agrees with the person.
+- What the Inbox warns about is narrower than both (`impostor.ts`): one small
+  shield, only when an impostor sign (a known name on a new address, a
+  look-alike domain, our own domain unproven, replies going elsewhere, or
+  somebody reported it) comes with a risky ask: money or bank details, a
+  password or code, gift cards. The ask is read on arrival (`risky-ask.ts`,
+  `auth.risky_ask`) and by the agent (`risky_ask` on its plan). A failed
+  signature alone never warns: forwarding breaks them.
 - `standing` and `signals` (`sender-standing.ts`, worked out on arrival by
   `email/standing.ts` from facts `email/standing-facts.ts` gathers):
   - `verified`: today's trusted.
@@ -380,6 +387,17 @@ Meeting notes suggest, however they arrive. A meeting is checked right after rul
 
 **Send back.** A person sends a message back to the agent (`POST /api/v1/inbox/threads/:threadId/send-back`): what its plans still waited on is superseded and the message is New again (`requeued_at`). The agent's next plan is new work: an `idempotency_key` or `Idempotency-Key` header used before the send back no longer replays the earlier plan (`requeued.ts`); the older triage route does the same. The same agent card then shows the new reply; its header's **Replaced** shows the reply it replaced, read only, and **Latest** goes back (`plan.earlier` on the thread). One card, for email and meetings.
 
+**One plan per conversation.** However many plans an email thread had, the Inbox shows one: every suggestion still waiting on it (`live-plan.ts`). A new plan amends what waits instead of piling up: `replaces_item_id` on an item puts it in an older one's place, `withdraw_item_ids` takes off what no longer holds, `settled_reply_ids` closes a reply that was answered. A task or a date suggested again with something different replaces the waiting one by itself; suggested again unchanged, it is refused as already there. One a person already approved is never replaced.
+
+- **Approve** (`POST .../approve`, `inbox-approve.ts`): the ticked lines are added with the person's changes, the others are set aside, and the conversation is done when nothing else waits on it. Its Undo puts everything back to waiting, and asks first when somebody already started (`started`).
+- **Done** (`POST .../handled`): finishes the conversation whatever still waits. Suggestions are set aside, open replies and the person's own "Reply to" reminders are closed, and the receipt undoes exactly that.
+- **I replied** (`POST .../replied`, `messages.replied_at`): replies are sent from the person's own mail, which the app cannot see, so they say so.
+- **Make a plan** (`POST .../plan-now`): the agent reads it now, whether it never did or read it as nothing to do. This, a send back and a requested draft wake it at once (`inbox-wake.ts`, event `inbox.requested`).
+- **Changing the project** (`POST .../change-project`) moves what waits to the new project and takes off suggestions on the old one's tasks.
+- **Changing it in the chat** (`POST .../plan-changes`, `plan-changes.ts`, tool `change_inbox_plan`): a person asks, the agent adds, changes or takes off suggestions that still wait for approval. Each change is a row in `plan_changes` with what it was before, so the chat answer carries its Undo.
+- **Habits** (`inbox-habits.ts`): the same choice three times in a row on a project is asked about once, at most one question a day. Yes writes a pinned note on the project, which every plan for it reads (`projects[].rules` in the context). No is never asked again. Moved dates never count.
+- **Not read** (`unread.ts`): mail an agent should have read and did not, after 30 minutes and for 7 days, waits on a person, with why.
+
 **Live and shadow.** `inboxes.triage_mode` picks the triage an inbox runs:
 
 | Mode | What runs |
@@ -438,8 +456,11 @@ follow-up email to the attendees.
 
 From a meeting the agent only suggests: tasks, reminders and comments are
 plan items waiting for an OK; only links to existing tasks, filing and
-context apply on their own. The thread lists what waits first, as a
-checklist (Add, Change, Skip), with two actions for the whole meeting
+context apply on their own. A question somebody left open in a meeting is a
+task ("Tell Tom if brokers can change their own photos"), never a reply owed.
+The Inbox shows its plan as an email's. The words of its notes and transcript
+are searched (`attachments.search_text`, filled on arrival and, for older
+meetings, nightly by `meeting/search.ts`). Two older actions stay for the API
 (`meeting/suggestions.ts`):
 
 - **Add all** (`POST /api/workspace/inbox/threads/:id/add-all`): accepts
@@ -451,7 +472,7 @@ checklist (Add, Change, Skip), with two actions for the whole meeting
 - **Nothing to do** (`POST .../nothing-to-do`): skips every waiting
   suggestion and question as the person's, marks the messages handled and
   records `meetings.dismissed_at` and `dismissed_by`. Nothing is created,
-  trashed or closed: unlike Mark handled, it leaves "Reply to" reminders
+  trashed or closed: unlike Done, it leaves "Reply to" reminders
   open. `DELETE` with what it returned puts the suggestions and messages back
   and clears the mark.
 

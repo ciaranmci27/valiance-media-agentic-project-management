@@ -1,4 +1,4 @@
-import { APP_CHAT_QUOTES_MAX, APP_CHAT_REFS_MAX, APP_CHAT_TEXT_MAX, type AppChatQuote, type AppChatRef, type AppChatRefKind } from './app-chat';
+import { APP_CHAT_QUOTES_MAX, APP_CHAT_REFS_MAX, APP_CHAT_TEXT_MAX, type AppChatInboxQuote, type AppChatQuote, type AppChatQuoteView, type AppChatRef, type AppChatRefKind } from './app-chat';
 import { APP_CHAT_QUOTE_MAX, quoteExcerpt, quoteMatchKey, quotePlainText } from './plain-text';
 
 /**
@@ -102,56 +102,81 @@ export function isNewTopicMessage(text: string): boolean {
 
 // ── Quotes ───────────────────────────────────────────────────────────────
 
+/** Part of a message in this conversation (or all of it), who wrote it, and the reply tied to it. */
+export type ChatQuoteDraft = AppChatQuote & { source?: undefined; from: 'me' | 'agent'; author: string };
+/** Words picked in an email or a meeting. It has no reply of its own: the message says what to do with it. */
+export type InboxQuoteDraft = AppChatInboxQuote & { from: 'other'; author: string };
 /**
- * A quote waiting in the composer: part of a message in this conversation
- * (or all of it), who wrote it, and the reply tied to it. Sent as the
- * server's `quotes` (message_id, excerpt, note); from and author are only
- * for showing it.
+ * A quote waiting in the composer. Sent as the server's `quotes`
+ * (quotesToSend); from and author are only for showing it.
  */
-export type QuoteDraft = AppChatQuote & { from: 'me' | 'agent'; author: string };
+export type QuoteDraft = ChatQuoteDraft | InboxQuoteDraft;
 
+type WithNoteLater<T> = T extends unknown ? Omit<T, 'note'> & { note?: string } : never;
 /** A quote to add: the excerpt as selected (or a whole message's text through wholeMessageExcerpt); note starts empty. */
-export type AppChatQuoteDraft = Omit<QuoteDraft, 'note'> & { note?: string };
+export type AppChatQuoteDraft = WithNoteLater<QuoteDraft>;
 
-/** What a quote is told apart by: its message and its words (by match key, so spacing and punctuation don't make a second one). */
-export const quoteDraftKey = (quote: Pick<AppChatQuote, 'message_id' | 'excerpt'>) => `${quote.message_id.toLowerCase()}:${quoteMatchKey(quote.excerpt) || quote.excerpt.trim()}`;
+/**
+ * What a quote is told apart by: where it is from and its words (by match
+ * key, so spacing and punctuation don't make a second one). An email's is
+ * its conversation: the same words quoted again further down it are the same.
+ */
+export const quoteDraftKey = (quote: { source?: 'inbox'; thread_id?: string; message_id: string; excerpt: string }) =>
+  `${(quote.source === 'inbox' ? quote.thread_id ?? '' : quote.message_id).toLowerCase()}:${quoteMatchKey(quote.excerpt) || quote.excerpt.trim()}`;
 
 /** A whole message as a quote's excerpt: its plain text (no Markdown, links as their words), cut like any selection. */
 export const wholeMessageExcerpt = (text: string) => quoteExcerpt(quotePlainText(text));
 
 /**
  * Adds a quote at the end, in the order added: the same words of the same
- * message again are not added twice (exists, with where it is), and a sixth
+ * message again are not added twice (exists, with where it is), the same
+ * words of the same email take the place of the ones waiting, and a sixth
  * is refused (full). The excerpt is whitespace collapsed and capped.
  */
 export function addQuoteDraft(list: readonly QuoteDraft[], input: AppChatQuoteDraft): { list: QuoteDraft[]; result: 'added' | 'exists' | 'full' | 'empty'; index: number } {
   const excerpt = quoteExcerpt(input.excerpt);
   if (!excerpt) return { list: [...list], result: 'empty', index: -1 };
-  const key = quoteDraftKey({ message_id: input.message_id, excerpt });
-  const at = list.findIndex((quote) => quoteDraftKey(quote) === key);
-  if (at >= 0) return { list: [...list], result: 'exists', index: at };
+  const quote: QuoteDraft = { ...input, excerpt, note: input.note ?? '' };
+  const key = quoteDraftKey(quote);
+  const at = list.findIndex((waiting) => quoteDraftKey(waiting) === key);
+  if (at >= 0) return { list: quote.source === 'inbox' ? list.with(at, quote) : [...list], result: 'exists', index: at };
   if (list.length >= APP_CHAT_QUOTES_MAX) return { list: [...list], result: 'full', index: -1 };
-  const quote: QuoteDraft = { message_id: input.message_id, excerpt, note: input.note ?? '', from: input.from, author: input.author };
   return { list: [...list, quote], result: 'added', index: list.length };
 }
 
 /** The quotes as the server takes them: in order, each reply trimmed. */
-export const quotesToSend = (list: readonly QuoteDraft[]): AppChatQuote[] => list.map((quote) => ({ message_id: quote.message_id, excerpt: quote.excerpt, note: quote.note.trim() }));
+export const quotesToSend = (list: readonly QuoteDraft[]): (AppChatQuote | AppChatInboxQuote)[] => list.map((quote) => ({
+  ...(quote.source === 'inbox' ? { source: quote.source, thread_id: quote.thread_id } : {}),
+  message_id: quote.message_id, excerpt: quote.excerpt, note: quote.note.trim(),
+}));
+
+/** The quotes of a message still on its way, as the thread shows saved ones: an email's words are no message here. */
+export const quotesAsShown = (list: readonly QuoteDraft[]): AppChatQuoteView[] => list.map((quote) => (quote.source === 'inbox'
+  ? { source: quote.source, thread_id: quote.thread_id, inbox_message_id: quote.message_id, message_id: null, excerpt: quote.excerpt, note: quote.note, from: quote.from, author: quote.author }
+  : quote));
+
+/** A shown quote as one that can be sent again, or null for one the server takes only as words (made in Telegram or Discord). */
+export function quoteToResend(quote: AppChatQuoteView): QuoteDraft | null {
+  const { excerpt, note, author, message_id, thread_id, inbox_message_id } = quote;
+  if (quote.source === 'inbox') return thread_id && inbox_message_id ? { source: 'inbox', thread_id, message_id: inbox_message_id, excerpt, note, from: 'other', author } : null;
+  return message_id !== null && quote.from !== 'other' ? { message_id, excerpt, note, from: quote.from, author } : null;
+}
 
 /**
  * Whether the message may go now, and if not, the one line that says why:
  * words in any field or a file make a message; a quote with no reply of its
  * own goes only with general words (else "Write a reply to the quote, or
- * remove it"); the general words and the replies together stay under the
- * text limit.
+ * remove it"), an email's always with words; the general words and the
+ * replies together stay under the text limit.
  */
-export function sendCheck(input: { text: string; quotes: readonly Pick<QuoteDraft, 'note'>[]; files: boolean }): { ok: boolean; problem: 'empty' | 'quote_needs_reply' | 'too_long' | null; words: string } {
+export function sendCheck(input: { text: string; quotes: readonly Pick<QuoteDraft, 'note' | 'source'>[]; files: boolean }): { ok: boolean; problem: 'empty' | 'quote_needs_reply' | 'too_long' | null; words: string } {
   const text = input.text.trim();
-  const notes = input.quotes.map((quote) => quote.note.trim());
+  // An email's quote has no reply field to fill in: without other words, there is simply nothing to send yet.
+  const notes = input.quotes.filter((quote) => quote.source !== 'inbox').map((quote) => quote.note.trim());
   const length = text.length + notes.reduce((sum, note) => sum + note.length, 0);
   if (length > APP_CHAT_TEXT_MAX) return { ok: false, problem: 'too_long', words: '' };
-  if (input.quotes.length && !text && notes.some((note) => !note)) {
-    return { ok: false, problem: 'quote_needs_reply', words: input.quotes.length === 1 ? 'Write a reply to the quote, or remove it' : 'Write a reply to each quote, or remove the ones without' };
+  if (!text && notes.some((note) => !note)) {
+    return { ok: false, problem: 'quote_needs_reply', words: notes.length === 1 ? 'Write a reply to the quote, or remove it' : 'Write a reply to each quote, or remove the ones without' };
   }
   if (!text && !notes.some(Boolean) && !input.files) return { ok: false, problem: 'empty', words: '' };
   return { ok: true, problem: null, words: '' };
@@ -232,9 +257,15 @@ export function readDraft(store: DraftStore | null | undefined, key: string): Ch
     const files = typeof value.files === 'number' && value.files > 0 ? Math.min(Math.floor(value.files), 10) : 0;
     const quotes = Array.isArray(value.quotes)
       ? value.quotes.filter((quote): quote is QuoteDraft => !!quote && typeof quote.message_id === 'string' && typeof quote.excerpt === 'string' && !!quote.excerpt.trim()
-        && quote.excerpt.length <= APP_CHAT_QUOTE_MAX && (quote.from === 'me' || quote.from === 'agent') && typeof quote.author === 'string')
+        && quote.excerpt.length <= APP_CHAT_QUOTE_MAX && typeof quote.author === 'string'
+        && (quote.source === 'inbox' ? typeof quote.thread_id === 'string' : quote.from === 'me' || quote.from === 'agent'))
         .slice(0, APP_CHAT_QUOTES_MAX)
-        .map((quote) => ({ message_id: quote.message_id, excerpt: quote.excerpt, note: typeof quote.note === 'string' ? quote.note : '', from: quote.from, author: quote.author }))
+        .map((quote): QuoteDraft => {
+          const words = { message_id: quote.message_id, excerpt: quote.excerpt, note: typeof quote.note === 'string' ? quote.note : '' };
+          return quote.source === 'inbox'
+            ? { source: 'inbox', thread_id: quote.thread_id, ...words, from: 'other', author: quote.author }
+            : { ...words, from: quote.from, author: quote.author };
+        })
       : [];
     return text.trim() || refs.length || files || quotes.length ? { text, refs, ...(quotes.length ? { quotes } : {}), ...(files ? { files } : {}) } : null;
   } catch {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import type { AccessContext } from '@/lib/access-control';
+import { taskPlace } from '@/lib/project-sections';
 import { workRows, matchingWork, type WorkTask } from '@/lib/work-queue';
 
 const viewer: AccessContext = {
@@ -32,4 +33,11 @@ assert.deepEqual(matchingWork(rows, [], 'a', 'parent').map(row => row.task.id), 
 assert.deepEqual(workRows({ ...viewer, app_permissions: ['projects.read', 'tasks.read_assigned'] }, projects, tasks, '2026-12-14'), []);
 assert.deepEqual(workRows({ ...viewer, status: 'suspended' }, projects, tasks, '2026-12-14'), []);
 assert.deepEqual(workRows({ ...viewer, role: 'guest' }, projects, tasks, '2026-12-14'), []);
+// Two pieces of work made from one template: the section tells their steps apart, and finds them.
+const steps = [item('one', { title: 'Pack boxes', initiative_id: 'harbor' }), item('two', { title: 'Pack boxes', initiative_id: 'mill' }), item('three', { title: 'Pack boxes', initiative_id: 'in-trash' })];
+const placed = workRows(viewer, projects, steps, '2026-12-14', new Map([['harbor', 'Harbor launch'], ['mill', 'Mill launch']]));
+assert.deepEqual(placed.map(row => [row.task.id, row.section]), [['one', 'Harbor launch'], ['three', undefined], ['two', 'Mill launch']]);
+assert.deepEqual(matchingWork(placed, [], '', 'mill').map(row => row.task.id), ['two']);
+assert.equal(taskPlace('Harbor launch', 'Acme'), 'Harbor launch · Acme');
+assert.equal(taskPlace(undefined, 'Acme'), 'Acme');
 console.log('Work queue checks passed');

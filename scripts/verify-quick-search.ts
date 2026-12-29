@@ -280,6 +280,10 @@ async function main() {
     check('session: a conversation shows its subject as written and opens in the Inbox', hit?.title === 'Re: Launch date for Site' && hit?.href === `/inbox?thread=${s.sharedThread}` && hit?.detail === 'Hello', hit);
     const task = maya.body?.data?.tasks?.[0];
     check('session: a task names its project and opens its page', task?.detail === 'Launch site' && task?.href === `/tasks/${s.myTask}`, task);
+    await db.query("INSERT INTO pm.initiatives (project_id, name) SELECT project_id, 'Harbor launch' FROM pm.tasks WHERE id = $1", [s.myTask]);
+    await db.query("UPDATE pm.tasks SET initiative_id = (SELECT id FROM pm.initiatives WHERE name = 'Harbor launch') WHERE id = $1", [s.myTask]);
+    const placed = (await session(LOGINS.maya, 'launch')).body?.data?.tasks?.find((row: Loose) => row.id === s.myTask);
+    check('session: a task in a section names the section first', placed?.detail === 'Harbor launch · Launch site', placed);
     const people = await session(LOGINS.maya, 'nora');
     check('session: a Member with team.read finds a teammate', ids(people.body, 'people').join() === s.nora && people.body.data.people[0].href === `/team/${s.nora}`, people.body);
 

@@ -9,7 +9,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
   return inboxRoute((ctx) => markThreadHandled(ctx, id));
 }
 
-/** Undo Mark handled with its receipt: the emails go back as they were, and the reminders it closed open again. */
+/** Undo Done with its receipt: the emails, suggestions and replies owed go back as they were, and the reminders it closed open again. */
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   return inboxRoute(async (ctx) => undoThreadHandled(ctx, id, await readBody(request, handledUndoSchema)));

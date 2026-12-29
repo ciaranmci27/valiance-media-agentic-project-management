@@ -11,6 +11,9 @@ import { AI_SETUP_TOOLS } from '@/lib/ai-setup';
 // A profile that names a tool that does not exist stops here, on first load.
 checkAgentProfileTools(AGENT_PROFILES, PM_TOOLS.map((tool) => tool.name));
 
+/** What a company agent may use on the one email the person it acts for asked about in chat. */
+const ASKED_MAIL_TOOLS: ReadonlySet<string> = new Set(['get_inbox_thread', 'get_email', 'get_email_triage_context', 'change_inbox_plan']);
+
 /**
  * Which tools a key sees, apart from the server so the context pack
  * (lib/api/agent-context.ts) lists the same tools the MCP server would,
@@ -60,7 +63,9 @@ export function toolVisible(tool: PmTool, caller: ToolViewer): boolean {
   if (tool.write && caller.readOnly) return false;
   if (tool.name === GUIDE_TOOL) return true;
   if (caller.assistantActions && !assistantRoutesAllow(tool, caller.assistantActions)) return false;
-  const held = (permission: PermissionKey) => caller.scopes.includes(permission) && accessAllows(caller.access, permission, 'api');
+  // The email a person asked this agent about: their access together rarely holds the Inbox, the agent's own does. Each call is checked (lib/api/act-for-inbox.ts).
+  const asked = ASKED_MAIL_TOOLS.has(tool.name) ? caller.access.asked_mail ?? [] : [];
+  const held = (permission: PermissionKey) => caller.scopes.includes(permission) && (accessAllows(caller.access, permission, 'api') || asked.includes(permission));
   if (tool.chatAgentsOnly && !(caller.access.role === 'agent' && (caller.access.principal_id || held('agents.act_for')))) return false;
   const wanted = (Array.isArray(tool.permission) ? tool.permission : [tool.permission])
     .flatMap((permission: PermissionKey) => permissionAlternatives(permission));

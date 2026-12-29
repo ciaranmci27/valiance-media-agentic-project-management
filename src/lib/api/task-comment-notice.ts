@@ -3,6 +3,7 @@ import { getServiceClient } from '@/lib/api/supabase-service';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { deliverTeamNotice, type CanSee, type TeamNotice } from '@/lib/api/team-notice';
 import { taskPath } from '@/lib/task-path';
+import { projectSectionNames } from '@/lib/api/project-sections';
 
 const shorten = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}...` : text);
 
@@ -18,17 +19,18 @@ export async function announceTaskComment(comment: { id: string; task_id?: strin
   const service = getServiceClient();
   const [{ data: task, error: taskError }, { data: author }] = await Promise.all([
     service.from('tasks')
-      .select('id, title, project_id, created_by, task_assignees(member_id), project:projects(name)')
+      .select('id, title, project_id, initiative_id, created_by, task_assignees(member_id), project:projects(name)')
       .eq('id', comment.task_id ?? '').is('deleted_at', null).maybeSingle(),
     service.from('team_members').select('name').eq('id', comment.user_id).maybeSingle(),
   ]);
   if (taskError) throw taskError;
-  const t = task as { id: string; title: string; project_id: string; created_by: string | null; task_assignees: { member_id: string }[] | null; project: { name: string } | null } | null;
+  const t = task as { id: string; title: string; project_id: string; initiative_id?: string | null; created_by: string | null; task_assignees: { member_id: string }[] | null; project: { name: string } | null } | null;
   if (!t) return 0;
   const actor = (author as { name?: string } | null)?.name || 'Someone';
   const assignees = (t.task_assignees ?? []).map((row) => row.member_id);
   const people = [...new Set([...assignees, ...(t.created_by ? [t.created_by] : [])])];
   if (people.length === 0) return 0;
+  const section = (await projectSectionNames(service, [t])).get(t.initiative_id ?? '');
   const delivered = await deliverTeamNotice(service, {
     recipientIds: people,
     callerId: comment.user_id,
@@ -38,7 +40,7 @@ export async function announceTaskComment(comment: { id: string; task_id?: strin
       || (accessAllows(access, 'tasks.read_assigned') && (t.created_by === memberId || assignees.includes(memberId)))),
     notice: {
       title: `New comment on "${t.title}"`,
-      message: `${actor}: "${shorten(comment.text, 60)}"`,
+      message: `${actor}${section ? ` in ${section}` : ''}: "${shorten(comment.text, 60)}"`,
       link: taskPath(t.id),
       entity_type: 'task',
       entity_id: t.id,
@@ -47,6 +49,7 @@ export async function announceTaskComment(comment: { id: string; task_id?: strin
         subject: `${actor} commented on "${shorten(t.title, 40)}"`,
         details: [
           ...(t.project?.name ? [{ label: 'Project', value: t.project.name }] : []),
+          ...(section ? [{ label: 'Section', value: section }] : []),
           { label: 'Task', value: t.title },
           { label: 'Comment by', value: actor },
         ],
@@ -70,10 +73,11 @@ export async function teamCommentNotice(
   actor: string,
 ): Promise<{ notice: TeamNotice; canSee: CanSee } | null> {
   const { data: task } = await service.from('tasks')
-    .select('id, title, project_id, created_by, task_assignees(member_id), project:projects(name)')
+    .select('id, title, project_id, initiative_id, created_by, task_assignees(member_id), project:projects(name)')
     .eq('id', comment.task_id).is('deleted_at', null).maybeSingle();
-  const t = task as { id: string; title: string; project_id: string; created_by: string | null; task_assignees: { member_id: string }[] | null; project: { name: string } | null } | null;
+  const t = task as { id: string; title: string; project_id: string; initiative_id?: string | null; created_by: string | null; task_assignees: { member_id: string }[] | null; project: { name: string } | null } | null;
   if (!t) return null;
+  const section = (await projectSectionNames(service, [t])).get(t.initiative_id ?? '');
   const assignees = (t.task_assignees ?? []).map((a) => a.member_id);
   return {
     canSee: (access, memberId) => accessAllowsProject(access, t.project_id) && (
@@ -81,7 +85,7 @@ export async function teamCommentNotice(
       || (accessAllows(access, 'tasks.read_assigned') && (t.created_by === memberId || assignees.includes(memberId)))),
     notice: {
       title: `New comment on "${t.title}"`,
-      message: `${actor}: "${shorten(comment.text, 60)}"`,
+      message: `${actor}${section ? ` in ${section}` : ''}: "${shorten(comment.text, 60)}"`,
       link: `/projects/${t.project_id}`,
       entity_type: 'task',
       entity_id: t.id,
@@ -90,6 +94,7 @@ export async function teamCommentNotice(
         subject: `${actor} commented on "${shorten(t.title, 40)}"`,
         details: [
           ...(t.project?.name ? [{ label: 'Project', value: t.project.name }] : []),
+          ...(section ? [{ label: 'Section', value: section }] : []),
           { label: 'Task', value: t.title },
           { label: 'Comment by', value: actor },
         ],

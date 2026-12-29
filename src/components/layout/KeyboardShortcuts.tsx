@@ -22,11 +22,11 @@ const SHORTCUTS: { keys: string[]; description: string; module?: ModuleId }[] = 
   { keys: ['/'], description: 'Focus search' },
   { keys: ['?'], description: 'Show keyboard shortcuts' },
   // The Inbox's own keys (InboxView): they work on the Inbox page.
-  { keys: ['J'], description: 'Inbox: next thread', module: 'inbox' },
-  { keys: ['K'], description: 'Inbox: previous thread', module: 'inbox' },
-  { keys: ['Enter'], description: 'Inbox: open the thread', module: 'inbox' },
-  { keys: ['E'], description: 'Inbox: mark handled, then open the next that waits', module: 'inbox' },
-  { keys: ['X'], description: 'Inbox: select the thread', module: 'inbox' },
+  { keys: ['J'], description: 'Inbox: next email', module: 'inbox' },
+  { keys: ['K'], description: 'Inbox: previous email', module: 'inbox' },
+  { keys: ['Enter'], description: 'Inbox: open the email', module: 'inbox' },
+  { keys: ['E'], description: 'Inbox: done', module: 'inbox' },
+  { keys: ['X'], description: 'Inbox: select the email', module: 'inbox' },
   { keys: ['Esc'], description: 'Inbox: clear the selection', module: 'inbox' },
 ];
 

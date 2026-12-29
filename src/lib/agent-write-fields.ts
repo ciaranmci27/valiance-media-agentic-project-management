@@ -30,7 +30,7 @@ const values = new Set(words(`
   topic type update_type urgent value verdict visibility weekdays welcome_message what when who why work_queue work_type
   worked_until calendar_days date_rule day_off days from input not_before sign unit weeks work_days agents allow_partial attendees extra_steps dry_run
   use_workspace_days finished_on skipped with_followers update_dates follow_again date_rules delay waiting_on details needs_details correction archived position
-  reason_required details_required tell_owner_after
+  reason_required details_required tell_owner_after risky_ask
 `));
 
 const urls = new Set(words('avatar_url doc_url file_url logo_url pr_url url'));
@@ -53,8 +53,8 @@ const refs: Record<string, ReviewReference> = Object.fromEntries(([
   ['goal', 'goal_id project_goal_id'], ['initiative', 'initiative_id'], ['time', 'entry_ids'], ['invoice', 'invoiceId invoice_ids'],
   ['contact', 'contact_id'], ['lead', 'lead_id'], ['reminder', 'reminder_id'], ['entityFile', 'entity_file_id'],
   ['suggestion', 'bundle_with ids'], ['connection', 'connection_id'], ['inbox', 'inbox_id'], ['message', 'message_id source_message_id'],
-  ['conversation', 'conversation_id'], ['emailFile', 'attachment_ids email_attachment_id'], ['sorted', 'triage_ids'], ['planItem', 'plan_item_id'],
-  ['replyPoint', 'point_id'], ['dateChange', 'batch'], ['delayReason', 'reason_id'], ['templateGroup', 'group_id'],
+  ['conversation', 'conversation_id'], ['emailFile', 'attachment_ids email_attachment_id'], ['sorted', 'triage_ids'], ['planItem', 'plan_item_id item_id replaces_item_id withdraw_item_ids'],
+  ['replyPoint', 'point_id settled_reply_ids'], ['chatMessage', 'chat_message_id'], ['dateChange', 'batch'], ['delayReason', 'reason_id'], ['templateGroup', 'group_id'],
 ] as [ReviewReference, string][]).flatMap(([kind, keys]) => words(keys).map(key => [key, kind])));
 
 /** What a record named by entity_type and entity_id is. */

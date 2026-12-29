@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { randomBytes } from 'node:crypto';
-import { intersectAccess, type AccessContext } from '@/lib/access-control';
+import { intersectAccess, type AccessContext, type PermissionKey } from '@/lib/access-control';
 import { ACT_FOR_PROOF_MINUTES, DELEGATION_TOKEN_PREFIX, DELEGATION_TTL_SECONDS, type DelegationGrant, type MintDelegationInput } from '@/lib/delegation';
 import { accessAllows, resolveMemberAccess } from './access';
 import { requireAgentsEnabled } from './agents';
@@ -264,7 +264,10 @@ export async function verifyActFor(
   afterResponse('delegation last_used_at', async () => {
     await service.from('delegation_tokens').update({ last_used_at: new Date().toISOString() }).eq('id', row.id);
   });
-  return { principalId: row.principal_id, tokenId: row.id, access: intersectAccess(agentAccess, principalAccess) };
+  // Most people hold no Inbox permission on the API, so their access together has none. What the agent
+  // itself holds is kept, so MCP can offer it the tools for the one email they ask about (act-for-inbox.ts checks each call).
+  const askedMail = (['inbound_email.read', 'inbound_email.triage'] satisfies PermissionKey[]).filter((permission) => accessAllows(agentAccess, permission, 'api'));
+  return { principalId: row.principal_id, tokenId: row.id, access: { ...intersectAccess(agentAccess, principalAccess), ...(askedMail.length ? { asked_mail: askedMail } : {}) } };
 }
 
 /** The agent revokes one of its own tokens. */

@@ -46,6 +46,7 @@ import { emptyExperience, projectDestination, resolveExperience, workspaceFor } 
 import { useProjectExperience } from '@/components/projects/useProjectExperience';
 import { PROJECT_VIEW_ALIASES, resolveProjectView, type ProjectView } from '@/lib/project-tabs';
 
+/** One line each on a phone: the row is as tall as the longest of them. */
 function projectSubtitle(view: ProjectView, innerView: string | null, options: {
   canReadInbox: boolean;
   canReadCommunications: boolean;
@@ -54,26 +55,26 @@ function projectSubtitle(view: ProjectView, innerView: string | null, options: {
   portalEnabled: boolean;
 }) {
   switch (view) {
-    case 'overview': return 'Check project progress and see what needs attention.';
-    case 'tasks': return 'See who’s working on each task and when it’s due.';
-    case 'initiatives': return 'Compare progress and deadlines across project sections.';
+    case 'overview': return 'See progress and what needs attention.';
+    case 'tasks': return 'See who’s on each task and when it’s due.';
+    case 'initiatives': return 'Compare progress across project sections.';
     case 'communication': return communicationViews(innerView, options.canReadInbox, options.canReadCommunications).active === 'sent'
-      ? 'Review emails sent to the client about this project.'
+      ? 'Review emails sent to the client.'
       : 'Read emails received about this project.';
     case 'time': return options.timeTrackingOn
-      ? 'Review time entries and total hours for this project.'
-      : 'A project lead can turn on time tracking here.';
-    case 'files': return 'Find files the team has shared on this project.';
-    case 'brief': return 'Review the goals and decisions that guide this project.';
-    case 'credentials': return 'Find the logins, API keys and cards saved for this project.';
-    case 'billing': return 'See how this project bills, what it is owed and every invoice.';
+      ? 'Review the time spent on this project.'
+      : 'A project lead can turn on time tracking.';
+    case 'files': return 'Find files shared on this project.';
+    case 'brief': return 'Review this project’s goals and decisions.';
+    case 'credentials': return 'Find this project’s logins, keys and cards.';
+    case 'billing': return 'See how it bills and what it is owed.';
     case 'settings': return options.canManageProject
-      ? 'Update the project name, description and dates.'
-      : 'Choose the team members who work on this project.';
+      ? 'Update the name, description and dates.'
+      : 'Choose who works on this project.';
     case 'portal': return !options.portalEnabled ? 'The client portal is off for this project.' : innerView === 'activity'
-      ? 'See when clients visit the portal and what they open.'
-      : 'Review the updates and sections your client can see.';
-    default: return 'Explore the project details your workspace provides.';
+      ? 'See when clients visit and what they open.'
+      : 'Review what your client can see.';
+    default: return 'Explore what your workspace adds here.';
   }
 }
 

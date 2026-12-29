@@ -1,5 +1,6 @@
 import { canAccessProject, hasPermission, type AccessContext } from '@/lib/access-control';
 import { emptyQuickSearchResult, rankQuickSearch } from '@/lib/quick-search';
+import { taskPlace } from '@/lib/project-sections';
 import type { Project, Task } from '@/lib/types';
 
 /** Demo search stays in memory. Visibility through a child is one hop only. */
@@ -7,7 +8,8 @@ export function demoQuickSearch(
   q: string,
   access: AccessContext | null,
   projects: Pick<Project, 'id' | 'name' | 'status'>[],
-  tasks: Pick<Task, 'id' | 'title' | 'project_id' | 'parent_task_id' | 'assignee_ids' | 'created_by' | 'updated_at'>[],
+  tasks: Pick<Task, 'id' | 'title' | 'project_id' | 'initiative_id' | 'parent_task_id' | 'assignee_ids' | 'created_by' | 'updated_at'>[],
+  sections: ReadonlyMap<string, string> = new Map(),
 ) {
   const result = emptyQuickSearchResult();
   if (!q || !access) return result;
@@ -27,6 +29,6 @@ export function demoQuickSearch(
   const found = candidates.filter(task => matches(task.title) && (full || ownIds.has(task.id)
     || parents.has(task.id) || (task.parent_task_id && ownIds.has(task.parent_task_id))));
   result.tasks = rankQuickSearch(found, q, t => [t.title], t => t.updated_at)
-    .map(t => ({ id: t.id, title: t.title, detail: names.get(t.project_id) ?? null, href: `/tasks/${t.id}` }));
+    .map(t => ({ id: t.id, title: t.title, detail: taskPlace(t.initiative_id ? sections.get(t.initiative_id) : null, names.get(t.project_id)) || null, href: `/tasks/${t.id}` }));
   return result;
 }

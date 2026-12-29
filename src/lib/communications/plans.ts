@@ -21,17 +21,19 @@ import { createHash } from 'node:crypto';
 import { PROPOSAL_DAYS, RESTORABLE_TYPES } from './plan-item-kinds';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isModuleEnabled, type AccessContext } from '@/lib/access-control';
+import type { ModuleId } from '@/lib/modules/registry';
 import { accessAllows, accessAllowsProject, resolveMemberAccess } from '@/lib/api/access';
 import { ApiError, moduleOff, notFound } from '@/lib/api/errors';
 import { createTaskAs } from '@/lib/api/create-task';
 import { createReminder } from '@/lib/api/reminders';
 import { settleTemplateTasks, takeBackFollowers } from '@/lib/api/template-runs';
-import { assistantJobOrigin, checkAssistantJob } from '@/lib/api/assistant-jobs';
+import { assistantJobOrigin, checkAssistantJob, decidesForThemself } from '@/lib/api/assistant-jobs';
 import { withRequestMemo } from '@/lib/api/request-memo';
 import { callerHolds, type AgentCaller } from '@/lib/api/agent-owners';
 import { assistantSwitchesOff } from '@/lib/api/assistant';
 import { upsertNotification } from '@/lib/api/notifications';
-import { insertComment, patchTask } from '@/lib/supabase/queries';
+import { addProjectContact, insertComment, patchTask, removeProjectContact } from '@/lib/supabase/queries';
+import { DEFAULT_ITEM_COLOR } from '@/lib/brand';
 import { moveToTrash, restoreFromTrash } from '@/lib/supabase/trash';
 import { addTaskFile, type TaskFilesContext } from '@/lib/task-files/service';
 import { assertAssistantThread } from './assistant-mail';
@@ -41,9 +43,11 @@ import { normalizeAddress, isHostname } from './email/addresses';
 import { defaultAssigneeIds, defaultAssigneesForProject, defaultProjectForMessage, inboxDecisionRecipients, inboxDefaults, isMissingSchema } from './inbox-handlers';
 import { messageFacts, type MessageFacts } from './speaker';
 import { requeuedSince } from './requeued';
-import { decideItem, type Decision, type PolicyItem } from './triage-policy';
+import { decideItem, standingFor, type Decision, type PolicyItem } from './triage-policy';
 import { commentKey, findSameWork } from './duplicates';
+import { asksDecision } from './inbox-decisions';
 import type { PlanItemRequest, PlanRequest } from './plan-schemas';
+import type { InboxQuestion, StartedWork } from './inbox-types';
 
 type Row = Record<string, unknown>;
 
@@ -87,11 +91,13 @@ function unprocessable(message: string, details?: unknown) {
 
 const STATE_OF: Record<Decision, string> = { apply: 'applying', apply_unsure: 'applying', propose: 'pending', reject: 'skipped' };
 
-/** Items that write to Leads. With the Leads module off they are skipped: never offered, never applied. */
-const LEAD_ITEM_TYPES: ReadonlySet<string> = new Set(['create_lead', 'log_interaction']);
+/** Items that write to a module a workspace can switch off. With it off they are skipped: never offered, never applied. */
+const ITEM_MODULE: Partial<Record<string, ModuleId>> = { create_lead: 'sales', log_interaction: 'sales', create_contact: 'contacts' };
 
-function leadsOff(access: AccessContext, type: string): boolean {
-  return LEAD_ITEM_TYPES.has(type) && !isModuleEnabled(access, 'sales');
+/** The switched-off module an item would write to, if any. */
+export function moduleOffFor(access: AccessContext, type: string): ModuleId | null {
+  const needed = ITEM_MODULE[type];
+  return needed && !isModuleEnabled(access, needed) ? needed : null;
 }
 
 /** The inbox link a notification and a summary point at. */
@@ -103,6 +109,9 @@ export function inboxLink(message: PlanMessage): string {
 export function planHash(body: PlanRequest): string {
   return createHash('sha256').update(JSON.stringify([
     body.mode, body.summary, body.thread_summary ?? null, body.urgent, body.suspicious, [...body.flags].sort(), body.items,
+    // Only when used, so a plan stored before these existed still replays.
+    ...(body.risky_ask || body.withdraw_item_ids.length || body.settled_reply_ids.length
+      ? [{ risky_ask: body.risky_ask, withdraw: [...body.withdraw_item_ids].sort(), settled: [...body.settled_reply_ids].sort() }] : []),
   ])).digest('hex');
 }
 
@@ -168,7 +177,7 @@ async function canTakeWork(db: SupabaseClient, memberId: string, projectId: stri
 function itemProject(item: PlanItemRequest, tasks: Map<string, TaskFacts>): string | null {
   switch (item.type) {
     case 'create_task': case 'file_project': case 'add_context': case 'propose_mapping': return item.project_id;
-    case 'reply_owed': return item.project_id ?? null;
+    case 'reply_owed': case 'create_contact': return item.project_id ?? null;
     case 'update_task': return item.changes.project_id ?? tasks.get(item.task_id)?.project_id ?? null;
     case 'comment': case 'attach_file': case 'link_task': return tasks.get(item.task_id)?.project_id ?? null;
     case 'add_reminder': return item.task_id ? tasks.get(item.task_id)?.project_id ?? null : item.project_id ?? null;
@@ -180,66 +189,86 @@ function itemTaskId(item: PlanItemRequest): string | null {
   return 'task_id' in item && typeof item.task_id === 'string' ? item.task_id : null;
 }
 
-interface Prepared {
+export interface Prepared {
   item: PlanItemRequest;
   projectId: string | null;
   taskId: string | null;
   decision: Decision;
   reason: string;
+  /** The waiting suggestion this one takes the place of. */
+  replaces?: string;
+}
+
+/** A plan item as stored, with what settling and comparing one needs. */
+export interface StoredItem {
+  id: string;
+  plan_id: string;
+  position: number;
+  type: string;
+  state: string;
+  task_id: string | null;
+  project_id: string | null;
+  payload: Row;
+  result: Row;
+}
+
+const STORED_COLUMNS = 'id, plan_id, position, type, state, task_id, project_id, payload, result';
+
+/** Every live item of a conversation, the newest first: its one plan is what of these still waits. */
+export async function conversationItems(db: SupabaseClient, conversationId: string): Promise<StoredItem[]> {
+  const { data, error } = await comms(db).from('plan_items').select(STORED_COLUMNS).eq('conversation_id', conversationId).eq('mode', 'live')
+    .order('created_at', { ascending: false }).order('position').limit(1000);
+  if (error) throw error;
+  return ((data ?? []) as Row[]).map((row) => ({ ...row, payload: row.payload ?? {}, result: row.result ?? {} }) as unknown as StoredItem);
 }
 
 /** How long the same comment from the same agent on a task counts as a repeat. */
 const REPEAT_COMMENT_HOURS = 24;
 
+interface OpenTask { id: string; title: string; project_id: string; parent_task_id: string | null }
+
 interface DuplicateContext {
   /** Open tasks of the projects a create_task names: one query. */
-  openTasks: { title: string; project_id: string; parent_task_id: string | null }[];
-  /** New tasks this conversation's earlier plans still propose. */
-  proposed: { title: string; project_id: string; parent_task_id: string | null }[];
+  openTasks: OpenTask[];
+  /** The conversation's live items, the newest first. */
+  stored: StoredItem[];
   /** The newest comment this agent left in the last day, by task. */
   lastComment: Map<string, string>;
 }
 
+/** The open tasks of these projects a new task could repeat. */
+export async function loadOpenTasks(db: SupabaseClient, projectIds: string[]): Promise<OpenTask[]> {
+  if (!projectIds.length) return [];
+  const { data, error } = await db.from('tasks').select('id, title, project_id, parent_task_id').in('project_id', projectIds).neq('status', 'done').is('deleted_at', null)
+    // One page (PostgREST answers at most 1000 rows): the most recently touched, where a repeat is likeliest.
+    .order('updated_at', { ascending: false }).limit(1000);
+  if (error) throw error;
+  return (data ?? []) as OpenTask[];
+}
+
 /**
  * What a plan's items could repeat: the open tasks of the projects it adds
- * tasks to, the new tasks this conversation still proposes, and the agent's
- * latest comment on each task it comments on.
+ * tasks to, what this conversation already suggests, and the agent's latest
+ * comment on each task it comments on.
  */
-async function loadDuplicateContext(actor: PlanActor, message: PlanMessage, items: PlanItemRequest[]): Promise<DuplicateContext> {
+async function loadDuplicateContext(actor: PlanActor, stored: StoredItem[], items: PlanItemRequest[]): Promise<DuplicateContext> {
   const { db, memberId } = actor;
-  const creates = items.flatMap((item) => (item.type === 'create_task' ? [item] : []));
-  const projectIds = [...new Set(creates.map((item) => item.project_id))];
+  const projectIds = [...new Set(items.flatMap((item) => (item.type === 'create_task' ? [item.project_id] : [])))];
   const commentTaskIds = [...new Set(items.flatMap((item) => (item.type === 'comment' ? [item.task_id] : [])))];
   const since = new Date(Date.now() - REPEAT_COMMENT_HOURS * 3_600_000).toISOString();
-  const [open, proposed, comments] = await Promise.all([
-    projectIds.length
-      ? db.from('tasks').select('title, project_id, parent_task_id').in('project_id', projectIds).neq('status', 'done').is('deleted_at', null)
-        // One page (PostgREST answers at most 1000 rows): the most recently touched, where a repeat is likeliest.
-        .order('updated_at', { ascending: false }).limit(1000)
-      : Promise.resolve({ data: [], error: null }),
-    creates.length
-      ? comms(db).from('plan_items').select('payload').eq('conversation_id', message.thread_id).eq('type', 'create_task').eq('mode', 'live').eq('state', 'pending')
-      : Promise.resolve({ data: [], error: null }),
+  const [openTasks, comments] = await Promise.all([
+    loadOpenTasks(db, projectIds),
     commentTaskIds.length
       ? db.from('task_comments').select('task_id, text, created_at').in('task_id', commentTaskIds).eq('user_id', memberId)
         .is('deleted_at', null).gte('created_at', since).order('created_at', { ascending: false })
       : Promise.resolve({ data: [], error: null }),
   ]);
-  if (open.error) throw open.error;
-  if (proposed.error) throw proposed.error;
   if (comments.error) throw comments.error;
   const lastComment = new Map<string, string>();
   for (const row of (comments.data ?? []) as { task_id: string; text: string }[]) {
     if (!lastComment.has(row.task_id)) lastComment.set(row.task_id, row.text);
   }
-  return {
-    openTasks: (open.data ?? []) as DuplicateContext['openTasks'],
-    // A waiting piece of another plan's group is compared only within that group, so it is left out here.
-    proposed: ((proposed.data ?? []) as { payload: Row }[]).filter(({ payload }) => typeof payload.parent_item !== 'number').map(({ payload }) => ({
-      title: String(payload.title ?? ''), project_id: String(payload.project_id ?? ''), parent_task_id: (payload.parent_task_id as string | null) ?? null,
-    })),
-    lastComment,
-  };
+  return { openTasks, stored, lastComment };
 }
 
 /** Where a new task sits: under a task in this plan (parent_item), under an open task, or at the top of its project. */
@@ -247,36 +276,177 @@ function parentKey(row: { parent_task_id?: string | null; parent_item?: number }
   return typeof row.parent_item === 'number' ? `item:${row.parent_item}` : row.parent_task_id ?? null;
 }
 
+/** The same value, a field left out reading as empty. */
+export const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** A waiting suggestion, new tasks only, as titles are compared. */
+const asTitled = (item: StoredItem) => ({
+  item, title: String(item.payload.title ?? ''), project_id: String(item.payload.project_id ?? ''), parent_task_id: (item.payload.parent_task_id as string | null) ?? null,
+});
+
+/** The waiting pieces of a waiting group. */
+export const piecesOf = (parent: StoredItem, stored: StoredItem[]): StoredItem[] =>
+  stored.filter((one) => one.plan_id === parent.plan_id && one.type === 'create_task' && one.state === 'pending' && parentItemOf(one.payload) === parent.position);
+
+/** What makes a repeat of a new task worth showing: any of these said, and said differently. */
+const TASK_DETAILS = ['due_date', 'suggested_assignee_id', 'description', 'priority', 'section_id'] as const;
+const REMINDER_DETAILS = ['title', 'notes', 'remind_on', 'remind_at'] as const;
+
 /**
- * Repeats. A new task that repeats a suggestion already waiting (from an
- * earlier plan of the conversation, or earlier in this one) is skipped, so
- * nobody sees it twice. One that repeats an open task, or a task this plan
- * makes, waits for a person with a reason naming it, whatever the policy
+ * A new version of a waiting suggestion over that one: what it says wins,
+ * what it leaves out stays as it was. `different` when it says anything new,
+ * `carried` when it keeps something only the waiting one said.
+ */
+export function overWaiting<T extends PlanItemRequest>(item: T, waiting: StoredItem): { item: T; different: boolean; carried: boolean } {
+  const said = (value: unknown) => value !== undefined;
+  const merge = (fields: readonly string[], next: Row, before: Row) => ({
+    different: fields.some((key) => said(next[key]) && !sameValue(next[key], before[key])),
+    kept: Object.fromEntries(fields.filter((key) => !said(next[key]) && said(before[key]) && before[key] !== null).map((key) => [key, before[key]])),
+  });
+  if (item.type === 'update_task') {
+    const before = (waiting.payload.changes ?? {}) as Row;
+    const next = item.changes as Row;
+    const fields = [...new Set([...Object.keys(before), ...Object.keys(next)])];
+    const { different } = merge(fields, next, before);
+    // A date taken away (null) is a change of its own, so it is kept too.
+    const kept = Object.fromEntries(Object.entries(before).filter(([key, value]) => said(value) && !said(next[key])));
+    return { item: { ...item, changes: { ...kept, ...next } }, different, carried: Object.keys(kept).length > 0 };
+  }
+  if (item.type === 'create_task') {
+    const { different, kept } = merge(TASK_DETAILS, item as Row, waiting.payload);
+    // A subtask is always in its parent's section.
+    if (parentKey(item)) delete kept.section_id;
+    const files = [...new Set([...((waiting.payload.attachment_ids as string[] | undefined) ?? []), ...(item.attachment_ids ?? [])])];
+    const tags = item.tags ?? (waiting.payload.tags as string[] | undefined);
+    const newFile = (item.attachment_ids ?? []).some((id) => !((waiting.payload.attachment_ids as string[] | undefined) ?? []).includes(id));
+    return {
+      item: { ...item, ...kept, ...(files.length ? { attachment_ids: files } : {}), ...(tags ? { tags } : {}) },
+      different: different || newFile,
+      carried: Object.keys(kept).length > 0 || files.length > (item.attachment_ids ?? []).length,
+    };
+  }
+  if (item.type === 'update_reminder') {
+    const { different } = merge(REMINDER_DETAILS, item as Row, waiting.payload);
+    const kept = Object.fromEntries(REMINDER_DETAILS.filter((key) => !said((item as Row)[key]) && said(waiting.payload[key])).map((key) => [key, waiting.payload[key]]));
+    return { item: { ...item, ...kept }, different, carried: Object.keys(kept).length > 0 };
+  }
+  return { item, different: true, carried: false };
+}
+
+/** The waiting suggestion an item repeats, whatever the two say in detail: the same task named, or the same thing changed or saved. */
+export function waitingTwin(item: PlanItemRequest, stored: StoredItem[]): StoredItem | null {
+  const waiting = stored.filter((one) => one.type === item.type && one.state === 'pending');
+  switch (item.type) {
+    // A waiting piece of a group is compared only within that group.
+    case 'create_task': return findSameWork(item.title, waiting.filter((one) => parentItemOf(one.payload) === null).map(asTitled)
+      .filter((one) => one.project_id === item.project_id && parentKey(one) === parentKey(item)))?.item ?? null;
+    case 'update_task': return waiting.find((one) => one.task_id === item.task_id) ?? null;
+    case 'update_reminder': return waiting.find((one) => one.payload.reminder_id === item.reminder_id) ?? null;
+    case 'create_contact': return waiting.find((one) => (item.email && one.payload.email
+      ? one.payload.email === item.email
+      : commentKey(String(one.payload.name ?? '')) === commentKey(item.name))) ?? null;
+    default: return null;
+  }
+}
+
+/** Why a merged suggestion waits although the new half alone would have applied. */
+const MERGED_REASON = 'It builds on a suggestion that waits for your OK, so it waits too.';
+
+/** What an item becomes once it takes a waiting one's place. */
+type Outcome = Pick<Prepared, 'decision' | 'reason'> & Partial<Pick<Prepared, 'item' | 'replaces'>>;
+
+function inPlaceOf(item: PlanItemRequest, decided: { decision: Decision; reason: string }, target: StoredItem): Outcome & { item: PlanItemRequest } {
+  const over = overWaiting(item, target);
+  // Nothing a waiting suggestion says is applied unseen because a newer message was trusted more.
+  return { ...(over.carried && decided.decision !== 'propose' ? { decision: 'propose' as const, reason: MERGED_REASON } : decided), item: over.item, replaces: target.id };
+}
+
+/**
+ * Repeats, and newer versions. A suggestion that names the one it replaces,
+ * or that repeats a waiting one with something different, takes its place;
+ * a plain repeat (of one waiting, or of one earlier in this plan) is skipped,
+ * so nobody sees it twice. A new task that repeats an open one, or one this
+ * plan makes, waits for a person with a reason naming it, whatever the policy
  * decided. A comment that repeats the agent's latest one on the task within a
  * day is skipped. What the policy already rejects stays so.
+ *
+ * `amends` is false for a message that may not be from who it says: it adds
+ * suggestions, and takes none away.
  */
-function duplicateDecision(item: PlanItemRequest, decided: { decision: Decision; reason: string }, context: DuplicateContext, earlier: Prepared[]): { decision: Decision; reason: string } {
+function duplicateDecision(item: PlanItemRequest, decided: { decision: Decision; reason: string }, context: DuplicateContext, earlier: Prepared[], amends: boolean): Outcome {
   if (decided.decision === 'reject') return decided;
+  const taken = new Set(earlier.flatMap((one) => (one.replaces ? [one.replaces] : [])));
+  const named = item.replaces_item_id ? context.stored.find((one) => one.id === item.replaces_item_id) : undefined;
+  if (item.type === 'create_task' && named?.type === 'create_task' && ['accepting', 'accepted', 'done'].includes(named.state)) {
+    return { decision: 'reject', reason: `Already added: '${String(named.payload.title ?? '').slice(0, 200)}'. Change that task instead.` };
+  }
+  const target = amends && named?.state === 'pending' && named.type !== 'ask' && !taken.has(named.id) ? named : null;
+  const place = target ? { replaces: target.id } : {};
   if (item.type === 'comment') {
-    if (decided.decision === 'propose') return decided;
+    if (decided.decision === 'propose') return { ...decided, ...place };
     const last = context.lastComment.get(item.task_id);
     return last !== undefined && commentKey(last) === commentKey(item.text)
       ? { decision: 'reject', reason: 'Same as the comment already left on this task in the last day.' }
-      : decided;
+      : { ...decided, ...place };
   }
-  if (item.type !== 'create_task') return decided;
+  const others = target ? context.stored.filter((one) => one.id !== target.id) : context.stored;
+  const twin = waitingTwin(item, others);
+  if (item.type !== 'create_task') {
+    if (target || !twin) return { ...decided, ...place };
+    if (item.type === 'create_contact') return { decision: 'reject', reason: `Already suggested: '${String(twin.payload.name ?? '').slice(0, 200)}'.` };
+    if (!overWaiting(item, twin).different) return { decision: 'reject', reason: 'Already suggested: the same change waits for an OK.' };
+    return amends && !taken.has(twin.id) ? inPlaceOf(item, decided, twin) : decided;
+  }
+  if (twin) {
+    if (!target && amends && !taken.has(twin.id) && overWaiting(item, twin).different) return inPlaceOf(item, decided, twin);
+    return { decision: 'reject', reason: `Already suggested: '${String(twin.payload.title ?? '')}'.` };
+  }
   // A piece of a group is compared with its siblings in the group, a subtask
   // with its siblings, a task with the project's other top-level tasks.
   const key = parentKey(item);
   const alike = (row: { project_id: string; parent_task_id?: string | null; parent_item?: number }) => row.project_id === item.project_id && parentKey(row) === key;
   const siblings = earlier.flatMap((p) => (p.item.type === 'create_task' && alike(p.item) ? [{ title: p.item.title, waits: p.decision === 'propose' }] : []));
-  const waiting = findSameWork(item.title, [...context.proposed.filter(alike), ...siblings.filter((s) => s.waits)]);
+  const waiting = findSameWork(item.title, siblings.filter((s) => s.waits));
   if (waiting) return { decision: 'reject', reason: `Already suggested: '${waiting.title}'.` };
   const inPlan = findSameWork(item.title, siblings.filter((s) => !s.waits));
-  if (inPlan) return { decision: 'propose', reason: `Looks like '${inPlan.title}', also in this plan.` };
+  if (inPlan) return { decision: 'propose', reason: `Looks like '${inPlan.title}', also in this plan.`, ...place };
   const openTask = findSameWork(item.title, context.openTasks.filter(alike));
-  if (openTask) return { decision: 'propose', reason: `Looks like '${openTask.title}', already open.` };
-  return decided;
+  if (openTask) return { decision: 'propose', reason: `Looks like '${openTask.title}', already open.`, ...place };
+  return { ...decided, ...place };
+}
+
+/**
+ * A group that takes another's place takes its waiting steps along: a step
+ * said again replaces the old one, and one not said again comes with it, so
+ * an update never loses a step. Only an agent that named the group it
+ * replaces and listed its steps means the rest to go (settleReplaced takes
+ * those off with their parent).
+ */
+function carrySteps(prepared: Prepared[], stored: StoredItem[]): void {
+  for (const [index, parent] of [...prepared.entries()]) {
+    if (parent.item.type !== 'create_task' || !parent.replaces || parent.decision === 'reject') continue;
+    const target = stored.find((one) => one.id === parent.replaces);
+    const old = target ? piecesOf(target, stored) : [];
+    if (!old.length) continue;
+    const steps = prepared.filter((one) => one.item.type === 'create_task' && one.item.parent_item === index && one.decision !== 'reject');
+    const matched = new Set<string>();
+    for (const step of steps) {
+      const same = step.replaces ? null : findSameWork((step.item as { title: string }).title, old.filter((one) => !matched.has(one.id)).map(asTitled));
+      if (step.replaces) matched.add(step.replaces);
+      if (!same) continue;
+      matched.add(same.item.id);
+      Object.assign(step, inPlaceOf(step.item, step, same.item));
+    }
+    if (parent.item.replaces_item_id && steps.length) continue;
+    const { parent_item: group, parent_task_id: under, project_id: projectId } = parent.item;
+    for (const piece of old.filter((one) => !matched.has(one.id))) {
+      const { parent_item: _old, ...payload } = piece.payload;
+      prepared.push({
+        item: { ...payload, project_id: projectId, ...(under ? { parent_task_id: under } : { parent_item: group ?? index }) } as PlanItemRequest,
+        projectId, taskId: null, decision: 'propose', reason: PARENT_WAITS_REASON, replaces: piece.id,
+      });
+    }
+  }
 }
 
 /** Why a piece of a group goes no further than its parent. */
@@ -300,8 +470,21 @@ function groupDecisions(prepared: Prepared[]): void {
   }
 }
 
-/** Checks every item and decides it. Any invalid item rejects the plan (422 with each problem). */
-async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFacts, body: PlanRequest): Promise<Prepared[]> {
+async function conversationMessages(db: SupabaseClient, conversationId: string): Promise<string[]> {
+  const { data, error } = await comms(db).from('messages').select('id').eq('thread_id', conversationId);
+  if (error) throw error;
+  return ((data ?? []) as { id: string }[]).map((row) => row.id);
+}
+
+/** Why a suggestion somebody asked for in the chat waits. */
+const CHAT_REASON = 'Asked for in the chat.';
+
+/**
+ * Checks every item and decides it. Any invalid item rejects the plan (422
+ * with each problem). With no facts the items were asked for in the chat
+ * (plan-changes.ts): they are checked the same way and always wait.
+ */
+export async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFacts | null, body: Pick<PlanRequest, 'items' | 'suspicious'>, stored: StoredItem[]): Promise<Prepared[]> {
   const { db, access, channel } = actor;
   const items = body.items;
   const problems: { index: number; reason: string }[] = [];
@@ -351,10 +534,10 @@ async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFac
     sources.set(projectId, (data as string | null) ?? null);
   }
 
-  // Attachments must be this message's.
+  // Attachments must be this message's; asked for in the chat, the conversation's.
   const attachmentIds = items.flatMap((item) => ('attachment_ids' in item && item.attachment_ids ? item.attachment_ids : []));
   const { data: attachmentRows, error: attachmentError } = attachmentIds.length
-    ? await comms(db).from('attachments').select('id').eq('message_id', message.id).in('id', attachmentIds)
+    ? await comms(db).from('attachments').select('id').in('message_id', facts ? [message.id] : await conversationMessages(db, message.thread_id)).in('id', attachmentIds)
     : { data: [], error: null };
   if (attachmentError) throw attachmentError;
   const ownAttachments = new Set(((attachmentRows ?? []) as { id: string }[]).map((row) => row.id));
@@ -366,11 +549,7 @@ async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFac
     : { data: [], error: null };
   if (reminderError) throw reminderError;
   // Only a reminder an email of this conversation set: a message never edits anyone else's.
-  const { data: threadRows, error: threadError } = reminderIds.length
-    ? await comms(db).from('messages').select('id').eq('thread_id', message.thread_id)
-    : { data: [], error: null };
-  if (threadError) throw threadError;
-  const threadMessages = new Set(((threadRows ?? []) as { id: string }[]).map((row) => row.id));
+  const threadMessages = new Set(reminderIds.length ? await conversationMessages(db, message.thread_id) : []);
   const reminders = new Set(((reminderRows ?? []) as { id: string; source_message_id: string | null }[])
     .filter((row) => !!row.source_message_id && threadMessages.has(row.source_message_id)).map((row) => row.id));
   const salesOn = isModuleEnabled(access, 'sales');
@@ -389,7 +568,14 @@ async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFac
   // A personal assistant whose person switched off "Create tasks for me" or
   // "Remind me": those items are problems, so nothing is half applied.
   const switchedOff = await assistantSwitchesOff(db, actor.memberId, access);
-  const duplicates = await loadDuplicateContext(actor, message, items);
+  const duplicates = facts ? await loadDuplicateContext(actor, stored, items) : null;
+  // The section a new task goes in, by its project.
+  const sectionIds = [...new Set(items.flatMap((item) => (item.type === 'create_task' && item.section_id ? [item.section_id] : [])))];
+  const { data: sectionRows, error: sectionError } = sectionIds.length
+    ? await db.from('initiatives').select('id, project_id').in('id', sectionIds).is('deleted_at', null)
+    : { data: [], error: null };
+  if (sectionError) throw sectionError;
+  const sectionProject = new Map(((sectionRows ?? []) as { id: string; project_id: string }[]).map((row) => [row.id, row.project_id]));
   // Who a new task is suggested for must be an active member.
   const suggestedIds = [...new Set(items.flatMap((item) => (item.type === 'create_task' && item.suggested_assignee_id ? [item.suggested_assignee_id] : [])))];
   const { data: memberRows, error: memberError } = suggestedIds.length
@@ -398,12 +584,12 @@ async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFac
   if (memberError) throw memberError;
   const activeMembers = new Set(((memberRows ?? []) as { id: string; status: string | null }[]).filter((row) => (row.status ?? 'active') === 'active').map((row) => row.id));
   // A personal inbox's person instructing their agent: held to their own reach, as their Add would be.
-  const speakerAccess = facts.inboxPerson && facts.senderMemberId ? await resolveMemberAccess(db, facts.senderMemberId) : null;
+  const speakerAccess = facts?.inboxPerson && facts.senderMemberId ? await resolveMemberAccess(db, facts.senderMemberId) : null;
   const speakerReach = new Map<number, boolean>();
-  if (speakerAccess && facts.senderMemberId) {
+  if (speakerAccess && facts?.senderMemberId) {
     const person = { access: speakerAccess, memberId: facts.senderMemberId, channel: 'app' as const };
     for (const [index, item] of items.entries()) speakerReach.set(index, (await reachOf(db, person, item)) === 'ok');
-  } else if (facts.inboxPerson) {
+  } else if (facts?.inboxPerson) {
     // Their access could not be read: nothing applies on their word alone.
     items.forEach((_, index) => speakerReach.set(index, false));
   }
@@ -441,6 +627,8 @@ async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFac
       else if (parent.parent_item !== undefined || parent.parent_task_id) problem('parent_item_has_parent');
       else if (parent.project_id !== item.project_id) problem('project_does_not_match_parent_item');
     }
+    if (item.type === 'create_task' && item.section_id && sectionProject.get(item.section_id) !== item.project_id) problem('section_not_in_project');
+    if (item.replaces_item_id && !stored.some((one) => one.id === item.replaces_item_id)) problem('replaces_item_not_on_this_conversation');
     if (item.type === 'create_task' && item.suggested_assignee_id && !activeMembers.has(item.suggested_assignee_id)) problem('suggested_assignee_not_found');
     // A subtask goes under an open, top-level task of the same project.
     if (item.type === 'create_task' && item.parent_task_id) {
@@ -476,23 +664,31 @@ async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFac
       targetUntouched: item.type === 'revert_item'
         ? (revertTarget?.state === 'accepted' ? false : revertTask ? revertTask.agentMade && !revertTask.personTouched : true)
         : task ? task.agentMade && !task.personTouched : undefined,
-      teammateOwnReview: !!task && facts.speaker === 'teammate' && !!facts.senderMemberId && task.assignees.includes(facts.senderMemberId),
+      teammateOwnReview: !!task && facts?.speaker === 'teammate' && !!facts.senderMemberId && task.assignees.includes(facts.senderMemberId),
       speakerReach: speakerReach.get(index),
     };
-    // A lead item with Leads switched off is recorded as skipped, so the plan
-    // still shows what the agent saw while nothing reaches the pipeline.
-    const decided: { decision: Decision; reason: string } = leadsOff(access, item.type)
+    // An item for a module that is switched off (Leads, Contacts) is recorded as
+    // skipped, so the plan still shows what the agent saw while nothing reaches it.
+    const decided: { decision: Decision; reason: string } = moduleOffFor(access, item.type)
       ? { decision: 'reject', reason: 'module_off' }
-      : decideItem({ ...facts, suspicious: body.suspicious }, policyItem);
+      : facts ? decideItem({ ...facts, suspicious: body.suspicious }, policyItem) : { decision: 'propose', reason: CHAT_REASON };
     const earlierInPlan = prepared.filter((p) => p.decision !== 'reject');
-    const { decision, reason } = duplicateDecision(item, decided, duplicates, earlierInPlan);
-    prepared.push({ item, projectId, taskId, decision, reason });
+    const outcome = facts && duplicates
+      ? duplicateDecision(item, decided, duplicates, earlierInPlan, amendsPlan(facts, body.suspicious))
+      : { ...decided, ...(item.replaces_item_id ? { replaces: item.replaces_item_id } : {}) };
+    prepared.push({ item, projectId, taskId, ...outcome });
   });
   if (problems.length) {
     throw unprocessable('Some items cannot be used as they are: nothing was recorded.', { reason: 'invalid_items', items: problems });
   }
+  carrySteps(prepared, stored);
   groupDecisions(prepared);
   return prepared;
+}
+
+/** A message that may not be from who it says only adds suggestions: it never takes one away, nor says a reply is no longer owed. */
+function amendsPlan(facts: MessageFacts, suspicious: boolean): boolean {
+  return !suspicious && standingFor(facts) !== 'suspicious';
 }
 
 // ---------------------------------------------------------------------------
@@ -537,9 +733,47 @@ async function planAssistant(db: SupabaseClient, message: PlanMessage, origin: R
   return assistant;
 }
 
+/** A live section of this project. */
+async function sectionInProject(db: SupabaseClient, sectionId: string, projectId: string): Promise<boolean> {
+  const { data, error } = await db.from('initiatives').select('id').eq('id', sectionId).eq('project_id', projectId).is('deleted_at', null).maybeSingle();
+  if (error) throw error;
+  return !!data;
+}
+
+/** Saving a contact needs what POST /api/v1/contacts needs. */
+function savesContacts(actor: PlanActor): boolean {
+  return callerHolds(callerOf(actor, null), 'contacts.manage');
+}
+
+function assertSavesContacts(actor: PlanActor): void {
+  if (!savesContacts(actor)) throw new PlanError(403, 'FORBIDDEN', 'Saving a contact needs permission to manage contacts', { reason: 'missing_permission', permission: 'contacts.manage' });
+}
+
+/** The live contact with this email, however it is written. */
+async function contactByEmail(db: SupabaseClient, email: string): Promise<string | null> {
+  const { data, error } = await db.from('contacts').select('id, email').ilike('email', email.replace(/[\\%_]/g, '\\$&')).is('deleted_at', null).order('created_at').limit(1);
+  if (error) throw error;
+  return ((data ?? []) as { id: string }[])[0]?.id ?? null;
+}
+
+/** Puts a contact on a project; null when they already were. */
+async function linkContact(db: SupabaseClient, contactId: string, projectId: string): Promise<string | null> {
+  const { data, error } = await db.from('project_contacts').select('id').eq('project_id', projectId).eq('contact_id', contactId).maybeSingle();
+  if (error) throw error;
+  if (data) return null;
+  try {
+    return (await addProjectContact(db, projectId, contactId, 'Stakeholder', null, false)).id;
+  } catch (linkError) {
+    // Added by someone else at the same moment: as it should be.
+    if ((linkError as { code?: string }).code === '23505') return null;
+    throw linkError;
+  }
+}
+
 /** Applies one item; returns what it did (ids created, values replaced) for undo. */
 export async function applyItem(actor: PlanActor, message: PlanMessage, item: PlanItemRequest, existing: Row = {}, source?: Row): Promise<Row> {
-  if (leadsOff(actor.access, item.type)) throw moduleOff('sales');
+  const off = moduleOffFor(actor.access, item.type);
+  if (off) throw moduleOff(off);
   const { db, memberId } = actor;
   if (!source && existing.plan_id) {
     const loaded = existing.plan as Row | undefined;
@@ -554,7 +788,11 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
   if (!source && actor.access.principal_id) {
     source = { ...await assistantJobOrigin(db, actor.access, actor.apiKeyId), member_id: memberId };
   }
-  const assistant = source ? await planAssistant(db, message, source, [item]) : null;
+  // Their own assistant's suggestion, approved by them: theirs to do. Anybody else's OK stays within the assistant's limits.
+  const forThemself = !!source && actor.asPerson && await decidesForThemself(db, actor.access, source.member_id as string | null, source);
+  const assistant = source && !forThemself ? await planAssistant(db, message, source, [item]) : null;
+  // Whose assistant suggested it: what nobody else is named for is theirs.
+  const principal = assistant?.access.principal_id ?? (forThemself ? memberId : null);
   if (assistant) {
     if (!actor.asPerson) {
       if (memberId !== assistant.memberId || actor.apiKeyId !== source?.assistant_key_id) throw planDenied();
@@ -563,7 +801,7 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
     if (await reachOf(db, { ...assistant, channel: 'api' }, item, assistant) !== 'ok') throw planDenied();
   }
   const { access } = actor;
-  const owner = assistant?.access.principal_id ?? await ownerId(db);
+  const owner = principal ?? await ownerId(db);
   // The inbox's defaults, used only where an item leaves the field out; unset, the Owner as before.
   const defaults = await inboxDefaults(db, message.inbox_id);
   // A retry of this item: what an earlier try already did, and since when to look.
@@ -571,7 +809,7 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
   const since = (existing.created_at as string | undefined) ?? new Date(0).toISOString();
   const save = async (partial: Row) => {
     if (!existing.id) return;
-    const { error } = await comms(db).from('plan_items').update({ result: partial, task_id: (partial.task_id as string | undefined) ?? null }).eq('id', existing.id as string);
+    const { error } = await comms(db).from('plan_items').update({ result: { ...prior, ...partial }, task_id: (partial.task_id as string | undefined) ?? null }).eq('id', existing.id as string);
     if (error) throw error;
   };
   switch (item.type) {
@@ -590,7 +828,9 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
         const assignee = people && canAssignOthers ? people : undefined;
         const body = {
           project_id: item.project_id,
-          ...(item.parent_task_id ? { parent_task_id: item.parent_task_id } : {}),
+          // A subtask takes its parent's section. One gone since leaves the task without a section, never unmade.
+          ...(item.parent_task_id ? { parent_task_id: item.parent_task_id }
+            : item.section_id && await sectionInProject(db, item.section_id, item.project_id) ? { initiative_id: item.section_id } : {}),
           title: item.title,
           description: item.description ?? '',
           ...(item.due_date !== undefined ? { due_date: item.due_date } : {}),
@@ -650,7 +890,7 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
       const { data: earlier } = await db.from('reminders').select('id').eq('source_message_id', message.id).eq('title', item.title).is('deleted_at', null).limit(1);
       const found = ((earlier ?? []) as { id: string }[])[0];
       // Personal reminders stay with that person. Shared inboxes use the default assignee or the Owner.
-      const reminderOwner = assistant?.access.principal_id ?? ((await defaultAssigneeIds(db, defaults)) ?? [])[0] ?? owner;
+      const reminderOwner = principal ?? ((await defaultAssigneeIds(db, defaults)) ?? [])[0] ?? owner;
       const fallbackProject = !item.task_id && !item.project_id ? await defaultProjectForMessage(db, defaults, message.id) : null;
       let reminderProject: string | null = null;
       if (fallbackProject && accessAllowsProject(access, fallbackProject, actor.channel)) {
@@ -670,7 +910,7 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
         project_id: item.task_id ? null : item.project_id ?? reminderProject,
         ...(reminderOwner && reminderOwner !== memberId && access.role === 'agent' ? { owner_id: reminderOwner } : {}),
         source_message_id: message.id,
-      }, actor.channel, { fallbackOwnerId: assistant ? undefined : owner ?? undefined });
+      }, actor.channel, { fallbackOwnerId: principal ? undefined : owner ?? undefined });
       return { reminder_id: (reminder as { id: string }).id };
     }
     case 'update_reminder':
@@ -765,6 +1005,32 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
       if (error) throw error;
       return { lead_id: (data as { id: string }).id };
     }
+    case 'create_contact': {
+      assertSavesContacts(actor);
+      let contactId = (prior.contact_id as string | undefined) ?? null;
+      let reused = prior.reused === true;
+      if (!contactId) {
+        const known = item.email ? await contactByEmail(db, item.email) : null;
+        // Without an email only this item's own earlier try counts as the same person.
+        const { data: same } = !known && !item.email && existing.id
+          ? await db.from('contacts').select('id').eq('name', item.name).eq('created_by', memberId).is('deleted_at', null).gte('created_at', since).limit(1)
+          : { data: [] };
+        contactId = known ?? ((same ?? []) as { id: string }[])[0]?.id ?? null;
+        reused = !!known;
+      }
+      if (!contactId) {
+        const { data, error } = await db.from('contacts').insert({
+          name: item.name, email: item.email ?? '', phone: item.phone ?? '', company: item.company ?? '', notes: item.notes ?? '',
+          color: DEFAULT_ITEM_COLOR, created_by: memberId,
+        }).select('id').single();
+        if (error) throw error;
+        contactId = (data as { id: string }).id;
+      }
+      // Saved before it is linked: a retry never saves the person twice, nor takes them for someone who was already there.
+      await save({ contact_id: contactId, reused });
+      const linkId = item.project_id ? await linkContact(db, contactId, item.project_id) : null;
+      return { contact_id: contactId, reused, ...(linkId ?? prior.project_contact_id ? { project_contact_id: linkId ?? prior.project_contact_id, project_id: item.project_id } : {}) };
+    }
     case 'log_interaction': {
       const { data: same } = existing.id
         ? await db.from('lead_interactions').select('id').eq('lead_id', item.lead_id).eq('title', item.title).eq('created_by', memberId)
@@ -788,15 +1054,72 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
 // Undo
 // ---------------------------------------------------------------------------
 
-/** Puts back what an applied item did. Returns what it could not (a task a person changed since). */
-export async function undoItem(actor: PlanActor, itemId: string): Promise<Row> {
+/** What starting on a task leaves behind in its history (a comment, a file and logged time are read from their own tables). */
+const STARTED_KINDS = ['status', 'subtask', 'review'];
+
+/**
+ * The tasks these items made or changed that somebody other than `exceptId`
+ * already works on: they moved its status, commented, logged time, ticked or
+ * added a step, or added a file. For a task a suggestion only changed, that
+ * is since it was approved. Agents do not count: what they did is taken back
+ * with the task. By item id.
+ */
+export async function startedWork(db: SupabaseClient, items: Pick<Row, string>[], exceptId: string): Promise<Map<string, StartedWork>> {
+  const applied = items.flatMap((item) => {
+    const taskId = (item.task_id as string | null) ?? (((item.result ?? {}) as Row).task_id as string | undefined) ?? null;
+    return ['create_task', 'update_task'].includes(item.type as string) && ['done', 'accepted'].includes(item.state as string) && taskId ? [{ item, taskId }] : [];
+  });
+  if (!applied.length) return new Map();
+  const own = [...new Set(applied.map((one) => one.taskId))];
+  const { data: taskRows, error: taskError } = await db.from('tasks').select('id, title, parent_task_id').or(`id.in.(${own.join(',')}),parent_task_id.in.(${own.join(',')})`).is('deleted_at', null);
+  if (taskError) throw taskError;
+  const tasks = (taskRows ?? []) as { id: string; title: string; parent_task_id: string | null }[];
+  const ids = tasks.map((task) => task.id);
+  if (!ids.length) return new Map();
+  const [events, comments, files, time] = await Promise.all([
+    db.from('task_events').select('task_id, member_id, at').in('task_id', ids).in('kind', STARTED_KINDS).not('member_id', 'is', null),
+    db.from('task_comments').select('task_id, user_id, created_at').in('task_id', ids).is('deleted_at', null),
+    db.from('task_files').select('task_id, added_by, created_at').in('task_id', ids).is('deleted_at', null),
+    db.from('time_entry_tasks').select('task_id, created_at, entry:project_time_entries!inner(member_id, deleted_at)').in('task_id', ids),
+  ]);
+  for (const read of [events, comments, files, time]) if (read.error) throw read.error;
+  const entryOf = (row: Row) => (Array.isArray(row.entry) ? row.entry[0] : row.entry) as { member_id: string | null; deleted_at: string | null } | undefined;
+  const work = [
+    ...((events.data ?? []) as Row[]).map((row) => ({ task: row.task_id, by: row.member_id, at: row.at })),
+    ...((comments.data ?? []) as Row[]).map((row) => ({ task: row.task_id, by: row.user_id, at: row.created_at })),
+    ...((files.data ?? []) as Row[]).map((row) => ({ task: row.task_id, by: row.added_by, at: row.created_at })),
+    ...((time.data ?? []) as unknown as Row[]).filter((row) => !entryOf(row)?.deleted_at).map((row) => ({ task: row.task_id, by: entryOf(row)?.member_id, at: row.created_at })),
+  ].filter((one) => !!one.by && one.by !== exceptId) as { task: string; by: string; at: string }[];
+  if (!work.length) return new Map();
+  const { data: members, error: memberError } = await db.from('team_members').select('id, name, role').in('id', [...new Set(work.map((one) => one.by))]);
+  if (memberError) throw memberError;
+  const people = new Map(((members ?? []) as { id: string; name: string; role: string }[]).filter((member) => member.role !== 'agent').map((member) => [member.id, member.name.trim().split(/\s+/)[0] || 'Someone']));
+  // A subtask somebody added is work on its task; one the same plan made answers for itself.
+  const answersFor = (taskId: string) => tasks.filter((task) => task.id === taskId || (task.parent_task_id === taskId && !own.includes(task.id))).map((task) => task.id);
+  const started = new Map<string, StartedWork>();
+  for (const { item, taskId } of applied) {
+    const since = item.type === 'update_task' && typeof item.resolved_at === 'string' ? Date.parse(item.resolved_at) : 0;
+    const mine = answersFor(taskId);
+    const first = work.filter((one) => mine.includes(one.task) && people.has(one.by) && Date.parse(one.at) > since).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
+    if (first) started.set(item.id as string, { item_id: item.id as string, title: tasks.find((task) => task.id === taskId)?.title ?? '', by: people.get(first.by)! });
+  }
+  return started;
+}
+
+/**
+ * Puts back what an applied item did. Returns what it could not
+ * (changed_since): a task a person changed since, or, when a person takes a
+ * new task back, one somebody else already works on (started_by).
+ * evenStarted: they were asked, and want it gone anyway.
+ */
+export async function undoItem(actor: PlanActor, itemId: string, { evenStarted = false }: { evenStarted?: boolean } = {}): Promise<Row> {
   const { db, memberId } = actor;
   const { data: row, error } = await comms(db).from('plan_items').select('*, plan:plans!inner(message_id)').eq('id', itemId).single();
   if (error) throw error;
   const item = row as unknown as Row & { type: string; state: string; result: Row; payload: Row; plan: { message_id: string } };
   if (!['done', 'accepted'].includes(item.state)) return { skipped: `not applied (${item.state})` };
-  // Undoing a lead item writes to Leads; with the module off it stays as it is.
-  if (leadsOff(actor.access, item.type)) return { skipped: 'module_off' };
+  // Undoing writes to the same module; with it off the item stays as it is.
+  if (moduleOffFor(actor.access, item.type)) return { skipped: 'module_off' };
   const result = item.result ?? {};
   const notes: Row = {};
   switch (item.type) {
@@ -814,6 +1137,12 @@ export async function undoItem(actor: PlanActor, itemId: string): Promise<Row> {
         const facts = (await loadTasks(db, [result.task_id as string])).get(result.task_id as string);
         if (facts?.personTouched) {
           notes.changed_since = true;
+          break;
+        }
+      } else if (!evenStarted) {
+        const started = (await startedWork(db, [item], memberId)).get(itemId);
+        if (started) {
+          Object.assign(notes, { changed_since: true, started_by: started.by });
           break;
         }
       }
@@ -886,6 +1215,12 @@ export async function undoItem(actor: PlanActor, itemId: string): Promise<Row> {
     case 'create_lead':
       await moveToTrash(db, 'leads', result.lead_id as string, memberId);
       break;
+    case 'create_contact':
+      if (!savesContacts(actor)) return { skipped: 'no_permission' };
+      // Someone who was already in Contacts stays: only the project this put them on goes.
+      if (!result.reused) await moveToTrash(db, 'contacts', result.contact_id as string, memberId);
+      else if (result.project_contact_id) await removeProjectContact(db, result.project_contact_id as string);
+      break;
     case 'log_interaction':
       await moveToTrash(db, 'lead_interactions', result.interaction_id as string, memberId);
       break;
@@ -897,6 +1232,28 @@ export async function undoItem(actor: PlanActor, itemId: string): Promise<Row> {
   const { error: stateError } = await comms(db).from('plan_items').update({ state: 'undone', resolved_by: memberId, resolved_at: new Date().toISOString() }).eq('id', itemId);
   if (stateError) throw stateError;
   return { undone: true };
+}
+
+/** What stays on a suggestion that waits again: only that it was asked for in the chat. */
+const keptResult = (result: unknown): Row => (((result ?? {}) as Row).from_chat ? { from_chat: true } : {});
+
+/**
+ * A suggestion taken back (undone, or left out) waits again, exactly as the
+ * agent suggested it: the person's own changes go with the approval. False
+ * when it moved on meanwhile.
+ */
+export async function backToWaiting(db: SupabaseClient, row: Row): Promise<boolean> {
+  const { left_out: _left, with_done: _done, ...result } = (row.result ?? {}) as Row;
+  const applied = row.state !== 'dismissed';
+  const suggested = result.waited as { payload: Row; project_id: string | null; task_id: string | null } | undefined;
+  const { data, error } = await comms(db).from('plan_items').update({
+    state: 'pending', error: null, resolved_by: null, resolved_at: null, result: applied ? keptResult(result) : result,
+    ...(!applied ? {} : suggested ? { payload: suggested.payload, project_id: suggested.project_id, task_id: suggested.task_id }
+      // The task it made is gone, so the next approval makes a new one.
+      : row.type === 'create_task' ? { task_id: null } : {}),
+  }).eq('id', row.id as string).eq('state', row.state as string).select('id');
+  if (error) throw error;
+  return (data ?? []).length > 0;
 }
 
 /** Item types an undo can put back as they were: what it moved to Trash comes back, a link is tied again (plan-item-kinds.ts). */
@@ -914,23 +1271,16 @@ export async function restoreItem(actor: PlanActor, itemId: string): Promise<Row
   if (error) throw error;
   const item = row as unknown as Row & { type: string; state: string; decision: string; result: Row; plan: { message_id: string } };
   if (item.state === 'dismissed') {
-    const { data: back, error: backError } = await comms(db).from('plan_items')
-      .update({ state: 'pending', resolved_by: null, resolved_at: null }).eq('id', itemId).eq('state', 'dismissed').select('id');
-    if (backError) throw backError;
-    if (!(back ?? []).length) throw new PlanError(409, 'CONFLICT', 'That one changed meanwhile.');
+    if (!await backToWaiting(db, item)) throw new PlanError(409, 'CONFLICT', 'That one changed meanwhile.');
     // A group's parent brings back the pieces skipped with it (the same moment, the same person).
     if (item.type !== 'create_task' || parentItemOf(item.payload) !== null || typeof item.resolved_at !== 'string') return { restored: true, state: 'pending' };
-    const { data: skipped, error: skippedError } = await comms(db).from('plan_items').select('id, payload, resolved_by, resolved_at')
+    const { data: skipped, error: skippedError } = await comms(db).from('plan_items').select('id, state, payload, result, task_id, project_id, resolved_by, resolved_at')
       .eq('plan_id', item.plan_id as string).eq('type', 'create_task').eq('state', 'dismissed');
     if (skippedError) throw skippedError;
     const pieces = ((skipped ?? []) as Row[]).filter((row) => parentItemOf(row.payload) === item.position
-      && row.resolved_by === item.resolved_by && Date.parse(row.resolved_at as string) === Date.parse(item.resolved_at as string)).map((row) => row.id as string);
-    if (pieces.length) {
-      const { error: piecesError } = await comms(db).from('plan_items')
-        .update({ state: 'pending', resolved_by: null, resolved_at: null }).in('id', pieces).eq('state', 'dismissed');
-      if (piecesError) throw piecesError;
-    }
-    return { restored: true, state: 'pending', ...(pieces.length ? { children: pieces } : {}) };
+      && row.resolved_by === item.resolved_by && Date.parse(row.resolved_at as string) === Date.parse(item.resolved_at as string));
+    for (const piece of pieces) await backToWaiting(db, piece);
+    return { restored: true, state: 'pending', ...(pieces.length ? { children: pieces.map((piece) => piece.id as string) } : {}) };
   }
   if (item.state !== 'undone') throw new PlanError(409, 'CONFLICT', 'Only an undone or skipped item can be put back.');
   if (!RESTORABLE.has(item.type)) throw new PlanError(409, 'CONFLICT', 'That change cannot be put back from here. Make it again by hand.');
@@ -945,6 +1295,14 @@ export async function restoreItem(actor: PlanActor, itemId: string): Promise<Row
     case 'attach_file': for (const fileId of (result.task_file_ids as string[] | undefined) ?? []) await restore('task_files', fileId); break;
     case 'add_reminder': await restore('reminders', result.reminder_id); break;
     case 'create_lead': await restore('leads', result.lead_id); break;
+    case 'create_contact':
+      assertSavesContacts(actor);
+      if (!result.reused) await restore('contacts', result.contact_id);
+      else if (result.project_contact_id) {
+        const linkId = await linkContact(db, result.contact_id as string, result.project_id as string);
+        if (linkId) Object.assign(result, { project_contact_id: linkId });
+      }
+      break;
     case 'log_interaction': await restore('lead_interactions', result.interaction_id); break;
     case 'link_task': {
       const { error: linkError } = await comms(db).from('task_links')
@@ -957,6 +1315,7 @@ export async function restoreItem(actor: PlanActor, itemId: string): Promise<Row
   const proposed = item.decision === 'propose';
   const { error: stateError } = await comms(db).from('plan_items').update({
     state: proposed ? 'accepted' : 'done',
+    result,
     resolved_by: proposed ? memberId : null,
     resolved_at: proposed ? new Date().toISOString() : null,
   }).eq('id', itemId).eq('state', 'undone');
@@ -1101,7 +1460,7 @@ export async function syncWaitingNotification(db: SupabaseClient, message: PlanM
 }
 
 /** A group's piece: the index of its parent item in the plan, or null. */
-function parentItemOf(payload: unknown): number | null {
+export function parentItemOf(payload: unknown): number | null {
   const value = ((payload ?? {}) as Row).parent_item;
   return typeof value === 'number' ? value : null;
 }
@@ -1164,6 +1523,31 @@ export async function inboxAutoApply(db: SupabaseClient, inboxId: string): Promi
 /** A live plan still being applied, by another request, if one started in the last few minutes. */
 const APPLYING_GRACE_MS = 5 * 60_000;
 
+/** The columns a plan's items are stored with. */
+export function itemRow(p: Prepared, plan: { id: string; conversationId: string; mode: 'live' | 'shadow'; position: number }): Row {
+  const { replaces_item_id: _named, ...item } = p.item;
+  return {
+    plan_id: plan.id,
+    position: plan.position,
+    conversation_id: plan.conversationId,
+    mode: plan.mode,
+    type: p.item.type,
+    intent: p.item.intent,
+    project_id: p.projectId,
+    task_id: p.taskId,
+    addressee: p.item.addressee,
+    addressee_member_id: p.item.addressee_member_id ?? null,
+    // Kept only when it does take that one's place: settleReplaced acts on it.
+    payload: p.replaces && p.decision !== 'reject' ? { ...item, replaces_item_id: p.replaces } : item,
+    evidence: p.item.evidence ?? null,
+    confidence: p.item.confidence,
+    decision: p.decision,
+    decision_reason: p.reason.slice(0, 500),
+    // An applied question waits for its answer.
+    state: plan.mode === 'shadow' ? 'skipped' : p.item.type === 'ask' && p.decision !== 'reject' ? 'pending' : STATE_OF[p.decision],
+  };
+}
+
 export async function submitPlan(actor: PlanActor, message: PlanMessage, body: PlanRequest, agentName: string): Promise<SubmittedPlan> {
   const { db } = actor;
   // The inbox decides: only an inbox switched to plans applies a plan. Anything
@@ -1212,8 +1596,12 @@ export async function submitPlan(actor: PlanActor, message: PlanMessage, body: P
 
   const [read, autoApply] = await Promise.all([messageFacts(db, message.id), inboxAutoApply(db, message.inbox_id)]);
   const facts = { ...read, autoApply };
-  const prepared = await prepare(actor, message, facts, body);
-  const { data: plan, error: planError } = await comms(db).from('plans').insert({
+  // First what an earlier plan that was cut short meant to take the place of, so this one is compared with what truly waits.
+  if (mode === 'live') await settleReplaced(db, message.thread_id);
+  const stored = await conversationItems(db, message.thread_id);
+  await assertOnConversation(db, message, body, stored);
+  const prepared = await prepare(actor, message, facts, body, stored);
+  const insertPlan = (risky: boolean) => comms(db).from('plans').insert({
     message_id: message.id,
     conversation_id: message.thread_id,
     member_id: actor.memberId,
@@ -1224,10 +1612,14 @@ export async function submitPlan(actor: PlanActor, message: PlanMessage, body: P
     thread_summary: body.thread_summary ?? null,
     urgent: body.urgent,
     suspicious: body.suspicious,
+    ...(risky ? { risky_ask: true } : {}),
     flags: body.flags,
     idempotency_key: key,
     request_hash: key ? hash : null,
   }).select('id').single();
+  let { data: plan, error: planError } = await insertPlan(body.risky_ask);
+  // Live before its column (20261228204500): the plan matters more than the mark on it.
+  if (planError && body.risky_ask && isMissingSchema(planError)) ({ data: plan, error: planError } = await insertPlan(false));
   if (planError) {
     // A concurrent retry with the same key stored it first: that request applies it.
     if ((planError as { code?: string }).code === '23505' && key) {
@@ -1240,25 +1632,7 @@ export async function submitPlan(actor: PlanActor, message: PlanMessage, body: P
     throw planError;
   }
   const planId = (plan as { id: string }).id;
-  const { error: itemsError } = await comms(db).from('plan_items').insert(prepared.map((p, position) => ({
-    plan_id: planId,
-    position,
-    conversation_id: message.thread_id,
-    mode,
-    type: p.item.type,
-    intent: p.item.intent,
-    project_id: p.projectId,
-    task_id: p.taskId,
-    addressee: p.item.addressee,
-    addressee_member_id: p.item.addressee_member_id ?? null,
-    payload: p.item,
-    evidence: p.item.evidence ?? null,
-    confidence: p.item.confidence,
-    decision: p.decision,
-    decision_reason: p.reason,
-    // An applied question waits for its answer.
-    state: mode === 'shadow' ? 'skipped' : p.item.type === 'ask' && p.decision !== 'reject' ? 'pending' : STATE_OF[p.decision],
-  })));
+  const { error: itemsError } = await comms(db).from('plan_items').insert(prepared.map((p, position) => itemRow(p, { id: planId, conversationId: message.thread_id, mode, position })));
   if (itemsError) {
     await comms(db).from('plans').delete().eq('id', planId);
     // A second open question on this conversation.
@@ -1267,7 +1641,15 @@ export async function submitPlan(actor: PlanActor, message: PlanMessage, body: P
     }
     throw itemsError;
   }
-  if (mode === 'live') await finishLive(actor, message, planId, body, agentName);
+  if (mode === 'live') {
+    try {
+      await finishLive(actor, message, planId, body, agentName);
+    } catch (error) {
+      // Stored and not finished: the same request again picks it up at once.
+      await comms(db).from('plans').update({ status: 'partial' }).eq('id', planId).eq('status', 'applying');
+      throw error;
+    }
+  }
   return readPlan(db, planId);
 }
 
@@ -1279,6 +1661,8 @@ async function finishLive(actor: PlanActor, message: PlanMessage, planId: string
   if (planError) throw planError;
   const source = planRow as Row;
   await planAssistant(db, message, source, body.items);
+  // The new items are stored: only now does what they replace go, so a stop in between leaves both, and the next run settles it.
+  const touched = await settleAmended(actor, message, planId, body);
   await applyPending(actor, message, planId, source);
   const { items } = await readPlan(db, planId);
   const failed = items.some((i) => i.state === 'failed');
@@ -1314,6 +1698,218 @@ async function finishLive(actor: PlanActor, message: PlanMessage, planId: string
     if (error) throw error;
   }
   await syncWaitingNotification(db, message, agentName);
+  await settleMessages(db, message.thread_id, touched, agentName);
+}
+
+// ---------------------------------------------------------------------------
+// One live plan: what a newer reading takes the place of
+// ---------------------------------------------------------------------------
+
+/** What an update names must be this conversation's own. */
+async function assertOnConversation(db: SupabaseClient, message: PlanMessage, body: PlanRequest, stored: StoredItem[]): Promise<void> {
+  const strangers = body.withdraw_item_ids.filter((id) => !stored.some((one) => one.id === id));
+  if (strangers.length) throw unprocessable('Some suggestions to take off are not on this conversation: nothing was recorded.', { reason: 'withdraw_item_not_on_this_conversation', ids: strangers });
+  if (!body.settled_reply_ids.length) return;
+  const { data, error } = await comms(db).from('reply_points').select('id').eq('conversation_id', message.thread_id).in('id', body.settled_reply_ids);
+  if (error) throw error;
+  const known = new Set(((data ?? []) as { id: string }[]).map((row) => row.id));
+  const missing = body.settled_reply_ids.filter((id) => !known.has(id));
+  if (missing.length) throw unprocessable('Some replies to settle are not on this conversation: nothing was recorded.', { reason: 'settled_reply_not_on_this_conversation', ids: missing });
+}
+
+/** Why a waiting suggestion is no longer there: a newer line took its place, it no longer held, somebody asked in the chat, or the conversation moved to another project. */
+export type SupersededReason = 'updated' | 'withdrawn' | 'removed_in_chat' | 'project_changed';
+
+/** Takes one waiting suggestion off, unless a person got to it first (false). */
+export async function supersede(db: SupabaseClient, item: StoredItem, reason: SupersededReason, extra: Row = {}): Promise<boolean> {
+  const at = new Date().toISOString();
+  const { data, error } = await comms(db).from('plan_items')
+    .update({ state: 'expired', resolved_at: at, result: { ...item.result, superseded: { reason, at, ...extra } } })
+    .eq('id', item.id).eq('state', 'pending').select('id');
+  if (error) throw error;
+  return (data ?? []).length > 0;
+}
+
+/** Why a new version of a task somebody just approved is not a second one. */
+const APPROVED_MEANWHILE = 'The one it would have replaced was approved meanwhile. Change that task instead.';
+
+/**
+ * Every waiting suggestion a newer one took the place of goes, with the steps
+ * that did not come along. Read from what is stored, so running it again
+ * finishes what a stopped request began. A person approving the old one at
+ * the same moment wins: the newer copy of that task is skipped instead.
+ * Answers the plans it touched.
+ */
+export async function settleReplaced(db: SupabaseClient, conversationId: string): Promise<string[]> {
+  const touched = new Set<string>();
+  // Twice at most: once more when a person got to one while this looked at it.
+  for (let pass = 0; pass < 2; pass += 1) {
+    const stored = await conversationItems(db, conversationId);
+    let raced = false;
+    const takeOff = async (item: StoredItem, by: string) => {
+      if (await supersede(db, item, 'updated', { by_item: by })) {
+        Object.assign(item, { state: 'expired', result: { superseded: { reason: 'updated', by_item: by } } });
+        touched.add(item.plan_id);
+      } else raced = true;
+    };
+    for (const newer of stored) {
+      const target = typeof newer.payload.replaces_item_id === 'string' ? stored.find((one) => one.id === newer.payload.replaces_item_id) : undefined;
+      if (!target || !['pending', 'applying', 'failed', 'accepting', 'accepted', 'done'].includes(newer.state)) continue;
+      if (target.state === 'pending') await takeOff(target, newer.id);
+      else if (newer.state === 'pending' && newer.type === 'create_task' && target.type === 'create_task' && ['accepting', 'accepted', 'done'].includes(target.state)) {
+        const { error } = await comms(db).from('plan_items').update({ state: 'skipped', decision: 'reject', decision_reason: APPROVED_MEANWHILE }).eq('id', newer.id).eq('state', 'pending');
+        if (error) throw error;
+      }
+    }
+    for (const parent of stored) {
+      const superseded = parent.result.superseded as Row | undefined;
+      if (parent.type !== 'create_task' || parent.state !== 'expired' || superseded?.reason !== 'updated') continue;
+      for (const piece of piecesOf(parent, stored)) await takeOff(piece, superseded.by_item as string);
+    }
+    if (!raced) break;
+  }
+  return [...touched];
+}
+
+/** What a live plan takes away: the suggestions it replaces or withdraws, and the replies it says are settled. Answers the messages those were on, on a retry too. */
+async function settleAmended(actor: PlanActor, message: PlanMessage, planId: string, body: PlanRequest): Promise<{ messages: string[]; replied: string[] }> {
+  const { db, memberId } = actor;
+  const plans = new Set(await settleReplaced(db, message.thread_id));
+  const replied = new Set<string>();
+  const stored = await conversationItems(db, message.thread_id);
+  const planOf = (itemId: unknown) => stored.filter((one) => one.id === itemId).map((one) => one.plan_id);
+  for (const item of stored) if (item.plan_id === planId) for (const id of planOf(item.payload.replaces_item_id)) plans.add(id);
+  if ((body.withdraw_item_ids.length || body.settled_reply_ids.length) && amendsPlan(await messageFacts(db, message.id), body.suspicious)) {
+    for (const id of body.withdraw_item_ids.flatMap(planOf)) plans.add(id);
+    const named = stored.filter((one) => body.withdraw_item_ids.includes(one.id) && one.state === 'pending');
+    // A task's steps go with it.
+    for (const item of new Set(named.flatMap((one) => [one, ...(one.type === 'create_task' ? piecesOf(one, stored) : [])]))) {
+      await supersede(db, item, 'withdrawn');
+    }
+    // One this same plan says again is not settled.
+    const amended = new Set(body.items.flatMap((item) => (item.type === 'reply_owed' && item.point_id ? [item.point_id] : [])));
+    const settled = body.settled_reply_ids.filter((id) => !amended.has(id));
+    if (settled.length) {
+      const { error: settleError } = await comms(db).from('reply_points')
+        .update({ state: 'resolved', resolved_by: memberId, resolved_at: new Date().toISOString() })
+        .in('id', settled).eq('conversation_id', message.thread_id).eq('state', 'open');
+      if (settleError) throw settleError;
+      const { data, error } = await comms(db).from('reply_points').select('message_id').in('id', settled);
+      if (error) throw error;
+      for (const row of (data ?? []) as { message_id: string | null }[]) if (row.message_id) replied.add(row.message_id);
+    }
+  }
+  return { messages: [...await messagesOfPlans(db, [...plans]), ...replied], replied: [...replied] };
+}
+
+/** The messages these plans were made for. */
+export async function messagesOfPlans(db: SupabaseClient, planIds: string[]): Promise<string[]> {
+  if (!planIds.length) return [];
+  const { data, error } = await comms(db).from('plans').select('message_id').in('id', planIds);
+  if (error) throw error;
+  return [...new Set(((data ?? []) as { message_id: string }[]).map((row) => row.message_id))];
+}
+
+/**
+ * A plan for suggestions somebody asks for in the chat, on a conversation
+ * with none: they wait like any other. It is no triage: an email the agent
+ * has still to read stays its to read.
+ */
+export async function openChatPlan(actor: PlanActor, message: PlanMessage, summary: string): Promise<string> {
+  const origin = await assistantJobOrigin(actor.db, actor.access, actor.apiKeyId);
+  const { data, error } = await comms(actor.db).from('plans').insert({
+    message_id: message.id, conversation_id: message.thread_id, member_id: actor.memberId, ...origin, mode: 'live', status: 'applied', summary,
+  }).select('id').single();
+  if (error) throw error;
+  return (data as { id: string }).id;
+}
+
+/**
+ * The conversation's newest live plan this agent may add to. A personal
+ * assistant's plan acts within its own limits when it is approved, so only
+ * that assistant adds to it, and it adds to nobody else's.
+ */
+export async function newestPlan(actor: PlanActor, conversationId: string): Promise<{ id: string; message_id: string; summary: string } | null> {
+  const origin = await assistantJobOrigin(actor.db, actor.access, actor.apiKeyId);
+  const { data, error } = await comms(actor.db).from('plans').select('id, message_id, summary, member_id, assistant_person_id, assistant_key_id')
+    .eq('conversation_id', conversationId).eq('mode', 'live').neq('status', 'undone').order('created_at', { ascending: false }).limit(50);
+  if (error) throw error;
+  return ((data ?? []) as (Row & { id: string; message_id: string; summary: string })[]).find((plan) => plan.assistant_person_id === origin.assistant_person_id
+    && plan.assistant_key_id === origin.assistant_key_id && (!origin.assistant_person_id || plan.member_id === actor.memberId)) ?? null;
+}
+
+/** An email's newest triage, as far as it says somebody has to decide. */
+type TriageHold = { plan_id: string | null; outcome: string; question_for_human: string | null; questions: InboxQuestion[] | null };
+
+/**
+ * Whether a message waits for a decision of its own, beside the suggestions
+ * on it: a question the agent asked and did not take back, or an older
+ * triage's decision (no plan says what it was).
+ */
+export function decisionHolds(latest: TriageHold | undefined, items: StoredItem[]): boolean {
+  if (!latest) return false;
+  if (!latest.plan_id) return latest.outcome === 'needs_human' || asksDecision(latest);
+  return asksDecision(latest) && !items.some((item) => item.plan_id === latest.plan_id && item.type === 'ask' && !!item.result.superseded);
+}
+
+interface MessageState extends PlanMessage { status: string; reviewed_at: string | null }
+
+/**
+ * What a conversation's messages say of themselves follows its plan. A
+ * message only suggestions held at "Decision needed" is handled once none of
+ * them waits: it reads "Reply needed" when a reply is still owed on it, else
+ * nothing. A question the agent asked keeps holding it, and so does an older
+ * triage's decision. `reopen` names messages whose suggestions just came to
+ * wait (again): those need a person once more.
+ */
+export async function settleMessages(db: SupabaseClient, conversationId: string, { messages = [], replied = [], reopen = [] }: { messages?: string[]; replied?: string[]; reopen?: string[] }, agentName: string): Promise<void> {
+  const ids = [...new Set([...messages, ...replied, ...reopen])];
+  if (!ids.length) return;
+  const [rows, plans, triage, items, points] = await Promise.all([
+    comms(db).from('messages').select('id, thread_id, inbox_id, subject, channel, status, reviewed_at').eq('thread_id', conversationId).in('id', ids),
+    comms(db).from('plans').select('id, message_id').eq('mode', 'live').in('message_id', ids),
+    comms(db).from('triage').select('id, message_id, plan_id, outcome, question_for_human, questions, created_at').in('message_id', ids).order('created_at', { ascending: false }).order('id', { ascending: false }),
+    conversationItems(db, conversationId),
+    comms(db).from('reply_points').select('message_id').eq('conversation_id', conversationId).eq('state', 'open').eq('to_agent', false),
+  ]);
+  for (const read of [rows, plans, triage, points]) if (read.error) throw read.error;
+  const update = async (table: 'messages' | 'triage', id: string, fields: Row, from?: string[]) => {
+    // trash-checked: emails and their triage have no Trash.
+    const query = comms(db).from(table).update(fields).eq('id', id);
+    const { error } = await (from ? query.in('status', from) : query);
+    if (error) throw error;
+  };
+  for (const message of (rows.data ?? []) as MessageState[]) {
+    const planIds = ((plans.data ?? []) as { id: string; message_id: string }[]).filter((plan) => plan.message_id === message.id).map((plan) => plan.id);
+    if (!planIds.length) continue;
+    const mine = items.filter((item) => planIds.includes(item.plan_id));
+    const waits = mine.some((item) => item.state === 'pending' || item.state === 'accepting');
+    const owed = ((points.data ?? []) as { message_id: string | null }[]).some((point) => point.message_id === message.id);
+    const latest = ((triage.data ?? []) as (TriageHold & { id: string; message_id: string })[])
+      .find((row) => row.message_id === message.id);
+    if (waits) {
+      if (!reopen.includes(message.id)) continue;
+      if (latest?.plan_id && latest.outcome !== 'needs_human') await update('triage', latest.id, { outcome: 'needs_human' });
+      // One the agent has still to read goes on waiting for it.
+      await update('messages', message.id, { status: 'needs_human', reviewed_at: null, reviewed_by: null }, ['handled', 'ignored', 'needs_human']);
+      continue;
+    }
+    if (message.status === 'needs_human' && !decisionHolds(latest, mine)) {
+      if (latest?.plan_id && latest.outcome === 'needs_human') {
+        const made = mine.some((item) => item.type === 'create_task' && ['accepted', 'done'].includes(item.state));
+        await update('triage', latest.id, { outcome: owed ? 'needs_reply' : made ? 'task' : 'no_action' });
+      }
+      await update('messages', message.id, { status: 'handled' }, ['needs_human']);
+      // A plan that came in at the same moment keeps it waiting.
+      const { data: late, error: lateError } = await comms(db).from('plan_items').select('id').eq('conversation_id', conversationId).eq('mode', 'live')
+        .in('state', ['pending', 'accepting']).in('plan_id', planIds).limit(1);
+      if (lateError) throw lateError;
+      if ((late ?? []).length) await update('messages', message.id, { status: 'needs_human' }, ['handled']);
+    } else if (replied.includes(message.id) && !owed && latest?.plan_id && latest.outcome === 'needs_reply') {
+      await update('triage', latest.id, { outcome: 'no_action' });
+    }
+  }
+  for (const message of (rows.data ?? []) as MessageState[]) await syncWaitingNotification(db, message, agentName);
 }
 
 // ---------------------------------------------------------------------------
@@ -1424,16 +2020,26 @@ export interface PlanItemEdits {
 }
 
 /** Edits only some kinds of suggestion take. */
-const EDITS_FOR: Partial<Record<keyof PlanItemEdits, PlanItemRequest['type']>> = {
-  parent_item: 'create_task', parent_task_id: 'create_task', suggested_assignee_id: 'create_task', remind_on: 'add_reminder', remind_at: 'add_reminder',
+const EDITS_FOR: Partial<Record<keyof PlanItemEdits, PlanItemRequest['type'][]>> = {
+  parent_item: ['create_task'], parent_task_id: ['create_task'], suggested_assignee_id: ['create_task'],
+  remind_on: ['add_reminder', 'update_reminder'], remind_at: ['add_reminder', 'update_reminder'],
 };
 
 /** The proposal as the person accepts it: their edits over the agent's payload. */
 function editedPayload(payload: Row, edits: PlanItemEdits): PlanItemRequest {
-  for (const [key, type] of Object.entries(EDITS_FOR)) {
-    if ((edits as Row)[key] !== undefined && payload.type !== type) {
+  for (const [key, types] of Object.entries(EDITS_FOR)) {
+    if ((edits as Row)[key] !== undefined && !types.includes(payload.type as PlanItemRequest['type'])) {
       throw unprocessable('That change does not apply to this kind of suggestion.', { reason: 'edit_not_for_this_item', field: key });
     }
+  }
+  // A change to a task keeps its date and project among the changes it makes.
+  if (payload.type === 'update_task') {
+    const { due_date, project_id, ...rest } = edits;
+    return {
+      ...payload,
+      ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)),
+      changes: { ...(payload.changes as Row), ...(due_date !== undefined ? { due_date } : {}), ...(project_id ? { project_id } : {}) },
+    } as unknown as PlanItemRequest;
   }
   const next: Row = { ...payload };
   for (const [key, value] of Object.entries(edits)) if (value !== undefined && value !== null) next[key] = value;
@@ -1444,7 +2050,26 @@ function editedPayload(payload: Row, edits: PlanItemEdits): PlanItemRequest {
   if (edits.due_date === null) next.due_date = null;
   if (edits.remind_on === null) Object.assign(next, { remind_on: null, remind_at: null });
   else if (edits.remind_at === null) next.remind_at = null;
+  // Its section is the old project's.
+  if (next.project_id !== payload.project_id) delete next.section_id;
   return next as PlanItemRequest;
+}
+
+/** The fields of a suggestion, a task change's own fields among them. */
+const fieldsOf = (payload: Row): Row => (payload.type === 'update_task' ? { ...payload, changes: null, ...(payload.changes as Row) } : payload);
+
+/** What the agent suggested for each field the person changed. */
+function suggestedValues(payload: Row, accepted: Row): Row {
+  const before = fieldsOf(payload);
+  const after = fieldsOf(accepted);
+  return Object.fromEntries([...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .filter((key) => !sameValue(before[key], after[key])).map((key) => [key, before[key] ?? null]));
+}
+
+/** The project a suggestion names, as its own column keeps it: undefined when it names none. */
+function namedProject(payload: PlanItemRequest): string | undefined {
+  const named = payload.type === 'update_task' ? payload.changes.project_id : 'project_id' in payload ? payload.project_id : undefined;
+  return named ?? undefined;
 }
 
 /** A person's edits are checked as the agent's items are (prepare): a parent task, a member to give it to. */
@@ -1490,9 +2115,11 @@ async function acceptOne(actor: PlanActor, item: Row, message: PlanMessage, payl
   const itemId = item.id as string;
   assertAcceptable(item);
   const stuck = stuckAccept(item);
-  if (leadsOff(actor.access, payload.type)) throw moduleOff('sales');
+  const off = moduleOffFor(actor.access, payload.type);
+  if (off) throw moduleOff(off);
   const applied = parentItemOf(payload) !== null ? underParent(payload, parentTaskId) : payload;
   await assertCanReach(actor, applied);
+  if (applied.type === 'create_contact') assertSavesContacts(actor);
   // Claimed before it applies: of two accepts at once (two Adds, Add all twice),
   // only the one that moves it off pending applies it; the other is told so.
   // A stuck claim is taken over the same way: the takeover stamps updated_at,
@@ -1515,8 +2142,17 @@ async function acceptOne(actor: PlanActor, item: Row, message: PlanMessage, payl
     if (releaseError) console.error(`[plans] accept: item ${itemId} could not go back to waiting after a failed apply:`, releaseError);
     throw applyError;
   }
+  const suggested = suggestedValues(item.payload as Row, payload);
+  const changed = Object.keys(suggested).length > 0;
   const { data: row, error } = await comms(actor.db).from('plan_items').update({
-    state: 'accepted', result, payload, error: null, task_id: (result.task_id as string | undefined) ?? (item.task_id as string | null) ?? null,
+    state: 'accepted',
+    result: {
+      ...keptResult(item.result), ...result,
+      // What the agent said before the person changed it: what they keep changing is a habit, and Undo puts it back.
+      ...(changed ? { suggested, waited: { payload: item.payload, project_id: item.project_id ?? null, task_id: item.task_id ?? null } } : {}),
+    },
+    payload, error: null, task_id: (result.task_id as string | undefined) ?? (item.task_id as string | null) ?? null,
+    project_id: namedProject(payload) ?? item.project_id ?? null,
     resolved_by: actor.memberId, resolved_at: new Date().toISOString(),
   }).eq('id', itemId).select('*').single();
   if (error) throw error;
@@ -1531,7 +2167,7 @@ async function planItemAt(db: SupabaseClient, planId: string, position: number):
 }
 
 /** A group's pieces that still wait, in plan order. */
-async function waitingPieces(db: SupabaseClient, parent: Row): Promise<Row[]> {
+export async function waitingPieces(db: SupabaseClient, parent: Row): Promise<Row[]> {
   const { data, error } = await comms(db).from('plan_items').select('*').eq('plan_id', parent.plan_id as string)
     .eq('type', 'create_task').eq('state', 'pending').order('position');
   if (error) throw error;
@@ -1539,7 +2175,7 @@ async function waitingPieces(db: SupabaseClient, parent: Row): Promise<Row[]> {
 }
 
 /** A group's waiting pieces no longer belong to it: each waits on as a suggestion of its own, recorded as ungrouped. */
-async function ungroupPieces(db: SupabaseClient, pieces: Row[]): Promise<SettledAlongside[]> {
+export async function ungroupPieces(db: SupabaseClient, pieces: Row[]): Promise<SettledAlongside[]> {
   const ungrouped: SettledAlongside[] = [];
   for (const piece of pieces) {
     const { parent_item: _group, ...payload } = (piece.payload ?? {}) as Row;
@@ -1556,7 +2192,7 @@ function mayHaveWaitingPieces(item: Row): boolean {
   return (item.siblings as Row[]).some((one) => one.type === 'create_task' && one.state === 'pending' && parentItemOf(one.payload) === item.position);
 }
 
-const NOT_IN_PARENT_PROJECT = 'A subtask stays in its parent task\'s project. Ungroup it to add it to another project.';
+export const NOT_IN_PARENT_PROJECT = 'A subtask stays in its parent task\'s project. Ungroup it to add it to another project.';
 
 /**
  * A person accepts a proposal (optionally edited): applied as theirs.
@@ -1638,15 +2274,17 @@ export async function resolveAccept(actor: PlanActor, itemId: string, edits: Pla
 /**
  * A person turns a proposal down. As resolveAccept, the notification sync is
  * the caller's. A group's parent takes its waiting pieces with it (children),
- * all at one moment, so one Restore brings them back together.
+ * all at one moment, so one Restore brings them back together. leftOut: it
+ * was unticked in an Approve, which the habit question reads.
  */
-export async function resolveDismiss(actor: PlanActor, itemId: string, loaded?: { item: Row; message: PlanMessage }): Promise<ResolvedItem> {
+export async function resolveDismiss(actor: PlanActor, itemId: string, loaded?: { item: Row; message: PlanMessage }, { leftOut = false }: { leftOut?: boolean } = {}): Promise<ResolvedItem> {
   const { item, message } = loaded ?? await loadPlanItem(actor.db, itemId);
   if (!ACCEPTABLE_STATES.includes(item.state as string)) throw new PlanError(409, 'CONFLICT', 'Only a waiting proposal can be dismissed', { reason: 'not_pending', state: item.state });
   const at = new Date().toISOString();
+  const leaving = (one: Row) => (leftOut ? { result: { ...((one.result ?? {}) as Row), left_out: true } } : {});
   // Only while it still waits (or still failed): an Add at the same moment wins, and this one is told so.
   const { data: rows, error } = await comms(actor.db).from('plan_items')
-    .update({ state: 'dismissed', resolved_by: actor.memberId, resolved_at: at })
+    .update({ state: 'dismissed', resolved_by: actor.memberId, resolved_at: at, ...leaving(item) })
     .eq('id', itemId).eq('state', item.state as string).select('*');
   if (error) throw error;
   const row = ((rows ?? []) as Row[])[0];
@@ -1654,11 +2292,15 @@ export async function resolveDismiss(actor: PlanActor, itemId: string, loaded?: 
   if (row.type !== 'create_task' || parentItemOf(row.payload) !== null || !mayHaveWaitingPieces(item)) return { result: {}, row, message };
   const pieces = await waitingPieces(actor.db, row);
   if (!pieces.length) return { result: {}, row, message };
-  const { data: skipped, error: pieceError } = await comms(actor.db).from('plan_items')
-    .update({ state: 'dismissed', resolved_by: actor.memberId, resolved_at: at })
-    .in('id', pieces.map((piece) => piece.id as string)).eq('state', 'pending').select('*');
-  if (pieceError) throw pieceError;
-  return { result: {}, row, message, children: ((skipped ?? []) as Row[]).map((piece) => ({ row: piece, result: {} })) };
+  const skipped: Row[] = [];
+  for (const piece of pieces) {
+    const { data, error: pieceError } = await comms(actor.db).from('plan_items')
+      .update({ state: 'dismissed', resolved_by: actor.memberId, resolved_at: at, ...leaving(piece) })
+      .eq('id', piece.id as string).eq('state', 'pending').select('*');
+    if (pieceError) throw pieceError;
+    skipped.push(...((data ?? []) as Row[]));
+  }
+  return { result: {}, row, message, children: skipped.map((piece) => ({ row: piece, result: {} })) };
 }
 
 /** Accepts a proposal and syncs its message's notification: resolveAccept, then syncWaitingNotification. */

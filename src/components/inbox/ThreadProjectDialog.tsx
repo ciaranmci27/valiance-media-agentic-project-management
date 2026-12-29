@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Globe, UserPlus } from 'lucide-react';
+import { Check, FolderInput, Globe, UserPlus, X } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -10,28 +10,36 @@ import Modal, { ModalAdvanced } from '@/components/ui/Modal';
 import { Checkbox } from '@/components/ui/inputs/Checkbox';
 import { MultiSelect } from '@/components/ui/inputs/MultiSelect';
 import { Select } from '@/components/ui/inputs/Select';
+import { IconButton } from '@/components/ui/IconButton';
 import { toast } from '@/components/ui/Toast';
 import { inboxClient } from '@/lib/communications/inbox-client';
-import { CANDIDATE_REASON_LABELS, type InboxThreadDetail } from '@/lib/communications/inbox-types';
+import { CANDIDATE_REASON_LABELS, isAgentChoice, type InboxThreadDetail, type ThreadProject } from '@/lib/communications/inbox-types';
 import { OTHER_PROJECT } from './inbox-badges';
 
 interface ThreadProjectDialogProps {
   isOpen: boolean;
   onClose: () => void;
   detail: InboxThreadDetail;
-  /** Called with the project added, so the thread can offer to move the agent's tasks there too. */
-  onSaved: (projectId: string) => void | Promise<void>;
+  agentName: string;
+  /** Keeps a project the agent picked. */
+  onKeep: (project: ThreadProject) => void;
+  onRemove: (project: ThreadProject) => void;
+  /** Brings the tasks the agent made from it along to a project; left out for someone who may not move them. */
+  onMoveTasks?: (project: { id: string; name: string }) => void;
+  /** Called with the project added, so the agent's tasks can be offered to follow. */
+  onSaved: (project: { id: string; name: string }) => void | Promise<void>;
 }
 
 /**
- * Add a project to a thread, beside any it is already filed on (a meeting or
- * a teammate's email can touch several). Optionally remember the sender (they
- * become a contact on the chosen projects) or their domain (a client domain
- * on the chosen projects), so future mail maps on arrival. Only people do
- * this: agents can suggest a project but never create a mapping. Confirming
- * the agent's choice and removing a project happen on the chips themselves.
+ * Every project a conversation is on (a meeting or a teammate's email can
+ * touch several), and another one beside them. The picker by the subject
+ * changes the first; this keeps, removes and adds. Adding one can remember
+ * the sender (they become a contact on the chosen projects) or their domain
+ * (a client domain on the chosen projects), so future mail maps on arrival.
+ * Only people do this: agents can suggest a project but never create a
+ * mapping.
  */
-export function ThreadProjectDialog({ isOpen, onClose, detail, onSaved }: ThreadProjectDialogProps) {
+export function ThreadProjectDialog({ isOpen, onClose, detail, agentName, onKeep, onRemove, onMoveTasks, onSaved }: ThreadProjectDialogProps) {
   const { projects, visibleProjects } = useApp();
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
@@ -49,6 +57,9 @@ export function ThreadProjectDialog({ isOpen, onClose, detail, onSaved }: Thread
   // Candidates without a name are in projects this member cannot open: shown, never chosen.
   const reachable = (id: string) => projects.some((p) => p.id === id);
   const filed = new Set(detail.projects.map((p) => p.id));
+
+  /** What its sender points to and it is not on yet. */
+  const matched = detail.candidates.filter((candidate) => !filed.has(candidate.project_id));
 
   // Start fresh when the dialog opens or the thread changes, never when the
   // thread merely refreshes: a realtime ping must not wipe a choice mid-edit.
@@ -115,7 +126,7 @@ export function ThreadProjectDialog({ isOpen, onClose, detail, onSaved }: Thread
       if (result.remembered_sender) parts.push(result.remembered_sender.created_contact ? 'sender added as a contact' : 'sender remembered');
       if (result.remembered_domain) parts.push(`${result.remembered_domain.domain} remembered`);
       toast('success', parts.join(', '));
-      await onSaved(projectId);
+      await onSaved({ id: result.project.id, name: result.project.name });
     } catch (err) {
       toast('error', err instanceof Error ? err.message : 'Could not add the project');
     } finally {
@@ -126,30 +137,45 @@ export function ThreadProjectDialog({ isOpen, onClose, detail, onSaved }: Thread
   const adding = filed.size > 0;
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} preventDismiss={saving} title={adding ? 'Add a project' : 'Set project'}
+    <Modal isOpen={isOpen} onClose={onClose} preventDismiss={saving} title={adding ? 'Manage projects' : 'Set project'}
       size="lg"
       primaryAction={{ label: adding ? 'Add project' : 'Set project', onClick: () => void save(), disabled: !projectId, busy: saving }}
     >
       <div className="space-y-5" inert={saving} aria-busy={saving}>
+        {adding && (
+          <ul className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.07]" aria-label="Projects it is on">
+            {detail.projects.map((project) => {
+              const name = project.name || OTHER_PROJECT;
+              const agentChoice = isAgentChoice(project.source);
+              return (
+                <li key={project.id} className="flex min-h-11 items-center gap-2 py-1 pl-3 pr-1.5">
+                  <span className="h-2 w-2 flex-shrink-0 rounded-full bg-zinc-500" style={{ backgroundColor: projects.find((p) => p.id === project.id)?.color }} aria-hidden="true" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium text-zinc-100">{name}</span>
+                    {agentChoice && <span className="block text-xs text-zinc-400">{agentName} picked it</span>}
+                  </span>
+                  {agentChoice && <IconButton icon={<Check />} label={`Keep ${name}`} onClick={() => onKeep(project)} />}
+                  {onMoveTasks && reachable(project.id) && <IconButton icon={<FolderInput />} label={`Move ${agentName}\u2019s tasks to ${name}`} onClick={() => onMoveTasks({ id: project.id, name })} />}
+                  <IconButton icon={<X />} label={`Remove ${name}`} onClick={() => onRemove(project)} />
+                </li>
+              );
+            })}
+          </ul>
+        )}
         <div className="space-y-2">
           <Select
-            label="Project"
-            visibleLabel="Project"
+            label={adding ? 'Add a project' : 'Project'}
+            visibleLabel={adding ? 'Add a project' : 'Project'}
             value={projectId}
             onChange={chooseProject}
             options={addOptions}
             searchable
             placeholder="Choose a project"
           />
-          {adding && (
-            <p className="text-xs text-zinc-400">
-              Filed on {detail.projects.map((p) => p.name).join(', ')}. The new project is added beside {detail.projects.length === 1 ? 'it' : 'them'}.
-            </p>
-          )}
-          {detail.candidates.length > 0 && (
+          {matched.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-xs text-zinc-400">Mapping matched:</span>
-              {detail.candidates.filter((candidate) => !filed.has(candidate.project_id)).map((candidate) => (
+              {matched.map((candidate) => (
                 candidate.name !== null && reachable(candidate.project_id) ? (
                   <button
                     key={candidate.project_id}
@@ -177,12 +203,12 @@ export function ThreadProjectDialog({ isOpen, onClose, detail, onSaved }: Thread
         <ModalAdvanced label="Remember for future mail" defaultOpen={rememberSender || rememberDomain}>
         {detail.senders.length === 0 ? (
           <p className="rounded-lg bg-white/[0.03] px-3 py-2.5 text-xs text-zinc-400">
-            Every sender in this thread is a teammate or an inbox, so there is no client address to remember.
+            Every sender here is a teammate or an inbox, so there is no client address to remember.
           </p>
         ) : rememberable.length === 0 ? (
           <p className="rounded-lg bg-white/[0.03] px-3 py-2.5 text-xs text-zinc-400">
             {detail.senders[0].name || detail.senders[0].address} sends automatic mail for every client, so it is never remembered for one project.
-            The project is added for this thread only.
+            The project is added here only.
           </p>
         ) : (
           <div className="space-y-4 rounded-lg border border-white/[0.08] bg-white/[0.02] p-4">

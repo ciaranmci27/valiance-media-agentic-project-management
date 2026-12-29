@@ -95,8 +95,8 @@ const CONNECTIONS_STEP = 8;
  * (each person's own assistant, in DMs; people link their own account from
  * their assistant's page) or Company (company agents in channels and DMs,
  * with the agents it reaches and channel mappings set in the row), the bot,
- * and its status. "Add chat app" offers only the slots still free (one per
- * app and kind, freeChatKinds) and goes once all are used. A Discord row
+ * and its status. "Add chat app" offers only what can still be added (one
+ * per app and kind, and any number of company Telegram bots, freeChatKinds). A Discord row
  * reads "Waiting for relay" until its relay first says hello, shows the
  * relay's address, the bot's invite link and the guide, and can make a new
  * relay secret (shown once, in the row), which reads "Waiting for relay"
@@ -187,10 +187,6 @@ export function ChatConnectionsSection() {
           <CopyField label="Request URL" value={made.inbound_url} />
         </div>
       )}
-      {made?.kind === 'company' && connections && !connections.find((c) => c.id === made.id)?.agents.some((agent) => agent.is_default) && (
-        <p className="mb-5 rounded-lg bg-white/[0.04] px-4 py-3 text-sm text-zinc-300">Choose who answers in the chat app below.</p>
-      )}
-
       {read.failed ? (
         <EmptyState compact variant="error" title="Could not load chat apps"
           description="Check your connection and try again." onRetry={read.reload} />
@@ -237,7 +233,7 @@ export function ChatConnectionsSection() {
         <ul className="divide-y divide-white/[0.06] overflow-hidden rounded-lg border border-white/[0.08]">
           {connections.slice(0, shown).map((connection) => {
             const status = connectionStatus(connection);
-            const name = `${connection.provider_label} ${connection.kind === 'company' ? 'Company' : 'Personal'}`;
+            const name = `${connection.provider_label} ${connection.kind === 'company' ? 'Company' : 'Personal'} ${connection.bot_handle || connection.display_name}`;
             // An off connection is one compact row; its setup shows when it is on, or opened from its menu.
             const renewedHere = renewed?.connection.id === connection.id;
             const open = connection.enabled || opened.has(connection.id) || renewedHere;
@@ -278,12 +274,12 @@ export function ChatConnectionsSection() {
                   <LogoTile provider={connection.provider} badge={connectionHealthBadge(status.health)} />
                   <div className="min-w-0 flex-1 basis-36 wrap-anywhere">
                     <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium text-zinc-100">
-                      <span>{connection.provider_label}</span>
+                      <span>{connection.display_name}</span>
                       <Badge variant={connection.kind === 'company' ? 'info' : 'default'}>{connection.kind === 'company' ? 'Company' : 'Personal'}</Badge>
                       <Badge variant={status.variant} className="whitespace-nowrap">{status.label}</Badge>
                     </p>
                     <p className="mt-1 text-xs text-zinc-400">
-                      {connection.display_name}{connection.bot_handle ? ` · ${connection.bot_handle}` : ''}
+                      {connection.provider_label}{connection.bot_handle ? ` · ${connection.bot_handle}` : ''}
                     </p>
                     {open && (
                       <p className={`mt-1 max-w-prose text-xs ${status.health === 'not_receiving' ? 'text-red-300' : status.health === 'waiting' ? 'text-amber-300' : 'text-zinc-400'}`}>
@@ -337,7 +333,7 @@ export function ChatConnectionsSection() {
                         <DiscordLinks connection={connection} />
                       </div>
                     ))}
-                    {connection.kind === 'company' && <CompanyChatPanel connection={connection} isDemo={isDemoMode} />}
+                    {connection.kind === 'company' && <CompanyChatPanel connection={connection} isDemo={isDemoMode} justAdded={made?.id === connection.id} />}
                   </div>
                 )}
               </li>
@@ -356,6 +352,8 @@ export function ChatConnectionsSection() {
         onAdded={(connection) => {
           invalidateTables(['chat_connections']);
           setMade(connection);
+          // The newest is last: never behind Show more, where nobody would be asked who answers.
+          setShown((n) => Math.max(n, (connections?.length ?? 0) + 1));
           setAdding(null);
           toast('success', `${connection.provider_label} connected`);
         }}

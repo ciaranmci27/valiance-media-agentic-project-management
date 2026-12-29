@@ -1,8 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { usePathname, useSearchParams } from 'next/navigation';
 import { ChevronDown, Pause, Play, Square } from 'lucide-react';
 import { IconButton } from '@/components/ui/IconButton';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
@@ -40,7 +39,7 @@ function useOwnTimers(): OwnTimers {
 const colorOf = (project: Project | undefined) => project?.color || 'var(--color-brand-500)';
 
 /** Project, clock, Pause or Resume, Stop. The project opens its Time tab. */
-function TimerControls({ timer, project, onStop }: { timer: TimeEntry; project: Project | undefined; onStop: () => void }) {
+function TimerControls({ timer, project, onStop, more }: { timer: TimeEntry; project: Project | undefined; onStop: () => void; /** Beside its controls: the way to the others. */ more?: ReactNode }) {
   const { pauseTimer, resumeTimer, stopTimer } = useApp();
   const [stoppingAt, setStoppingAt] = useState(false);
   const paused = isPaused(timer);
@@ -58,6 +57,7 @@ function TimerControls({ timer, project, onStop }: { timer: TimeEntry; project: 
             <span className="block truncate text-xs text-zinc-400"><Elapsed entry={timer} />{paused && ', paused'}</span>
           </span>
         </Link>
+        {more}
         {paused
           ? <IconButton icon={<Play />} label={`Resume ${name}`} onClick={() => resumeTimer(timer.id)} />
           : <IconButton icon={<Pause />} label={`Pause ${name}`} onClick={() => pauseTimer(timer.id)} />}
@@ -69,22 +69,34 @@ function TimerControls({ timer, project, onStop }: { timer: TimeEntry; project: 
   );
 }
 
-/** "4 timers running, 1 paused"; beside one shown elsewhere, "2 other timers running". */
-function countWords(timers: OwnTimers, others: boolean): string {
-  const running = timers.filter(({ timer }) => isRunning(timer)).length;
-  const paused = timers.length - running;
-  const noun = others ? 'other timers' : 'timers';
+/** "2 other timers running, 1 paused". */
+function othersInWords(others: OwnTimers): string {
+  const running = others.filter(({ timer }) => isRunning(timer)).length;
+  const paused = others.length - running;
+  const noun = (running || paused) === 1 ? 'other timer' : 'other timers';
   return running ? `${running} ${noun} running${paused ? `, ${paused} paused` : ''}` : `${paused} ${noun} paused`;
 }
 
-/** One timer shows itself. Several are a line that counts them, says when one is likely forgotten, and opens to all of them. */
-function TimerList({ timers, others }: { timers: OwnTimers; /** Another one shows elsewhere on the page. */ others: boolean }) {
+/**
+ * One timer, always with its controls: the newest that runs, else the newest.
+ * With more, a count beside them opens the rest under it; it turns amber when
+ * one of those is likely forgotten. The timer in the line stays until it stops
+ * or another one starts, so a second tap never lands on a different one.
+ */
+function TimerList({ timers: own }: { timers: OwnTimers }) {
+  const all = own.map(({ timer }) => timer.id);
+  const pick = () => ({ all, id: (own.find(({ timer }) => isRunning(timer)) ?? own[0]).timer.id });
+  const [lead, setLead] = useState(pick);
+  if (lead.all.join() !== all.join()) {
+    setLead(all.includes(lead.id) && all.every((id) => lead.all.includes(id)) ? { ...lead, all } : pick());
+  }
+  const timers = [...own.filter(({ timer }) => timer.id === lead.id), ...own.filter(({ timer }) => timer.id !== lead.id)];
   const [open, setOpen] = useState(false);
   const list = useRef<HTMLUListElement>(null);
   const now = useNow(timers.some(({ timer }) => isRunning(timer)), 30_000);
-  const several = timers.length > 1;
-  const long = timers.filter(({ timer }) => runsLong(timer, now)).length;
-  const shown = open || !several ? timers : [];
+  const others = timers.slice(1);
+  const long = others.filter(({ timer }) => runsLong(timer, now)).length;
+  const shown = open ? timers : timers.slice(0, 1);
 
   // Stop takes its row away: focus goes to the row now in its place, not to the top of the page.
   const stopped = useRef<{ id: string; at: number } | null>(null);
@@ -99,43 +111,41 @@ function TimerList({ timers, others }: { timers: OwnTimers; /** Another one show
     rows?.[Math.min(at, rows.length - 1)]?.querySelector('a')?.focus({ preventScroll: true });
   }, [ids]);
   return (
-    <>
-      <ul ref={list} className="space-y-1 empty:hidden">
-        {shown.map(({ timer, project }, i) => (
-          <li key={timer.id}><TimerControls timer={timer} project={project} onStop={() => { stopped.current = { id: timer.id, at: i }; }} /></li>
-        ))}
-      </ul>
-      {several && (
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-          className="mt-1 flex min-h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-xs font-medium text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-        >
-          <ChevronDown size={14} className={`flex-shrink-0 -ml-[3px] transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
-          {countWords(timers, others)}
-          {!open && long > 0 && <span className="ml-auto flex-shrink-0 text-amber-300"><span className="sr-only">, </span>{long} over 8 hours</span>}
-        </button>
-      )}
-    </>
+    <ul ref={list} className="space-y-1">
+      {shown.map(({ timer, project }, i) => (
+        <li key={timer.id}>
+          <TimerControls timer={timer} project={project} onStop={() => { stopped.current = { id: timer.id, at: i }; }}
+            more={i === 0 && others.length > 0 && (
+              <button
+                type="button"
+                aria-expanded={open}
+                aria-label={`${othersInWords(others)}${long ? `, ${long} over 8 hours` : ''}`}
+                onClick={() => setOpen(!open)}
+                className={`flex h-8 flex-shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium tabular-nums transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+                  long ? 'bg-amber-500/[0.12] text-amber-300 hover:bg-amber-500/20' : 'bg-white/[0.06] text-zinc-300 hover:bg-white/10 hover:text-zinc-100'}`}
+              >
+                +{others.length}
+                <ChevronDown size={14} className={`transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
+              </button>
+            )} />
+        </li>
+      ))}
+    </ul>
   );
 }
 
 /**
  * On a phone the sidebar and its live marks are out of sight, so open timers
- * have a line at the top of the page: the one, or how many, which opens to all
- * of them. It takes its own space, and leaves out the one on the Time tab that
- * already shows it.
+ * have a line at the top of the page: one with its controls, and how many more,
+ * which opens to all of them. It takes its own space, and is the same on every
+ * page, a project's own Time tab included.
  */
 export function PhoneTimer() {
-  const pathname = usePathname();
-  const tab = useSearchParams().get('tab');
-  const own = useOwnTimers();
-  const timers = own.filter(({ timer }) => !(tab === 'time' && pathname === `/projects/${timer.project_id}`));
+  const timers = useOwnTimers();
   if (timers.length === 0) return null;
   return (
     <div className="border-b border-white/[0.06] px-2 py-1.5 lg:hidden" role="region" aria-label={timers.length > 1 ? 'Your timers' : 'Your timer'}>
-      <TimerList timers={timers} others={own.length > timers.length} />
+      <TimerList timers={timers} />
     </div>
   );
 }

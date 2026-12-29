@@ -1,12 +1,15 @@
 import { resolveTxt } from 'node:dns/promises';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { comms } from '../db';
-import { senderCheckOf, standingOf, type StandingAnswer } from '../sender-standing';
+import { isImpostorSign, type ImpostorFacts } from '../impostor';
+import { senderCheckOf, standingOf, type SenderSignal, type StandingAnswer } from '../sender-standing';
 import { domainOf, organizationalDomain } from './addresses';
 import { PROVIDER_RECEIVER_IDS, trustedAuthservIds } from './auth-results';
+import type { ForwardedSender } from './forwarded';
 import type { HeaderLine } from './headers';
 import type { PreparedEmail } from './prepare';
-import { evaluateStanding, matchableName, normalizeName, parseDmarcRecord, stampedDmarcPolicy, stampedSpfMailFrom, type DmarcPolicy, type StandingFacts } from './standing';
+import { isPublicEmailDomain } from './public-domains';
+import { borrowedName, evaluateStanding, identitySignals, lookalikeOf, matchableName, normalizeName, parseDmarcRecord, stampedDmarcPolicy, stampedSpfMailFrom, type ClaimedSender, type DmarcPolicy, type StandingFacts } from './standing';
 
 /**
  * Gathers what the app knows about an email's sender and works out its
@@ -21,6 +24,9 @@ import { evaluateStanding, matchableName, normalizeName, parseDmarcRecord, stamp
  * - contacts and teammates with the same display name, the client domains
  *   (for look-alikes), and the From domain's DMARC policy when the check
  *   failed and the receiver did not note it (DNS, 1.5 s at most).
+ * A teammate's forward also has its original sender's name and domain
+ * checked, kept apart (impostor.original_signals): the standing stays the
+ * teammate's own.
  */
 
 type Row = Record<string, unknown>;
@@ -50,6 +56,13 @@ async function rows<T extends Row>(query: PromiseLike<{ data: unknown; error: un
   const { data, error } = await query;
   if (error) throw error;
   return (data ?? []) as T[];
+}
+
+/** A person's newest word on these emails' sender is "This is really them". */
+function lastWordIsReal(emails: readonly { auth: unknown }[]): boolean {
+  const checks = emails.map((row) => senderCheckOf(row.auth)).filter((check): check is NonNullable<typeof check> => !!check)
+    .sort((a, b) => (a.at < b.at ? 1 : -1));
+  return checks[0]?.verdict === 'real';
 }
 
 export interface SenderHistory {
@@ -83,10 +96,7 @@ export async function senderHistory(
   const earlier = earlierRows.filter((row) => row.id !== input.messageId);
   const before = input.receivedAt ? earlier.filter((row) => row.received_at < input.receivedAt!) : earlier;
   const verifiedBefore = before.filter((row) => standingOf(row.auth).standing === 'verified').length;
-  // A person's newest word on the address decides.
-  const checks = earlier.map((row) => senderCheckOf(row.auth)).filter((check): check is NonNullable<typeof check> => !!check)
-    .sort((a, b) => (a.at < b.at ? 1 : -1));
-  const confirmed = checks[0]?.verdict === 'real';
+  const confirmed = lastWordIsReal(earlier);
   let repliedBefore = written.filter((row) => row.id !== input.messageId).length > 0;
   if (!repliedBefore) {
     const threads = [...new Set(earlier.map((row) => row.thread_id).filter((id): id is string => !!id))].slice(0, 100);
@@ -131,6 +141,47 @@ async function knownClientDomains(supabase: SupabaseClient): Promise<string[]> {
   return [...new Set([...domains.map((row) => row.domain), ...addresses.map((row) => domainOf(row.address))])];
 }
 
+/**
+ * A person confirmed the original sender of a forward: on their own email, or
+ * on an earlier forward of one. Read only once something about them is off,
+ * since nothing indexes forwards by original sender.
+ */
+async function originalConfirmed(supabase: SupabaseClient, address: string): Promise<boolean> {
+  const checked = 'auth->sender_check->>verdict';
+  const [direct, forwarded] = await Promise.all([
+    rows<{ auth: unknown }>(comms(supabase).from('messages').select('auth, from_participant:participants!inner(address)')
+      .eq('from_participant.address', address).eq('from_participant.kind', 'from').in(checked, ['real', 'fake'])
+      .order('received_at', { ascending: false }).limit(CANDIDATE_LIMIT)),
+    rows<{ auth: unknown }>(comms(supabase).from('messages').select('auth')
+      .eq('original_from_address', address).in(checked, ['real', 'fake'])
+      .order('received_at', { ascending: false }).limit(CANDIDATE_LIMIT)),
+  ]);
+  return lastWordIsReal([...direct, ...forwarded]);
+}
+
+/** The client behind a domain, as their contacts' company names it most often; null when nobody says. */
+async function companyAt(supabase: SupabaseClient, domain: string): Promise<string | null> {
+  const contacts = await rows<{ company: string | null; contact_emails: { email: string }[] }>(supabase.from('contacts')
+    .select('company, contact_emails!inner(email)').ilike('contact_emails.email', `%@${domain}`)
+    .is('deleted_at', null).not('company', 'is', null).limit(CANDIDATE_LIMIT));
+  const counts = new Map<string, number>();
+  for (const name of contacts.map((row) => row.company?.trim()).filter((value): value is string => !!value)) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+
+/** Who the sender poses as and where that one really writes from, for the warning's words (impostor.ts). */
+async function claimedIdentity(supabase: SupabaseClient, sender: ClaimedSender): Promise<Pick<ImpostorFacts, 'who' | 'writes_from' | 'came_from'>> {
+  const domain = organizationalDomain(domainOf(sender.address));
+  const person = borrowedName(sender);
+  const imitated = lookalikeOf(domain, sender.knownDomains, sender.ownDomains);
+  if (imitated) return { who: (await companyAt(supabase, imitated)) ?? person?.name ?? null, writes_from: imitated, came_from: domain };
+  if (!person) return { who: null, writes_from: null, came_from: null };
+  const theirs = organizationalDomain(domainOf(person.addresses[0]));
+  // Two mailboxes at one service, or at the same company, differ only in the full address.
+  const domainsTell = theirs !== domain && !isPublicEmailDomain(theirs) && !isPublicEmailDomain(domain);
+  return { who: person.name, writes_from: domainsTell ? theirs : person.addresses[0], came_from: domainsTell ? domain : sender.address };
+}
+
 export interface StandingInput {
   messageId: string;
   receivedAt: string | null;
@@ -141,11 +192,18 @@ export interface StandingInput {
   /** The From address is a client sender address or a contact's email (mapAddresses). */
   mapped: boolean;
   machine: boolean;
+  /** The original sender of a teammate's forward. */
+  original?: ForwardedSender | null;
   dmarcLookup?: DmarcLookup;
 }
 
-/** The email's standing, from its check and what the app knows of the sender. */
-export async function senderStandingFor(supabase: SupabaseClient, input: StandingInput): Promise<StandingAnswer> {
+export interface SenderAnswer extends StandingAnswer {
+  /** Set when something about whoever wrote it points at an impostor. */
+  impostor: ImpostorFacts | null;
+}
+
+/** The email's standing, from its check and what the app knows of the sender, and the signs that whoever wrote it is an impostor. */
+export async function senderStandingFor(supabase: SupabaseClient, input: StandingInput): Promise<SenderAnswer> {
   const { prepared } = input;
   const verdict = prepared.message.auth;
   const fromAddress = prepared.fromAddress;
@@ -154,7 +212,8 @@ export async function senderStandingFor(supabase: SupabaseClient, input: Standin
   const receivers = [...trustedAuthservIds(), ...PROVIDER_RECEIVER_IDS];
   const needsPolicy = verdict.trust !== 'trusted' && String(verdict.dmarc ?? '').toLowerCase() === 'fail' && !!fromAddress;
   const stamped = needsPolicy ? stampedDmarcPolicy(input.headers, receivers) : null;
-  const [history, sameName, knownDomains, looked] = await Promise.all([
+  const { original } = input;
+  const [history, sameName, originalSameName, knownDomains, looked] = await Promise.all([
     fromAddress && !input.verifiedTeammate
       ? senderHistory(supabase, {
         address: fromAddress,
@@ -164,10 +223,11 @@ export async function senderStandingFor(supabase: SupabaseClient, input: Standin
       })
       : Promise.resolve({ verifiedBefore: 0, confirmed: false, repliedBefore: false, answersOurs: false }),
     fromAddress && !input.verifiedTeammate ? sameNamePeople(supabase, fromName) : Promise.resolve([]),
+    original ? sameNamePeople(supabase, original.name) : Promise.resolve([]),
     fromAddress ? knownClientDomains(supabase) : Promise.resolve([]),
     needsPolicy && !stamped ? (input.dmarcLookup ?? lookupDmarcPolicy)(domainOf(fromAddress!)).catch(() => null) : Promise.resolve(null),
   ]);
-  return evaluateStanding({
+  const answer = evaluateStanding({
     verdict,
     headers: input.headers,
     fromAddress,
@@ -184,4 +244,14 @@ export async function senderStandingFor(supabase: SupabaseClient, input: Standin
     confirmed: history.confirmed,
     machine: input.machine,
   });
+
+  const known = { knownDomains, ownDomains: input.ownDomains };
+  if (original) {
+    const sender: ClaimedSender = { ...known, address: original.address, name: original.name, sameName: originalSameName };
+    const signals: SenderSignal[] = identitySignals(sender);
+    const fake = signals.length > 0 && !(await originalConfirmed(supabase, original.address));
+    return { ...answer, impostor: fake ? { ...(await claimedIdentity(supabase, sender)), original_signals: signals } : null };
+  }
+  if (!fromAddress || !answer.signals.some(isImpostorSign)) return { ...answer, impostor: null };
+  return { ...answer, impostor: await claimedIdentity(supabase, { ...known, address: fromAddress, name: fromName, sameName }) };
 }

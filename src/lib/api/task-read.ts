@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { notFound } from './errors';
 import { subtaskSummaries } from './subtasks';
+import { projectSectionNames } from './project-sections';
 import { claimWithName } from './claims';
 import { openQuestionForTask } from './questions';
 import { latestRunForTask } from './agent-runs';
@@ -80,6 +81,8 @@ export async function readTaskInFull(supabase: SupabaseClient, taskId: string, o
 
   const task = {
     ...data,
+    // The section it is in, by name: many made from one template have tasks by the same name.
+    initiative_name: (await projectSectionNames(supabase, [data])).get(data.initiative_id) ?? null,
     assignee_ids: (data.task_assignees || []).map((ta: TaskRow) => ta.member_id),
     parent,
     subtasks,

@@ -26,7 +26,7 @@ AI > Setup > **Chat** > **Add chat** > **Company AI (channels and DMs)**. Owners
 2. To hear every message in a group (listen all, below), send BotFather `/setprivacy` and choose **Disable**. Otherwise Telegram only sends the bot commands, replies to it and mentions of it.
 3. In the app, choose Telegram, paste the token and press **Connect**.
 
-Telegram has no per-message name: replies keep the bot's name.
+Telegram has no per-message name: replies keep the bot's name. To give an agent a chat of its own, connect one more company bot and make that agent its default. You can add as many as you like. A bot sends its messages to one place, so connecting one here stops whatever used it before.
 
 **Discord**
 
@@ -164,6 +164,7 @@ Who it may reach:
 - Each connection allows 60 started messages an hour per agent and 20 an hour per recipient, a person or a channel, whichever agents send (`429 chat_rate_limited`).
 - A paused or on-hold agent cannot send (`423`, like other writes).
 - It goes under the agent's own name and avatar where the provider allows, as replies do. `link` shows as a Slack link, a Telegram button under the message or a Discord link.
+- When several connections reach the person, it goes from one they have written to, and of those the one where the agent is the default. (A Telegram bot cannot message somebody who never opened it.) Send `connection_id` or `provider` to choose another; when that leaves no single one, the call answers `409 choose_connection` with the options.
 - It is recorded as a started message (no webhook event). A reply to it comes back to the same agent as a request, route `reply`, with `in_reply_to` naming it: in its thread (Slack), quoting it (Telegram, Discord), or in a DM the next messages after it, until a day passes with no word or the person names another agent.
 - Approve and reject buttons are not offered yet: send a `link` to the approval instead.
 

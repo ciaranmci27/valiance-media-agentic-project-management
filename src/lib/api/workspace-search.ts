@@ -2,6 +2,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AccessContext, PermissionKey } from '@/lib/access-control';
 import { accessAllows, apiKeyAllows } from './access';
 import { hiddenHomeProjectId } from './home-project';
+import { projectSectionNames } from './project-sections';
+import { taskPlace } from '@/lib/project-sections';
 import { guestPeerIds, isGuestReader } from '@/lib/team/guest-reach';
 import { comms } from '@/lib/communications/db';
 import { canReadInbox, readableInboxIds, type InboxContext } from '@/lib/communications/inbox-service';
@@ -83,7 +85,7 @@ async function searchTasks(viewer: SearchViewer, q: string, hiddenHome: Promise<
   const projects = reachableProjects(viewer);
   if (projects && projects.length === 0) return [];
   let query = db.from('tasks')
-    .select('id, title, updated_at, project_id, parent_task_id, project:projects!inner(name, deleted_at)')
+    .select('id, title, updated_at, project_id, initiative_id, parent_task_id, project:projects!inner(name, deleted_at)')
     .is('deleted_at', null)
     .is('project.deleted_at', null)
     .ilike('title', quickSearchPattern(q));
@@ -95,10 +97,12 @@ async function searchTasks(viewer: SearchViewer, q: string, hiddenHome: Promise<
     ? new Set((await rows(viewer.service.from('tasks').select('id').in('id', parentIds).not('deleted_at', 'is', null))).map((row) => row.id as string))
     : new Set<string>();
   const live = found.filter((row) => row.project_id !== home && !trashedParents.has(row.parent_task_id as string));
-  return rankQuickSearch(live, q, (row) => [text(row.title)], (row) => text(row.updated_at)).map((row) => ({
+  const ranked = rankQuickSearch(live, q, (row) => [text(row.title)], (row) => text(row.updated_at));
+  const sections = await projectSectionNames(viewer.service, ranked);
+  return ranked.map((row) => ({
     id: row.id as string,
     title: text(row.title),
-    detail: text((row.project as Row | null)?.name) || null,
+    detail: taskPlace(sections.get(row.initiative_id as string), text((row.project as Row | null)?.name)) || null,
     href: `/tasks/${row.id}`,
   }));
 }

@@ -18,6 +18,8 @@ export interface RowAction {
    * right when on, and choosing it keeps the menu open so the change shows.
    */
   checked?: boolean;
+  /** `checked` marks one of several to choose from (role menuitemradio): choosing closes the menu. */
+  oneOf?: boolean;
   /** One short line under the label, in smaller grey text. */
   description?: string;
   /**
@@ -50,7 +52,7 @@ const MENU_WIDTH = 176;
  * items (wrapping), Home and End go to the first and last; Escape or Tab
  * closes it and returns focus to the trigger, as choosing an item does.
  * A checkbox item (`checked`) toggles on Enter, Space or a click and keeps
- * the menu open.
+ * the menu open, unless it is `oneOf` several.
  */
 export function RowActionsMenu({ actions, label = 'Row actions', triggerClassName = '', icon, align = 'end', triggerRef: anchor }: RowActionsMenuProps) {
   const [open, setOpen] = useState(false);
@@ -85,7 +87,7 @@ export function RowActionsMenu({ actions, label = 'Row actions', triggerClassNam
 
   useEffect(() => {
     if (!open) return;
-    const items = () => [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]') ?? [])];
+    const items = () => [...(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
     items()[0]?.focus({ preventScroll: true });
     const onScroll = (event: Event) => {
       if (event.target !== menuRef.current) updatePosition();
@@ -166,7 +168,7 @@ export function RowActionsMenu({ actions, label = 'Row actions', triggerClassNam
               <button
                 key={action.label}
                 type="button"
-                role={action.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+                role={action.checked === undefined ? 'menuitem' : action.oneOf ? 'menuitemradio' : 'menuitemcheckbox'}
                 aria-checked={action.checked}
                 aria-disabled={action.disabled || undefined}
                 tabIndex={-1}
@@ -174,7 +176,7 @@ export function RowActionsMenu({ actions, label = 'Row actions', triggerClassNam
                   e.preventDefault();
                   e.stopPropagation();
                   if (action.disabled) return;
-                  if (action.checked === undefined) {
+                  if (action.checked === undefined || action.oneOf) {
                     setOpen(false);
                     triggerRef.current?.focus();
                   }

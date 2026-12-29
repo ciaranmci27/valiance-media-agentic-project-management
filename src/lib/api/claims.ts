@@ -10,6 +10,7 @@ import { aiBudgetStop } from './ai-budgets';
 import { enforceCopiesLimit, recordClaimCopy } from './agent-copies';
 import { projectBlockers, workNeedsTimer } from './readiness';
 import { ApiError, badRequest, forbidden, notFound } from './errors';
+import { projectSectionNames } from './project-sections';
 
 /**
  * Claims (work leases): a member says "I am working on this" for a while, so
@@ -301,6 +302,7 @@ export async function nextTask(actor: ClaimActor, projectId: string | null) {
   const blockers = await projectBlockers(supabase, [row.project_id as string], workNeedsTimer(access, actor.scopes));
   return {
     ...row,
+    initiative_name: (await projectSectionNames(supabase, [row])).get(row.initiative_id as string) ?? null,
     assignee_ids: (task_assignees || []).map((a) => a.member_id),
     acceptance_criteria: (criteria || []).slice().sort((a, b) => a.sort_order - b.sort_order),
     claim: claimOf(row),

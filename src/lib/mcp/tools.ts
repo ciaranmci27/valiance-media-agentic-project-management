@@ -10,6 +10,7 @@ import { profilePreviewSchema, profileSaveSchema } from '@/lib/agent-personaliza
 import { agentLimitsPatchSchema } from '@/lib/agent-limits';
 import { WEBHOOK_EVENT_TYPES } from '@/lib/types';
 import { notificationLinkSchema } from '@/lib/schemas/notifications';
+import { PLAN_RULES } from '@/lib/communications/plan-rules';
 import { planSchema } from '@/lib/communications/plan-schemas';
 import { AGENT_MESSAGE_STATUSES, triageSchema } from '@/lib/communications/schemas';
 import { MAIL_TOPICS, RULE_ACTIONS } from '@/lib/communications/sorting';
@@ -137,7 +138,7 @@ const runStartFields = {
     due_date: date.optional().describe("A date of its own instead of the template's"),
     skipped: z.boolean().optional().describe('true: left out. It can be put back'),
   }).strict()).max(200).optional().describe('Steps that start another way, for work already under way. Needs tasks.manage_all'),
-  notify: z.boolean().optional().describe('false: nobody is told about their steps, nor asked later about the ones already late. Needs tasks.manage_all'),
+  notify: z.boolean().optional().describe('false: nobody is told about their steps, nor asked later about the ones already late, and the steps do not show as new. Needs tasks.manage_all'),
 };
 const atLeastOne = (fields: string[]) => (value: Record<string, unknown>) =>
   fields.some((field) => value[field] !== undefined);
@@ -170,6 +171,8 @@ function taskSummary(row: Record<string, unknown>) {
     assignee_ids: row.assignee_ids,
     blocked_by_ids: row.blocked_by_ids,
     project_goal_id: row.project_goal_id,
+    initiative_id: row.initiative_id ?? null,
+    initiative_name: row.initiative_name ?? null,
     parent_task_id: row.parent_task_id ?? null,
     description: short(row.description),
     subtasks: count(row.subtasks, (s) => s.completed === true),
@@ -295,9 +298,11 @@ function emailInFull(limits: typeof EMAIL_LIMITS) {
  * The triage context's projects, bounded: each keeps its newest open tasks,
  * their first open subtasks and its newest recent items, and then the whole
  * context shrinks until it fits CONTEXT_LIMITS.total, the same way the task
- * brief fits (task-brief.ts): recent items first, then recently done
- * titles, then subtasks, then open tasks down to a few per project, then the
- * email's thread, then the last open tasks. Each cut is noted where it
+ * brief fits (task-brief.ts): people's recent choices first, then recent
+ * items, then recently done titles, then subtasks, then open tasks down to a
+ * few per project, then the email's thread, then the last open tasks, then
+ * the sections, the descriptions of what waits and the people on it. What
+ * waits keeps its ids and titles: a plan names them. Each cut is noted where it
  * happened and named in cut_to_fit.
  */
 const CONTEXT_LIMITS = { openTasks: 15, subtasks: 5, recent: 10, openTasksFloor: 3, total: 36_000 };
@@ -319,12 +324,21 @@ function triageContextInFull(data: unknown) {
     const copy: Row = {
       ...project, open_tasks: openTasks.slice(0, CONTEXT_LIMITS.openTasks), recent: rowsOf(project.recent).slice(0, CONTEXT_LIMITS.recent),
       ...('recently_done' in project ? { recently_done: rowsOf(project.recently_done).slice() } : {}),
+      ...('sections' in project ? { sections: rowsOf(project.sections).slice() } : {}),
     };
     totals.set(copy, openTasks.length);
     totals.set(copy.recent as Row[], rowsOf(project.recent).length);
     return copy;
   });
   context.projects = projects;
+  const choices = context.recent_choices ? { ...(context.recent_choices as Row), choices: rowsOf((context.recent_choices as Row).choices).slice() } : null;
+  if (choices) context.recent_choices = choices;
+  const conversation = context.conversation ? { ...(context.conversation as Row) } : null;
+  if (conversation) {
+    if (conversation.waiting) conversation.waiting = rowsOf(conversation.waiting).map((item) => ({ ...item }));
+    if (conversation.people) conversation.people = rowsOf(conversation.people).slice();
+    context.conversation = conversation;
+  }
 
   const note = () => {
     for (const project of projects) {
@@ -361,6 +375,7 @@ function triageContextInFull(data: unknown) {
     return !!largest && largest.pop() !== undefined;
   };
   const allTasks = () => projects.flatMap((project) => project.open_tasks as Row[]);
+  shrink('recent_choices', () => rowsOf(choices?.choices).pop() !== undefined);
   shrink('recent', () => popFromLargest(projects.map((project) => project.recent as Row[])));
   shrink('recently_done', () => popFromLargest(projects.map((project) => rowsOf(project.recently_done))));
   shrink('subtasks', () => popFromLargest(allTasks().map((task) => task.subtasks as Row[])));
@@ -374,6 +389,12 @@ function triageContextInFull(data: unknown) {
     return true;
   });
   shrink('open_tasks', () => popFromLargest(projects.map((project) => project.open_tasks as Row[])));
+  shrink('sections', () => popFromLargest(projects.map((project) => rowsOf(project.sections))));
+  shrink('waiting_descriptions', () => {
+    const described = rowsOf(conversation?.waiting).find((item) => item.description !== undefined);
+    return !!described && delete described.description;
+  });
+  shrink('people', () => rowsOf(conversation?.people).pop() !== undefined);
   return context;
 }
 
@@ -734,7 +755,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'search_tasks',
     lead: 'Search tasks by project, status, assignee, tag or text.',
     progressLabel: 'Searching tasks',
-    detail: 'Summaries with progress counts; read one task in full (comments, latest review, dependencies) with get_task.',
+    detail: 'Summaries with progress counts and the section each is in (initiative_name); read one task in full (comments, latest review, dependencies) with get_task.',
     input: z.object({
       search: z.string().min(1).max(200).optional(),
       tag: z.string().trim().min(1).max(TEXT_MAX.tag).optional().describe('One exact tag, case-sensitive. Omit status for all statuses.'),
@@ -786,7 +807,7 @@ export const PM_TOOLS: PmTool[] = [
     lead: 'Get the best task for you to work on next.',
     progressLabel: 'Picking the next task',
     detail:
-      'Tasks assigned to you first, then unassigned work you may pick up (agents: AI Ready work, if your rules allow). Leaves out backlog, in review, done, blocked tasks, inactive projects and tasks someone else has claimed. Highest priority first, then soonest due, then oldest. Answers with the task (pickup says assigned or unassigned) or null. It does not claim it: call claim_task next.',
+      'Tasks assigned to you first, then unassigned work you may pick up (agents: AI Ready work, if your rules allow). Leaves out backlog, in review, done, blocked tasks, inactive projects and tasks someone else has claimed. Highest priority first, then soonest due, then oldest. Answers with the task (initiative_name is the section it is in, pickup says assigned or unassigned) or null. It does not claim it: call claim_task next.',
     input: z.object({ project_id: id('project_id').optional() }).strict(),
     permission: 'tasks.read',
     method: 'GET',
@@ -2897,7 +2918,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'get_events',
     lead: 'Read what happened for you since your cursor.',
     progressLabel: 'Reading events',
-    detail: `One feed for a harness with no webhook: chat.message (chat routed to you), question.answered, question.cancelled and question.expired (questions you asked), run.updated (your runs changed status, with actor_id) and, opt in, task.assigned (a task was given to you; actor_id says who) and agent_event.created (agent events on your projects; agent_event_types and agents narrow it). since is meta.next_cursor from your last call (leave out to start from now); types leaves out what you do not want (default: every type you may read except chat.stop, task.assigned and agent events). wait (0 to ${LONG_POLL.maxWaitSeconds} seconds) holds an empty answer until something arrives. Keep meta.next_cursor even when nothing came. At least once: skip an event id you already handled. Each has id, type, cursor, subject, data and read (where to read it in full). A host key (agents.host) reads the events of the agents it serves (agents narrows them). A cursor older than ${FEED_RETENTION_DAYS} days is 410 resync with the cursor to continue from: read current state first. At most ${LONG_POLL.maxConcurrentWaitsPerKey} waits open per key.`,
+    detail: `One feed for a harness with no webhook: chat.message (chat routed to you), question.answered, question.cancelled and question.expired (questions you asked), run.updated (your runs changed status, with actor_id) and, opt in, task.assigned (a task was given to you; actor_id says who), inbox.requested (a person asked for a plan or a reply on mail you handle: read your queue now) and agent_event.created (agent events on your projects; agent_event_types and agents narrow it). since is meta.next_cursor from your last call (leave out to start from now); types leaves out what you do not want (default: every type you may read except chat.stop, task.assigned, inbox.requested and agent events). wait (0 to ${LONG_POLL.maxWaitSeconds} seconds) holds an empty answer until something arrives. Keep meta.next_cursor even when nothing came. At least once: skip an event id you already handled. Each has id, type, cursor, subject, data and read (where to read it in full). A host key (agents.host) reads the events of the agents it serves (agents narrows them). A cursor older than ${FEED_RETENTION_DAYS} days is 410 resync with the cursor to continue from: read current state first. At most ${LONG_POLL.maxConcurrentWaitsPerKey} waits open per key.`,
     input: z.object({
       since: z.string().min(1).max(64).optional(),
       types: z.array(z.enum(FEED_TYPES)).min(1).max(FEED_TYPES.length).optional(),
@@ -2958,7 +2979,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'send_chat_message',
     lead: 'Start a chat conversation: a digest, an alert or a report.',
     progressLabel: 'Sending chat message',
-    detail: 'A personal assistant messages only its own person, by DM (leave out person_id). A company agent posts in a channel mapped to it (channel: its id or #name; being the default agent does not widen this), or DMs a member (person_id) who wrote to you in the last 30 minutes (a pass for someone else is 403 act_for_mismatch), or anyone else only with chat.notify, acting for them or not (403 chat_notify_required). link { url (https), label } shows as a Slack link, a Telegram button or a Discord link. Under your name where the provider allows. A reply to it comes back to you as chat.message. connection_id or provider picks the connection when several fit (409 choose_connection lists them). Rate limited per agent and per recipient each hour (429 chat_rate_limited). Plain text, their tone.',
+    detail: 'A personal assistant messages only its own person, by DM (leave out person_id). A company agent posts in a channel mapped to it (channel: its id or #name; being the default agent does not widen this), or DMs a member (person_id) who wrote to you in the last 30 minutes (a pass for someone else is 403 act_for_mismatch), or anyone else only with chat.notify, acting for them or not (403 chat_notify_required). link { url (https), label } shows as a Slack link, a Telegram button or a Discord link. Under your name where the provider allows. A reply to it comes back to you as chat.message. When several connections fit, a DM from a company agent goes from one the person has written to, and of those the one where it is the default; otherwise connection_id or provider picks (409 choose_connection lists them). Rate limited per agent and per recipient each hour (429 chat_rate_limited). Plain text, their tone.',
     input: z.object({
       text: z.string().min(1).max(20000),
       person_id: id('person_id').optional(),
@@ -3671,7 +3692,7 @@ export const PM_TOOLS: PmTool[] = [
     lead: 'Read everything needed to triage one email.',
     progressLabel: 'Reading email triage context',
     detail:
-      'One call before you plan: the email (bounded as in get_email, tighter), who is speaking and how it reached us (speaker, trust, standing: verified, known, unverified or suspicious, delivery, addressed_to_agent), what earlier plans on the conversation did, replies owed and the open question, its reminders, each project in scope with its open tasks, their subtasks, what was finished there lately (recently_done: do not suggest it again) and what triage did there lately, team (who a new task can be suggested for: suggested_assignee_id), and today with timezone (the workspace\'s date, for loosely worded dates). Bounded to fit: each project keeps its newest open tasks (15), their first open subtasks (5) and its newest recent items (10), less when many projects are in scope; every cut is noted (open_tasks_note, subtasks_note, recent_note, cut_to_fit). mode shadow leaves out what this email already caused, for a shadow triage. get_email has more of the text.',
+      'One call before you plan: the email (bounded as in get_email, tighter), who is speaking and how it reached us (speaker, trust, standing: verified, known, unverified or suspicious, delivery, addressed_to_agent), what earlier plans on the conversation did, what waits on it with ids (waiting suggestions, reply_owed, the open question), its reminders, people (everyone from outside the team; contact_id null: not in Contacts), each project in scope with its sections and open tasks, their subtasks, what was finished there lately (recently_done: do not suggest it again) and what triage did there lately, recent_choices (what people approved, changed or left out: one-offs, not rules), team (who a new task can be suggested for: suggested_assignee_id), and today with timezone (the workspace\'s date, for loosely worded dates). Bounded to fit: each project keeps its newest open tasks (15), their first open subtasks (5) and its newest recent items (10), less when many projects are in scope; every cut is noted (open_tasks_note, subtasks_note, recent_note, cut_to_fit). mode shadow leaves out what this email already caused, for a shadow triage. get_email has more of the text.',
     input: z.object({ message_id: id('message_id'), mode: z.enum(['live', 'shadow']).optional().describe('Default live') }).strict(),
     permission: 'inbound_email.read',
     method: 'GET',
@@ -3695,7 +3716,7 @@ export const PM_TOOLS: PmTool[] = [
     lead: 'List the emails a triage job should plan next.',
     progressLabel: 'Reading a triage queue',
     detail:
-      'Oldest first, from your inboxes (or inbox_id; handled me: only the ones you handle). mode plans (default): new email in inboxes switched to plans once its conversation has been quiet a few minutes (meetings and urgent machine mail at once). mode shadow: email the older triage handled in shadow inboxes that no shadow plan covers yet. limit 1-100, default 20.',
+      'Oldest first, from your inboxes (or inbox_id; handled me: only the ones you handle). mode plans (default): new email in inboxes switched to plans once its conversation has been quiet a few minutes (at once: mail a person sent back or answered, meetings, urgent machine mail). mode shadow: email the older triage handled in shadow inboxes that no shadow plan covers yet. limit 1-100, default 20.',
     input: z.object({
       mode: z.enum(['plans', 'shadow']).optional(),
       inbox_id: id('inbox_id').optional(),
@@ -3712,7 +3733,7 @@ export const PM_TOOLS: PmTool[] = [
     lead: 'Submit a triage plan for one email.',
     progressLabel: 'Submitting a triage plan',
     detail:
-      'Applies in inboxes switched to plans (and for every meeting); anywhere else it is recorded as shadow and applies nothing. A summary, then items, each with a type, an intent, evidence and confidence: create_task, update_task, comment, attach_file, add_reminder, update_reminder, complete_reminder, link_task, file_project, reply_owed, revert_item, mute_conversation, add_context, propose_mapping, create_lead, log_interaction, or ask (one question at most). A create_task may carry tags (an idea is ["idea"]), suggested_assignee_id (from the context\'s team: a person adding it gives it to them) and parent_item (the index of another create_task in this plan, same project, with no parent itself): a group, its pieces made as subtasks of that task and never more applied than it. Every item is checked first: one bad item rejects the plan (422 with each problem, nothing written). Then the policy decides each: apply (with Undo), propose (a suggestion that waits for a person) or reject, with its reason. Unless the inbox has Apply automatically on, everything allowed is a suggestion (a question and a reply owed still reach a person); money, account matters, strangers, prospects and unverified senders always are. A create_task repeating a suggestion still waiting is rejected; one repeating an open task waits, its reason naming it. idempotency_key is per email: the same plan again replays, finishing an interrupted one; another plan with it is 409; once a person sent the email back (or answered its question), the key starts afresh.',
+      `${PLAN_RULES.join(' ')} It applies in inboxes switched to plans (and for every meeting); anywhere else it is recorded as shadow, applying nothing. A create_task may carry tags (an idea is ["idea"]), suggested_assignee_id (from the context's team, who gets it once added) and parent_item (the index of another create_task in this plan, same project, itself without one): made as its subtask, never applied before it. One bad item rejects the whole plan (422 with each problem, nothing written). The policy decides each: apply (with Undo), propose (a suggestion waiting for a person) or reject, with its reason. Unless the inbox has Apply automatically on, everything allowed is a suggestion (a question and a reply owed still reach a person); money, account matters, strangers, prospects and unverified senders always are. A create_task repeating a waiting suggestion is rejected, or takes its place when its date, person, priority, section or description differ; a second update of the same task or reminder merges into the first. One repeating an open task waits, naming it as its reason. idempotency_key is per email: the same plan again replays, finishing an interrupted one; a different plan is 409; it starts afresh once a person sent the email back or answered its question.`,
     input: z.object({ message_id: id('message_id'), ...planSchema.shape }).strict(),
     permission: 'inbound_email.triage',
     method: 'POST',

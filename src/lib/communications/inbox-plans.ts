@@ -12,9 +12,9 @@
 import { z } from 'zod';
 import { afterResponseOrNow } from '@/lib/api/after-response';
 import { firstInRequest } from '@/lib/api/request-memo';
-import { assertId, assertTriagesInbox, InboxError, inboxChannel, loadTriageableThread, many, PLAN_ITEM_VIEW_COLUMNS, presentPlanItems, type InboxContext } from './inbox-service';
+import { assertId, assertTriagesInbox, InboxError, inboxChannel, loadTriageableThread, many, PLAN_ITEM_VIEW_COLUMNS, presentPlanItems, settleReplyIfDone, type InboxContext } from './inbox-service';
 import { comms } from './db';
-import { inboxAgentName, loadPlanItem, PlanError, resolveAccept, resolveDismiss, restoreItem, syncWaitingNotification, undoItem, undoPlan, type PlanActor, type PlanItemEdits, type PlanMessage, type ResolvedItem, type SettledAlongside } from './plans';
+import { inboxAgentName, loadPlanItem, PlanError, resolveAccept, resolveDismiss, restoreItem, settleMessages, syncWaitingNotification, undoItem, undoPlan, type PlanActor, type PlanItemEdits, type PlanMessage, type ResolvedItem, type SettledAlongside } from './plans';
 import { calendarDate } from '@/lib/schemas/shared';
 import type { InboxPlanItem } from './inbox-types';
 import { taskPath } from '@/lib/task-path';
@@ -22,12 +22,12 @@ import { taskPath } from '@/lib/task-path';
 type Row = Record<string, unknown>;
 
 /** A person resolving the agent's work: in the app, or through their own key (its scopes then count too). */
-function actorOf(ctx: InboxContext): PlanActor {
+export function actorOf(ctx: InboxContext): PlanActor {
   return { db: ctx.service, memberId: ctx.memberId, access: ctx.access, channel: inboxChannel(ctx), scopes: ctx.scopes, asPerson: true };
 }
 
 /** The plan's own errors as the Inbox's. */
-async function inboxErrors<T>(work: () => Promise<T>): Promise<T> {
+export async function inboxErrors<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (error) {
@@ -48,6 +48,20 @@ async function syncAfter(ctx: InboxContext, message: PlanMessage): Promise<void>
   if (!firstInRequest(`waiting-sync:${message.id}`)) return;
   await afterResponseOrNow('inbox: notification sync', async () =>
     syncWaitingNotification(ctx.service, message, await inboxAgentName(ctx.service, message.inbox_id)));
+}
+
+/** What an accept or skip does with its email: settle it now, or keep it for later (bulk). */
+type Settle = (ctx: InboxContext, message: PlanMessage) => Promise<void>;
+
+/**
+ * The email after one of its suggestions was settled or came back: the last
+ * one settled and it no longer reads as waiting for a decision; one that waits
+ * again needs a person once more (settleMessages, which syncs its
+ * notification too). After the answer: the screen already shows it.
+ */
+async function settleAfter(ctx: InboxContext, message: PlanMessage, how: 'settled' | 'back' = 'settled'): Promise<void> {
+  await afterResponseOrNow('inbox: email settled', async () => settleMessages(ctx.service, message.thread_id,
+    how === 'back' ? { reopen: [message.id] } : { messages: [message.id] }, await inboxAgentName(ctx.service, message.inbox_id)));
 }
 
 /**
@@ -72,9 +86,9 @@ export const acceptPlanItemSchema = z.object({
 /** Fields a person may change on a proposal before accepting it. */
 export type AcceptEdits = PlanItemEdits;
 
-/** What accepting made, for a link on the screen: a task, reminder, comment, lead or note. */
+/** What accepting made, for a link on the screen: a task, reminder, comment, lead, contact or note. */
 export interface CreatedRecord {
-  type: 'task' | 'reminder' | 'comment' | 'lead' | 'lead_interaction' | 'project_context' | 'suggestion';
+  type: 'task' | 'reminder' | 'comment' | 'lead' | 'contact' | 'lead_interaction' | 'project_context' | 'suggestion';
   id: string;
   url?: string;
 }
@@ -96,6 +110,7 @@ function createdOf(row: Row, result: Row): CreatedRecord | undefined {
   if (id('reminder_id') && row.type === 'add_reminder') return { type: 'reminder', id: id('reminder_id')!, url: '/reminders' };
   if (id('comment_id')) return { type: 'comment', id: id('comment_id')!, ...(id('task_id') ? { url: taskPath(id('task_id')!) } : {}) };
   if (id('lead_id')) return { type: 'lead', id: id('lead_id')!, url: `/leads/${id('lead_id')}` };
+  if (id('contact_id')) return { type: 'contact', id: id('contact_id')!, url: `/contacts/${id('contact_id')}` };
   if (id('interaction_id')) return { type: 'lead_interaction', id: id('interaction_id')! };
   if (id('context_id')) return { type: 'project_context', id: id('context_id')! };
   return undefined;
@@ -108,7 +123,7 @@ async function itemViews(ctx: InboxContext, ids: string[]): Promise<InboxPlanIte
   return ids.map((id) => views.find((view) => view.id === id)).filter((view): view is InboxPlanItem => !!view);
 }
 
-async function acceptResolved(ctx: InboxContext, itemId: string, edits: AcceptEdits, keepWaiting?: ReadonlySet<string>) {
+async function acceptResolved(ctx: InboxContext, itemId: string, edits: AcceptEdits, keepWaiting?: ReadonlySet<string>, settle: Settle = settleAfter) {
   const loaded = await readableItem(ctx, itemId);
   let resolved: ResolvedItem;
   try {
@@ -118,7 +133,7 @@ async function acceptResolved(ctx: InboxContext, itemId: string, edits: AcceptEd
     await syncAfter(ctx, loaded.message).catch((syncError) => console.error('[inbox] accept: sync after a failed accept failed:', syncError));
     throw error;
   }
-  await syncAfter(ctx, resolved.message);
+  await settle(ctx, resolved.message);
   return resolved;
 }
 
@@ -156,17 +171,17 @@ async function settledViews(ctx: InboxContext, settled: SettledAlongside[]): Pro
 }
 
 /** Accept, answered as the app needs it: the item as the thread shows it, and what it made. */
-export async function acceptPlanItemView(ctx: InboxContext, itemId: string, edits: AcceptEdits = {}, keepWaiting?: ReadonlySet<string>): Promise<PlanItemOutcome> {
-  const resolved = await acceptResolved(ctx, itemId, edits, keepWaiting);
+export async function acceptPlanItemView(ctx: InboxContext, itemId: string, edits: AcceptEdits = {}, keepWaiting?: ReadonlySet<string>, settle?: Settle): Promise<PlanItemOutcome> {
+  const resolved = await acceptResolved(ctx, itemId, edits, keepWaiting, settle);
   const [outcome, ...others] = await settledViews(ctx, [resolved, ...(resolved.parent ? [resolved.parent] : []), ...(resolved.children ?? [])]);
   const parent = resolved.parent ? others.shift() : undefined;
   return { ...outcome, ...(resolved.children ? { children: others } : {}), ...(parent ? { parent } : {}) };
 }
 
-async function dismissResolved(ctx: InboxContext, itemId: string) {
+async function dismissResolved(ctx: InboxContext, itemId: string, settle: Settle = settleAfter) {
   const loaded = await readableItem(ctx, itemId);
   const resolved = await inboxErrors(() => resolveDismiss(actorOf(ctx), itemId, loaded));
-  await syncAfter(ctx, resolved.message);
+  await settle(ctx, resolved.message);
   return resolved;
 }
 
@@ -176,8 +191,8 @@ export async function dismissPlanItem(ctx: InboxContext, itemId: string): Promis
 }
 
 /** Dismiss, answered as the app needs it (dismissed: true kept for older screens). */
-export async function dismissPlanItemView(ctx: InboxContext, itemId: string): Promise<{ dismissed: true; item: InboxPlanItem; children?: PlanItemOutcome[] }> {
-  const { row, children } = await dismissResolved(ctx, itemId);
+export async function dismissPlanItemView(ctx: InboxContext, itemId: string, settle?: Settle): Promise<{ dismissed: true; item: InboxPlanItem; children?: PlanItemOutcome[] }> {
+  const { row, children } = await dismissResolved(ctx, itemId, settle);
   const [item, ...pieces] = await presentPlanItems(ctx, [row, ...(children ?? []).map((child) => child.row)]);
   return { dismissed: true, item, ...(children ? { children: pieces.map((piece) => ({ item: piece })) } : {}) };
 }
@@ -185,7 +200,7 @@ export async function dismissPlanItemView(ctx: InboxContext, itemId: string): Pr
 export async function undoPlanItem(ctx: InboxContext, itemId: string): Promise<Row> {
   const { message } = await readableItem(ctx, itemId);
   const result = await inboxErrors(() => undoItem(actorOf(ctx), itemId));
-  await syncAfter(ctx, message);
+  await settleAfter(ctx, message, 'back');
   return result;
 }
 
@@ -200,7 +215,7 @@ export async function undoPlanItemView(ctx: InboxContext, itemId: string): Promi
 export async function restorePlanItem(ctx: InboxContext, itemId: string): Promise<Row> {
   const { message } = await readableItem(ctx, itemId);
   const result = await inboxErrors(() => restoreItem(actorOf(ctx), itemId));
-  await syncAfter(ctx, message);
+  await settleAfter(ctx, message, 'back');
   return result;
 }
 
@@ -240,10 +255,13 @@ function settledWith(outcome: { children?: PlanItemOutcome[]; parent?: PlanItemO
  * Accepts or dismisses many items, one by one, each through the single
  * action (its own access check, its own claim): one that fails is reported
  * and the rest still go. Access is read once for the request (the request
- * memo), and each message's notification syncs once, after the answer.
+ * memo), and each email settles once, after the last of them.
  */
 export async function bulkPlanItems(ctx: InboxContext, body: z.infer<typeof bulkPlanItemsSchema>): Promise<{ results: BulkPlanItemResult[] }> {
   const results: BulkPlanItemResult[] = [];
+  // Each email settles once, when all of them went.
+  const emails = new Map<string, PlanMessage>();
+  const later: Settle = async (_ctx, message) => { emails.set(message.id, message); };
   // A group's parent settles its waiting pieces with it: a piece also asked for is answered from that.
   const settled = new Map<string, PlanItemOutcome>();
   const ids = [...new Set(body.ids.map((value) => value.toLowerCase()))];
@@ -264,8 +282,8 @@ export async function bulkPlanItems(ctx: InboxContext, body: z.infer<typeof bulk
     }
     try {
       const outcome = body.action === 'accept'
-        ? await acceptPlanItemView(ctx, id, body.edits?.[id] ?? {}, edited)
-        : await dismissPlanItemView(ctx, id);
+        ? await acceptPlanItemView(ctx, id, body.edits?.[id] ?? {}, edited, later)
+        : await dismissPlanItemView(ctx, id, later);
       for (const other of settledWith(outcome)) settled.set(other.item.id.toLowerCase(), other);
       results.push({ id, ok: true, item: outcome.item, ...('created' in outcome && outcome.created ? { created: outcome.created } : {}), ...groupViews(outcome) });
     } catch (error) {
@@ -282,6 +300,7 @@ export async function bulkPlanItems(ctx: InboxContext, body: z.infer<typeof bulk
       results.push({ id, ok: false, status: 500, error: 'It did not go through. Try again.' });
     }
   }
+  for (const message of emails.values()) await settleAfter(ctx, message);
   return { results };
 }
 
@@ -311,6 +330,8 @@ export async function resolveReplyPoint(ctx: InboxContext, pointId: string): Pro
   const { error: updateError } = await comms(ctx.service).from('reply_points')
     .update({ state: 'resolved', resolved_by: ctx.memberId, resolved_at: new Date().toISOString() }).eq('id', id);
   if (updateError) throw updateError;
+  // The last one a person owed: the conversation no longer reads "Reply needed".
+  await settleReplyIfDone(ctx, (point as Row).conversation_id as string);
   if ((point as Row).message_id) {
     const { data: message } = await comms(ctx.service).from('messages').select('id, thread_id, inbox_id, subject').eq('id', (point as Row).message_id as string).maybeSingle();
     if (message) await syncAfter(ctx, message as PlanMessage);

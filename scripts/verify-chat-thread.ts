@@ -411,8 +411,9 @@ check('a refused message (4xx) is edited or removed, never retried as is', sendF
   const menu = read('ui', 'RowActionsMenu.tsx');
   check('the Chats page and the Ask panel both put the away setting last in the More menu', [page, panel].every((file) => file.includes('const away = useAwayAction();') && file.includes('...(away ? [away] : []),')));
   check('the Chats page search row has no settings popover', !page.includes('<Popover') && !page.includes('Settings2'));
-  check('a check item is a menuitemcheckbox with aria-checked, and choosing it keeps the menu open', menu.includes("role={action.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}")
-    && menu.includes('aria-checked={action.checked}') && /if \(action\.checked === undefined\) \{\s*setOpen\(false\);/.test(menu) && menu.includes('[role="menuitemcheckbox"]'));
+  check('a check item is a menuitemcheckbox with aria-checked, and choosing it keeps the menu open; one of several is a menuitemradio and closes it',
+    menu.includes("role={action.checked === undefined ? 'menuitem' : action.oneOf ? 'menuitemradio' : 'menuitemcheckbox'}")
+    && menu.includes('aria-checked={action.checked}') && /if \(action\.checked === undefined \|\| action\.oneOf\) \{\s*setOpen\(false\);/.test(menu) && menu.includes('[role^="menuitem"]'));
 }
 
 // ── Older pasted quotes ────────────────────────────────────────────────

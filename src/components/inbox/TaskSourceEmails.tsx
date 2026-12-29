@@ -10,7 +10,8 @@ import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
 import { taskEmailsRead, taskLinkCountsRead, type TaskLinkCounts } from '@/lib/reads';
 import { meetingPackageOf, type TaskSourceEmail, type TaskSourceEmails as TaskSourceEmailsData } from '@/lib/communications/inbox-types';
-import { formatDay, formatFullTime, formatMeetingTime } from './inbox-badges';
+import { formatDay, formatFullTime } from './inbox-badges';
+import { meetingLine } from './list/row-words';
 
 export type { TaskLinkCounts };
 
@@ -185,7 +186,7 @@ export function TaskSourceEmailsSection({ data, taskId, projectId, heading = tru
           <ul className="space-y-1" aria-label="Linked meetings">
             {meetings.map((meeting, index) => {
               const { first, packages } = meeting;
-              const when = formatMeetingTime(first.meeting_starts_at, null) ?? formatDay(first.received_at);
+              const when = first.meeting_starts_at ? meetingLine(first.meeting_starts_at, null) : formatDay(first.received_at);
               const kinds = [...new Set(packages.map((p) => (meetingPackageOf(p.subject) === 'notes' ? "Gemini's notes" : 'Transcript')))];
               return (
                 <Fragment key={first.thread_id}>

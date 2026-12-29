@@ -6,8 +6,8 @@ import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { isModuleEnabled } from '@/lib/access-control';
 import { useRead, warmRead } from '@/lib/query-cache';
-import { appChatUnreadRead, appChatsRead } from '@/lib/reads';
-import { openAsk } from '@/lib/chat/app-chat-client';
+import { appChatUnreadRead } from '@/lib/reads';
+import { chatsRead, openAsk, useAnyEmailOnScreen } from '@/lib/chat/app-chat-client';
 import { ICONS } from '@/lib/icons';
 import { ASK_STATE_EVENT, isMacPlatform } from './AskPanel';
 import { askShortcut } from '@/lib/chat/app-chat';
@@ -28,14 +28,16 @@ import { fabProbePoints, hidesControl, INTERACTIVE_SELECTOR } from '@/lib/panels
  * unclickable, only while it hides at least 40% of a control (a small button
  * or icon under it; wide rows and cards never count). On phones it never
  * fades: a plain sticky bubble. It hides while a panel
- * or dialog is open, during a drag, and on phones while the keyboard is up.
+ * or dialog is open, during a drag, on phones while the keyboard is up, and
+ * while an email with its own Ask button is open (the shortcut still works).
  */
 export function AskButton() {
   const { access, teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
   const pathname = usePathname();
-  const allowed = !!teamMemberId && !!access && access.role !== 'agent' && isModuleEnabled(access, 'agents') && !isDemoMode;
-  const { data } = useRead(allowed ? appChatUnreadRead(false) : null);
+  const allowed = !!teamMemberId && !!access && access.role !== 'agent' && isModuleEnabled(access, 'agents');
+  // The demo has agents to ask and nothing unread (lib/chat/demo-chat.ts).
+  const { data } = useRead(allowed && !isDemoMode ? appChatUnreadRead(false) : null);
   const [panelOpen, setPanelOpen] = useState(false);
   // The shell renders only in the browser (after sign-in), so the platform is known at once.
   const [shortcut] = useState(() => askShortcut(isMacPlatform()));
@@ -48,8 +50,9 @@ export function AskButton() {
   const layers = useLayers();
   const [dragging, setDragging] = useState(false);
   const [keyboard, setKeyboard] = useState(false);
-  const shown = allowed && !!data?.available && !pathname.startsWith('/ai/chat');
-  const visible = shown && !panelOpen && layers.panels === 0 && layers.dialogs === 0 && !dragging && !keyboard;
+  const shown = allowed && (isDemoMode || !!data?.available) && !pathname.startsWith('/ai/chat');
+  const emailOpen = useAnyEmailOnScreen();
+  const visible = shown && !emailOpen && !panelOpen && layers.panels === 0 && layers.dialogs === 0 && !dragging && !keyboard;
 
   // Hidden while something is dragged (board cards, files).
   useEffect(() => {
@@ -119,11 +122,11 @@ export function AskButton() {
     return () => window.clearTimeout(timer);
   }, [workingUntil, now]);
   if (!visible) return null;
-  const unread = data.unread > 0;
-  const typing = (data.working?.length ?? 0) > 0 && workingUntil > now;
+  const unread = !!data && data.unread > 0;
+  const typing = (data?.working?.length ?? 0) > 0 && workingUntil > now;
   // The list can alert admins about an unavailable assistant. Start only when Ask opens.
   const open = () => {
-    void warmRead(appChatsRead(false));
+    void warmRead(chatsRead(isDemoMode));
     openAsk();
   };
   const Icon = ICONS.agent;

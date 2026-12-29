@@ -30,7 +30,10 @@ async function memberWroteLately(service: SupabaseClient, agentId: string, membe
  *   app or by DM on a personal connection where they have a verified
  *   linked account. Never a channel, never anyone else.
  * - A company agent works only on company connections that list it
- *   (chat_connection_agents).
+ *   (chat_connection_agents). When several reach the person, it writes from
+ *   one they have written to (a Telegram bot cannot message somebody who
+ *   never opened it), and of those the one where it is the default, its own
+ *   chat; when that leaves none or several it is asked which.
  *   - A channel: only one mapped to it (chat_channel_routes) on that
  *     connection. Being the connection's default agent does not widen this:
  *     the default answers DMs, it does not post anywhere it likes. Map the
@@ -114,6 +117,15 @@ async function identityOn(service: SupabaseClient, connection: Row, adapter: Cha
   return ((data ?? []) as Row[])[0] ?? null;
 }
 
+/** Whether this account ever wrote to the connection's bot itself: talk in a group it is in opens no DM. */
+async function wroteOn(service: SupabaseClient, connection: Row, externalId: string): Promise<boolean> {
+  let query = service.from('chat_messages').select('id')
+    .eq('connection_id', connection.id).eq('direction', 'inbound').eq('external_user_id', externalId);
+  if (connectionKind(connection) === 'company') query = query.eq('is_direct', true);
+  const { data } = await query.limit(1);
+  return ((data ?? []) as Row[]).length > 0;
+}
+
 const chooseConnection = (options: Row[]) => new ApiError(409, 'CONFLICT', 'More than one chat connection fits: send connection_id or provider', {
   reason: 'choose_connection',
   options: options.map((row) => ({ connection_id: row.id, provider: row.provider, display_name: row.display_name })),
@@ -156,7 +168,7 @@ async function companyTarget(service: SupabaseClient, caller: ChatSendCaller, in
   if (!input.channel && !input.person_id) throw new ApiError(422, 'VALIDATION_ERROR', 'Send channel (one mapped to you) or person_id (a member to DM)', { reason: 'recipient_required' });
   const all = await connectionsOfKind(service, 'company', input);
   const { data: links, error } = all.length
-    ? await service.from('chat_connection_agents').select('connection_id').eq('agent_id', caller.memberId).in('connection_id', all.map((row) => row.id))
+    ? await service.from('chat_connection_agents').select('connection_id, is_default').eq('agent_id', caller.memberId).in('connection_id', all.map((row) => row.id))
     : { data: [], error: null };
   if (error) throw error;
   const mine = new Set(((links ?? []) as Row[]).map((link) => link.connection_id as string));
@@ -206,8 +218,14 @@ async function companyTarget(service: SupabaseClient, caller: ChatSendCaller, in
   if (candidates.length === 0) {
     throw new ApiError(409, 'CONFLICT', 'That person has not linked a chat account on a company connection that lists you', { reason: 'no_linked_chat' });
   }
-  if (candidates.length > 1) throw chooseConnection(candidates.map((candidate) => candidate.connection));
-  return candidates[0];
+  if (candidates.length === 1) return candidates[0];
+  const own = new Set(((links ?? []) as Row[]).filter((link) => link.is_default === true).map((link) => link.connection_id as string));
+  const heard = await Promise.all(candidates.map((candidate) => wroteOn(service, candidate.connection, candidate.identity!.external_id)));
+  const open = heard.includes(true) ? candidates.filter((_, index) => heard[index]) : candidates;
+  if (open.length === 1) return open[0];
+  const answering = open.filter((candidate) => own.has(candidate.connection.id));
+  if (answering.length !== 1) throw chooseConnection(candidates.map((candidate) => candidate.connection));
+  return answering[0];
 }
 
 /** One message against an hourly window; the same table and function as inbound limits. */
@@ -392,9 +410,7 @@ export async function sendSystemChatNotice(
     if (!adapter) continue;
     const identity = await identityOn(service, connection, adapter, personId);
     if (!identity) continue;
-    const { data: wrote } = await service.from('chat_messages').select('id')
-      .eq('connection_id', connection.id).eq('direction', 'inbound').eq('external_user_id', identity.external_id).limit(1);
-    candidates.push({ connection, adapter, personId, identity, channel: null, known: ((wrote ?? []) as Row[]).length > 0 });
+    candidates.push({ connection, adapter, personId, identity, channel: null, known: await wroteOn(service, connection, identity.external_id) });
   }
   if (candidates.length === 0) return { status: 'skipped', reason: 'no_linked_chat' };
   // Where they already talk to a bot first; a company bot before an assistant's.

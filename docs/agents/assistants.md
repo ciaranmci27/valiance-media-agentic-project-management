@@ -80,7 +80,7 @@ Replies come from the bot with the assistant's name in bold on the first line (D
 
 Then each person links their own chat account from their Assistant page: they message the bot "hi" and open the link it sends while signed in. The link page says they messaged the bot (nobody else asked), and once linked the bot says so in the chat: "Linked. Nova answers you here now."
 
-Each app has one personal and one company connection: a second of the same kind is refused (`409 slot_taken`). A connection's row says honestly how it is:
+Each app has one personal and one company connection: a second of the same kind is refused (`409 slot_taken`). Telegram takes as many company bots as you like, so an agent can have [a chat of its own](company-chat.md#connect). A connection's row says honestly how it is:
 
 | Status | Means |
 |---|---|

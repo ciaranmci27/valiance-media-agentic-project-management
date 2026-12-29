@@ -22,6 +22,8 @@ import { sendJson } from '@/lib/send-json';
 import { TaskDates } from './TaskDates';
 import { TASK_STATUS_LABELS } from '@/lib/task-copy';
 import { toLocalDateString } from '@/lib/date-utils';
+import { taskPlace } from '@/lib/project-sections';
+import { useProjectSectionNames } from '@/components/project-sections/useProjectSectionNames';
 import { workRows, matchingWork, WORK_FILTERS, WORK_LABELS, type WorkFilter } from '@/lib/work-queue';
 
 export function WorkQueue({ onOpen }: { onOpen: (taskId: string) => void }) {
@@ -30,7 +32,8 @@ export function WorkQueue({ onOpen }: { onOpen: (taskId: string) => void }) {
   const { projects, tasks, team, loading, loadErrors, retryFailedLoads } = useApp();
   const warm = useTaskWarmer();
   const today = toLocalDateString();
-  const rows = useMemo(() => workRows(access, projects, tasks, today), [access, projects, tasks, today]);
+  const sections = useProjectSectionNames();
+  const rows = useMemo(() => workRows(access, projects, tasks, today, sections), [access, projects, tasks, today, sections]);
   const [search, setSearch] = useState('');
   const [project, setProject] = useState('');
   const [assignee, setAssignee] = useState('');
@@ -121,7 +124,7 @@ export function WorkQueue({ onOpen }: { onOpen: (taskId: string) => void }) {
         ? <EmptyState variant="filtered" title="No matching tasks" onClearFilters={clear} />
         : <EmptyState title="No open tasks" description="Open tasks from active projects you can see appear here." />)
         : <ul className="border-t border-white/[0.06] divide-y divide-white/[0.06]">
-          {matching.slice(0, shown).map(({ task, parent, project, flags }) => (
+          {matching.slice(0, shown).map(({ task, parent, section, project, flags }) => (
             <li key={task.id}>
               <button type="button" {...warm(task.id)} onClick={() => onOpen(task.id)}
                 className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-white/[0.03] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500">
@@ -129,7 +132,7 @@ export function WorkQueue({ onOpen }: { onOpen: (taskId: string) => void }) {
                   <span className="min-w-0 flex-1">
                     <span className="block break-words text-sm font-medium text-white">{task.title}</span>
                     <span className="block break-words text-xs text-zinc-400">
-                      {[project.name, parent, TASK_STATUS_LABELS[task.status], ...task.assignee_ids.map(id => names.get(id))].filter(Boolean).join(' · ')}
+                      {[taskPlace(section, project.name), parent, TASK_STATUS_LABELS[task.status], ...task.assignee_ids.map(id => names.get(id))].filter(Boolean).join(' · ')}
                     </span>
                   </span>
                   <span className="flex flex-wrap items-center gap-1.5 sm:max-w-[50%] sm:justify-end">

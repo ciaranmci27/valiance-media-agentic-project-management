@@ -190,7 +190,7 @@ function TrashPageContent() {
       <div className="p-4 lg:p-6">
         <TabToolbar
           search={{ value: query, onChange: setQuery, placeholder: 'Search Trash' }}
-          filters={(
+          view={(
             // Seven kinds is more than a segmented control holds: one Filter button (Rule 3).
             <FilterButton activeCount={group === 'all' ? 0 : 1} onClear={() => setGroup('all')} title="Filter Trash" width={300} align="start">
               <FilterSection label="Type">

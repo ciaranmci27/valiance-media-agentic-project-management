@@ -28,6 +28,9 @@ import type { FeedPosition } from './long-poll';
  *   assignees, by anyone, delegate_task included; opt in only,
  *   types=task.assigned; tasks.read). actor_id says who did it, so an agent
  *   skips what it did itself;
+ * - inbox.requested: a person asked for a plan or a reply on an inbox the
+ *   caller handles (opt in only, types=inbox.requested;
+ *   inbound_email.signal). The signal and the queue say what waits;
  * - agent_event.created: agent events on projects it can read (audit.read,
  *   as GET /api/v1/agent-activities). Opt in only, never a default.
  *
@@ -175,6 +178,9 @@ function present(row: Row): FeedEvent {
     read = { method: 'GET', path: `/api/v1/agents/runs/${row.subject_id}` };
   } else if (row.type === 'task.assigned') {
     read = { method: 'GET', path: `/api/v1/tasks/${row.subject_id}` };
+  } else if (row.type === 'inbox.requested') {
+    // What waits, drafts included; the queue itself is GET /api/v1/inbox/queue.
+    read = { method: 'GET', path: `/api/v1/inbox/signal?handled=me&inbox_id=${row.subject_id}` };
   } else if (row.type === 'agent_event.created') {
     data.event = row.agent_event;
   }

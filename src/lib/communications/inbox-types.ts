@@ -13,11 +13,11 @@ import type { MakePersonalState } from './make-personal';
 
 /**
  * Views (where a thread lives: Inbox, FYI, Updates, Codes, Filtered), then
- * filters: what waits on someone, wherever it lives, and the Inbox's handled
- * and unassigned threads.
+ * filters: what waits on someone, a meeting and a thread with files, wherever
+ * they live, and the Inbox's done and unassigned threads.
  */
 export const INBOX_VIEWS = ['all', 'fyi', 'updates', 'codes', 'ignored', 'everything'] as const;
-export const INBOX_FILTERS = ['needs_you', 'needs_reply', 'new', 'handled', 'unassigned'] as const;
+export const INBOX_FILTERS = ['needs_you', 'needs_reply', 'new', 'handled', 'unassigned', 'meetings', 'attachments'] as const;
 export const INBOX_TABS = [...INBOX_VIEWS, ...INBOX_FILTERS] as const;
 export type InboxTab = typeof INBOX_TABS[number];
 export type InboxFilter = typeof INBOX_FILTERS[number];
@@ -32,8 +32,10 @@ export const INBOX_TAB_LABELS: Record<InboxTab, string> = {
   needs_you: 'Decision needed',
   needs_reply: 'Needs reply',
   new: 'New',
-  handled: 'Handled',
+  handled: 'Done',
   unassigned: 'Unassigned',
+  meetings: 'Meetings',
+  attachments: 'With attachments',
 };
 
 export type MessageStatus = 'new' | 'handled' | 'ignored' | 'needs_human';
@@ -195,6 +197,16 @@ export interface InboxThreadSummary {
   standing?: SenderStanding;
   /** Set when that is suspicious: the only red sender state. */
   sender_warning?: SenderWarning | null;
+  /** The one warning the Inbox shows: an impostor sign AND a risky ask. Left out by older servers. */
+  impostor?: SenderWarning | null;
+  /** An agent should have read it by now and has not: it waits on you, with why. */
+  unread?: UnreadNotice | null;
+  /** Why a filtered or quiet email needs nothing, in a line. */
+  quiet_reason?: string | null;
+  /** The newest thing they asked that nobody answered. */
+  asked?: { who: string; what: string } | null;
+  /** The agent waits for an answer from a person (its own question). */
+  question?: boolean;
   /** The agent wrote a reply draft that nobody has copied yet: it keeps the thread in the Inbox. */
   draft_ready: boolean;
   attachment_count: number;
@@ -250,7 +262,7 @@ export interface InboxPerson {
 /** How an email was sorted on arrival (sorting.ts). */
 export interface InboxSorting {
   kind: 'person' | 'team' | 'meeting_notes' | 'notification' | 'marketing';
-  topic: 'money' | 'account_risk' | 'security' | 'usage' | 'event' | 'newsletter' | 'promotion' | 'update' | null;
+  topic: 'money' | 'account_risk' | 'security' | 'usage' | 'event' | 'newsletter' | 'promotion' | 'update' | 'receipt' | 'calendar' | 'survey' | 'code' | null;
   action: 'ignore' | 'fyi' | 'always' | 'triage' | null;
   reason: string | null;
   rule_id: string | null;
@@ -379,6 +391,8 @@ export interface InboxMessage {
   plan?: InboxPlan | null;
   /** What someone waits on a person (or the agent) for, raised by this email. */
   reply_points?: InboxReplyPoint[];
+  /** When a person said they answered it from their own mail. Left out by older servers. */
+  replied_at?: string | null;
   reviewed_at: string | null;
   reviewed_by: { id: string; name: string } | null;
 }
@@ -432,6 +446,21 @@ export interface InboxPlanItem {
   lead?: { name: string; company: string | null };
   /** It went back to the agent with the email (Send back) before anyone added it. */
   sent_back?: boolean;
+  /** A new task's, or the task a change is about: shown in the line's details. */
+  priority?: string | null;
+  /** The section a new task goes in, or the task a change is about sits in. */
+  section?: { id: string; name: string } | null;
+  /** update_task and comment: who has the task, and where it stands. */
+  target_assignees?: { id: string; name: string }[];
+  target_status?: string | null;
+  /** create_contact: who, and how to reach them. */
+  contact?: { name: string; email: string | null; company: string | null };
+  /** Asked for in the chat after the plan was made. */
+  from_chat?: boolean;
+  /** A newer line took its place (the agent updated its plan). */
+  replaced?: boolean;
+  /** Somebody already worked on what it made: who, for the question Undo asks first. */
+  started_by?: string | null;
 }
 
 /** One field a suggestion changes on a task or a reminder. */
@@ -448,6 +477,8 @@ export interface InboxPlan {
   /** What the agent said about the message in this reply. */
   summary?: string | null;
   items: InboxPlanItem[];
+  /** The agent read it as asking for money, new bank details, a password or a code. */
+  risky_ask?: boolean;
   /**
    * The reply this one replaced: the message's live plan before it, when the
    * message was planned again (sent back, or its question answered). Read
@@ -517,6 +548,16 @@ export interface InboxThreadDetail {
   untrusted: boolean;
   standing?: SenderStanding;
   sender_warning?: SenderWarning | null;
+  impostor?: SenderWarning | null;
+  unread?: UnreadNotice | null;
+  /** Why a filtered or quiet email needs nothing, in a line. */
+  quiet_reason?: string | null;
+  /** Where the conversation was sorted. */
+  place?: 'all' | 'fyi' | 'updates' | 'codes' | 'ignored';
+  /** The agent asks before making a habit of a choice this person made three times in a row. */
+  habit?: InboxHabitQuestion | null;
+  /** Who "Ask" opens a chat with here, and whether this person may. Null: nobody to ask. */
+  ask_agent?: { id: string; name: string } | null;
   candidates: InboxCandidate[];
   messages: InboxMessage[];
   senders: RememberableSender[];
@@ -641,6 +682,10 @@ export interface MeetingDismissResult {
 export interface ThreadHandledUndo {
   messages: MeetingHandledMessage[];
   reminders: string[];
+  /** The suggestions still waiting that Done set aside. Left out by older servers. */
+  suggestions?: string[];
+  /** The replies owed it closed. */
+  reply_points?: string[];
 }
 
 /** What Mark handled answers: what it changed, and its Undo receipt. */
@@ -649,8 +694,99 @@ export interface ThreadHandledResult {
   reviewed: number;
   /** The titles of the reminders it closed. */
   closed_reminders: string[];
+  /** How many suggestions it set aside without approving. */
+  suggestions_left?: number;
   /** Left out by older servers. */
   undo?: ThreadHandledUndo;
+}
+
+// -- One plan per conversation ----------------------------------------------
+
+/** An agent should have read it by now: since when it has waited, and why it did, in the agent's own words. */
+export interface UnreadNotice {
+  since: string;
+  reason: string;
+}
+
+/** What a person approves in one go: the lines kept (with their changes), and those they unticked. */
+export interface ApprovePlanRequest {
+  items: { id: string; edits?: PlanLineEdits }[];
+  left_out: string[];
+}
+
+/** What a line lets a person change before approving it. */
+export interface PlanLineEdits {
+  due_date?: string | null;
+  remind_on?: string | null;
+  remind_at?: string | null;
+  suggested_assignee_id?: string | null;
+  project_id?: string;
+}
+
+/** Approve's receipt, which its Undo sends back. */
+export interface ApprovePlanUndo {
+  approved: string[];
+  left_out: string[];
+  /** Set when approving also finished the conversation. */
+  handled: ThreadHandledUndo | null;
+}
+
+export interface ApprovePlanResult {
+  /** Every line it settled, as the thread shows it now. */
+  items: InboxPlanItem[];
+  failed: { id: string; error: string }[];
+  /** Nothing else waited, so the conversation is done. */
+  finished: boolean;
+  /** They still wait for an answer, so it stays in Needs you. */
+  reply_needed: boolean;
+  undo: ApprovePlanUndo;
+}
+
+/** Undoing an approval somebody already works on: the server asks first (409 work_started). */
+export interface StartedWork {
+  item_id: string;
+  title: string;
+  by: string;
+}
+
+/** "I replied": its receipt. */
+export interface ThreadRepliedResult {
+  finished: boolean;
+  /** Sent back whole. reminders and draft_id: what it closed when the conversation did not finish. */
+  undo: { messages: string[]; reply_points: string[]; reminders?: string[]; draft_id?: string | null; handled: ThreadHandledUndo | null };
+}
+
+/** What an agent changed on the waiting plan because someone asked in the chat. */
+export interface PlanChangeReceipt {
+  id: string;
+  thread_id: string;
+  added: string[];
+  changed: string[];
+  removed: string[];
+  /** Asked for, and already there. */
+  already: string[];
+  undone: boolean;
+}
+
+/** The project changed from the picker: what happened to the plan, in the agent's words, and the receipt for Undo. */
+export interface ThreadProjectChange {
+  project: ThreadProject;
+  note: string;
+  undo: {
+    projects: { id: string; source: ProjectSource }[];
+    items: { id: string; project_id: string | null; payload: Record<string, unknown> }[];
+    taken_off: string[];
+    /** The conversation's own project before, on servers that send it: sent back as it came. */
+    project_id?: string | null;
+  };
+}
+
+export interface InboxHabitQuestion {
+  id: string;
+  /** "You've given Maya the last 3 Crest tasks. Do this every time?" */
+  text: string;
+  /** The three it was seen on, by title. */
+  evidence: string[];
 }
 
 /** What Undo sends back: the same suggestions and messages, to put back as they were. */

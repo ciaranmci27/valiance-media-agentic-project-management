@@ -76,7 +76,7 @@ function expiresLabel(iso: string): string {
   return sameDay ? `Closes at ${formatTime(when)}` : `Closes ${formatDay(when)}`;
 }
 
-export function QuestionCard({ question, variant = 'panel', review = false, dense = false, place, onOpenTask, lead, menu, menuActions }: {
+export function QuestionCard({ question, variant = 'panel', review = false, dense = false, place, section, onOpenTask, lead, menu, menuActions }: {
   question: QuestionView;
   variant?: Variant;
   review?: boolean;
@@ -88,6 +88,8 @@ export function QuestionCard({ question, variant = 'panel', review = false, dens
   menuActions?: RowAction[] | null;
   /** band and hub: show where it hangs (task or project), opening the task on click. */
   place?: boolean;
+  /** The section its task is in, by name: said after the task. */
+  section?: string | null;
   onOpenTask?: (taskId: string) => void;
   /** hub: who asked, as their avatar. */
   lead?: ReactNode;
@@ -295,13 +297,16 @@ export function QuestionCard({ question, variant = 'panel', review = false, dens
   const placeLine = place && (question.task_title || question.project_name) ? (
     // Named only when the person may open it (the server leaves the title out otherwise).
     question.task_id && question.task_title && onOpenTask ? (
-      <button
-        type="button"
-        onClick={() => onOpenTask(question.task_id!)}
-        className="max-w-full truncate rounded text-left text-zinc-400 underline decoration-white/20 underline-offset-2 hover:text-brand-300 hover:decoration-brand-300 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-      >
-        {question.task_title}
-      </button>
+      <>
+        <button
+          type="button"
+          onClick={() => onOpenTask(question.task_id!)}
+          className="max-w-full truncate rounded text-left text-zinc-400 underline decoration-white/20 underline-offset-2 hover:text-brand-300 hover:decoration-brand-300 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+        >
+          {question.task_title}
+        </button>
+        {section && <><span className="text-zinc-600" aria-hidden="true">·</span><span className="min-w-0 wrap-anywhere">{section}</span></>}
+      </>
     ) : (
       <span className="truncate text-zinc-400">{question.task_title ?? question.project_name}</span>
     )

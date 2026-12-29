@@ -6,6 +6,7 @@ import { startOfDayInTz, workedClock } from '@/lib/time-entry-utils';
 import type { WeekStart } from '@/lib/region';
 import { getRegion } from '@/lib/region/server';
 import type { TeamActivity, TimeSegment } from '@/lib/types';
+import { projectSectionNames } from '@/lib/api/project-sections';
 import { guestProjectIds, guestVisibleRole, isGuestReader } from '@/lib/team/guest-reach';
 import { taskPath } from '@/lib/task-path';
 
@@ -63,6 +64,8 @@ export interface ProfileTask {
   due_date: string | null;
   project_id: string;
   project_name: string;
+  /** The section it is in, or null. */
+  initiative_name: string | null;
   project_color: string;
   is_subtask: boolean;
 }
@@ -362,7 +365,7 @@ async function loadWork(service: SupabaseClient, context: ProfileContext, window
   const { reach, target } = context;
   if (reach !== 'all' && reach.length === 0) return { open: 0, overdue: 0, done_last_30: 0, tasks: [] };
   const COUNT_SELECT: string = 'id, task_assignees!inner(member_id), project:projects!inner(id)';
-  const LIST_SELECT: string = 'id, title, status, priority, due_date, project_id, parent_task_id, created_at, task_assignees!inner(member_id), project:projects!inner(id, name, color)';
+  const LIST_SELECT: string = 'id, title, status, priority, due_date, project_id, initiative_id, parent_task_id, created_at, task_assignees!inner(member_id), project:projects!inner(id, name, color)';
   // A subtask whose parent is in Trash is hidden everywhere else in the app
   // (task_is_live); the service client skips that rule, so leave those out here.
   const hiddenSubtasks = await subtasksWithTrashedParent(service, target.id);
@@ -392,10 +395,12 @@ async function loadWork(service: SupabaseClient, context: ProfileContext, window
   for (const result of [open, overdue, done, list]) if (result.error) throw result.error;
 
   type TaskRow = {
-    id: string; title: string; status: string; priority: string; due_date: string | null; project_id: string;
+    id: string; title: string; status: string; priority: string; due_date: string | null; project_id: string; initiative_id: string | null;
     parent_task_id: string | null; project: { name: string; color: string } | { name: string; color: string }[] | null;
   };
-  const tasks = ((list.data ?? []) as unknown as TaskRow[]).map((task) => {
+  const rows = (list.data ?? []) as unknown as TaskRow[];
+  const sections = await projectSectionNames(service, rows);
+  const tasks = rows.map((task) => {
     const project = Array.isArray(task.project) ? task.project[0] : task.project;
     return {
       id: task.id,
@@ -405,6 +410,7 @@ async function loadWork(service: SupabaseClient, context: ProfileContext, window
       due_date: task.due_date,
       project_id: task.project_id,
       project_name: project?.name ?? '',
+      initiative_name: task.initiative_id ? sections.get(task.initiative_id) ?? null : null,
       project_color: project?.color ?? '#6366F1',
       is_subtask: !!task.parent_task_id,
     };

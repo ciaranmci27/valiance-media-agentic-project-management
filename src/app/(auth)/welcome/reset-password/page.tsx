@@ -1,11 +1,11 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { AlertCircle, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
-import { Logo } from '@/components/ui/Logo';
+import { AuthCard, AuthError } from '@/components/auth/AuthCard';
+import { Button } from '@/components/ui/Button';
 import { PasswordInput } from '@/components/ui/inputs/PasswordInput';
 import { MAX_PASSWORD, MIN_PASSWORD } from '@/lib/setup/first-owner';
 import { RESET_MANAGED_ELSEWHERE, RESET_TIMED_OUT, resetPageOutcome, resetSaveRefusal, SIGN_IN_ERRORS, type AccountSignInView } from '@/lib/sign-in';
@@ -17,8 +17,6 @@ type View =
   | { kind: 'timed_out' }
   | { kind: 'managed_elsewhere' }
   | { kind: 'no_access' };
-
-const BUTTON = 'flex w-full items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-brand-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50';
 
 /**
  * Where a password reset email lands. The link's tokens (after the #) sign
@@ -113,36 +111,21 @@ export default function ResetPasswordPage() {
         : view.kind === 'no_access' ? SIGN_IN_ERRORS.no_access : '';
 
   return (
-    <div className="w-full max-w-sm">
-      <div aria-live="polite" className="mb-6 text-center [overflow-wrap:anywhere]">
-        <div className="mb-5 flex justify-center">
-          <Logo className="h-12 w-auto dark:hidden" />
-          <Logo variant="dark" className="hidden h-12 w-auto dark:block" />
-        </div>
-        {view.kind === 'checking' ? (
-          <p role="status" className="flex items-center justify-center gap-2 text-sm text-zinc-400">
-            <Loader2 size={15} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-            Opening your link
-          </p>
-        ) : (
-          <>
-            <h1 className="text-2xl font-bold tracking-tight text-white">{heading}</h1>
-            <p className="mt-1.5 text-sm text-zinc-400">{lead}</p>
-          </>
-        )}
-      </div>
-
-      {(view.kind === 'expired' || view.kind === 'timed_out') && <Link href="/login/forgot" className={BUTTON}>Send a new link</Link>}
-      {(view.kind === 'managed_elsewhere' || view.kind === 'no_access') && <Link href="/login" className={BUTTON}>Go to sign in</Link>}
+    <AuthCard
+      title={view.kind === 'checking' ? undefined : heading}
+      lead={view.kind === 'checking' ? (
+        <span role="status" className="flex items-center justify-center gap-2">
+          <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          Opening your link
+        </span>
+      ) : lead}
+    >
+      {(view.kind === 'expired' || view.kind === 'timed_out') && <Button href="/login/forgot" className="w-full">Send a new link</Button>}
+      {(view.kind === 'managed_elsewhere' || view.kind === 'no_access') && <Button href="/login" className="w-full">Go to sign in</Button>}
 
       {view.kind === 'form' && (
         <form onSubmit={(event) => void submit(event)} className="space-y-4" noValidate>
-          {errors.form && (
-            <div role="alert" className="flex items-start gap-2 rounded-lg bg-red-500/[0.12] p-3 text-sm text-red-300">
-              <AlertCircle size={15} className="mt-0.5 flex-shrink-0" aria-hidden="true" />
-              {errors.form}
-            </div>
-          )}
+          {errors.form && <AuthError>{errors.form}</AuthError>}
           <PasswordInput
             label="New password"
             value={password}
@@ -164,12 +147,11 @@ export default function ResetPasswordPage() {
             error={errors.confirm}
             disabled={saving}
           />
-          <button type="submit" disabled={saving} className={BUTTON}>
-            {saving && <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
+          <Button type="submit" disabled={saving} className="w-full" icon={saving ? <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : undefined}>
             {saving ? 'Signing you in' : 'Save and sign in'}
-          </button>
+          </Button>
         </form>
       )}
-    </div>
+    </AuthCard>
   );
 }

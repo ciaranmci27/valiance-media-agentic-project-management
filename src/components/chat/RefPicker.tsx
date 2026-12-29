@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 import { AlertTriangle, CalendarClock, Layers, MessageSquarePlus, Plus, X } from 'lucide-react';
-import type { AppChatRef, AppChatRefItem, AppChatRefKind } from '@/lib/chat/app-chat';
+import type { AppChatContext, AppChatRef, AppChatRefItem, AppChatRefKind } from '@/lib/chat/app-chat';
 import { PROJECT_SECTION_LABEL } from '@/lib/project-sections';
 import type { SlashAction } from '@/lib/chat/compose';
 import { ICONS } from '@/lib/icons';
@@ -16,8 +16,8 @@ import { Tooltip } from '@/components/ui/Tooltip';
  *   before typing; driven from the textarea (combobox: the focus stays in the
  *   box, Up and Down move, Enter picks, Escape closes).
  * - SlashList: the / quick actions, in the same surface.
- * - RefChip: one thing the next message is about, above the box, with x; a
- *   suggestion (the page on screen) is dashed with "Add".
+ * - RefChip: one thing the next message is about, in the box, with x (the
+ *   open email or meeting too, by its subject); a suggestion (the page on screen) is dashed with "Add".
  */
 
 const KIND_WORDS: Record<AppChatRefKind, { group: string; one: string }> = {
@@ -30,14 +30,14 @@ const KIND_WORDS: Record<AppChatRefKind, { group: string; one: string }> = {
 export const refKindWord = (kind: AppChatRefKind) => KIND_WORDS[kind].one;
 
 /** The icon for a kind of record, the same one the app uses for it everywhere. */
-export function RefIcon({ kind, size = 12, className = '' }: { kind: AppChatRefKind; size?: number; className?: string }) {
-  const Icon = kind === 'task' ? ICONS.task : kind === 'project' ? ICONS.project : kind === 'initiative' ? Layers : ICONS.contact;
+export function RefIcon({ kind, meeting = false, size = 12, className = '' }: { kind: AppChatRefKind | AppChatContext['kind']; meeting?: boolean; size?: number; className?: string }) {
+  const Icon = kind === 'inbox' ? (meeting ? ICONS.meeting : ICONS.email) : kind === 'task' ? ICONS.task : kind === 'project' ? ICONS.project : kind === 'initiative' ? Layers : ICONS.contact;
   return <Icon size={size} aria-hidden="true" className={`flex-shrink-0 ${className}`} />;
 }
 
 const CHIP = 'inline-flex max-w-full items-center gap-1.5 rounded-md py-0.5 pl-1.5 text-xs font-medium ring-1 ring-inset';
 
-export function RefChip({ item, agentName, onRemove }: { item: AppChatRef; agentName: string | null; onRemove?: () => void }) {
+export function RefChip({ item, agentName, onRemove }: { item: AppChatRef | (AppChatContext & { agent_can_open: boolean }); agentName: string | null; onRemove?: () => void }) {
   const blocked = !item.agent_can_open;
   return (
     <span className={`${CHIP} bg-white/[0.04] text-zinc-300 ring-white/[0.07] ${onRemove ? 'pr-0.5' : 'pr-1.5'}`}>
@@ -48,11 +48,11 @@ export function RefChip({ item, agentName, onRemove }: { item: AppChatRef; agent
           </span>
         </Tooltip>
       ) : (
-        <RefIcon kind={item.kind} className="text-zinc-400" />
+        <RefIcon kind={item.kind} meeting={'meeting' in item && item.meeting} className="text-zinc-400" />
       )}
       <span className="max-w-[14rem] truncate">{item.name}</span>
       {onRemove && (
-        <button type="button" onClick={onRemove} aria-label={`Remove ${item.name}`} className="rounded p-0.5 text-zinc-500 hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+        <button type="button" onClick={onRemove} aria-label={`Remove ${item.name}`} className="relative rounded p-0.5 after:absolute after:-inset-2 pointer-coarse:after:-inset-y-3.5 pointer-coarse:after:-left-5 text-zinc-500 hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
           <X size={12} aria-hidden="true" />
         </button>
       )}
