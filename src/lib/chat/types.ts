@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { instanceIdSchema } from '@/lib/agent-runs';
+import type { ChatProblem } from '@/lib/agent-trouble';
 
 /**
  * The chat switchboard's vocabulary: the providers a workspace connects, how
@@ -201,7 +202,8 @@ export function relaySilent(connection: Pick<ChatConnectionView, 'last_inbound_a
  * - off: switched off.
  * - not_receiving: the provider's last request failed the check (a wrong
  *   signing secret, an old relay secret), and nothing verified came after
- *   it; or a Discord relay that checks in went silent (relaySilent).
+ *   it; or a Discord relay that checks in went silent (relaySilent); or two
+ *   checks found the provider no longer sends its messages here (problem).
  * - waiting: nothing verified heard yet (Discord: the relay's hello).
  * - needs_agents: a company connection with no agents chosen.
  * - connected: a verified request within CHAT_CONNECTED_DAYS.
@@ -209,8 +211,9 @@ export function relaySilent(connection: Pick<ChatConnectionView, 'last_inbound_a
  */
 export type ChatConnectionHealth = 'off' | 'not_receiving' | 'waiting' | 'needs_agents' | 'connected' | 'quiet';
 
-export function chatConnectionHealth(connection: Pick<ChatConnectionView, 'enabled' | 'kind' | 'agents' | 'last_inbound_at' | 'last_refused_at' | 'relay_seen_at'>, now = Date.now()): ChatConnectionHealth {
+export function chatConnectionHealth(connection: Pick<ChatConnectionView, 'enabled' | 'kind' | 'agents' | 'last_inbound_at' | 'last_refused_at' | 'relay_seen_at' | 'problem'>, now = Date.now()): ChatConnectionHealth {
   if (!connection.enabled) return 'off';
+  if (connection.problem) return 'not_receiving';
   const heard = connection.last_inbound_at ? new Date(connection.last_inbound_at).getTime() : null;
   const refused = connection.last_refused_at ? new Date(connection.last_refused_at).getTime() : null;
   if (refused !== null && (heard === null || refused > heard)) return 'not_receiving';
@@ -284,6 +287,8 @@ export interface ChatConnectionView {
   last_inbound_at: string | null;
   /** The last request that failed the provider's check (a wrong signing secret, an old relay secret), or null. */
   last_refused_at: string | null;
+  /** Why it stopped receiving messages, once two checks in a row found it (lib/chat/health.ts), and since when; null while nothing is wrong. */
+  problem?: { kind: ChatProblem; since: string } | null;
   /**
    * Discord: the relay's last heartbeat (every RELAY_HEARTBEAT_SECONDS), or
    * null while its relay sends none (an older relay). Once set, silence past

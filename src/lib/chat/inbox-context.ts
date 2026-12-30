@@ -10,6 +10,7 @@ import { htmlToText } from '@/lib/communications/email/html-text';
 import { InboxError, loadReadableThread, PLAN_ITEM_VIEW_COLUMNS, presentPlanItems, type InboxContext } from '@/lib/communications/inbox-service';
 import { meetingPackageOf, type InboxPlanItem } from '@/lib/communications/inbox-types';
 import { isPlanLine } from '@/lib/communications/live-plan';
+import { shownRows, viewerById } from '@/lib/communications/plan-permissions';
 import { BUCKETS } from '@/lib/supabase/schema';
 import { pmStorage } from '@/lib/supabase/storage';
 import type { AppChatContext, AppChatInboxQuote } from './app-chat';
@@ -211,7 +212,9 @@ export async function inboxNotes(service: SupabaseClient, rows: readonly Row[]):
     if (error) throw error;
     // On a project one of the two cannot open, it is not theirs to talk about.
     const reach = ((data ?? []) as Row[]).filter((row) => !row.project_id || accessAllowsProject(open.access, row.project_id, 'api'));
-    const lines = (await presentPlanItems({ service, access: open.access, memberId: item.agentId, scopes: [] }, reach)).filter(isPlanLine);
+    // It speaks to this person: a line they may not use is not told to it, nor that it is there.
+    const theirs = await shownRows(service, await viewerById(service, item.personId), reach);
+    const lines = (await presentPlanItems({ service, access: open.access, memberId: item.agentId, scopes: [] }, theirs)).filter(isPlanLine);
     out.set(key, { newestMessageId: named.newestMessageId, waiting: lines.slice(0, WAITING_SHOWN).map(brief), more: Math.max(0, lines.length - WAITING_SHOWN), triages: open.triages });
   }));
   return out;

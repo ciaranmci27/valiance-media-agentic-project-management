@@ -141,7 +141,8 @@ export function threadFlags(messages: readonly MessageState[], extras: ThreadExt
     fyi,
     code: messages.length > 0 && messages.every((message) => message.topic === 'code'),
     draft_ready: draftReady,
-    reviewed: shown.length > 0 && shown.every((message) => !!message.reviewed_at),
+    // Done by somebody who could not see all that waits on it: it still needs whoever can.
+    reviewed: shown.length > 0 && shown.every((message) => !!message.reviewed_at && message.status !== 'needs_human'),
     meeting: !!extras.meeting,
     has_files: !!extras.has_files,
   };

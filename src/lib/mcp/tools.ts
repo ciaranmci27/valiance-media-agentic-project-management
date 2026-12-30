@@ -906,7 +906,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'create_task',
     lead: 'Create a task in a project, or a subtask under a task.',
     progressLabel: 'Creating a task',
-    detail: "Without tasks.manage_all the task is assigned to you and no one else. Blockers and the goal must be in the same project. With parent_task_id it is a subtask, a full task in the parent's project (leave out project_id); subtasks go one level deep, under a task you may manage. dedupe_key names an incident: while an open task in the project holds it, you get that task back with deduplicated: true and its occurrences counted (occurrence_note is added as a comment) instead of a second task; once it is done, the same key makes a new task. If your rules need approval for new tasks, you get a task suggestion with needs_approval: true instead; if they send finished work to review, a done task is created In Review (sent_to_review: true).",
+    detail: "Without tasks.manage_all the task is assigned to you and no one else. Blockers and the goal must be in the same project. With parent_task_id it is a subtask, a full task in the parent's project (leave out project_id); subtasks go one level deep, under a task you may manage. dedupe_key names an incident: while an open task in the project holds it, you get that task back with deduplicated: true and its occurrences counted instead of a second task; once it is done, the same key makes a new task. If your rules need approval for new tasks, you get a task suggestion with needs_approval: true instead; if they send finished work to review, a done task is created In Review (sent_to_review: true).",
     input: z.object({
       project_id: id('project_id').optional(),
       parent_task_id: id('parent_task_id').optional(),
@@ -928,7 +928,7 @@ export const PM_TOOLS: PmTool[] = [
       acceptance_criteria: z.array(z.string().min(1).max(2000)).max(50).optional(),
       blocked_by_ids: z.array(id('blocked_by_ids')).max(50).optional(),
       dedupe_key: z.string().min(1).max(200).optional().describe('Incident key, such as "checkout-500:/api/cart". One open task per key in a project'),
-      occurrence_note: z.string().min(1).max(20_000).optional().describe('What happened this time; added as a comment when the key already has an open task'),
+      occurrence_note: z.string().min(1).max(20_000).optional().describe('What happened this time; added as a comment'),
       idempotency_key: idempotencyKeyInput,
     }).strict().refine((value) => value.project_id || value.parent_task_id, 'Send project_id, or parent_task_id for a subtask'),
     permission: 'tasks.create',
@@ -2673,7 +2673,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'setup_project',
     lead: 'Set up a whole project in one call.',
     progressLabel: 'Setting up a project',
-    detail: "The project (in project: the fields POST /api/v1/projects takes), members (member ids), brief entries ({ section, content, pinned }), goals ({ title, description, target_date }) and agents ({ agent_id, template_key, settings, instructions }). Each part needs its own permission, all checked before anything is written; a failure partway moves the project to Trash (reason setup_incomplete). Read the plan back to the person first. Answers { project, assignments, brief, goals }; project fields your key may not set (billing needs billing.manage, the agent setup agents.manage) are left alone and named in meta.ignored_fields.",
+    detail: "The project (in project: the fields POST /api/v1/projects takes), members (member ids), brief entries ({ section, content, pinned }), goals ({ title, description, target_date }) and agents ({ agent_id, template_key, settings, instructions }). Each part needs its own permission, all checked before anything is written; a failure partway moves the project to Trash (reason setup_incomplete). Read the plan back to the person first. Answers { project, assignments, brief, goals }; project fields your key may not set (billing needs billing.manage, the agent setup agents.manage) are left alone and named in meta.ignored_fields, as is a name no project field has.",
     input: z.object({
       project: z.record(z.string(), z.unknown()).describe('The project fields: name (required), description, color, status, start_date, due_date and the rest POST /api/v1/projects takes'),
       members: z.array(id('members')).max(500).optional(),

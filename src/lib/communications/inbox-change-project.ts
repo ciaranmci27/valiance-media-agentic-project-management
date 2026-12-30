@@ -12,6 +12,7 @@
 import { z } from 'zod';
 import { comms } from './db';
 import { assertId, InboxError, inboxReaches, loadTriageableThread, many, type InboxContext } from './inbox-service';
+import { hiddenLines } from './inbox-plans';
 import type { ProjectSource, ThreadProjectChange } from './inbox-types';
 import { conversationItems, inboxAgentName, messagesOfPlans, settleMessages, supersede, type StoredItem } from './plans';
 import { PROJECT_ITEM_TYPES, TASK_ITEM_TYPES } from './project-change';
@@ -33,7 +34,7 @@ export type ChangeProjectUndo = z.infer<typeof changeProjectUndoSchema>;
 interface FiledProject extends Row { project_id: string; source: ProjectSource; added_by: string | null; created_at: string }
 
 /** What a moved suggestion remembers of where it was. */
-interface MovedFrom { payload: Row; project_id: string | null; to: string; by: string }
+interface MovedFrom { payload: Row; project_id: string | null; to: string; by: string; unseen?: true }
 
 const RANK: readonly ProjectSource[] = ['person', 'address', 'mapped', 'inferred', 'guessed'];
 
@@ -95,6 +96,8 @@ export async function changeProject(ctx: InboxContext, threadId: string, project
 
   const { error } = await comms(ctx.service).rpc('add_conversation_project', { p_conversation_id: thread.id, p_project_id: to, p_member_id: ctx.memberId });
   if (error) throw error;
+  // What this person is not shown moves along unsaid: the note and the receipt do not name it, so it is marked for Undo to find.
+  const hidden = await hiddenLines(ctx, thread.id);
   const answer = (note: string, items: ThreadProjectChange['undo']['items'] = [], takenOff: string[] = []) => ({
     project: { id: to, name: project.name, source: 'person' as const },
     note,
@@ -109,17 +112,18 @@ export async function changeProject(ctx: InboxContext, threadId: string, project
 
   const waiting = (await conversationItems(ctx.service, thread.id)).filter((item) => item.state === 'pending' && item.project_id === old.project_id);
   const at = new Date().toISOString();
+  const unseen = (item: StoredItem): Pick<MovedFrom, 'unseen'> => (hidden.has(item.id) ? { unseen: true } : {});
   const moved = await Promise.all(waiting.filter((item) => (PROJECT_ITEM_TYPES as readonly string[]).includes(item.type)).map(async (item) => {
-    const from: MovedFrom = { payload: item.payload, project_id: item.project_id, to, by: ctx.memberId };
+    const from: MovedFrom = { payload: item.payload, project_id: item.project_id, to, by: ctx.memberId, ...unseen(item) };
     const rows = await many<{ id: string }>(comms(ctx.service).from('plan_items')
       .update({ project_id: to, payload: movedPayload(item.payload, to), result: { ...item.result, project_change: { ...from, at } } })
       .eq('id', item.id).eq('state', 'pending').select('id'));
     return rows.length ? [{ id: item.id, project_id: item.project_id, payload: item.payload }] : [];
   }));
   const lost = (await Promise.all(waiting.filter((item) => item.type === 'file_project' || (TASK_ITEM_TYPES as readonly string[]).includes(item.type))
-    .map(async (item) => (await supersede(ctx.service, item, 'project_changed', { by: ctx.memberId }) ? [item] : [])))).flat();
+    .map(async (item) => (await supersede(ctx.service, item, 'project_changed', { by: ctx.memberId, ...unseen(item) }) ? [item] : [])))).flat();
   // As the plans list them: the older plan first, each in its own order.
-  const lines = lost.filter((item) => item.type !== 'file_project').reverse().sort((a, b) => (a.plan_id === b.plan_id ? a.position - b.position : 0));
+  const lines = lost.filter((item) => item.type !== 'file_project' && !hidden.has(item.id)).reverse().sort((a, b) => (a.plan_id === b.plan_id ? a.position - b.position : 0));
   const taskIds = [...new Set(lines.map((item) => item.task_id).filter((id): id is string => !!id))];
   const [titles, held] = await Promise.all([
     // includes-deleted: only names a task the suggestion was about.
@@ -130,7 +134,7 @@ export async function changeProject(ctx: InboxContext, threadId: string, project
   await settleMessages(ctx.service, thread.id, { messages: held }, await inboxAgentName(ctx.service, thread.inbox_id));
   const names = new Map(titles.map((row) => [row.id, row.title]));
   const off = lines.length ? ` I took off ${listed(lines.map((item) => lineWords(item, names)))}, because ${project.name} has no task like that.` : '';
-  return answer(`Moved it to ${project.name}.${off}`, moved.flat(), lost.map((item) => item.id));
+  return answer(`Moved it to ${project.name}.${off}`, moved.flat().filter((item) => !hidden.has(item.id)), lost.filter((item) => !hidden.has(item.id)).map((item) => item.id));
 }
 
 /**
@@ -169,11 +173,13 @@ export async function undoChangeProject(ctx: InboxContext, threadId: string, und
     if (error && error.code !== '23505') throw error;
   }
 
-  const moved = undo.items.map((item) => byId.get(item.id.toLowerCase())!).filter((item) => {
+  // With what the receipt names go the lines it could not name: they moved with this person's change too.
+  const unnamed = (key: 'project_change' | 'superseded') => stored.filter((item) => (item.result[key] as Row | undefined)?.unseen === true);
+  const moved = [...undo.items.map((item) => byId.get(item.id.toLowerCase())!), ...unnamed('project_change')].filter((item) => {
     const from = item.result.project_change as MovedFrom | undefined;
     return item.state === 'pending' && from?.by === ctx.memberId && from.to === now.project_id && item.project_id === from.to;
   });
-  const off = undo.taken_off.map((id) => byId.get(id.toLowerCase())!).filter((item) => {
+  const off = [...undo.taken_off.map((id) => byId.get(id.toLowerCase())!), ...unnamed('superseded')].filter((item) => {
     const superseded = item.result.superseded as Row | undefined;
     return item.state === 'expired' && superseded?.reason === 'project_changed' && superseded.by === ctx.memberId;
   });

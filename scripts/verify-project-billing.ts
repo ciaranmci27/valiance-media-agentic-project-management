@@ -386,6 +386,16 @@ async function main() {
     same('ahead: blocks come as the pace fills them', (await next('fills', blocks)).slice(0, 3).map((item) => item.date), [today, at(10).slice(0, 10), at(60).slice(0, 10)]);
     same('ahead: none after the last day', (await next('ends', { ...blocks, ends_on: at(12).slice(0, 10) })).map((item) => item.date), [today, at(10).slice(0, 10)]);
 
+    // $1,200 in 90 days is $13.33 a day, a pace with no exact decimals: the next block fills on day 60 to the hour.
+    const thirds = async (name: string, last: number) => {
+      const id = await hourly(`Ahead: ${name}`);
+      await plan(id, { starts_on: at(-200).slice(0, 10), ...blocks, ends_on: at(last).slice(0, 10) });
+      await work(id, at(-9), 6); await work(id, at(-8), 6);
+      return (await ahead(id)).map((item) => item.date);
+    };
+    same('ahead: a draft due exactly on the last day is listed', await thirds('last day', 60), [today, at(60).slice(0, 10)]);
+    same('ahead: one due the day after it is not', await thirds('day after', 59), [today]);
+
     // A date that passed while drafts were paused is drafted first after a resume, for the hours before it.
     const day = (days: number) => at(days).slice(0, 10);
     const firsts = (list: Ahead[], count: number) => list.slice(0, count).map((item) => [item.date, item.status, Number(item.estimated)]);

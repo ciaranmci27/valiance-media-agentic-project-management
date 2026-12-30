@@ -4,6 +4,7 @@ import { success } from '@/lib/api/response';
 import { badRequest } from '@/lib/api/errors';
 import { inboxScope } from '@/lib/communications/agent-access';
 import { comms } from '@/lib/communications/db';
+import { planViewer, shownRows } from '@/lib/communications/plan-permissions';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,14 +34,16 @@ export const GET = withApi(async ({ supabase, searchParams, teamMemberId, access
     .eq('mode', 'shadow').gte('created_at', since).order('created_at', { ascending: false }).limit(200));
   if (!plans.length) return success({ messages: [] });
   const messageIds = [...new Set(plans.map((p) => p.message_id as string))];
-  const [rawMessages, items, triage, links, reminders] = await Promise.all([
+  const [rawMessages, allItems, triage, links, reminders] = await Promise.all([
     rows(comms(supabase).from('messages').select('id, thread_id, inbox_id, subject, received_at').in('id', messageIds).in('inbox_id', inboxIds)),
-    rows(comms(supabase).from('plan_items').select('plan_id, position, type, intent, decision, decision_reason, project_id, task_id, payload')
+    rows(comms(supabase).from('plan_items').select('id, plan_id, position, type, state, intent, decision, decision_reason, project_id, task_id, payload')
       .in('plan_id', plans.map((p) => p.id as string)).order('position')),
     rows(comms(supabase).from('triage').select('message_id, outcome, summary, question_for_human, plan_id, created_at').in('message_id', messageIds).is('plan_id', null)),
     rows(comms(supabase).from('task_links').select('message_id, task_id, relation').in('message_id', messageIds)),
     rows(supabase.from('reminders').select('source_message_id, title, remind_on').in('source_message_id', messageIds).is('deleted_at', null)),
   ]);
+  // As the Inbox shows a plan: only the lines this member could use.
+  const items = await shownRows(supabase, await planViewer({ service: supabase, access, memberId: teamMemberId, scopes: [] }), allItems);
   const taskIds = [...new Set([...links.map((l) => l.task_id as string), ...items.map((i) => i.task_id as string | null).filter((id): id is string => !!id)])];
   // includes-deleted: the compare report names tasks and projects even once they are in Trash.
   const tasks = taskIds.length ? await rows(supabase.from('tasks').select('id, title, project_id').in('id', taskIds)) : [];

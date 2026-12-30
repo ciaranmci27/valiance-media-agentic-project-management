@@ -89,6 +89,7 @@ const MUST_PASS: [RuleId, string, string?][] = [
   ['native-title', '<IconButton icon={<Copy />} label="Copy link" onClick={copy} />'],
   ['native-title', '<Tooltip content="Copy link"><button type="button" aria-label="Copy link"><Copy /></button></Tooltip>'],
   ['trash-confirm', '<ConfirmDialog isOpen title="Revoke this key?" message="x" onClose={a} onConfirm={b} />'],
+  ['trash-confirm', '<ConfirmDialog trash isOpen title="Move this time entry to Trash?" message="x" onClose={a} onConfirm={b} />', 'src/components/time/SessionList.tsx'],
   ['trash-confirm', '<UndoLine onUndo={restore}>Moved to Trash</UndoLine>'],
   ['load-more', '<ShowMore shown={24} total={76} onMore={more} />'],
   ['load-more', '// never write Load more here; comments are fine'],

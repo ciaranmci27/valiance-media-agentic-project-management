@@ -1,5 +1,6 @@
 import { canBeAssignedInProject } from '@/lib/access-control';
 import { taskIsOverdue } from '@/lib/project-metrics';
+import { taskPlace } from '@/lib/project-sections';
 import type { Project, Task, TeamMember } from '@/lib/types';
 
 type Person = Pick<TeamMember, 'id' | 'name' | 'status' | 'project_access'> & Partial<Pick<TeamMember, 'role'>>;
@@ -23,6 +24,12 @@ export function deliveryRows(tasks: Task[], projectId: string, member: string | 
     return overdue || blocked || review ? [{ task, overdue, blocked, review, mine }] : [];
   }).sort((a, b) => Number(b.mine) - Number(a.mine) || Number(b.overdue) - Number(a.overdue)
     || (a.task.due_date ?? '9999').localeCompare(b.task.due_date ?? '9999'));
+}
+
+/** Where a task sits inside its project: its section, then the task it is under. Empty for one in neither. */
+export function placeInProject(task: Pick<Task, 'initiative_id' | 'parent_task_id'>, sections: ReadonlyMap<string, string>, tasks: Pick<Task, 'id' | 'title'>[]) {
+  const parent = task.parent_task_id ? tasks.find(one => one.id === task.parent_task_id)?.title : undefined;
+  return taskPlace(task.initiative_id ? sections.get(task.initiative_id) : undefined, parent);
 }
 
 type Delivery = Pick<Project, 'lead_id' | 'project_brief' | 'delivery_health' | 'health_note'>;

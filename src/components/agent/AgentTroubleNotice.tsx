@@ -1,23 +1,51 @@
 import { AlertTriangle } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
-import { isAccountTrouble, troubleAction, troubleFix, troubleLine, type AgentTrouble } from '@/lib/agent-trouble';
+import { chatBotName, chatProblemFix, chatProblemLine, isAccountTrouble, troubleAction, troubleFix, troubleLine, type AgentTrouble } from '@/lib/agent-trouble';
+import { aiHomeHref } from '@/lib/ai-home';
+import { useChatTroubles } from '@/lib/use-agent-troubles';
+
+function Notice({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <div role="status" className="flex flex-wrap items-start gap-3 rounded-xl bg-amber-500/[0.14] px-4 py-3">
+      <AlertTriangle size={16} className="mt-0.5 flex-shrink-0 text-amber-300" aria-hidden="true" />
+      <div className="min-w-0 flex-1 basis-56 space-y-0.5">
+        <p className="wrap-anywhere text-sm font-medium text-amber-300">{title}</p>
+        {children}
+      </div>
+      {action}
+    </div>
+  );
+}
 
 /** Why a connected agent is not getting its work done, and the one thing to do: the same on every agent's Overview and in setup. */
 export function AgentTroubleNotice({ trouble, name, canFix }: { trouble: AgentTrouble; name: string; canFix: boolean }) {
   const account = isAccountTrouble(trouble);
   const action = canFix ? troubleAction(trouble) : null;
   return (
-    <div role="status" className="flex flex-wrap items-start gap-3 rounded-xl bg-amber-500/[0.14] px-4 py-3">
-      <AlertTriangle size={16} className="mt-0.5 flex-shrink-0 text-amber-300" aria-hidden="true" />
-      <div className="min-w-0 flex-1 basis-56 space-y-0.5">
-        <p className="text-sm font-medium text-amber-300">{account ? `${name} can’t answer right now.` : `${name}’s jobs are failing.`}</p>
-        <p className="text-sm text-zinc-200">{troubleLine(trouble)} {troubleFix(trouble, canFix)}</p>
-        {!account && trouble.detail && <p className="wrap-anywhere text-xs text-zinc-400">Latest: {trouble.detail}</p>}
-      </div>
-      {action && (
-        <Button size="sm" variant="secondary" href={action.href} className="max-sm:ml-7"
-          {...(action.external ? { target: '_blank', rel: 'noreferrer' } : {})}>{action.label}</Button>
-      )}
+    <Notice title={account ? `${name} can’t answer right now.` : `${name}’s jobs are failing.`} action={action && (
+      <Button size="sm" variant="secondary" href={action.href} className="max-sm:ml-7"
+        {...(action.external ? { target: '_blank', rel: 'noreferrer' } : {})}>{action.label}</Button>
+    )}>
+      <p className="text-sm text-zinc-200">{troubleLine(trouble)} {troubleFix(trouble, canFix)}</p>
+      {!account && trouble.detail && <p className="wrap-anywhere text-xs text-zinc-400">Latest: {trouble.detail}</p>}
+    </Notice>
+  );
+}
+
+/** The chat bots an agent answers in that stopped receiving messages, each with its reason and fix. Nothing while they all work. */
+export function ChatBotNotices({ agentId, owner, className = '' }: { agentId: string; owner: boolean; className?: string }) {
+  const bots = useChatTroubles().filter((bot) => bot.agent_ids.includes(agentId));
+  if (bots.length === 0) return null;
+  return (
+    <div className={`space-y-3 ${className}`}>
+      {bots.map((bot) => (
+        <Notice key={bot.connection_id} title={`${chatBotName(bot)} isn’t receiving messages.`} action={owner && (
+          <Button size="sm" variant="secondary" href={aiHomeHref('setup', {}, 'chat-connections')} className="max-sm:ml-7">Open chat apps</Button>
+        )}>
+          <p className="text-sm text-zinc-200">{chatProblemLine(bot.problem, bot.provider, bot.provider_label)} {chatProblemFix(bot.problem, bot.provider, owner)}</p>
+        </Notice>
+      ))}
     </div>
   );
 }

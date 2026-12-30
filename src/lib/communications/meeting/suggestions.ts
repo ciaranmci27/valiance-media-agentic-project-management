@@ -21,6 +21,7 @@ import { z } from 'zod';
 import { comms } from '../db';
 import { InboxError, loadTriageableThread, many, markThreadHandled, one, undoThreadHandled, type InboxContext } from '../inbox-service';
 import { acceptPlanItem } from '../inbox-plans';
+import { planViewer, shownRows } from '../plan-permissions';
 import type { MeetingAddAllResult, MeetingDismissResult, MeetingDismissUndo } from '../inbox-types';
 
 type Row = Record<string, unknown>;
@@ -52,8 +53,9 @@ async function waitingItems(ctx: InboxContext, threadId: string): Promise<{ id: 
   if (!newest.size) return [];
   const order = new Map([...newest.values()].sort((a, b) => a.created_at.localeCompare(b.created_at)).map((plan, index) => [plan.id, index]));
   const items = await many<{ id: string; plan_id: string; position: number; type: string; payload: Row }>(comms(ctx.service).from('plan_items')
-    .select('id, plan_id, position, type, payload').in('plan_id', [...order.keys()]).eq('state', 'pending'));
-  return items.sort((a, b) => (order.get(a.plan_id)! - order.get(b.plan_id)!) || a.position - b.position);
+    .select('id, plan_id, position, type, state, project_id, task_id, payload').in('plan_id', [...order.keys()]).eq('state', 'pending'));
+  // As the thread lists them: only what this person may use.
+  return (await shownRows(ctx.service, await planViewer(ctx), items)).sort((a, b) => (order.get(a.plan_id)! - order.get(b.plan_id)!) || a.position - b.position);
 }
 
 /** What a suggestion is, in a few words, for a failure line. */

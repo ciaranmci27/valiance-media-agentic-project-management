@@ -1,9 +1,10 @@
 'use client';
 
-import { memo, useId, useMemo, useState } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Lock, Pencil, Play, Trash2 } from 'lucide-react';
 import { Avatar } from '@/components/ui/Avatar';
 import { Button } from '@/components/ui/Button';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { IconButton } from '@/components/ui/IconButton';
 import { Pill, type PillTone } from '@/components/ui/Pill';
 import { DateInput } from '@/components/ui/inputs/DateInput';
@@ -87,12 +88,47 @@ function pillsOf(entry: TimeEntry, { billing, hasTypes }: Pick<SessionListProps,
   ];
 }
 
+const rowId = (id: string) => `session-${id}`;
+
+/**
+ * Focus after a session goes: to the one after it, else before it, else to the
+ * control before the list. A deleted one leaves only when the server answers.
+ */
+function useFocusAfter(entries: TimeEntry[]) {
+  const list = useRef<HTMLElement>(null);
+  const leaving = useRef<{ row: HTMLElement; next: HTMLElement[] } | null>(null);
+  const settle = () => {
+    const gone = leaving.current;
+    if (!gone || gone.row.isConnected) return;
+    leaving.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    gone.next.find((node) => node.isConnected)?.focus();
+  };
+  useEffect(settle, [entries]);
+  // The last one takes the list with it.
+  useEffect(() => settle, []);
+  /** Say who is about to go; null when it stays after all. */
+  const leave = (id: string | null) => {
+    const row = id && document.getElementById(rowId(id));
+    if (!row || !list.current) {
+      leaving.current = null;
+      return;
+    }
+    const rows = [...list.current.querySelectorAll<HTMLElement>('[id^="session-"]')];
+    const at = rows.indexOf(row);
+    const above = [...document.querySelectorAll('button')].filter((one) => one.offsetParent && list.current!.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_PRECEDING);
+    leaving.current = { row, next: [...rows.slice(at + 1), ...rows.slice(0, at).reverse(), ...above.slice(-1)] };
+  };
+  return { list, leave };
+}
+
 /** Finished sessions, a line each, by day. Apart from the timer, so nothing here renders while it ticks. */
 export const SessionList = memo(function SessionList(props: SessionListProps) {
   const zone = appTimeZone();
   const [editingId, setEditingId] = useState<string | null>(null);
   // Left the editor: its row comes back open, as it was.
   const [editedId, setEditedId] = useState<string | null>(null);
+  const { list: region, leave } = useFocusAfter(props.entries);
   const days = useMemo(() => {
     const groups = new Map<string, TimeEntry[]>();
     for (const entry of [...props.entries].sort((a, b) => Date.parse(b.start_time) - Date.parse(a.start_time))) {
@@ -104,7 +140,7 @@ export const SessionList = memo(function SessionList(props: SessionListProps) {
   const columns = props.entries.some((entry) => pillsOf(entry, props).length > 0) ? COLUMNS_WITH_STATUS : COLUMNS;
 
   return (
-    <section className="@container glass-card divide-y divide-white/[0.06] overflow-hidden rounded-xl" aria-label="Sessions">
+    <section ref={region} className="@container glass-card divide-y divide-white/[0.06] overflow-hidden rounded-xl" aria-label="Sessions">
       <TimeTotals totals={props.totals} className="flex bg-white/[0.025] px-4 py-2.5 sm:hidden" />
       {days.map(([day, list]) => (
         <div key={day} className="@2xl:flex">
@@ -115,7 +151,7 @@ export const SessionList = memo(function SessionList(props: SessionListProps) {
           <div className="min-w-0 flex-1 divide-y divide-white/[0.05]">
             {list.map((entry) => (editingId === entry.id
               ? <SessionEditor key={entry.id} {...props} entry={entry} onClose={() => { setEditingId(null); setEditedId(entry.id); }} />
-              : <SessionRow key={entry.id} {...props} columns={columns} startsOpen={editedId === entry.id} entry={entry} onEdit={() => setEditingId(entry.id)} />))}
+              : <SessionRow key={entry.id} {...props} columns={columns} startsOpen={editedId === entry.id} entry={entry} onEdit={() => setEditingId(entry.id)} onLeave={leave} />))}
           </div>
         </div>
       ))}
@@ -126,12 +162,17 @@ export const SessionList = memo(function SessionList(props: SessionListProps) {
 const rightsOf = (entry: TimeEntry, { viewer, team }: Pick<SessionListProps, 'viewer' | 'team'>) =>
   entryRights(entry, { ...viewer, ownerRole: team.find((member) => member.id === entry.member_id)?.role });
 
-function SessionRow({ entry, columns, startsOpen, onEdit, ...props }: SessionListProps & { entry: TimeEntry; columns: string; startsOpen: boolean; onEdit: () => void }) {
+function SessionRow({ entry, columns, startsOpen, onEdit, onLeave, ...props }: SessionListProps & {
+  entry: TimeEntry; columns: string; startsOpen: boolean; onEdit: () => void;
+  /** It is about to go, or null: it stays. */
+  onLeave: (id: string | null) => void;
+}) {
   const { deleteTimeEntry, updateTimeEntry, resumeStoppedTimer, unsavedTime, retryTimeEntry, discardTimeEntry } = useApp();
   const undoTrash = useUndoTrash();
   const money = useMoney();
   const detailsId = useId();
   const [open, setOpen] = useState(startsOpen);
+  const [asking, setAsking] = useState<'trash' | 'discard' | null>(null);
   const zone = appTimeZone();
   const member = props.team.find((one) => one.id === entry.member_id);
   const rights = rightsOf(entry, props);
@@ -151,16 +192,23 @@ function SessionRow({ entry, columns, startsOpen, onEdit, ...props }: SessionLis
   const canChange = rights.notes && !unsaved;
   const resumes = entry.id === props.resumableId && rights.time && !unsaved;
 
-  // Acts at once with Undo (DESIGN.md Rule 6).
+  // Time asks before it goes, and still leaves an Undo (DESIGN.md Rule 6).
+  const what = `${formatHM(getWorkedHours(entry))} on ${formatCalendarDay(dateOf(entry.start_time, zone), { weekday: true })}, ${times}${entry.member_id === props.viewer.memberId ? '' : `, by ${member?.name || 'Unknown'}`}.`;
   const remove = async () => {
+    onLeave(entry.id);
     if (await deleteTimeEntry(entry.id)) undoTrash('project_time_entries', entry.id, { message: 'Time entry moved to Trash' });
+    else onLeave(null);
+  };
+  const discard = () => {
+    onLeave(entry.id);
+    discardTimeEntry(entry.id);
   };
 
   return (
     <div className={`transition-colors ${open ? 'bg-white/[0.03]' : 'hover:bg-white/[0.02]'}`}>
       <div className="relative">
         <button
-          type="button" aria-expanded={open} aria-controls={open ? detailsId : undefined} onClick={() => setOpen(!open)}
+          id={rowId(entry.id)} type="button" aria-expanded={open} aria-controls={open ? detailsId : undefined} onClick={() => setOpen(!open)}
           className="flex w-full items-start gap-3 py-3 pl-4 pr-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500"
         >
           <span className={`flex min-w-0 flex-1 items-start gap-3 @2xl:gap-4 ${columns}`}>
@@ -197,7 +245,7 @@ function SessionRow({ entry, columns, startsOpen, onEdit, ...props }: SessionLis
         <p className={`flex flex-wrap items-center gap-x-2 gap-y-1 pb-3 pr-3 text-xs text-red-300 ${indent}`} role="alert">
           Not saved: {unsaved.reason}
           <Button size="sm" variant="secondary" onClick={() => retryTimeEntry(entry.id)}>Try again</Button>
-          <Button size="sm" variant="ghost" onClick={() => discardTimeEntry(entry.id)}>Discard</Button>
+          <Button size="sm" variant="ghost" onClick={() => setAsking('discard')}>Discard</Button>
         </p>
       )}
       {open && (
@@ -212,13 +260,21 @@ function SessionRow({ entry, columns, startsOpen, onEdit, ...props }: SessionLis
             {rights.lock && <span className="inline-flex items-center gap-1"><Lock size={11} aria-hidden="true" />{rights.lock}</span>}
             {canChange && (
               <div className="ml-auto flex items-center gap-1.5">
-                {rights.remove && <IconButton size="sm" tone="danger" icon={<Trash2 />} label="Move to Trash" onClick={() => void remove()} />}
+                {rights.remove && <IconButton size="sm" tone="danger" icon={<Trash2 />} label="Move to Trash" onClick={() => setAsking('trash')} />}
                 {resumes && <Button size="sm" variant="secondary" className="@2xl:hidden" icon={<Play size={12} aria-hidden="true" />} onClick={() => resumeStoppedTimer(entry.id)}>Resume</Button>}
                 <Button size="sm" variant="secondary" icon={<Pencil size={12} aria-hidden="true" />} onClick={onEdit}>Edit</Button>
               </div>
             )}
           </div>
         </div>
+      )}
+      {asking && (
+        <ConfirmDialog
+          isOpen trash={asking === 'trash'} onClose={() => setAsking(null)} onConfirm={asking === 'trash' ? () => void remove() : discard}
+          title={asking === 'trash' ? 'Move this time entry to Trash?' : 'Discard this time entry?'}
+          message={asking === 'trash' ? what : `${what} It was never saved, so this cannot be undone.`}
+          confirmLabel={asking === 'trash' ? undefined : 'Discard'}
+        />
       )}
     </div>
   );

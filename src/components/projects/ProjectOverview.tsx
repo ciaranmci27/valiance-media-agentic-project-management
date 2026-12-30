@@ -1,6 +1,8 @@
 'use client';
 
 import { ProjectDelivery, ProjectRisks } from './ProjectDelivery';
+import { placeInProject } from './project-delivery';
+import { useProjectSectionNames } from '@/components/project-sections/useProjectSectionNames';
 import { projectProgress } from '@/lib/project-metrics';
 import { useMemo, type ReactNode } from 'react';
 import Link from 'next/link';
@@ -68,13 +70,14 @@ function shortDate(value: string): string {
 
 const ROW_CLASS = 'w-[calc(100%+1.25rem)] flex items-center gap-3 px-2.5 py-2 -mx-2.5 rounded-lg text-left hover:bg-white/[0.04] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500';
 
-/** One line in an Overview list: icon, title, a muted detail, and an end slot. */
-function RowBody({ icon, title, detail, end }: { icon: ReactNode; title: string; detail?: ReactNode; end?: ReactNode }) {
+/** One line in an Overview list: icon, title, where it sits (never cut), a muted detail, and an end slot. */
+function RowBody({ icon, title, place, detail, end }: { icon: ReactNode; title: string; place?: string; detail?: ReactNode; end?: ReactNode }) {
   return (
     <>
       <span className="flex-shrink-0 text-zinc-500" aria-hidden="true">{icon}</span>
       <span className="min-w-0 flex-1">
         <span className="block text-sm text-zinc-200 truncate">{title}</span>
+        {place && <span className="block break-words text-xs text-zinc-400">{place}</span>}
         {detail && <span className="block text-xs text-zinc-500 truncate">{detail}</span>}
       </span>
       {end && <span className="flex-shrink-0 flex items-center gap-2">{end}</span>}
@@ -107,6 +110,7 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
   const { weekStart: firstDayOfWeek } = useRegion();
   const project = getProject(projectId);
   const tasks = getTasksByProject(projectId);
+  const sections = useProjectSectionNames();
   const reminderOwners = useReminderOwnerChoices(projectId);
 
   // ── Needs you ──
@@ -339,6 +343,7 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
                     <RowBody
                       icon={<CircleDot size={15} />}
                       title={task.title}
+                      place={placeInProject(task, sections, tasks)}
                       detail={next ? (
                         <>
                           Next: {next.title}

@@ -318,6 +318,49 @@ async function time(page: Page) {
   await row('Webinars and contacts').click();
   await list.getByText('On invoice INV-101').waitFor();
   assert.equal(await list.getByRole('button', { name: 'Move to Trash' }).count(), 0, 'Invoiced time cannot be deleted');
+  // Deleting time asks first and names what goes; the answer leaves focus where the person was.
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') || document.activeElement?.textContent || '');
+  const count = async () => (await writes(page)).length;
+  const asks = page.getByRole('dialog', { name: 'Move this time entry to Trash?' });
+  await at('hours&people');
+  await row('Faster lookups across all clients').click();
+  const before = await count();
+  await list.getByRole('button', { name: 'Move to Trash' }).click();
+  await asks.getByText('7h on Wed, Dec 23, 11:00 AM to 6:00 PM.').waitFor();
+  await capture(page, 'time-trash');
+  await asks.getByRole('button', { name: 'Cancel' }).click();
+  await asks.waitFor({ state: 'detached' });
+  assert.equal(await count(), before, 'Cancel deletes nothing');
+  assert.equal(await focused(), 'Move to Trash', 'Cancel goes back to the button');
+  await page.keyboard.press('Enter');
+  await asks.getByRole('button', { name: 'Move to Trash' }).click();
+  await row('Faster lookups across all clients').waitFor({ state: 'detached' });
+  assert.deepEqual(await last(), { what: 'trash', body: { id: 't3' } });
+  await page.getByRole('button', { name: 'Undo' }).waitFor();
+  assert.match(await focused(), /Planning call for the new year/, 'Focus goes to the session after it');
+  await row('Checked the staff list').click();
+  await list.getByRole('button', { name: 'Move to Trash' }).click();
+  await asks.getByText('1h on Thu, Dec 24, 9:00 AM to 10:00 AM, by Sam.').waitFor();
+  // The only one the search found: with the list gone, focus goes to the control before it.
+  await at('hours');
+  await page.getByRole('searchbox', { name: 'Search sessions' }).fill('Faster lookups across');
+  await row('Faster lookups across all clients').click();
+  await list.getByRole('button', { name: 'Move to Trash' }).click();
+  await asks.getByRole('button', { name: 'Move to Trash' }).click();
+  await page.getByText('No sessions match.').waitFor();
+  assert.equal(await focused(), 'Add time');
+  // Time that was never saved is nowhere else, so letting it go asks too, without a promise to restore it.
+  await at('hours&unsaved');
+  await list.getByRole('button', { name: 'Discard' }).click();
+  const discards = page.getByRole('dialog', { name: 'Discard this time entry?' });
+  await discards.getByText('1h 15m on Tue, Dec 22, 2:00 PM to 3:15 PM. It was never saved, so this cannot be undone.').waitFor();
+  assert.equal(await discards.getByText(/Trash/).count(), 0);
+  await capture(page, 'time-discard');
+  assert.equal(await count(), 0);
+  await discards.getByRole('button', { name: 'Discard' }).click();
+  await row('Planning call for the new year').waitFor({ state: 'detached' });
+  assert.deepEqual(await last(), { what: 'discard', body: { id: 't4' } });
+  assert.match(await focused(), /Collect the original date/);
   // Before the timer starts: a likely task in one tap, another by search, both sent with the start.
   await at('hours');
   await linkFirst(page, /Create a help chatbot/);
@@ -435,6 +478,68 @@ async function timers(page: Page) {
     await region.getByRole('link', { name: /^Museum tour app/ }).waitFor();
     await region.getByRole('button', { name: '1 other timer running, 1 paused' }).waitFor();
 
+    // Stop brings another timer to the same place: the second half of a double tap goes to nobody, by touch, mouse or keyboard.
+    const middle = async (name: string) => {
+      const box = (await region.getByRole('button', { name, exact: true }).boundingBox())!;
+      return [box.x + box.width / 2, box.y + box.height / 2] as const;
+    };
+    const stops = async () => (await writes(page)).map((write) => `${write.what} ${(write.body as { id: string }).id}`);
+    const touch = await page.context().newCDPSession(page);
+    const twice = {
+      touch: async (name: string) => {
+        const [x, y] = await middle(name);
+        for (let tap = 0; tap < 2; tap += 1) {
+          await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+          await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        }
+        await page.waitForTimeout(100);
+      },
+      mouse: async (name: string) => { const [x, y] = await middle(name); await page.mouse.dblclick(x, y, { delay: 40 }); },
+      keyboard: async (name: string) => {
+        await region.getByRole('button', { name, exact: true }).focus();
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => document.activeElement?.tagName === 'A');
+        await page.keyboard.press('Enter');
+      },
+    };
+    for (const [how, press] of Object.entries(twice)) {
+      region = await at('timers=4');
+      await press('Stop Bakery ordering site');
+      assert.deepEqual(await stops(), ['stop open1'], `${how}: only the timer in the line stops`);
+      assert.equal(new URL(page.url()).pathname, '/timers', `${how}: and the next one does not open its project`);
+      // A moment later the same place is the next timer's.
+      await page.waitForTimeout(600);
+      await region.getByRole('button', { name: /^Stop Clinic intake/ }).click();
+      assert.deepEqual(await stops(), ['stop open1', 'stop open2'], how);
+
+      region = await at('timers=4');
+      await region.getByRole('button', { name: '3 other timers running' }).click();
+      await press('Stop Clinic intake forms and appointment reminders');
+      assert.deepEqual(await stops(), ['stop open2'], `${how}: in the opened list too`);
+      // The rows above did not move, so they answer at once.
+      await region.getByRole('button', { name: 'Pause Bakery ordering site', exact: true }).click();
+      assert.deepEqual(await stops(), ['stop open2', 'pause open1'], how);
+    }
+    // Enter held down on Stop presses once, however long it is held.
+    region = await at('timers=4');
+    await region.getByRole('button', { name: 'Stop Bakery ordering site', exact: true }).focus();
+    await page.keyboard.down('Enter');
+    await page.waitForTimeout(600);
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await page.waitForTimeout(200);
+    assert.equal(new URL(page.url()).pathname, '/timers', 'A held Enter does not open the next project');
+    assert.deepEqual(await stops(), ['stop open1']);
+    // Pausing moves nothing, so another timer can be paused right after.
+    region = await at('timers=4');
+    await region.getByRole('button', { name: '3 other timers running' }).click();
+    for (const name of ['Bakery ordering site', 'Studio rebrand', 'Warehouse labels']) await region.getByRole('button', { name: `Pause ${name}`, exact: true }).click();
+    assert.deepEqual(await stops(), ['pause open1', 'pause open3', 'pause open4']);
+    // Held to one timer with two left running: pausing one brings the other to its place.
+    region = await at('one-timer&timers=2');
+    await twice.mouse('Pause Bakery ordering site');
+    assert.deepEqual(await stops(), ['pause open1']);
+
     // The closed line says when one is likely forgotten.
     region = await at('timers=4&forgotten');
     await region.getByRole('button', { name: '4 other timers running, 1 over 8 hours' }).click();
@@ -462,6 +567,16 @@ async function timers(page: Page) {
     // The line does not change on the Time tab of a project with a timer.
     await page.goto('/projects/p1?tab=time&timers=3', { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: '2 other timers running' }).waitFor();
+  }
+
+  // On the Time tab, Start and Stop share a corner: a double click does one of them.
+  for (const [state, name, wrote] of [['hours', 'Start timer', 'start'], ['hours&running', 'Stop', 'stop']]) {
+    await page.goto('/time?' + state, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name, exact: true }).dblclick();
+    assert.deepEqual((await writes(page)).map((write) => write.what), [wrote], `${name} twice`);
+    await page.waitForTimeout(600);
+    await page.getByRole('button', { name: wrote === 'start' ? 'Stop' : 'Start timer', exact: true }).click();
+    assert.deepEqual((await writes(page)).map((write) => write.what), [wrote, wrote === 'start' ? 'stop' : 'start'], 'A moment later the other one works');
   }
 
   // The Time tab says that starting pauses the other one only when it will.

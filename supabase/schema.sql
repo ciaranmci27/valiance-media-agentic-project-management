@@ -53488,7 +53488,8 @@ BEGIN
         clock := clock + (plan.trigger_amount - balance) / pace;
         balance := plan.trigger_amount;
       END IF;
-      EXIT WHEN clock > stop_on - today OR listed >= 400;
+      -- Rounded like the day itself: a pace with no exact decimals must not push the last day out.
+      EXIT WHEN round(clock, 6) > stop_on - today OR listed >= 400;
       d := today + ceil(round(clock, 6))::integer;
       allowed := CASE mode WHEN 'amount' THEN LEAST(balance, plan.cap_value)
                            WHEN 'hours' THEN LEAST(balance, COALESCE(plan.cap_value * rate, balance)) ELSE balance END;
@@ -53941,3 +53942,122 @@ GRANT EXECUTE ON FUNCTION pm.inbox_body_search(uuid[], text) TO service_role;
 CREATE OR REPLACE TRIGGER runtime_wake_notify AFTER INSERT ON pm.event_feed
   FOR EACH ROW WHEN (NEW.event_type IN ('chat.message','chat.stop','question.answered','question.cancelled','task.assigned','inbox.requested'))
   EXECUTE FUNCTION pm.runtime_wake_notify();
+
+-- ============================================================
+-- CHAT BOT HEALTH (20261229202855_chat_bot_health.sql)
+-- ============================================================
+-- Chat bot health: a connected chat bot that stops receiving messages is
+-- noticed and told once, instead of going quiet without a word.
+--
+-- 1. pm.chat_connection_health: what the last check of each connection found.
+--    A problem is only told (told_at) once a second check finds it too.
+-- 2. pm.chat_connection_people(): who talks to their assistant through a
+--    personal bot, so its trouble reaches them and nobody else.
+-- 3. pm.chat_health_kick(), every 15 minutes from pg_cron: asks the app to
+--    check its chat bots (POST /api/internal/chat/health, with the app's
+--    scheduler secret, as unanswered chat).
+--
+-- Additive and safe to run twice. The previous release's code never reads or
+-- writes any of it, and has no such address: its answer is ignored.
+
+-- -- What the last check found --------------------------------------------
+CREATE TABLE IF NOT EXISTS pm.chat_connection_health (
+  connection_id uuid PRIMARY KEY REFERENCES pm.chat_connections(id) ON DELETE CASCADE,
+  -- The app's own word for it (lib/agent-trouble.ts), never what a provider answered.
+  problem text CHECK (problem ~ '^[a-z_]{1,40}$'),
+  since timestamptz,
+  told_at timestamptz,
+  checked_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT chat_connection_health_outage CHECK (
+    (problem IS NULL) = (since IS NULL) AND (told_at IS NULL OR problem IS NOT NULL)
+  )
+);
+
+COMMENT ON TABLE pm.chat_connection_health IS
+  'The last check of each chat connection: the problem that stops it receiving messages (null when none), since when, and when people were told (null until a second check found it too). Server only.';
+
+ALTER TABLE pm.chat_connection_health ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON pm.chat_connection_health FROM PUBLIC, anon, authenticated;
+GRANT ALL ON pm.chat_connection_health TO service_role;
+
+-- -- Who a personal bot serves ---------------------------------------------
+-- Active people with a verified linked account who wrote to this bot, each
+-- with the assistant that answers them (the one findPersonalAgent picks).
+CREATE OR REPLACE FUNCTION pm.chat_connection_people(p_connection_id uuid)
+RETURNS TABLE (member_id uuid, agent_id uuid)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pm
+AS $$
+  SELECT DISTINCT ON (person.id) person.id, agent.id
+  FROM pm.chat_connections c
+  JOIN pm.member_identities i ON i.provider = c.provider AND i.verified_at IS NOT NULL
+    AND i.workspace_id IS NOT DISTINCT FROM CASE WHEN c.provider = 'slack' THEN c.external_workspace_id END
+  JOIN pm.team_members person ON person.id = i.member_id
+    AND person.role <> 'agent' AND coalesce(person.status, 'active') = 'active'
+  JOIN pm.team_members agent ON agent.delegate_of = person.id AND agent.role = 'agent'
+  WHERE c.id = p_connection_id AND c.kind = 'personal'
+    AND i.external_id IN (
+      SELECT m.external_user_id FROM pm.chat_messages m
+      WHERE m.connection_id = c.id AND m.direction = 'inbound' AND m.external_user_id IS NOT NULL
+    )
+  ORDER BY person.id, (agent.assistant_template IS NOT DISTINCT FROM 'personal-assistant') DESC, agent.created_at, agent.id;
+$$;
+
+COMMENT ON FUNCTION pm.chat_connection_people(uuid) IS
+  'The people who reach their assistant through a personal chat connection, each with that assistant. Service role only.';
+
+REVOKE ALL ON FUNCTION pm.chat_connection_people(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION pm.chat_connection_people(uuid) TO service_role;
+
+-- -- The check, every 15 minutes -------------------------------------------
+-- Nothing while the AI agents module is off or no chat app is connected and
+-- on. Returns the pg_net request id, or null.
+CREATE OR REPLACE FUNCTION pm.chat_health_kick()
+RETURNS bigint
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pm
+AS $$
+DECLARE
+  app_url text;
+  secret text;
+BEGIN
+  IF NOT pm.module_enabled('agents')
+     OR NOT EXISTS (SELECT 1 FROM pm.chat_connections c WHERE c.enabled AND c.provider <> 'app') THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT decrypted_secret INTO app_url FROM vault.decrypted_secrets WHERE name = 'pm_webhook_scheduler_url';
+  SELECT decrypted_secret INTO secret FROM vault.decrypted_secrets WHERE name = 'pm_webhook_scheduler_secret';
+  IF app_url IS NULL OR secret IS NULL THEN
+    RAISE NOTICE 'webhook_scheduler_url or webhook_scheduler_secret is missing from Vault; chat bots are not checked until the app sets up its scheduler';
+    RETURN NULL;
+  END IF;
+
+  RETURN net.http_post(
+    url := rtrim(app_url, '/') || '/api/internal/chat/health',
+    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || secret),
+    body := '{"source":"pg_cron"}'::jsonb,
+    timeout_milliseconds := 60000
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION pm.chat_health_kick() FROM PUBLIC, anon, authenticated, service_role;
+
+-- Supabase only: skipped where pg_cron or pg_net is unavailable (PGlite).
+-- Re-running cron.schedule updates the job in place.
+DO $do$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'pg_cron')
+     AND EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'pg_net') THEN
+    CREATE EXTENSION IF NOT EXISTS pg_cron;
+    CREATE EXTENSION IF NOT EXISTS pg_net;
+    PERFORM cron.schedule('pm-chat-health', '4-59/15 * * * *', $job$SELECT pm.chat_health_kick();$job$);
+  ELSE
+    RAISE NOTICE 'pg_cron or pg_net is unavailable here; chat bots will not be checked';
+  END IF;
+END;
+$do$;

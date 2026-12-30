@@ -12,6 +12,7 @@ import { apiKeyAllows, sanitizeTimeEntryForAccess } from '@/lib/api/access';
 import { enforceCopiesLimit } from '@/lib/api/agent-copies';
 import { keepOneRunning, newTimeWorkType, OTHERS_TIME_MESSAGE, pausedTimers, timeReach } from '@/lib/api/time-entries';
 import { momentIn } from '@/lib/time-zone';
+import { isKnownTimeZone } from '@/lib/schemas/profile';
 
 // POST body: either a manual entry (start_time + end_time) or a timer start (neither)
 const postSchema = z.union([createTimeEntrySchema, startTimerSchema]);
@@ -135,6 +136,8 @@ export const POST = withApi(async ({ supabase, params, body, apiKeyId, teamMembe
 
   // Resolve timezone: explicit request field → user's stored preference → no conversion
   let timezone = 'timezone' in entry ? (entry as any).timezone as string | undefined : undefined;
+  // Reading the times in a zone nobody knows is a server error: say what is wrong instead.
+  if (timezone && !isKnownTimeZone(timezone)) throw badRequest('timezone must be an IANA time zone such as America/Phoenix', { reason: 'unknown_timezone' });
   if (!timezone && teamMemberId) {
     const { data: member } = await supabase
       .from('team_members')

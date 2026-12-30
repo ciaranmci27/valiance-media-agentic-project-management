@@ -118,6 +118,9 @@ export function sparkleFindings(source: string): { line: number; text: string }[
   return out;
 }
 
+/** The one Trash move that asks first (DESIGN.md Rule 6): a time entry, owner 2026-12-29. */
+const TRASH_CONFIRM_OK = new Set(['src/components/time/SessionList.tsx']);
+
 /** The shared pieces that own the one uppercase label: GroupLabel and the Select's group headers. */
 const EYEBROW_OK = new Set(['src/components/ui/GroupLabel.tsx', 'src/components/ui/inputs/Select.tsx']);
 
@@ -261,7 +264,7 @@ export function scanSource(file: string, source: string): Finding[] {
     if (!inUi && tag.name === 'input' && !NOT_A_FIELD.has(stringAttr(tag.attrs, 'type') ?? '')) add('field-height', tag.line, '<input>');
     if (SIZED_FIELD.test(tag.name) && stringAttr(tag.attrs, 'size') === 'sm') add('field-height', tag.line, `<${tag.name} size="sm">`);
     if (!inUi && FIELD_TAG.test(tag.name) && FIELD_OWN_HEIGHT.test(stringAttr(tag.attrs, 'inputClassName') ?? '')) add('field-height', tag.line, `<${tag.name} inputClassName=`);
-    if (tag.name === 'ConfirmDialog' && /(?:^|\s)trash(?=[\s/=]|$)/.test(tag.attrs)) add('trash-confirm', tag.line, '<ConfirmDialog trash');
+    if (!TRASH_CONFIRM_OK.has(file) && tag.name === 'ConfirmDialog' && /(?:^|\s)trash(?=[\s/=]|$)/.test(tag.attrs)) add('trash-confirm', tag.line, '<ConfirmDialog trash');
     if (tag.name === 'Modal' || tag.name === 'ConfirmDialog') {
       const title = stringAttr(tag.attrs, 'title');
       if (title && isTitleCase(title)) add('title-case-dialog', tag.line, `${tag.name} title="${title}"`);

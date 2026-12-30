@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { API_ENDPOINT_PERMISSIONS } from '@/lib/access-control';
 import { deliverySchema } from '@/lib/schemas/projects';
-import { portalSectionOrder } from '@/lib/schemas/portal';
+import { portalSectionOrder, upsertPortalSettingsSchema } from '@/lib/schemas/portal';
 import { calendarDate } from '@/lib/schemas/shared';
 import { idempotencyKeyInput, routeTool, type PmTool } from '../core';
 import { atLeastOne, id, limit, page } from './shared';
@@ -11,6 +11,11 @@ const BRIEF_SECTION = z.enum(['overview', 'rules', 'decisions', 'links', 'glossa
 const GOAL_STATUS = z.enum(['active', 'achieved', 'paused', 'abandoned']);
 const PORTAL_UPDATE_TYPE = z.enum(['general', 'milestone', 'deliverable', 'note']);
 const ENTITY_TYPE = z.enum(['project', 'lead', 'contact']);
+
+/** The client's budget emails, as the Communication tab sets them. */
+const budgetEmails = upsertPortalSettingsSchema.pick({
+  alert_mode: true, notification_thresholds: true, dollar_interval: true, require_alert_approval: true, rearm_thresholds_on_budget_change: true,
+}).shape;
 
 /** Portal settings without what lets a client in (the link token and the PIN): those never pass through a tool. */
 function portalSettingsView(data: unknown): unknown {
@@ -305,7 +310,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
     name: 'update_portal_settings',
     lead: "Change a project's client portal settings.",
     progressLabel: 'Updating portal settings',
-    detail: 'enabled, welcome_message, accent_color, the show_* switches (show_credentials lets the client send you logins) and section_order (all six switch names, top to bottom: one left out is not shown). The PIN is set in the app or over REST, never through a tool. What a client sees changes at once.',
+    detail: 'enabled, welcome_message, accent_color, the show_* switches (show_credentials lets the client send you logins), section_order (all six switch names, top to bottom: one left out is not shown) and the budget emails: alert_mode percentage (at each of notification_thresholds), dollar_interval (every dollar_interval dollars tracked) or none; require_alert_approval false sends them to the client with nobody asked; rearm_thresholds_on_budget_change sends them again after a new budget. The PIN is set in the app or over REST, never through a tool. What a client sees changes at once.',
     input: z.object({
       project_id: id('project_id'),
       enabled: z.boolean().optional(),
@@ -318,6 +323,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
       show_credentials: z.boolean().optional(),
       show_invoices: z.boolean().optional(),
       section_order: portalSectionOrder.optional(),
+      ...budgetEmails,
     }).strict().refine((value) => Object.keys(value).length > 1, 'Send something to change'),
     permission: 'portal.manage',
     method: 'PUT',

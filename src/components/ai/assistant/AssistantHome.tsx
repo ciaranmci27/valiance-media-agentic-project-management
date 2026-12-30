@@ -4,7 +4,7 @@ import { Activity, lazy, Suspense, useEffect, useState, type ReactNode } from 'r
 import Link from 'next/link';
 import { AlertTriangle, ChevronRight, Mail, Loader2, PauseCircle } from 'lucide-react';
 import { AgentNav } from '@/components/agent/AgentPage';
-import { AgentTroubleNotice } from '@/components/agent/AgentTroubleNotice';
+import { AgentTroubleNotice, ChatBotNotices } from '@/components/agent/AgentTroubleNotice';
 import { AssistantActivityBand } from '@/components/assistant/AssistantActivityBand';
 import { AssistantAbilities } from '@/components/assistant/AssistantSettingsCard';
 import { saveMyAssistant } from '@/components/assistant/assistant-api';
@@ -193,6 +193,7 @@ export function AssistantHome({ view, assistant, tools, checking, management, ..
         status={<>
           {working && !isAccountTrouble(trouble) && <p className="text-base font-medium text-white wrap-anywhere">{assistant.name} is ready. Message it any time.</p>}
           {working && trouble && <AgentTroubleNotice trouble={trouble} name={assistant.name} canFix={isOwner} />}
+          {working && <ChatBotNotices agentId={assistant.id} owner={isOwner} />}
           {working && sorting && <p className="text-sm text-zinc-300">{sortingFor(assistant).summary}</p>}
           <StatusLines assistant={assistant} isOwner={isOwner} manageBudgets={manageBudgets} />
         </>}

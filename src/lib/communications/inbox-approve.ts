@@ -12,11 +12,12 @@ import { afterResponseOrNow } from '@/lib/api/after-response';
 import { ApiError } from '@/lib/api/errors';
 import { comms } from './db';
 import { isMissingSchema } from './inbox-handlers';
-import { actorOf, inboxErrors } from './inbox-plans';
+import { actorOf, hiddenLines, inboxErrors } from './inbox-plans';
 import { assertId, handledUndoSchema, InboxError, inboxReaches, loadTriageableThread, many, markThreadHandled, PLAN_ITEM_VIEW_COLUMNS, presentPlanItems, undoThreadHandled, type InboxContext } from './inbox-service';
 import type { ApprovePlanResult, ApprovePlanUndo, StartedWork } from './inbox-types';
 import type { approvePlanSchema } from './plan-schemas';
-import { backToWaiting, conversationItems, decisionHolds, inboxAgentName, loadPlanItem, messagesOfPlans, parentItemOf, resolveAccept, resolveDismiss, settleMessages, startedWork, undoItem, ungroupPieces, waitingPieces, type PlanItemEdits } from './plans';
+import { planViewer, withheldIds } from './plan-permissions';
+import { backToWaiting, conversationItems, decisionHolds, heldForOthers, inboxAgentName, loadPlanItem, messagesOfPlans, parentItemOf, resolveAccept, resolveDismiss, settleMessages, startedWork, undoItem, ungroupPieces, waitingPieces, type PlanItemEdits } from './plans';
 
 type Row = Record<string, unknown>;
 type ApprovePlanBody = z.infer<typeof approvePlanSchema>;
@@ -54,17 +55,21 @@ export async function stillWaiting(ctx: InboxContext, threadId: string): Promise
       return emails('');
     }),
   ]);
+  const waiting = items.filter((item) => item.state === 'pending' || item.state === 'accepting');
+  // As this person sees it: what they are not shown is for others to settle.
+  const hidden = await withheldIds(ctx.service, await planViewer(ctx), waiting);
+  const held = await heldForOthers(ctx.service, waiting.map((item) => ({ ...item, conversation_id: threadId })), hidden);
   let reply = points.length > 0;
   let other = false;
   for (const message of messages) {
     const latest = [...(message.triage ?? [])].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)) || String(b.id).localeCompare(String(a.id)))[0];
     // One the agent has still to read, or one that asks something no plan holds.
     if (message.status === 'new' || message.status === 'receiving') other = true;
-    else if (message.status === 'needs_human' && decisionHolds(latest, items)) other = true;
+    else if (message.status === 'needs_human' && !message.reviewed_at && !held.has(String(message.id)) && decisionHolds(latest, items)) other = true;
     // An older triage owes its reply itself; a plan's are its reply points.
     else if (latest && !latest.plan_id && latest.outcome === 'needs_reply' && message.status === 'handled' && !message.reviewed_at && !message.replied_at) reply = true;
   }
-  return { plan: items.some((item) => item.state === 'pending' || item.state === 'accepting'), reply, other };
+  return { plan: waiting.some((item) => !hidden.has(item.id)), reply, other };
 }
 
 /**
@@ -78,10 +83,12 @@ export async function approvePlan(ctx: InboxContext, threadId: string, body: App
   const thread = await loadTriageableThread(ctx, threadId);
   const actor = actorOf(ctx);
   const edits = new Map<string, PlanItemEdits>(body.items.map((item) => [item.id.toLowerCase(), item.edits ?? {}]));
-  const kept = [...edits.keys()];
-  const left = lower(body.left_out);
-  if (left.some((id) => edits.has(id))) throw new InboxError(422, 'A suggestion is either approved or left out, not both', 'approved_and_left_out');
-  const rows = await itemsOn(ctx, thread.id, [...kept, ...left]);
+  const named = { kept: [...edits.keys()], left: lower(body.left_out) };
+  if (named.left.some((id) => edits.has(id))) throw new InboxError(422, 'A suggestion is either approved or left out, not both', 'approved_and_left_out');
+  const rows = await itemsOn(ctx, thread.id, [...named.kept, ...named.left]);
+  // One that is not this person's to see any more is passed over, unsaid: it waits for whoever may use it.
+  const hidden = await hiddenLines(ctx, thread.id);
+  const [kept, left] = [named.kept, named.left].map((ids) => ids.filter((id) => !hidden.has(id)));
 
   const approved: string[] = [];
   const setAside: string[] = [];
@@ -132,7 +139,7 @@ export async function approvePlan(ctx: InboxContext, threadId: string, body: App
         const stranded = (await waitingPieces(ctx.service, row)).filter((piece) => edits.has(piece.id as string));
         if (stranded.length) await ungroupPieces(ctx.service, stranded);
       }
-      const resolved = await inboxErrors(async () => resolveDismiss(actor, id, await loadPlanItem(ctx.service, id), { leftOut: true }));
+      const resolved = await inboxErrors(async () => resolveDismiss(actor, id, await loadPlanItem(ctx.service, id), { leftOut: true, keepWaiting: hidden }));
       setAside.push(id, ...(resolved.children ?? []).map((child) => child.row.id as string));
     } catch (error) {
       failed.push({ id, error: failure(error) });

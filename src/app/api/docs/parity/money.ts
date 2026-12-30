@@ -71,7 +71,7 @@ export const MONEY_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'PATCH', path: '/api/v1/projects/:id/billing-plan', group: 'Billing Plans', scopes: MANAGE,
-    description: 'Changes the billing plan (Billing > Hours): only the fields sent change. A new hours_trigger without starts_on starts today, so switching drafting on never drafts past dates. A plan drafts nothing on a project that is not active, not billed to a client or not billed by the hour (GET says when drafts are made). every_weeks needs weeks_anchor, reaches_amount and fixed_blocks need trigger_amount, a cap_mode other than none needs cap_value (400 otherwise). Answers the saved plan. MCP: update_billing_plan.',
+    description: 'Changes the billing plan (Billing > Hours): only the fields sent change. A new hours_trigger without starts_on starts today, so switching drafting on never drafts past dates. A plan drafts nothing on a project that is not active, not billed to a client or not billed by the hour (GET says when drafts are made). every_weeks needs weeks_anchor, reaches_amount and fixed_blocks need trigger_amount, a cap_mode other than none needs cap_value (400 otherwise). On a schedule, a cap_mode amount under min_amount is refused (400 cap_under_minimum): nothing would be drafted. Answers the saved plan. MCP: update_billing_plan.',
     params: [projectParam],
     body: [
       { name: 'payment_terms_days', type: 'number', required: false, description: '0-120 days until an invoice is due (0 = on receipt)' },

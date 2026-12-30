@@ -9,6 +9,28 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.152 (2026-12-30)
+
+### Added
+
+- **A chat bot that stops receiving messages says so.** The app checks each connected Telegram, Slack and Discord bot every 15 minutes. When one stops, the people it concerns get one notice, the banner on top, and the reason with its fix on the bot's row and its agents' pages. It all clears by itself once the bot works again.
+- MCP: `update_portal_settings` takes the budget email settings (`alert_mode`, `notification_thresholds`, `dollar_interval`, `require_alert_approval`, `rearm_thresholds_on_budget_change`).
+
+### Changed
+
+- **A plan shows each person only what they may use.** A suggestion that needs a permission you don't have is not shown to you, not counted and not found in search. It waits for a teammate who may use it. API and MCP: such a suggestion answers `404`.
+- A project's Overview says which section each task is in, under Risks and reviews, In progress and Follow-ups.
+- Deleting a time entry asks first, naming its hours and day. You can still undo it.
+- A double tap on Stop no longer stops the next timer, and a double click on Start no longer stops the one it started.
+- Saving a project with a billing or agent setting you may not change is refused and says which one. Before, that part was left out without a word.
+- Upcoming invoices include one due exactly on the last day shown.
+- The API refuses a billing plan whose limit is under its smallest draft, as the app does.
+- API and MCP: `occurrence_note` is kept on a new task too. `POST /projects/setup` names project fields that don't exist, `contact` together with `contact_id` is refused, and an unknown `timezone` on a time entry answers `400`.
+
+### Database
+
+- `20261229202855_chat_bot_health.sql`
+
 ## 2.0.151 (2026-12-29)
 
 ### Added

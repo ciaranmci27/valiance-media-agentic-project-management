@@ -11,6 +11,7 @@ import { isPaused, isRunning, isStalePause } from '@/lib/time-entry-utils';
 import { appTimeZone } from '@/lib/time-zone';
 import type { Project, TimeEntry } from '@/lib/types';
 import { Elapsed, LongTimerLine, runsLong, useNow } from './Elapsed';
+import { useSecondTap } from './second-tap';
 import { StopAtModal } from './StopAtModal';
 
 type OwnTimers = Array<{ timer: TimeEntry; project: Project | undefined }>;
@@ -81,7 +82,7 @@ function othersInWords(others: OwnTimers): string {
  * One timer, always with its controls: the newest that runs, else the newest.
  * With more, a count beside them opens the rest under it; it turns amber when
  * one of those is likely forgotten. The timer in the line stays until it stops
- * or another one starts, so a second tap never lands on a different one.
+ * or another one starts, and one that takes another's place lets a second tap go.
  */
 function TimerList({ timers: own }: { timers: OwnTimers }) {
   const all = own.map(({ timer }) => timer.id);
@@ -101,6 +102,7 @@ function TimerList({ timers: own }: { timers: OwnTimers }) {
   // Stop takes its row away: focus goes to the row now in its place, not to the top of the page.
   const stopped = useRef<{ id: string; at: number } | null>(null);
   const ids = shown.map(({ timer }) => timer.id).join();
+  const secondTap = useSecondTap(ids);
   useEffect(() => {
     if (stopped.current === null) return;
     const { id, at } = stopped.current;
@@ -111,9 +113,10 @@ function TimerList({ timers: own }: { timers: OwnTimers }) {
     rows?.[Math.min(at, rows.length - 1)]?.querySelector('a')?.focus({ preventScroll: true });
   }, [ids]);
   return (
-    <ul ref={list} className="space-y-1">
+    // A held Enter presses once: after Stop it would go on to the row that has focus next.
+    <ul ref={list} className="space-y-1" onKeyDown={(event) => { if (event.repeat && event.key === 'Enter') event.preventDefault(); }}>
       {shown.map(({ timer, project }, i) => (
-        <li key={timer.id}>
+        <li key={timer.id} onClickCapture={(event) => secondTap(timer.id, event)}>
           <TimerControls timer={timer} project={project} onStop={() => { stopped.current = { id: timer.id, at: i }; }}
             more={i === 0 && others.length > 0 && (
               <button

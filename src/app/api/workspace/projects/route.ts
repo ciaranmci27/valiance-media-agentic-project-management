@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 import { accessAllows, requireSessionAccess, sanitizeProjectForAccess } from '@/lib/api/access';
 import { withBillsClient } from '@/lib/api/bills-client';
-import { ApiError } from '@/lib/api/errors';
+import { ApiError, notFound } from '@/lib/api/errors';
 import { patchProject } from '@/lib/supabase/queries';
-import { createProjectFromSession, ProjectCreateError, restrictProjectFields, validateMemberIds } from '@/lib/api/project-create';
+import { createProjectFromSession, ProjectCreateError, projectFieldsFor, validateMemberIds } from '@/lib/api/project-create';
 import { moveToTrash, TRASH_ERROR_STATUS, TrashError } from '@/lib/supabase/trash';
 import { plainDbError } from '@/lib/api/plain-error';
 import { hiddenHomeProjectId, homeProjectError } from '@/lib/api/home-project';
@@ -11,6 +11,12 @@ import { homeProjectFirst } from '@/lib/home-project';
 
 function errorResponse(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
+}
+
+/** An ApiError as these routes answer: its words, and which fields it would not take. */
+function apiErrorResponse(error: ApiError) {
+  const { not_allowed } = (error.details ?? {}) as { not_allowed?: { field: string; needs: string }[] };
+  return NextResponse.json({ error: error.message, ...(not_allowed ? { not_allowed } : {}) }, { status: error.statusCode });
 }
 
 export async function GET() {
@@ -60,6 +66,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ data: await createProjectFromSession(service, access, memberId, body) }, { status: 201 });
   } catch (error) {
     if (error instanceof ProjectCreateError) return errorResponse(error.message, error.status);
+    if (error instanceof ApiError) return apiErrorResponse(error);
     return errorResponse(error instanceof Error ? error.message : 'Failed to create project', 500);
   }
 }
@@ -79,7 +86,6 @@ export async function PATCH(request: Request) {
   }
   if (!accessAllows(access, 'projects.read_all', 'app') && !access.project_ids.includes(body.id)) return errorResponse('Project access denied', 403);
 
-  const updates = restrictProjectFields(body, accessAllows(access, 'billing.manage', 'app'), accessAllows(access, 'agents.manage', 'app'));
   let memberIds: string[] | undefined;
   if ('member_ids' in body) {
     if (!accessAllows(access, 'project_members.manage', 'app')) return errorResponse('Assigning project members is forbidden', 403);
@@ -91,10 +97,17 @@ export async function PATCH(request: Request) {
     }
   }
   try {
+    const updates = await projectFieldsFor(access, body, async () => {
+      const { data, error } = await service.from('projects').select('*').eq('id', body.id).is('deleted_at', null).maybeSingle();
+      if (error) throw error;
+      if (!data) throw notFound('Project');
+      const [project] = await withBillsClient(service, [data as Record<string, unknown>]);
+      return sanitizeProjectForAccess(project, access);
+    });
     const [project] = await withBillsClient(service, [await patchProject(service, body.id, updates, memberIds) as unknown as Record<string, unknown>]);
     return NextResponse.json({ data: sanitizeProjectForAccess(project, access) });
   } catch (error) {
-    if (error instanceof ApiError) return errorResponse(error.message, error.statusCode);
+    if (error instanceof ApiError) return apiErrorResponse(error);
     const home = homeProjectError(error);
     if (home !== error) return errorResponse((home as Error).message, 409);
     // A value the column does not take.

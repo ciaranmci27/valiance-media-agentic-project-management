@@ -57,6 +57,8 @@ export function ReminderRow({ reminder, showContext = false, withinProjectId, va
   const canDelete = reminder.owner_id === teamMemberId || reminder.created_by === teamMemberId || canManageAllTasks(access);
   const owner = reminder.owner_id !== teamMemberId ? getTeamMember(reminder.owner_id) : undefined;
   const task = showContext && reminder.task_id ? tasks.find(t => t.id === reminder.task_id) : undefined;
+  // Tasks in different sections often share a title: say which one this is.
+  const taskSection = task?.initiative_id ? sectionNames.get(task.initiative_id) : undefined;
   const project = showContext && reminder.project_id && reminder.project_id !== withinProjectId ? getProject(reminder.project_id) : undefined;
 
   const saveTitle = () => {
@@ -252,6 +254,7 @@ export function ReminderRow({ reminder, showContext = false, withinProjectId, va
                 {project.name}
               </Link>
             )}
+            {taskSection && <span className="min-w-0 wrap-anywhere text-zinc-500">{taskSection}</span>}
             {(owner || pickingOwner) && (canChangeOwner && ownerChoices ? (
               <ReminderOwnerPicker
                 key={pickingOwner ? 'picking' : 'shown'}

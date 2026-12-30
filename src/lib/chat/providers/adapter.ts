@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import type { ChatProblem } from '@/lib/agent-trouble';
 import type { ChatAttachmentKind, ChatConnectionKind } from '../types';
 
 /**
@@ -239,6 +240,15 @@ export interface ChatAdapter {
    * comes back with that bot's id, so the caller refuses it before anything changes at the provider.
    */
   connect(input: { credentials: ChatCredentials; inboundUrl: string; displayName?: string; kind?: ChatConnectionKind; expectedBotId?: string | null }): Promise<ConnectResult>;
+  /**
+   * Whether the provider still sends this bot's messages here (lib/chat/health.ts
+   * asks every 15 minutes): what is wrong, or null when nothing is. A provider
+   * that cannot be reached, is rate limiting or answers anything else says
+   * nothing about the bot: that is a ChatProviderError, never a problem.
+   * inboundPath is where this connection receives (chatInboundPath); heardAt
+   * is its last verified request, in ms.
+   */
+  checkReceiving(credentials: ChatCredentials, input: { inboundPath: string; heardAt: number | null; now: number }): Promise<ChatProblem | null>;
   /** Undoes connect's setup when the connection is removed. Never throws. */
   disconnect(credentials: ChatCredentials): Promise<void>;
   /** A link that opens a chat with the bot, when there is one. */

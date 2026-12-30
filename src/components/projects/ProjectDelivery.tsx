@@ -7,6 +7,7 @@ import { useDemo } from '@/lib/demo-context';
 import { useApp } from '@/lib/store';
 import { formatCalendarDay, formatDateTime } from '@/lib/time-format';
 import type { Project, TeamMember } from '@/lib/types';
+import { useProjectSectionNames } from '@/components/project-sections/useProjectSectionNames';
 import { TaskPanelShell } from '@/components/tasks/TaskPanelShell';
 import { PanelHeader } from '@/components/ui/PanelHeader';
 import { Pill } from '@/components/ui/Pill';
@@ -16,7 +17,7 @@ import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
 import { Select } from '@/components/ui/inputs/Select';
 import { Textarea } from '@/components/ui/inputs/Textarea';
 import { CardAction, RailCard } from './TabLayout';
-import { deliveryChanges, deliveryRows, deliveryValues, projectPeople } from './project-delivery';
+import { deliveryChanges, deliveryRows, deliveryValues, placeInProject, projectPeople } from './project-delivery';
 
 const health = {
   on_track: { label: 'On track', tone: 'good' },
@@ -116,6 +117,7 @@ export function ProjectDelivery({ project, canEdit }: { project: Project; canEdi
 export function ProjectRisks({ projectId, today, onOpenTask }: { projectId: string; today: string; onOpenTask: (id: string) => void }) {
   const { tasks, getTeamMember } = useApp();
   const { teamMemberId } = useAuth();
+  const sections = useProjectSectionNames();
   const [shown, setShown] = useState(5);
   const rows = deliveryRows(tasks, projectId, teamMemberId, today);
   if (!rows.length) return null;
@@ -126,6 +128,7 @@ export function ProjectRisks({ projectId, today, onOpenTask }: { projectId: stri
         {rows.slice(0, shown).map(({ task, overdue, blocked, review, mine }) => {
           const reviewer = task.reviewer_id && getTeamMember(task.reviewer_id);
           const detail = [
+            placeInProject(task, sections, tasks),
             overdue && task.due_date && `Overdue since ${formatCalendarDay(task.due_date)}`,
             blocked && 'Blocked',
             review && (mine ? 'Your review' : reviewer ? `Reviewer · ${reviewer.name}` : 'Needs a reviewer'),

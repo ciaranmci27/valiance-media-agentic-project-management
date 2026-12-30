@@ -132,7 +132,7 @@ const layoutToolbar = renderToStaticMarkup(createElement(TabToolbar, {
 const controls = ['Search tasks', 'Board', 'List by section', 'Filter tasks', 'Add task'].map(text => layoutToolbar.indexOf(text));
 assert.ok(controls.every((offset, index) => offset >= 0 && (!index || offset > controls[index - 1])));
 
-import { deliveryChanges, deliveryRows, deliveryValues, projectPeople } from '../src/components/projects/project-delivery';
+import { deliveryChanges, deliveryRows, deliveryValues, placeInProject, projectPeople } from '../src/components/projects/project-delivery';
 const work = [
   row('review-me', { project_id: 'p', status: 'in_review', reviewer_id: 'me', due_date: '2026-04-01', blocked_by_ids: ['waiting'] }),
   row('waiting', { project_id: 'p', due_date: '2026-04-02' }),
@@ -154,3 +154,11 @@ const original = deliveryValues({ project_brief: 'Launch', delivery_health: null
 assert.deepEqual(deliveryChanges(original, { ...original, lead_id: 'me' }), { lead_id: 'me' });
 assert.deepEqual(deliveryChanges(original, { ...original, project_brief: '  Launch  ' }), {});
 assert.deepEqual(deliveryChanges(original, { ...original, health_note: '  Shipping Friday ' }), { health_note: 'Shipping Friday' });
+// Steps by the same name in sections made from one template: each says its section, then the task it is under.
+const named = new Map([['north', 'North clinic']]);
+const parents = [{ id: 'p', title: 'Welcome page' }];
+assert.equal(placeInProject({ initiative_id: 'north', parent_task_id: null }, named, parents), 'North clinic');
+assert.equal(placeInProject({ initiative_id: 'north', parent_task_id: 'p' }, named, parents), 'North clinic · Welcome page');
+assert.equal(placeInProject({ initiative_id: null, parent_task_id: 'p' }, named, parents), 'Welcome page');
+assert.equal(placeInProject({ initiative_id: null, parent_task_id: null }, named, parents), '', 'A task in no section has no label');
+assert.equal(placeInProject({ initiative_id: 'in-trash', parent_task_id: 'hidden' }, named, parents), '');

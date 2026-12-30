@@ -3,6 +3,7 @@
 import { useMemo } from 'react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
+import { hasPermission } from '@/lib/access-control';
 import { useBrand } from '@/lib/brand/context';
 import { buildInvoiceData, showTaskLinesFor } from '@/lib/invoice-pdf/buildInvoiceData';
 import { InvoicePdfIntegrityError } from '@/lib/invoice-pdf/resolveInvoicePdfBilling';
@@ -20,7 +21,7 @@ export function InvoicePreviewModal({ invoiceId, onClose }: InvoicePreviewModalP
     businessSettings, updateProject, team, getTimeEntriesByProject, tasks,
   } = useApp();
   const brand = useBrand();
-  const { teamMemberId } = useAuth();
+  const { teamMemberId, access } = useAuth();
   const currentMember = team.find(m => m.id === teamMemberId);
   const senderName = currentMember?.name ?? '';
 
@@ -118,7 +119,8 @@ export function InvoicePreviewModal({ invoiceId, onClose }: InvoicePreviewModalP
       invoiceNumber={invoice?.invoice_number ?? ''}
       clientLabel={clientLabel}
       invoiceDate={invoice?.date ?? ''}
-      customizer={{ options, defaults: invoiceDefaults, toggleOption, resetOptions }}
+      // Saved on the project's billing, so only someone who may change it gets the panel.
+      customizer={hasPermission(access, 'billing.manage') ? { options, defaults: invoiceDefaults, toggleOption, resetOptions } : undefined}
     />
   );
 }

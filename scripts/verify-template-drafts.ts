@@ -708,6 +708,18 @@ async function main() {
     check('an unbound agent cannot inherit a pending personal template run', !!unbound?.id && denied.status === 403
       && await count("SELECT count(*)::int AS n FROM pm.tasks WHERE title LIKE '%Ursa%'") === 0
       && (await s.q<Loose>('SELECT status FROM pm.questions WHERE id = $1', [unbound?.question_id]))[0]?.status === 'open', denied.body?.error);
+    // Once it is the approver's own assistant, the run is their own work: the key it was proposed with no longer matters.
+    await s.q("SELECT set_config('pm.delegate_change', 'on', false)");
+    await s.q('UPDATE pm.team_members SET delegate_of = $2 WHERE id = $1', [s.atlas, s.owner]);
+    await s.q("SELECT set_config('pm.delegate_change', '', false)");
+    await s.q('UPDATE pm.task_template_run_drafts SET assistant_key_id = NULL WHERE id = $1', [unbound?.id]);
+    const theirs = await session(approveRoute.POST, 'POST', `/api/workspace/task-templates/drafts/${unbound?.id}/approve`, { draftId: unbound?.id }, {});
+    check('a teammate still cannot approve what somebody else\'s assistant proposed', theirs.status === 403
+      && await count("SELECT count(*)::int AS n FROM pm.tasks WHERE title LIKE '%Ursa%'") === 0, theirs.body?.error);
+    as(LOGINS.owner);
+    const own = await session(approveRoute.POST, 'POST', `/api/workspace/task-templates/drafts/${unbound?.id}/approve`, { draftId: unbound?.id }, {});
+    check('a person approves the run their own assistant proposed, whatever became of its key', own.status < 300
+      && await count("SELECT count(*)::int AS n FROM pm.tasks WHERE title LIKE '%Ursa%' AND deleted_at IS NULL") > 0, own.body?.error);
   } finally {
     await server.close();
     await db.close();

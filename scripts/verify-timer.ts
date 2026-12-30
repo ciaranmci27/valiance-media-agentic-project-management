@@ -24,6 +24,7 @@ import { __outboxEntriesForTests, __resetOutboxForTests, __setOnlineForTests, re
 import { createTime, editTime, keepRefused, mergeTime, overlayTime, refreshedTime, TIME_OUTBOX_KIND, timerWrite, unsavedTime } from '../src/lib/time-writes';
 import { applyTimerAction, clientInternalHours, getWorkedMs, isRunning, runningSince } from '../src/lib/time-entry-utils';
 import { dateOf, editedSegment, editedTimes, timeOf, timeTaskChoices, typedRange } from '../src/components/time/time-form';
+import { movedInto } from '../src/components/time/second-tap';
 import { entryHold, entryRights } from '../src/lib/time-entry-lock';
 import { momentIn } from '../src/lib/time-zone';
 import { sanitizeProjectForAccess } from '../src/lib/api/access';
@@ -69,6 +70,15 @@ function zones() {
     segments: [{ start: '2026-12-10T09:00:00.000Z', end: '2026-12-10T10:00:00.000Z' }, { start: '2026-12-10T11:00:00.000Z', end: '2026-12-10T12:00:00.000Z' }],
   } as TimeEntry;
   assert.deepEqual(editedSegment(broken, 0, { startTime: '09:00', endTime: '11:30' }, 'UTC'), { error: 'This overlaps the stretch after it' });
+}
+
+/** Who a second tap must not press: a timer now where another one was. */
+function secondTaps() {
+  assert.deepEqual(movedInto(['a'], ['b']), ['b'], 'the next one comes to the line');
+  assert.deepEqual(movedInto(['a', 'b', 'c', 'd'], ['a', 'c', 'd']), ['c', 'd'], 'those under the stopped one move up, the one above stays');
+  assert.deepEqual(movedInto(['a', 'b'], ['new', 'a', 'b']), ['new', 'a'], 'a new one at the top moves the rest down');
+  assert.deepEqual(movedInto(['a'], ['a', 'b', 'c']), [], 'opening the list takes nobody\'s place');
+  assert.deepEqual(movedInto([], ['a']), []);
 }
 
 function clocks() {
@@ -205,6 +215,7 @@ function taskChoices() {
 async function main() {
   taskChoices();
   zones();
+  secondTaps();
   clocks();
   rights();
   typeWithoutRates();

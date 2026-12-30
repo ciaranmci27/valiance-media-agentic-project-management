@@ -1,4 +1,4 @@
-/** tsx --tsconfig tsconfig.mcp-test.json scripts/e2e/project-tabs.ts [--static=dir] [--screenshots] [--only=390-dark]
+/** tsx --tsconfig tsconfig.mcp-test.json scripts/e2e/project-tabs.ts [--static=dir] [--screenshots] [--only=390-dark] [--part=places]
  * A project's tabs over the demo's data: their order, old Agents links, its agents on the Overview and
  * each one's setup on its own page, Context under Settings, and Keys. An install's agent settings sit under Settings. No account, no writes. */
 import assert from 'node:assert/strict';
@@ -62,6 +62,29 @@ async function tabs(page: Page) {
   await page.goto(project + '?tab=overview&agents-off');
   await row.waitFor();
   assert.equal(await agents.count(), 0);
+}
+
+/** Steps by the same name say which section they are in, whole at any width; a task in none says nothing more. */
+async function places(page: Page) {
+  const size = page.viewportSize()!;
+  const long = 'Riverside rehabilitation and long-term physiotherapy clinic with Donaudampfschifffahrtsgesellschaftskapitaensmuetze ward';
+  for (const width of size.width === 390 ? [390, 320] : [size.width]) {
+    await page.setViewportSize({ width, height: size.height });
+    await page.goto(project + '?tab=overview&repeats');
+    const lines = (title: string) => page.getByRole('button', { name: new RegExp('^' + title) }).evaluateAll((rows) => rows.map((row) => [...row.querySelectorAll('.text-xs')].map((line) => line.textContent)));
+    await page.getByText('North clinic').first().waitFor();
+    assert.deepEqual((await lines('Collect the opening hours')).map(([line]) => line), [
+      'North clinic · Overdue since Dec 1', 'South clinic · Overdue since Dec 2', `${long} · Overdue since Dec 3`, 'Overdue since Dec 4',
+      'North clinic · Write the welcome page · Overdue since Dec 5',
+    ]);
+    assert.deepEqual((await lines('Write the welcome page')).map((all) => all.slice(0, 2).filter((line) => /clinic|Due/.test(line ?? ''))).sort(), [
+      ['Due Jan 4'], ['North clinic', 'Due Jan 1'], [long, 'Due Jan 3'], ['South clinic', 'Due Jan 2'],
+    ].sort());
+    for (const place of await page.getByText(long).all()) assert(await place.evaluate((node) => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight + 1), `A long name is whole at ${width}`);
+    await fits(page, 'Overview at ' + width);
+    await capture(page, 'places', true);
+  }
+  await page.setViewportSize(size);
 }
 
 /** Too narrow for every tab, the row reaches the screen's edges, always cuts one to show there are more, and brings the open one to the middle. */
@@ -280,10 +303,12 @@ async function main() {
     await page.clock.setFixedTime(new Date('2026-12-25T18:00:00Z'));
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const only = process.argv.find((arg) => arg.startsWith('--only='))?.slice(7);
+    const part = process.argv.find((arg) => arg.startsWith('--part='))?.slice(7);
     for (theme of ['light', 'dark']) for (const width of [1440, 834, 390]) {
       if (only && only !== `${width}-${theme}`) continue;
       await page.setViewportSize({ width, height: 900 });
-      for (const [name, scenario] of Object.entries({ tabs, swipe, setup, context, keys, installSettings })) {
+      for (const [name, scenario] of Object.entries({ tabs, places, swipe, setup, context, keys, installSettings })) {
+        if (part && part !== name) continue;
         await scenario(page);
         assert.deepEqual(errors, []);
         console.log('ok', name, width, theme);

@@ -17,6 +17,7 @@ import { exerciseSettingEdits } from './assistant-fixture/setting-edits';
 import { exerciseSwitches } from './assistant-fixture/switches';
 import { exerciseUnifiedProfile } from './assistant-fixture/unified-profile';
 import { exerciseProfileCheck } from './assistant-fixture/profile-check';
+import { exerciseChatOutage } from './assistant-fixture/chat-outage';
 import { exerciseDirectory } from './assistant-fixture/directory';
 import { findBrowser, launch } from './browser';
 
@@ -136,6 +137,7 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
     switch (resource) {
       case 'brand': return {};
       case 'agents/troubles': return { agents: {} };
+      case 'agents/chat-troubles': return { bots: [] };
       case 'updates': return { role: 'install', pending: [] };
       case 'groups': return { groups: [] };
       case 'me/connections': return { ready: true, enabled: true, api_enabled: true, mcp_url: origin + '/api/mcp',
@@ -245,6 +247,13 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
       assert.deepEqual(errors, []);
       assert.deepEqual(writes, []);
       console.log('Passed one switch per feature', width, theme);
+      return;
+    }
+    if (process.argv.includes('--chat-outage')) {
+      await exerciseChatOutage(page, screenshot);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(writes, []);
+      console.log('Passed chat bot outage', width, theme);
       return;
     }
     if (process.argv.includes('--unified')) {

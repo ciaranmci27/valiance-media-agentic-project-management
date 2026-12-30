@@ -87,8 +87,17 @@ Each app has one personal and one company connection: a second of the same kind 
 | Waiting for Slack, Waiting for relay, Waiting for first message | Nothing verified has arrived yet. |
 | Connected | A verified request in the last 14 days. |
 | Quiet | Heard before, nothing in 14 days. |
-| Not receiving | The provider's last request failed the check (a wrong signing secret, an old relay secret). |
+| Not receiving | The provider's last request failed the check (a wrong signing secret, an old relay secret), or the bot stopped receiving messages (below). The row says which, and how to fix it. |
 | Off | Switched off. A person who writes to it gets "This chat is switched off here. Ask your admin.", once a day, and the row stays on their page, tagged Off. |
+
+Every 15 minutes the app checks that each bot still receives messages (`pm.chat_health_kick`, pg_cron `pm-chat-health`). It notices:
+
+- a token the provider no longer accepts
+- a Telegram bot whose messages now go nowhere, or to another app that took it over
+- messages Telegram cannot deliver to this app
+- requests that fail the check, and a Discord relay that stopped checking in
+
+When two checks find it, the app says so once: a notification, the banner on top, and the reason with its fix on the row and on the pages of the agents the bot reaches. For a company bot, the Owners hear. For the personal bot, the people who reach their assistant through it and the Owner who connected it. It all clears by itself once the bot works again. A bot nobody writes to is never a problem, and neither is a provider that does not answer a check. `GET /api/v1/chat/connections` gives the reason as `problem`.
 
 A wrong or leaked bot token or Slack signing secret is replaced in place (**Replace token**): the connection keeps its Request URL, history and everyone's links. The new token must be for the same bot or Slack workspace.
 

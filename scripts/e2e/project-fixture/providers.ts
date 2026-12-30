@@ -1,9 +1,9 @@
 /** Browser-only stand-ins for the project page and an agent's page, over the demo's own data. Never imported by the app. */
 import { useSyncExternalStore } from 'react';
 import { MODULE_IDS } from '@/lib/modules/registry';
-import { DEMO_ADMIN_TEAM_MEMBER_ID, demoProjects, demoTasks, demoTeam } from '@/lib/demo-data';
+import { DEMO_ADMIN_TEAM_MEMBER_ID, demoProjects, demoProjectSections, demoTasks as savedTasks, demoTeam } from '@/lib/demo-data';
 import { DEMO_IDS } from '@/lib/demo-project-agents';
-import type { Project } from '@/lib/types';
+import type { Project, Task } from '@/lib/types';
 
 const query = () => new URLSearchParams(location.search);
 const rights = query().get('keys') === 'shared' ? ['projects.read', 'credentials.reveal_shared'] : query().has('viewer') ? ['projects.read', 'communications.read', 'time.manage_own', 'files.read'] : ['*'];
@@ -11,6 +11,22 @@ const access = {
   member_id: DEMO_ADMIN_TEAM_MEMBER_ID, role: query().has('viewer') ? 'member' : 'owner', status: 'active', project_ids: demoProjects.map((p) => p.id),
   app_permissions: rights, api_permissions: rights, modules: MODULE_IDS.filter((id) => id !== 'agents' || !query().has('agents-off')),
 };
+
+// ?repeats: sections made from one template, so their steps share a name; one with a very long name, one step in no section, one under another task.
+const section = (id: string, name: string) => ({ ...demoProjectSections[0], id, project_id: DEMO_IDS.BLOOMWELL, name });
+if (query().has('repeats')) demoProjectSections.push(section('north', 'North clinic'), section('south', 'South clinic'), section('long', 'Riverside rehabilitation and long-term physiotherapy clinic with Donaudampfschifffahrtsgesellschaftskapitaensmuetze ward'));
+const step = (id: string, more: Partial<Task>) => ({
+  ...savedTasks[0], id, title: 'Collect the opening hours', project_id: DEMO_IDS.BLOOMWELL, parent_task_id: null, initiative_id: null, assignee_ids: [], blocked_by_ids: [], reviewer_id: null, ...more,
+}) as Task;
+const demoTasks = !query().has('repeats') ? savedTasks : [
+  ...['north', 'south', 'long'].flatMap((initiative_id, i) => [
+    step(`${initiative_id}-late`, { initiative_id, status: 'todo', due_date: `2026-12-0${i + 1}` }),
+    step(`${initiative_id}-now`, { initiative_id, status: 'in_progress', title: 'Write the welcome page', due_date: `2027-01-0${i + 1}` }),
+  ]),
+  step('plain-late', { status: 'todo', due_date: '2026-12-04' }),
+  step('plain-now', { status: 'in_progress', title: 'Write the welcome page', due_date: '2027-01-04' }),
+  step('under-late', { status: 'todo', due_date: '2026-12-05', initiative_id: 'north', parent_task_id: 'north-now' }),
+];
 
 const agents = demoTeam.filter((member) => member.role === 'agent').map((member) => member.id);
 /** Every project write, in order, for the scenario to read. */

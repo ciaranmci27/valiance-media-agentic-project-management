@@ -6,7 +6,9 @@ import type { AccessContext } from '@/lib/access-control';
 import { appKeyReady, open, seal } from '@/lib/crypto/app-key';
 import { ApiError, forbidden, notFound } from '@/lib/api/errors';
 import { accessAllows, resolveMemberAccess } from '@/lib/api/access';
+import { isChatProblem, type ChatProblem } from '@/lib/agent-trouble';
 import { assistantPending, missingAssistantSchema } from '@/lib/api/assistant';
+import { ensureSchedulerSecret } from '@/lib/webhooks/retries';
 import { chatAdapter, ChatProviderError, type ChatCredentials } from './providers';
 import { newRelaySecret } from './providers/discord';
 import {
@@ -97,6 +99,7 @@ export function presentConnection(row: Row, appUrl: string, extras: {
     ...(row.provider === 'slack' ? { actions_url: chatActionsUrl(appUrl, row.id), answer_buttons: slackButtonsOn(row) } : {}),
     last_inbound_at: row.last_inbound_at ?? null,
     last_refused_at: row.last_refused_at ?? null,
+    problem: row.problem ?? null,
     ...(row.provider === 'discord' ? { relay_seen_at: row.relay_seen_at ?? null } : {}),
     created_at: row.created_at,
     agents: extras.agents ?? [],
@@ -137,6 +140,55 @@ async function refusalsOf(service: SupabaseClient, ids: string[]): Promise<Map<s
   for (const row of (data ?? []) as Row[]) out.set(row.id as string, row.last_refused_at as string);
   return out;
 }
+
+/** How a bot's outage names its notice, so the end of the outage finds it. */
+export const chatOutageNotice = (connectionId: string) => ({ entityType: 'ai_server', entityId: `${connectionId}:chat` });
+
+export interface ChatOutage {
+  problem: ChatProblem;
+  since: string;
+  connection: Row;
+}
+
+/**
+ * The bots that stopped receiving messages and whose people were told
+ * (lib/chat/health.ts), switched-on ones only; none on a database before
+ * 20261229202855. One heard from since its last check works again: it is left
+ * out at once, and the next check settles it. A refused token is not, since
+ * the bot cannot answer with it.
+ */
+export async function chatOutages(service: SupabaseClient): Promise<Map<string, ChatOutage>> {
+  const out = new Map<string, ChatOutage>();
+  const { data, error } = await service.from('chat_connection_health').select('connection_id, problem, since, checked_at').not('told_at', 'is', null);
+  const rows = error ? [] : ((data ?? []) as Row[]).filter((row) => isChatProblem(row.problem));
+  if (rows.length === 0) return out;
+  const { data: found, error: readError } = await service.from('chat_connections')
+    .select('id, provider, kind, display_name, bot_handle, created_by, last_inbound_at').eq('enabled', true).in('id', rows.map((row) => row.connection_id as string));
+  if (readError) return out;
+  const connections = new Map(((found ?? []) as Row[]).map((row) => [row.id as string, row]));
+  for (const row of rows) {
+    const connection = connections.get(row.connection_id);
+    const heard = connection?.last_inbound_at ? Date.parse(connection.last_inbound_at) : 0;
+    if (!connection || (row.problem !== 'token_refused' && heard > Date.parse(row.checked_at))) continue;
+    out.set(row.connection_id, { problem: row.problem, since: row.since, connection });
+  }
+  return out;
+}
+
+/** The outage is over (a check found nothing wrong, or an Owner fixed, switched off or removed the bot): forgotten, its notice done. Never throws. */
+export async function settleChatOutage(service: SupabaseClient, connectionId: string): Promise<void> {
+  const { data, error } = await service.from('chat_connection_health').delete().eq('connection_id', connectionId).select('told_at');
+  if (error || !((data ?? []) as Row[])[0]?.told_at) return;
+  const { entityType, entityId } = chatOutageNotice(connectionId);
+  const { error: noticeError } = await service.from('team_member_notifications').update({ done_at: new Date().toISOString() })
+    .eq('entity_type', entityType).eq('entity_id', entityId).is('done_at', null).is('cleared_at', null);
+  if (noticeError) console.error(`[chat] connection ${connectionId}: could not settle its notice`, noticeError.code);
+}
+
+const problemIn = (outages: Map<string, ChatOutage>, id: string): ChatConnectionView['problem'] => {
+  const outage = outages.get(id);
+  return outage ? { kind: outage.problem, since: outage.since } : null;
+};
 
 /**
  * Every company agent an Owner could put on a company connection, and
@@ -230,7 +282,8 @@ async function namesOf(service: SupabaseClient, ids: string[]): Promise<Map<stri
   return new Map(((data ?? []) as Row[]).map((row) => [row.id as string, row.name as string]));
 }
 
-async function presentFull(service: SupabaseClient, row: Row, appUrl: string): Promise<ChatConnectionView> {
+async function presentFull(service: SupabaseClient, found: Row, appUrl: string): Promise<ChatConnectionView> {
+  const row: Row = { ...found, problem: problemIn(await chatOutages(service), found.id) };
   if (connectionKind(row) !== 'company') return presentConnection(row, appUrl);
   const [agents, channels] = await Promise.all([agentsOf(service, [row.id]), routesOf(service, [row.id])]);
   return presentConnection(row, appUrl, { agents: agents.get(row.id), channels: channels.get(row.id) });
@@ -245,12 +298,12 @@ export async function listChatConnections(service: SupabaseClient, access: Acces
   const rows = ((data ?? []) as Row[]).filter((row) => row.provider !== 'app');
   const company = rows.filter((row) => connectionKind(row) === 'company').map((row) => row.id as string);
   const discord = rows.filter((row) => row.provider === 'discord').map((row) => row.id as string);
-  const [agents, channels, refusals, relaySeen, candidates] = await Promise.all([
+  const [agents, channels, refusals, relaySeen, candidates, outages] = await Promise.all([
     agentsOf(service, company), routesOf(service, company), refusalsOf(service, rows.map((row) => row.id as string)), relaySeenOf(service, discord),
-    company.length ? companyCandidates(service) : Promise.resolve([]),
+    company.length ? companyCandidates(service) : Promise.resolve([]), chatOutages(service),
   ]);
   const recent = await recentChannelsOf(service, company, channels);
-  return rows.map((row) => presentConnection({ ...row, last_refused_at: refusals.get(row.id) ?? null, relay_seen_at: relaySeen.get(row.id) ?? null }, appUrl, connectionKind(row) === 'company'
+  return rows.map((row) => presentConnection({ ...row, last_refused_at: refusals.get(row.id) ?? null, relay_seen_at: relaySeen.get(row.id) ?? null, problem: problemIn(outages, row.id) }, appUrl, connectionKind(row) === 'company'
     ? { agents: agents.get(row.id), channels: channels.get(row.id), candidates, recentChannels: recent.get(row.id) ?? [] }
     : {}));
 }
@@ -338,6 +391,8 @@ export async function createChatConnection(
   }
   if (error) fail(error);
   await audit(service, memberId, 'POST', id, { provider: input.provider, kind, workspace: connected.workspaceId });
+  // What wakes the app to check the bot still receives (lib/chat/health.ts).
+  await ensureSchedulerSecret(service);
   const view = presentConnection(data as Row, appUrl);
   return connected.relaySecret ? { ...view, relay_secret: connected.relaySecret } : view;
 }
@@ -434,6 +489,8 @@ export async function updateChatConnection(
     if (rotate || replacing) await service.from('chat_connections').update({ last_refused_at: null }).eq('id', id).then(() => undefined, () => undefined);
     // A new relay secret: the old relay's heartbeats are over too, so it reads Waiting for relay, not silent.
     if (rotate) await service.from('chat_connections').update({ relay_seen_at: null }).eq('id', id).then(() => undefined, () => undefined);
+    // Fixed, or switched off or on: what the last check found is over. The next one looks afresh.
+    if (rotate || replacing || (fields.enabled !== undefined && fields.enabled !== (row.enabled !== false))) await settleChatOutage(service, id);
   }
   await audit(service, memberId, 'PATCH', id, {
     ...fields, ...(rotate ? { new_relay_secret: true } : {}), ...(botToken !== undefined ? { bot_token: 'replaced' } : {}), ...(signingSecret !== undefined ? { signing_secret: 'replaced' } : {}),
@@ -492,6 +549,7 @@ export async function deleteChatConnection(service: SupabaseClient, access: Acce
   } catch {
     // A key that changed leaves nothing to undo with the provider; the row still goes.
   }
+  await settleChatOutage(service, id);
   const { error } = await service.from('chat_connections').delete().eq('id', id);
   if (error) fail(error);
   await audit(service, memberId, 'DELETE', id, { provider: row.provider }, '', door);

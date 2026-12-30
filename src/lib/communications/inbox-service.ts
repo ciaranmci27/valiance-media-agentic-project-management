@@ -1,6 +1,8 @@
 import { filterAssistantMail, isVerificationMail } from '@/lib/communications/assistant-mail';
 import { inboxSortingReport } from './inbox-sorting-status';
-import { inboxAgentName, messagesOfPlans, syncWaitingNotification, type PlanMessage } from './plans';
+import { readIn } from './read-in';
+import { heldForOthers, inboxAgentName, messagesOfPlans, syncWaitingNotification, waitsForSomeone, type PlanMessage } from './plans';
+import { PLAN_RULE_COLUMNS, planViewer, withheldIds } from './plan-permissions';
 import { isPlanLine, waitingLines } from './live-plan';
 import { agentToAsk } from './inbox-ask';
 import { habitQuestion } from './inbox-habits';
@@ -112,26 +114,10 @@ export function inboxActor(ctx: InboxContext): SupabaseClient {
 
 type Row = Record<string, unknown>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const CHUNK = 100;
 
 export function assertId(value: string | null | undefined, name = 'id'): string {
   if (!value || !UUID.test(value)) throw new InboxError(400, `${name} must be a UUID`);
   return value.toLowerCase();
-}
-
-/** Every row whose `column` is in `ids`, in chunks (URL length) and pages (row cap). */
-export async function readIn<T extends Row>(
-  ids: readonly string[],
-  page: (chunk: string[], from: number, to: number, count: 'exact' | undefined) => PromiseLike<{ data: unknown; error: unknown; count?: number | null }>,
-): Promise<T[]> {
-  const unique = [...new Set(ids.filter(Boolean))];
-  const out: T[] = [];
-  for (let i = 0; i < unique.length; i += CHUNK) {
-    const chunk = unique.slice(i, i + CHUNK);
-    out.push(...await fetchAllRows<T>((from, to, count) =>
-      page(chunk, from, to, count) as PromiseLike<{ data: T[] | null; error: unknown; count?: number | null }>));
-  }
-  return out;
 }
 
 export async function one<T extends Row>(query: PromiseLike<{ data: unknown; error: unknown }>): Promise<T | null> {
@@ -402,6 +388,10 @@ function draftWaitsOn(thread: ThreadRow, messages: readonly Pick<StateMessageRow
   })));
 }
 
+/** An email as this viewer reads it: one that needs a person only for lines they are not shown (heldForOthers) is settled to them. */
+const asViewed = <M extends Pick<StateMessageRow, 'id' | 'status'>>(message: M, held: ReadonlySet<string>): M =>
+  (held.has(message.id) && message.status === 'needs_human' ? { ...message, status: 'handled' } : message);
+
 /** The older triage's question, still waiting on a person: a plan's is an item of its own. */
 const asksByTriage = (message: Pick<StateMessageRow, 'status' | 'reviewed_at'>, triage: TriageStateRow | undefined): boolean =>
   message.status === 'needs_human' && !message.reviewed_at && !!triage && !triage.plan_id
@@ -549,7 +539,7 @@ async function readMarked<T>(read: (marks: string) => Promise<T>): Promise<T> {
 }
 
 /** Every thread in the given inboxes with its messages' states, newest activity first. */
-async function loadThreadEntries(service: SupabaseClient, inboxIds: string[], projectId: string | null, access: AccessContext): Promise<ThreadEntry[]> {
+async function loadThreadEntries(service: SupabaseClient, inboxIds: string[], projectId: string | null, access: AccessContext, heldRead: Promise<ReadonlySet<string>>): Promise<ThreadEntry[]> {
   if (inboxIds.length === 0) return [];
   type MessageRow = StateMessageRow & Row & { triage: TriageStateRow[]; from_participant: { address: string; name: string }[]; attachments?: FileRow[] };
   const readMessages = (marks: string) => readIn<MessageRow>(inboxIds, (chunk, from, to, count) =>
@@ -559,7 +549,7 @@ async function loadThreadEntries(service: SupabaseClient, inboxIds: string[], pr
       .in('inbox_id', chunk).neq('status', 'receiving').eq('from_participant.kind', 'from').order('id').range(from, to));
   // One round: threads and their emails both read by inbox, each email with
   // its triage, its From and its files in the same request.
-  const [onProject, threadRows, messageRows, owed, members] = await Promise.all([
+  const [onProject, threadRows, allMessages, owed, members, held] = await Promise.all([
     // A project's threads: every thread filed on it, whatever else it is filed on.
     projectId
       ? many<{ conversation_id: string }>(comms(service).from('conversation_projects').select('conversation_id').eq('project_id', projectId))
@@ -577,7 +567,9 @@ async function loadThreadEntries(service: SupabaseClient, inboxIds: string[], pr
     // The team, in the same round: agents (an agent settling earlier mail is not a person marking the thread
     // handled, so a ready draft stays), and the names of teammates who forwarded mail, as the thread names them.
     many<{ id: string; name: string; role: string }>(service.from('team_members').select('id, name, role')),
+    heldRead,
   ]);
+  const messageRows = allMessages.map((message) => asViewed(message, held));
   const agentIds = new Set(members.filter((member) => member.role === 'agent').map((member) => member.id));
   const memberName = new Map(members.map((member) => [member.id, member.name]));
   const threads = await filterAssistantMail(service, access, threadRows.filter((thread) => !onProject || onProject.has(thread.id)), t => t.id);
@@ -739,14 +731,20 @@ function quietReason(newest: QuietFacts | undefined, waiting: WaitingThread, fla
  * not one), and whether it asked a question. Read for every thread at once
  * (few wait at any time), so the waiting rule sees them all.
  */
-async function waitingItems(service: SupabaseClient): Promise<Pick<WaitingContext, 'suggestions' | 'questions'>> {
+async function waitingItems(ctx: InboxContext): Promise<Pick<WaitingContext, 'suggestions' | 'questions'> & { held: Set<string> }> {
   type Waiting = Row & { id: string; conversation_id: string; type: string };
-  const rows = await fetchAllRows<Waiting>((from, to, count) =>
-    ctxSelect(comms(service), 'plan_items', 'id, conversation_id, type', count)
+  const { service } = ctx;
+  const viewer = await planViewer(ctx);
+  const all = await fetchAllRows<Waiting>((from, to, count) =>
+    ctxSelect(comms(service), 'plan_items', viewer ? PLAN_RULE_COLUMNS : 'id, conversation_id, type', count)
       .eq('mode', 'live').in('state', ['pending', 'accepting']).order('id').range(from, to) as PromiseLike<{ data: Waiting[] | null; error: unknown; count?: number | null }>);
+  // Only what this person may use is counted, and an email held by the rest alone waits for others.
+  const withheld = await withheldIds(service, viewer, all);
+  const rows = all.filter((row) => !withheld.has(row.id));
+  const held = await heldForOthers(service, all, withheld);
   const suggestions = new Map<string, number>();
   for (const row of rows.filter(isPlanLine)) suggestions.set(row.conversation_id, (suggestions.get(row.conversation_id) ?? 0) + 1);
-  return { suggestions, questions: new Set(rows.filter((row) => row.type === 'ask').map((row) => row.conversation_id)) };
+  return { suggestions, questions: new Set(rows.filter((row) => row.type === 'ask').map((row) => row.conversation_id)), held };
 }
 
 /** What the waiting rule reads beyond each thread's emails: what waits of its plans, mail nobody read, and the inboxes this member acts on. */
@@ -773,7 +771,8 @@ async function waitingScope(ctx: InboxContext) {
 
 /** The threads, and what the waiting rule reads beside them. */
 async function threadsWaiting(ctx: InboxContext, scope: string[], projectId: string | null, triaged: Set<string>, inboxes?: Promise<InboxSummary[]>): Promise<{ entries: ThreadEntry[]; context: WaitingContext }> {
-  const [entries, items] = await Promise.all([loadThreadEntries(ctx.service, scope, projectId, ctx.access), waitingItems(ctx.service)]);
+  const waiting = waitingItems(ctx);
+  const [entries, { held: _held, ...items }] = await Promise.all([loadThreadEntries(ctx.service, scope, projectId, ctx.access, waiting.then((read) => read.held)), waiting]);
   const unread = await unreadThreads(ctx, entries.map(({ thread, messages }) => ({ id: thread.id, inbox_id: thread.inbox_id, muted_at: thread.muted_at, messages })), inboxes);
   return { entries, context: { ...items, unread, triaged } };
 }
@@ -1157,7 +1156,8 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
   const read = (marks: string) => many<Row & StateMessageRow>(comms(service).from('messages')
     .select(`id, channel, status, subject, received_at, sent_at, text_body, html_body, new_text, is_forward, internet_message_id, auth, auto_mail_reason, kind, topic, sort_action, sort_reason, sender_rule_id, superseded_by, reviewed_at, reviewed_by, forwarded_by_member_id, ${marks}${ROUTING_COLUMNS}`)
     .eq('thread_id', thread.id).neq('status', 'receiving').order('received_at', { ascending: true }).order('id'));
-  const messages = await readMarked(read);
+  const [stored, plans] = await Promise.all([readMarked(read), threadPlans(ctx, thread.id)]);
+  const messages = stored.map((message) => asViewed(message, plans.held));
   if (actingForOf(ctx.access) && messages.some(isVerificationMail)) throw new InboxError(404, 'Thread not found');
   const ids = messages.map((message) => message.id as string);
   const [inbox] = await inboxSummaries(ctx, [thread.inbox_id]);
@@ -1190,7 +1190,6 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
   const repeatPitchers = await repeatPitchSenders(service, messages
     .filter((row) => row.status === 'ignored' && latest.get(row.id as string)?.category === 'outreach')
     .map((row) => ({ id: row.id as string, address: senderAddress(row) })));
-  const plans = await threadPlans(ctx, thread.id);
   const taskIds = [...new Set([...links.map((link) => link.task_id), ...plans.taskIds])];
   const tasks = taskIds.length
     ? await readIn<PlanTask & { created_by: string | null }>(taskIds, (chunk, from, to, count) =>
@@ -1284,9 +1283,12 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
         })),
       triage: triageRow ? {
         id: triageRow.id,
-        outcome: triageRow.outcome as TriageOutcome,
+        outcome: plans.held.has(id) && triageRow.outcome === 'needs_human'
+          ? (plans.points.some((point) => point.message_id === id && point.state === 'open' && !point.to_agent) ? 'needs_reply' : 'no_action')
+          : triageRow.outcome as TriageOutcome,
         urgent: Boolean(triageRow.urgent),
-        summary: triageRow.summary as string,
+        // A plan's triage carries the plan's own summary.
+        summary: triageRow.plan_id && plans.partial.has(triageRow.plan_id) ? '' : triageRow.summary as string,
         // One the agent took back asks nothing any more.
         question_for_human: plans.askWithdrawn(triageRow.plan_id) ? null : triageRow.question_for_human ?? null,
         questions: plans.askWithdrawn(triageRow.plan_id) ? null : triageRow.questions ?? null,
@@ -1668,6 +1670,9 @@ export async function reopenReplyPoints(ctx: InboxContext, threadId: string, poi
  * Auto-mail stays ignored. The person's own open "Reply to ..." reminders its
  * emails set close (as theirs, in the team log); every other reminder stays,
  * and so does anyone else's. One being approved at this moment goes through.
+ * A line this person is not shown (plan-permissions.ts) stays for the
+ * teammates who may use it: its email is done for this person and goes on
+ * waiting for them. One nobody else may use just stays unseen.
  * `replies: false` leaves the replies owed and the reminders alone (a
  * meeting's "Nothing to do", whose receipt has no place for them).
  */
@@ -1680,11 +1685,20 @@ export async function markThreadHandled(
   const now = new Date().toISOString();
   const db = comms(ctx.service);
   // How everything was, so Undo puts back exactly what this changes.
-  const [all, waiting] = await Promise.all([
-    many<{ id: string; status: string; reviewed_at: string | null }>(db.from('messages').select('id, status, reviewed_at').eq('thread_id', thread.id)),
-    many<WaitingItem>(db.from('plan_items').select('id, type, result, plan:plans!inner(message_id)')
+  const [all, pending] = await Promise.all([
+    many<{ id: string; status: StateMessageRow['status']; reviewed_at: string | null }>(db.from('messages').select('id, status, reviewed_at').eq('thread_id', thread.id)),
+    many<WaitingItem>(db.from('plan_items').select(`${PLAN_RULE_COLUMNS}, result, plan:plans!inner(message_id)`)
       .eq('conversation_id', thread.id).eq('mode', 'live').eq('state', 'pending')),
   ]);
+  // What this person is not shown waits on for whoever may use it, and keeps its email waiting for them.
+  const withheld = await withheldIds(ctx.service, await planViewer(ctx), pending);
+  const waiting = pending.filter((item) => !withheld.has(item.id));
+  const [kept, held] = await Promise.all([
+    waitsForSomeone(ctx.service, thread.inbox_id, pending.filter((item) => withheld.has(item.id))), heldForOthers(ctx.service, pending, withheld),
+  ]);
+  const keptOn = new Set(kept.map(messageOfItem));
+  const open = all.filter((row) => ['new', 'needs_human', 'handled'].includes(row.status) && keptOn.has(row.id)).map((row) => row.id);
+  const handling = db.from('messages').update({ status: 'handled' }).eq('thread_id', thread.id).in('status', ['new', 'needs_human']);
   const [setAside, points, handled] = await Promise.all([
     updateItems(ctx, waiting.map((item) => ({
       id: item.id, fields: { state: 'dismissed', resolved_by: ctx.memberId, resolved_at: now, result: { ...item.result, with_done: true } },
@@ -1693,21 +1707,24 @@ export async function markThreadHandled(
       ? many<{ id: string; message_id: string | null }>(db.from('reply_points').update({ state: 'resolved', resolved_by: ctx.memberId, resolved_at: now })
         .eq('conversation_id', thread.id).eq('state', 'open').select('id, message_id'))
       : Promise.resolve([]),
-    many<{ id: string }>(db.from('messages').update({ status: 'handled' }).eq('thread_id', thread.id).in('status', ['new', 'needs_human']).select('id')),
+    many<{ id: string }>((open.length ? handling.not('id', 'in', `(${open.join(',')})`) : handling).select('id')),
   ]);
-  const reviewed = await many<{ id: string }>(db.from('messages')
-    .update({ reviewed_at: now, reviewed_by: ctx.memberId })
-    .eq('thread_id', thread.id).eq('status', 'handled').is('reviewed_at', null).select('id'));
+  const reviewing = db.from('messages').update({ reviewed_at: now, reviewed_by: ctx.memberId }).eq('thread_id', thread.id).eq('status', 'handled').is('reviewed_at', null);
+  const reviewed = (await Promise.all([
+    many<{ id: string }>((open.length ? reviewing.not('id', 'in', `(${open.join(',')})`) : reviewing).select('id')),
+    ...(open.length ? [many<{ id: string }>(db.from('messages').update({ status: 'needs_human', reviewed_at: now, reviewed_by: ctx.memberId })
+      .in('id', open).in('status', ['new', 'needs_human', 'handled']).select('id'))] : []),
+  ])).flat();
   const changed = new Set([...handled, ...reviewed].map((row) => row.id));
   const messages: MeetingHandledMessage[] = all.filter((row) => changed.has(row.id))
-    .map((row) => ({ id: row.id, status: row.status as MeetingHandledMessage['status'], unreviewed: !row.reviewed_at }));
+    .map((row) => ({ id: row.id, status: asViewed(row, held).status as MeetingHandledMessage['status'], unreviewed: !row.reviewed_at }));
   const closed = replies ? await closeReplyReminders(ctx, all.map((row) => row.id), now) : [];
   const aside = waiting.filter((item) => setAside.includes(item.id));
   await syncWaitingOn(ctx, thread.inbox_id, [
     ...aside.map(messageOfItem), ...points.map((point) => point.message_id).filter((id): id is string => !!id),
   ]);
   return {
-    handled: handled.length,
+    handled: handled.length + all.filter((row) => open.includes(row.id) && ['new', 'needs_human'].includes(asViewed(row, held).status)).length,
     reviewed: reviewed.length,
     closed_reminders: closed.map((row) => row.title),
     suggestions_left: aside.filter(isPlanLine).length,
@@ -1798,7 +1815,11 @@ export async function undoThreadHandled(ctx: InboxContext, threadId: string, und
     const rows = await many<{ id: string }>(db.from('messages')
       .update({ status, ...(unreviewed === 'true' ? { reviewed_at: null, reviewed_by: null } : {}) })
       .in('id', ids).eq('thread_id', thread.id).eq('status', 'handled').eq('reviewed_by', ctx.memberId).select('id'));
-    reopened += rows.length;
+    // One still waiting for a teammate's lines (markThreadHandled) goes on waiting for them.
+    const waits = await many<{ id: string }>(db.from('messages')
+      .update({ ...(status === 'new' ? { status } : {}), reviewed_at: null, reviewed_by: null })
+      .in('id', unreviewed === 'true' ? ids.filter((id) => !rows.some((row) => row.id === id)) : []).eq('thread_id', thread.id).eq('status', 'needs_human').eq('reviewed_by', ctx.memberId).select('id'));
+    reopened += rows.length + waits.length;
   }
   const reminders = await reopenReplyReminders(ctx, [...threadMessages], reminderIds);
   await syncWaitingOn(ctx, thread.inbox_id, [...broughtBack.map(messageOfItem), ...owedOn]);
@@ -1825,11 +1846,13 @@ export async function reopenThread(ctx: InboxContext, threadId: string): Promise
       .eq('conversation_id', thread.id).eq('mode', 'live').eq('state', 'dismissed').contains('result', { with_done: true }).order('resolved_at', { ascending: false })),
     many<{ id: string; resolved_at: string | null }>(db.from('reply_points').select('id, resolved_at').eq('conversation_id', thread.id).eq('state', 'resolved')),
   ]);
-  if (messages.some((message) => message.status !== 'handled')) throw new InboxError(409, 'It already waits on someone');
+  // Done for somebody, though it still waits for a teammate's lines: nothing in it waits on them.
+  const settled = (message: { status: string; reviewed_at: string | null }) => message.status === 'handled' || (message.status === 'needs_human' && !!message.reviewed_at);
+  if (messages.some((message) => !settled(message))) throw new InboxError(409, 'It already waits on someone');
   const target = messages[0];
   if (!target) throw new InboxError(409, 'Nothing in it is handled');
   const rows = await many<{ id: string }>(db.from('messages')
-    .update({ status: 'needs_human', reviewed_at: null, reviewed_by: null }).eq('id', target.id).eq('status', 'handled').select('id'));
+    .update({ status: 'needs_human', reviewed_at: null, reviewed_by: null }).eq('id', target.id).eq('status', target.status).select('id'));
   if (!rows.length) throw new InboxError(409, 'It changed just now. Open it again to see where it stands.');
   // Everything one Done settles carries one moment, so what an earlier Done left, or a person closed on its own, stays.
   const done = aside[0]?.resolved_at ?? target.reviewed_at;
@@ -2315,15 +2338,21 @@ async function threadPlans(ctx: InboxContext, threadId: string) {
   const db = comms(ctx.service);
   const readPlans = (columns: string) => many<PlanRow>(db.from('plans').select(columns).eq('conversation_id', threadId).eq('mode', 'live').order('created_at', { ascending: false }));
   const planColumns = 'id, message_id, status, created_at, summary';
-  const [plans, items, points] = await Promise.all([
+  const [plans, all, points] = await Promise.all([
     readPlans(`${planColumns}, risky_ask`).catch((error) => {
       if (!isMissingColumn(error)) throw error;
       return readPlans(planColumns);
     }),
-    many<ItemRow>(db.from('plan_items').select(PLAN_ITEM_VIEW_COLUMNS).eq('conversation_id', threadId).eq('mode', 'live').order('position')),
+    many<ItemRow>(db.from('plan_items').select(`conversation_id, ${PLAN_ITEM_VIEW_COLUMNS}`).eq('conversation_id', threadId).eq('mode', 'live').order('position')),
     many<Row & InboxReplyPoint & OwedReply>(db.from('reply_points')
       .select('id, conversation_id, message_id, who, what, kind, by_when, urgent, to_agent, note, state, created_at').eq('conversation_id', threadId).order('created_at')),
   ]);
+  // What this person may not use never leaves the server, nor that it is there.
+  const withheld = await withheldIds(ctx.service, await planViewer(ctx), all);
+  const items = all.filter((item) => !withheld.has(item.id));
+  // Its summary speaks of the whole plan: one that holds a line they are not shown goes unsaid with it.
+  const partial = new Set(all.filter((item) => withheld.has(item.id)).map((item) => item.plan_id));
+  const held = await heldForOthers(ctx.service, all.filter((item) => ['pending', 'accepting'].includes(item.state)), withheld);
   const waits = new Set(items.filter((item) => ['pending', 'accepting'].includes(item.state)).map((item) => item.plan_id));
   /** The plans a message shows, newest first. */
   const shownOf = (messageId: string) => plans.filter((plan) => plan.message_id === messageId).filter((plan, index) => index < 2 || waits.has(plan.id));
@@ -2332,6 +2361,10 @@ async function threadPlans(ctx: InboxContext, threadId: string) {
   const target = await planTargets(ctx, shownItems);
   return {
     items: shownItems,
+    /** Emails that need a person only for what this one is not shown. */
+    held,
+    /** Plans with a line they are not shown. */
+    partial,
     taskIds: shownItems.flatMap((item) => [item.task_id, ((item.payload ?? {}) as Row).parent_task_id] as (string | null | undefined)[])
       .filter((id): id is string => typeof id === 'string' && !!id),
     projectIds: [...shownItems.map((item) => item.project_id as string | null).filter((id): id is string => !!id), ...changedProjectIds(shownItems)],
@@ -2349,7 +2382,7 @@ async function threadPlans(ctx: InboxContext, threadId: string) {
         id: plan.id,
         status: plan.status,
         created_at: plan.created_at,
-        summary: plan.summary,
+        summary: partial.has(plan.id) ? null : plan.summary,
         ...(plan.risky_ask ? { risky_ask: true } : {}),
         items: shownItems.filter((item) => item.plan_id === plan.id && item.type !== 'ask').map((item) => presentPlanItem(item, project, task, done, lookups)),
         ...(earlier ? { earlier } : {}),

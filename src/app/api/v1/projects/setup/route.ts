@@ -18,7 +18,7 @@ import { createProjectSchema, projectSetupSchema, type ProjectSetup } from '@/li
  * project exists moves it to Trash (500 SETUP_INCOMPLETE, or the cause's own
  * status, with reason setup_incomplete). Answers { project, assignments,
  * brief, goals } (201), with meta.ignored_fields when the key may not set a
- * project field it sent.
+ * project field it sent, or a project has no such field (needs null).
  *
  * Permission: projects.manage.
  */
@@ -32,7 +32,9 @@ export const POST = withApi<ProjectSetup>(async ({ supabase, body, access, scope
       throw new ApiError(422, 'VALIDATION_ERROR', `project.${issue?.path.join('.') || ''}: ${issue?.message ?? 'Invalid project'}`, { reason: 'project_invalid', part: 'project' });
     }
     const made = await createProjectFromApi(supabase, { access, scopes, teamMemberId }, parsed.data as Record<string, unknown>);
-    ignored = made.ignored;
+    // The project part is a free object, so a name no project has gets this far: said, never dropped in silence.
+    const unknown = Object.keys(project).filter((field) => !(field in createProjectSchema.shape));
+    ignored = [...made.ignored, ...unknown.map((field) => ({ field, needs: null }))];
     return made.project;
   });
   logAudit(supabase, {

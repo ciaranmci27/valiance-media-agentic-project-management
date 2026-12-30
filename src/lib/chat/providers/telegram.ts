@@ -41,6 +41,9 @@ type Loose = any;
 
 const botUrl = (token: string, method: string) => `${TELEGRAM_API}/bot${token}/${method}`;
 
+/** A delivery error older than this no longer says how the bot is: Telegram tries a waiting message again well within it. */
+const DELIVERY_ERROR_MS = 60 * 60_000;
+
 /** The secret Telegram echoes back: 1 to 256 of A-Z, a-z, 0-9, _ and -. */
 export function newTelegramSecret(): string {
   return randomBytes(32).toString('hex');
@@ -271,6 +274,23 @@ export const telegramAdapter: ChatAdapter = {
       botHandle: username ? `@${username}` : null,
       displayName: displayName ?? (typeof bot?.first_name === 'string' ? bot.first_name : 'Telegram'),
     };
+  },
+
+  async checkReceiving(credentials, { inboundPath, heardAt, now }) {
+    const answer = await postJson('telegram', botUrl(credentials.bot_token, 'getWebhookInfo'), {});
+    // A revoked token is 401, one of a deleted bot 404.
+    if (answer.ok !== true && (answer.error_code === 401 || answer.error_code === 404)) return 'token_refused';
+    if (answer.ok !== true) throw refused(answer, 'Telegram did not say where its webhook is');
+    const info = answer.result as Loose;
+    if (typeof info?.url !== 'string' || !info.url) return 'webhook_gone';
+    // The path holds this connection's id. The host is not compared: an app may answer at more than one.
+    let path = '';
+    try { path = new URL(info.url).pathname; } catch { /* Not an address of ours. */ }
+    if (!path.endsWith(inboundPath)) return 'webhook_elsewhere';
+    // Messages wait, the last try failed lately, and nothing got through since.
+    const failedAt = typeof info.last_error_date === 'number' ? info.last_error_date * 1000 : null;
+    const failing = failedAt !== null && now - failedAt <= DELIVERY_ERROR_MS && (heardAt === null || failedAt > heardAt);
+    return failing && info.pending_update_count > 0 ? 'delivery_failing' : null;
   },
 
   async disconnect(credentials) {

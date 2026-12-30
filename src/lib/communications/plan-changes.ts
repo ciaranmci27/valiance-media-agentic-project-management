@@ -19,9 +19,11 @@ import { comms } from './db';
 import { commentKey, findSameWork } from './duplicates';
 import { ifMissing } from './inbox-handlers';
 import { actorOf } from './inbox-plans';
-import { assertId, InboxError, loadTriageableThread, many, one, PLAN_ITEM_VIEW_COLUMNS, presentPlanItems, type InboxContext } from './inbox-service';
+import { assertId, ctxSelect, InboxError, loadTriageableThread, many, one, PLAN_ITEM_VIEW_COLUMNS, presentPlanItems, type InboxContext } from './inbox-service';
+import { readIn } from './read-in';
 import type { InboxPlanItem, PlanChangeReceipt } from './inbox-types';
 import { memberTriagesInbox } from './inbox-visibility';
+import { PLAN_RULE_COLUMNS, planViewer, viewerById, withheldIds, type PlanViewer } from './plan-permissions';
 import { planItemSchema, type PlanChangesRequest, type PlanItemRequest } from './plan-schemas';
 import {
   conversationItems, inboxAgentName, itemRow, loadOpenTasks, messagesOfPlans, moduleOffFor, newestPlan, NOT_IN_PARENT_PROJECT, openChatPlan, overWaiting, parentItemOf, piecesOf, prepare,
@@ -155,11 +157,12 @@ function alreadyThere(item: PlanItemRequest, stored: StoredItem[]): StoredItem |
 interface Work { stored: StoredItem[]; adds: Prepared[]; edits: { item: StoredItem; payload: Row; projectId: string | null }[]; removes: StoredItem[]; settled: StoredItem[] }
 
 /** Checks the whole request before anything is written: one thing wrong and nothing changes. */
-async function check(actor: PlanActor, message: PlanMessage, body: PlanChangesRequest): Promise<Work> {
+async function check(actor: PlanActor, viewer: PlanViewer, message: PlanMessage, body: PlanChangesRequest): Promise<Work> {
   const stored = await conversationItems(actor.db, message.thread_id);
+  const withheld = await withheldIds(actor.db, viewer, stored);
   const byId = (id: string): StoredItem => {
     const item = stored.find((one) => one.id === id.toLowerCase());
-    if (!item) throw invalid('That suggestion is not on this conversation', 'not_on_this_conversation', { item_id: id });
+    if (!item || withheld.has(item.id)) throw invalid('That suggestion is not on this conversation', 'not_on_this_conversation', { item_id: id });
     return item;
   };
   const adds = await prepare(actor, message, null, { items: body.add, suspicious: false }, stored);
@@ -366,13 +369,26 @@ async function notesOf(ctx: InboxContext, receipt: PlanChangeReceipt, items: Inb
   ];
 }
 
-async function answer(ctx: InboxContext, row: ChangeRow, settled = 0): Promise<PlanChangeResult> {
-  const receipt = receiptOf(row);
+/** A receipt as this viewer may read it: the lines they are not shown are not in it (a task already on the board is no line). */
+async function receiptsFor(db: SupabaseClient, viewer: PlanViewer, receipts: readonly PlanChangeReceipt[]): Promise<PlanChangeReceipt[]> {
+  const ids = [...new Set(receipts.flatMap((one) => [...one.added, ...one.changed, ...one.removed, ...one.already]))];
+  if (!viewer || !ids.length) return [...receipts];
+  const withheld = await withheldIds(db, viewer, await readIn<Row>(ids, (chunk, from, to, count) => ctxSelect(comms(db), 'plan_items', PLAN_RULE_COLUMNS, count).in('id', chunk).order('id').range(from, to)));
+  const shown = (list: string[]) => list.filter((id) => !withheld.has(id));
+  return receipts.map((one) => ({ ...one, added: shown(one.added), changed: shown(one.changed), removed: shown(one.removed), already: shown(one.already) }));
+}
+
+/** Nothing of what was asked is on the plan as they see it. */
+const NOTHING_SHOWN = 'Nothing changed on the plan they see.';
+
+async function answer(ctx: InboxContext, viewer: PlanViewer, row: ChangeRow, settled = 0): Promise<PlanChangeResult> {
+  const [receipt] = await receiptsFor(ctx.service, viewer, [receiptOf(row)]);
   const ids = [...new Set([...receipt.added, ...receipt.changed, ...receipt.removed, ...receipt.already])];
   const rows = ids.length ? await many<Row>(comms(ctx.service).from('plan_items').select(PLAN_ITEM_VIEW_COLUMNS).in('id', ids)) : [];
   const views = await presentPlanItems(ctx, rows);
   const items = ids.map((id) => views.find((view) => view.id === id)).filter((view): view is InboxPlanItem => !!view);
-  return { receipt, items, notes: await notesOf(ctx, receipt, items, settled) };
+  const notes = await notesOf(ctx, receipt, items, settled);
+  return { receipt, items, notes: notes.length || !viewer ? notes : [NOTHING_SHOWN] };
 }
 
 /** Makes a change to the plan waiting on a conversation, because a person asked for it. */
@@ -380,6 +396,8 @@ export async function changePlan(ctx: InboxContext, threadId: string, body: Plan
   const thread = await loadTriageableThread(ctx, threadId);
   const { service: db } = ctx;
   const askedBy = body.chat_message_id ? await assertAsked(ctx, thread.inbox_id, body.chat_message_id) : ctx.access.role === 'agent' ? ctx.access.principal_id ?? null : ctx.memberId;
+  // Whoever asks an agent in the chat reads its answer: it changes and tells only what they are shown.
+  const viewer = askedBy && askedBy !== ctx.memberId ? await viewerById(db, askedBy) : await planViewer(ctx);
   // Asked by a person, done by the agent: it only suggests.
   const actor: PlanActor = { ...actorOf(ctx), apiKeyId: options.apiKeyId, asPerson: false };
   const message = await one<PlanMessage & Row>(comms(db).from('messages').select('id, thread_id, inbox_id, subject, channel')
@@ -391,15 +409,15 @@ export async function changePlan(ctx: InboxContext, threadId: string, body: Plan
     const prior = await one<ChangeRow & Row>(comms(db).from('plan_changes').select(COLUMNS).eq('conversation_id', thread.id).eq('idempotency_key', body.idempotency_key).maybeSingle());
     if (prior) {
       const { row, replayed } = await claim(ctx, thread.id, body, askedBy);
-      if (replayed) return answer(ctx, row);
+      if (replayed) return answer(ctx, viewer, row);
       // Cut short last time: what it got to is taken back, and it starts over.
       await revert(ctx, row, await inboxAgentName(db, thread.inbox_id));
       await many(comms(db).from('plan_changes').delete().eq('id', row.id).select('id'));
     }
   }
-  const work = await check(actor, message, body);
+  const work = await check(actor, viewer, message, body);
   const { row, replayed } = await claim(ctx, thread.id, body, askedBy);
-  if (replayed) return answer(ctx, row);
+  if (replayed) return answer(ctx, viewer, row);
 
   const made: Made = { plan_id: null, added: [], changed: [], removed: [], already: [], summary_before: null };
   const keep = keeper(db, row.id, made);
@@ -433,7 +451,7 @@ export async function changePlan(ctx: InboxContext, threadId: string, body: Plan
     await settleMessages(db, thread.id, { reopen: added, messages: others }, agentName);
     const done = await many<ChangeRow & Row>(comms(db).from('plan_changes').update({ ...made }).eq('id', row.id).select(COLUMNS));
     if (!done.length) throw takenOver();
-    return await answer(ctx, done[0], work.settled.length);
+    return await answer(ctx, viewer, done[0], work.settled.length);
   } catch (error) {
     // Half a change is no change: what went through is taken back, and the same request may be sent again.
     try {
@@ -515,20 +533,26 @@ export async function undoPlanChange(ctx: InboxContext, changeId: string): Promi
   const row = await one<ChangeRow & Row>(comms(ctx.service).from('plan_changes').select(COLUMNS).eq('id', assertId(changeId, 'change id')).maybeSingle());
   if (!row) throw new InboxError(404, 'Change not found');
   const thread = await loadTriageableThread(ctx, row.conversation_id);
-  if (row.undone_at) return receiptOf(row);
+  const told = async (receipt: PlanChangeReceipt) => (await receiptsFor(ctx.service, await planViewer(ctx), [receipt]))[0];
+  if (row.undone_at) return told(receiptOf(row));
   if (!row.plan_id) throw new InboxError(409, 'This change is still being made. Try again in a moment.', 'in_progress');
   await revert(ctx, row, await inboxAgentName(ctx.service, thread.inbox_id));
   const undone_at = new Date().toISOString();
   const { error } = await comms(ctx.service).from('plan_changes').update({ undone_at, undone_by: ctx.memberId }).eq('id', row.id).is('undone_at', null);
   if (error) throw error;
-  return receiptOf({ ...row, undone_at });
+  return told(receiptOf({ ...row, undone_at }));
 }
 
-/** What was changed because of these chat messages, by message, in the order it was done. */
+/** What was changed because of these chat messages, by message, in the order it was done: as whoever sent the message may read it. */
 export async function receiptsForChatMessages(db: SupabaseClient, chatMessageIds: string[]): Promise<Map<string, PlanChangeReceipt[]>> {
   const receipts = new Map<string, PlanChangeReceipt[]>();
   if (!chatMessageIds.length) return receipts;
-  const rows = await many<ChangeRow & Row>(comms(db).from('plan_changes').select(COLUMNS).in('chat_message_id', [...new Set(chatMessageIds)]).not('plan_id', 'is', null).order('created_at')).catch(ifMissing([]));
-  for (const row of rows) receipts.set(row.chat_message_id!, [...(receipts.get(row.chat_message_id!) ?? []), receiptOf(row)]);
+  const rows = await many<ChangeRow & Row & { asked_by: string | null }>(comms(db).from('plan_changes').select(`${COLUMNS}, asked_by`).in('chat_message_id', [...new Set(chatMessageIds)]).not('plan_id', 'is', null).order('created_at')).catch(ifMissing([]));
+  const told = new Map<string, PlanChangeReceipt>();
+  for (const person of new Set(rows.map((row) => row.asked_by))) {
+    const theirs = rows.filter((row) => row.asked_by === person).map(receiptOf);
+    for (const receipt of await receiptsFor(db, person ? await viewerById(db, person) : null, theirs)) told.set(receipt.id, receipt);
+  }
+  for (const row of rows) receipts.set(row.chat_message_id!, [...(receipts.get(row.chat_message_id!) ?? []), told.get(row.id)!]);
   return receipts;
 }

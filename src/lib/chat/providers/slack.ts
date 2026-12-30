@@ -69,6 +69,9 @@ const sentText = (message: OutboundMessage) => (message.link
   ? `${quietBroadcasts(message.text)}\n<${message.link.url}|${slackEscape(message.link.label)}>`
   : quietBroadcasts(message.text));
 
+/** What Slack answers for a token that no longer works: revoked, expired, or its app or bot removed. */
+const TOKEN_REFUSED = new Set(['invalid_auth', 'not_authed', 'token_revoked', 'token_expired', 'account_inactive']);
+
 type StreamAnswer = Record<string, unknown> & { retryAfterMs: number | null; status: number };
 
 /** A stream call: quick, never waits out a rate limit, and keeps the status so a 429 is told apart. */
@@ -280,6 +283,14 @@ export const slackAdapter: ChatAdapter = {
       botHandle: typeof answer.user === 'string' ? answer.user : null,
       displayName: displayName ?? team,
     };
+  },
+
+  async checkReceiving(credentials) {
+    // Slack has no call that tells where its events go: a wrong signing secret shows as refused requests instead.
+    const answer = await postJson('slack', `${SLACK_API}/auth.test`, {}, auth(credentials));
+    if (answer.ok === true) return null;
+    if (TOKEN_REFUSED.has(String(answer.error))) return 'token_refused';
+    throw refused(answer, 'Slack did not check the token');
   },
 
   async disconnect() {

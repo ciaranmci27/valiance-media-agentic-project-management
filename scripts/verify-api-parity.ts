@@ -16,7 +16,9 @@
  * - the tools.ts comment says what stays off MCP now.
  *
  * Behaviour, per area (scripts/parity/*.ts), on one real database: at least
- * one allowed and one refused call per area, over REST and over MCP.
+ * one allowed and one refused call per area, over REST and over MCP. The
+ * saves area sends every field of the main records and reads back what was
+ * stored (scripts/parity/saves.ts).
  *
  *   npm run -s test:api-parity
  */
@@ -40,6 +42,8 @@ import { moneyArea } from './parity/money';
 import { workArea } from './parity/work';
 import { emailArea } from './parity/email';
 import { settingsArea } from './parity/settings';
+import { savesArea } from './parity/saves';
+import { projectFieldsArea } from './parity/project-fields';
 
 const APP = join(__dirname, '..');
 
@@ -132,7 +136,7 @@ async function main() {
   try {
     // --area=<name> runs one area's behaviour checks (the static ones always run).
     const only = process.argv.find((arg) => arg.startsWith('--area='))?.slice(7);
-    const areas: Array<[string, (h: Harness) => Promise<void>]> = [['trash', trashArea], ['projects', projectsArea], ['workspace', workspaceArea], ['assistants', assistantsArea], ['notifications', notificationsArea], ['inbox', inboxArea], ['crm', crmArea], ['money', moneyArea], ['work', workArea], ['email', emailArea], ['settings', settingsArea]];
+    const areas: Array<[string, (h: Harness) => Promise<void>]> = [['trash', trashArea], ['projects', projectsArea], ['workspace', workspaceArea], ['assistants', assistantsArea], ['notifications', notificationsArea], ['inbox', inboxArea], ['crm', crmArea], ['money', moneyArea], ['work', workArea], ['email', emailArea], ['settings', settingsArea], ['saves', savesArea], ['project-fields', projectFieldsArea]];
     for (const [name, area] of areas.filter(([n]) => !only || n === only)) {
       const before = failures.length;
       try {

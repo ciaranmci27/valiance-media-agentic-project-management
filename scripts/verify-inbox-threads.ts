@@ -79,7 +79,7 @@ async function scenario(h: Harness) {
      ON CONFLICT (member_id, permission_key, access_channel) DO UPDATE SET effect = EXCLUDED.effect`, [who, channel, permissions, effect]);
   const triages = ['inbound_email.read', 'inbound_email.triage'];
   for (const channel of ['app', 'api']) {
-    await allow(member, channel, triages);
+    await allow(member, channel, [...triages, 'tasks.manage_all']);
     await allow(member, channel, ['projects.read_all'], 'deny');
     await allow(admin, channel, ['inbound_email.read']);
     await allow(admin, channel, ['inbound_email.triage', 'inbound_email.manage'], 'deny');

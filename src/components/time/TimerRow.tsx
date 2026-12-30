@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { ChevronDown, Pause, Play, Square } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -12,6 +12,7 @@ import { PHONE_QUERY, useMedia } from '@/lib/use-media';
 import { isRunning } from '@/lib/time-entry-utils';
 import type { TimeEntry } from '@/lib/types';
 import { Elapsed, LongTimerLine } from './Elapsed';
+import { useSecondTap } from './second-tap';
 import { SegmentList } from './SegmentList';
 import { StopAtModal } from './StopAtModal';
 import { TaskLinks } from './TaskLinks';
@@ -46,6 +47,10 @@ export function TimerRow({ projectId, timer, otherProject, taskOptions, hasTypes
   const pending = useRef<{ id: string; words: string; timer: number } | null>(null);
   const phone = useMedia(PHONE_QUERY);
   const running = !!timer && isRunning(timer);
+  // Start and Stop share a corner: a double click on one never presses what comes there.
+  const shown = timer?.id ?? 'start';
+  const secondTap = useSecondTap(shown);
+  const once = (event: MouseEvent) => secondTap(shown, event);
 
   const save = (id: string, words: string) => {
     setDraft(null);
@@ -89,7 +94,7 @@ export function TimerRow({ projectId, timer, otherProject, taskOptions, hasTypes
     <Card className="mb-3 sm:mb-5" bodyClassName="p-4 lg:px-5">
       <div className="flex flex-wrap items-start gap-2">
         {phone && timer && (
-          <div className="w-full">
+          <div className="w-full" onClickCapture={once}>
             <div className="flex items-center gap-2">
               <Elapsed entry={timer} className={`min-w-0 flex-1 text-3xl font-semibold leading-9 ${running ? 'text-white' : 'text-zinc-400'}`} />
               {running
@@ -141,7 +146,7 @@ export function TimerRow({ projectId, timer, otherProject, taskOptions, hasTypes
                 onChange={setWorkType}
               />
             )}
-            <div className="flex gap-2">
+            <div className="flex gap-2" onClickCapture={once}>
               {running ? (
                 <Button variant="secondary" className="h-9" onClick={pause} icon={<Pause size={14} aria-hidden="true" />}>Pause</Button>
               ) : (
@@ -153,6 +158,7 @@ export function TimerRow({ projectId, timer, otherProject, taskOptions, hasTypes
         ) : (
           <Button
             className="ml-auto h-9 whitespace-nowrap"
+            onClickCapture={once}
             onClick={() => { startTimer(projectId, { description: takeDraft(), taskIds: newTaskIds }); setNewTaskIds([]); }}
             icon={<Play size={14} aria-hidden="true" />}
           >

@@ -8,7 +8,7 @@ import { ApiError, forbidden, notFound } from './errors';
 import { linkApprovedSuggestionEmail } from './suggestion-email';
 import { assertAssigneesCanOpenProject } from './task-guards';
 import { approveSuggestionSchema } from '@/lib/schemas';
-import { composeApprovedTask, declineTaskSuggestion } from '@/lib/supabase/queries';
+import { composeApprovedTask, declineTaskSuggestion, insertComment } from '@/lib/supabase/queries';
 import type { AcceptanceCriterion, Task, TaskSuggestion } from '@/lib/types';
 import { taskPath } from '@/lib/task-path';
 
@@ -205,6 +205,12 @@ export async function approveSuggestionAtomically(
   const taskId = saved.task.id as string;
   if (sentToReview && proposer) {
     await commentSentToReview(service, taskId, proposer).catch((commentError) => console.error('[suggestions] approve: the review note failed:', commentError));
+  }
+  // What the agent said happened each time (occurrence_note) becomes its comments, as on a task made at once.
+  const notes = (suggestion.metadata as Row | null)?.occurrence_notes;
+  for (const note of Array.isArray(notes) ? notes : []) {
+    if (typeof note !== 'string' || !suggestion.proposed_by) continue;
+    await insertComment(service, taskId, suggestion.proposed_by as string, note).catch((commentError) => console.error('[suggestions] approve: an occurrence note failed:', commentError));
   }
   // The task stands with its first assignee: another who cannot join is named in the answer.
   const assigneeIds = saved.assigned_to ? [saved.assigned_to] : [];

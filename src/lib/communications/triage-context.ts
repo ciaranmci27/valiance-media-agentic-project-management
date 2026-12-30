@@ -28,6 +28,8 @@ import { messageFacts } from './speaker';
 import type { AccessibleMessage } from './agent-access';
 import type { AccessContext } from '@/lib/access-control';
 import { accessAllowsProject } from '@/lib/api/access';
+import { PLAN_ITEM_KINDS } from './plan-item-kinds';
+import { mayUseKind, planViewer, viewerById, withheldIds } from './plan-permissions';
 import { ownAddresses } from './inbox-service';
 import { actingForOf, isMissingColumn } from './inbox-visibility';
 import { workspaceZone } from '@/lib/api/schedules';
@@ -94,6 +96,9 @@ async function rows<T = Row>(query: PromiseLike<{ data: unknown; error: unknown 
 export async function triageContext(supabase: SupabaseClient, message: AccessibleMessage, mode: 'live' | 'shadow', access?: AccessContext | null, memberId?: string | null): Promise<Row> {
   const [detail, facts] = await Promise.all([messageDetail(supabase, message, access, memberId), messageFacts(supabase, message.id)]);
   const narrow = !!access && !!actingForOf(access);
+  const person = narrow ? await viewerById(supabase, actingForOf(access!)!) : null;
+  // An agent plans the email, so it is told all that waits. A person's own key reads what the Inbox shows them.
+  const viewer = access && memberId && access.role !== 'agent' ? await planViewer({ service: supabase, access, memberId, scopes: [] }) : null;
   // A row with no project stays; one in a project out of reach goes, when narrowing.
   const inReach = (row: Row) => !narrow || !row.project_id || accessAllowsProject(access!, row.project_id as string, 'api');
   const conversationId = message.thread_id;
@@ -121,10 +126,14 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
   ]);
   const points = allPoints.filter(inReach);
   const reminders = allReminders.filter(inReach);
-  const planItems = (plans.length
+  const allItems = (plans.length
     ? await rows<Row>(comms(supabase).from('plan_items').select('id, plan_id, position, type, intent, project_id, task_id, decision, state, payload, resolved_by, result')
       .in('plan_id', plans.map((p) => p.id as string)).order('position'))
     : []).filter(inReach);
+  const withheld = await withheldIds(supabase, viewer, allItems);
+  const planItems = allItems.filter((item) => !withheld.has(item.id as string));
+  /** Plans with a line they are not shown: their summary speaks of it. */
+  const partial = new Set(allItems.filter((item) => withheld.has(item.id as string)).map((item) => item.plan_id));
   // A person sent this message back: it is New again after a live plan of
   // its own that finished applying, with no answer since (an answer re-queues
   // it too, to act on). A plan cut off mid-apply is not one: the agent retries
@@ -177,7 +186,7 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
     perProject<Row>((projectId) => supabase.from('tasks').select('id, project_id, title, completed_at')
       .eq('project_id', projectId).is('deleted_at', null).eq('status', 'done').gte('completed_at', recentSince)
       .order('completed_at', { ascending: false }).limit(RECENTLY_DONE_PER_PROJECT)),
-    projectIds.length ? rows<Row>(comms(supabase).from('plan_items').select('id, type, intent, project_id, task_id, state, payload, conversation_id, created_at')
+    projectIds.length ? rows<Row>(comms(supabase).from('plan_items').select('id, plan_id, position, type, intent, project_id, task_id, state, payload, conversation_id, created_at')
       .in('project_id', projectIds).eq('mode', 'live').in('state', ['done', 'accepted', 'pending'])
       .gte('created_at', recentSince).order('created_at', { ascending: false }).limit(100)) : [],
     // Who work can go to (suggested_assignee_id): active people and agents, never a guest.
@@ -191,6 +200,7 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
     perProject<{ project_id: string; content: string }>((projectId) => supabase.from('project_context').select('project_id, content')
       .eq('project_id', projectId).eq('is_active', true).eq('pinned', true).order('created_at', { ascending: false }).limit(RULES_PER_PROJECT)),
   ]);
+  const unseen = await withheldIds(supabase, viewer, recentItems);
   // Each open task's open subtasks, in order.
   const parentIds = taskRows.filter((t) => !ownCreated.has(t.id as string)).map((t) => t.id as string);
   const subtaskRows = parentIds.length
@@ -260,7 +270,7 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
       plans: plans.filter((p) => p.message_id !== message.id || mode === 'live').map((p) => ({
         id: p.id,
         message_id: p.message_id,
-        summary: p.summary,
+        summary: partial.has(p.id) ? null : p.summary,
         created_at: p.created_at,
         items: planItems.filter((i) => i.plan_id === p.id).map(earlier),
         ...(sentBack && p.message_id === message.id && p.status !== 'applying' ? { superseded: true } : {}),
@@ -287,6 +297,8 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
       // Everyone on it from outside the team; contact_id is null for somebody not in Contacts yet.
       people,
     },
+    // A personal assistant's person, unless they may use every kind: the items they can approve. Guidance only.
+    ...(person ? { person_can_approve: Object.keys(PLAN_ITEM_KINDS).filter((type) => mayUseKind(person, type)) } : {}),
     // Who a new task can be suggested for (suggested_assignee_id): a person adding it gives it to them.
     team: team.map((member) => ({ id: member.id, name: member.name })),
     projects: projectRows.map((project) => ({
@@ -307,7 +319,7 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
       // Finished in the last RECENT_DAYS, newest first: not to be suggested again.
       recently_done: doneRows.filter((t) => t.project_id === project.id).map((t) => ({ id: t.id, title: t.title, completed_at: t.completed_at })),
       // What triage did on it lately, from any conversation and channel.
-      recent: recentItems.filter((i) => (!narrow || i.conversation_id === conversationId) && i.project_id === project.id && (mode === 'live' || i.conversation_id !== conversationId || !ownCreated.has(i.task_id as string)))
+      recent: recentItems.filter((i) => !unseen.has(i.id as string) && (!narrow || i.conversation_id === conversationId) && i.project_id === project.id && (mode === 'live' || i.conversation_id !== conversationId || !ownCreated.has(i.task_id as string)))
         .slice(0, 20).map((i) => ({ ...brief(i), conversation_id: i.conversation_id, created_at: i.created_at })),
     })),
     // What people did with the latest suggestions on the conversation's projects, newest first.

@@ -219,6 +219,9 @@ const approvalNote = (member: MemberRules) =>
 const withoutEmpty = (value: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined && field !== null && !(Array.isArray(field) && field.length === 0)));
 
+/** The newest notes a waiting suggestion keeps when the same problem repeats. */
+const OCCURRENCE_NOTES_KEPT = 20;
+
 /**
  * An agent whose create policy is approval: the task becomes a suggestion in
  * the suggestions queue, carrying what the approve flow copies onto the task
@@ -269,7 +272,10 @@ export async function suggestInstead(ctx: CreateTaskContext, member: MemberRules
       const occurrences = (typeof metadata.occurrences === 'number' ? metadata.occurrences : 1) + 1;
       const { data: updated, error: updateError } = await supabase
         .from('task_suggestions')
-        .update({ metadata: { ...metadata, occurrences, last_occurred_at: new Date().toISOString() } })
+        .update({ metadata: {
+          ...metadata, occurrences, last_occurred_at: new Date().toISOString(),
+          ...(body.occurrence_note ? { occurrence_notes: [...(Array.isArray(metadata.occurrence_notes) ? metadata.occurrence_notes : []), body.occurrence_note].slice(-OCCURRENCE_NOTES_KEPT) } : {}),
+        } })
         .eq('id', waiting.id)
         .select()
         .single();
@@ -295,6 +301,8 @@ export async function suggestInstead(ctx: CreateTaskContext, member: MemberRules
       ai_readiness_recommendation: body.ai_readiness,
       acceptance_criteria: body.acceptance_criteria,
       dedupe_key: dedupeKey,
+      // Comments on the task once it is approved.
+      occurrence_notes: body.occurrence_note ? [body.occurrence_note] : undefined,
       ...extraMetadata,
       requested: withoutEmpty({
         status: body.status,
@@ -321,9 +329,11 @@ type TaskSuggestionInput = Parameters<typeof insertTaskSuggestion>[1];
  * POST /api/v1/tasks (REST and the MCP create_task) with the building blocks
  * on top of createApiTask:
  * - dedupe_key: while an open task in the project holds the key, the create
- *   counts a repeat there (occurrence_note becomes a comment) and answers that
+ *   counts a repeat there and answers that
  *   task with deduplicated: true (200). The unique index settles two creates
  *   racing for the same key: the loser counts its repeat on the winner.
+ * - occurrence_note becomes a comment on the task, new or repeated (on a
+ *   suggestion, once it is approved).
  * - An agent whose create policy is approval gets a suggestion (202), with
  *   suggestionMetadata (where the ask came from, such as an email's
  *   message_id) added to its metadata.
@@ -364,7 +374,7 @@ export async function createTaskWithRules(ctx: CreateTaskContext, endpoint: stri
   if (member.isAgent && member.rules.agent_create_policy === 'approval') {
     // A suggestion, not a task: the approval stays unused (approving the suggestion checks again).
     await releaseApprovals(supabase, claimed);
-    return suggestInstead(ctx, member, body, endpoint, suggestionMetadata);
+    return suggestInstead(ctx, member, { ...body, occurrence_note: occurrenceNote }, endpoint, suggestionMetadata);
   }
 
   const close = applyClosePolicy(member, body.status as string | undefined);
@@ -372,6 +382,8 @@ export async function createTaskWithRules(ctx: CreateTaskContext, endpoint: stri
   try {
     // The agents it goes to were checked above (or it goes only to its creator).
     const task = await createApiTask({ ...ctx, body, agentsChecked: true }, endpoint);
+    // The task is made by now: a note that fails must not answer that it was not, or hand its approval back.
+    if (occurrenceNote) await insertComment(supabase, task.id, teamMemberId, occurrenceNote).catch((commentError) => console.error('[tasks] create: the occurrence note failed:', commentError));
     if (!close.sentToReview) return { status: 201, data: { ...task } };
     await commentSentToReview(supabase, task.id, member);
     return { status: 201, data: { ...task, sent_to_review: true, note: sentToReviewNote(member) } };

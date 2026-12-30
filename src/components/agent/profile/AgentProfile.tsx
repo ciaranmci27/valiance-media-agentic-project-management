@@ -59,7 +59,7 @@ import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { toast } from '@/components/ui/Toast';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { OwnerStack } from '@/components/agent/AgentAvatar';
-import { AgentTroubleNotice } from '@/components/agent/AgentTroubleNotice';
+import { AgentTroubleNotice, ChatBotNotices } from '@/components/agent/AgentTroubleNotice';
 import { useAgentRoster } from '@/components/agent/AgentRoster';
 import { useAgentsPause } from '@/components/agent/AgentsPauseBanner';
 import { AssignmentList, saveAssignment, useTakeOffProject } from '@/components/agent/AssignmentList';
@@ -656,6 +656,7 @@ function OverviewStatus({ agentId, data, name, sampleWorkspacePause, templateLab
               </p>
             )}
             {trouble && !missingServer && <div className="mt-3"><AgentTroubleNotice trouble={trouble} name={name} canFix={isAccountTrouble(trouble) ? isWorkspaceOwner : canManage} /></div>}
+            {!suspended && !retiredAt && <ChatBotNotices agentId={agentId} owner={isWorkspaceOwner} className="mt-3" />}
             {missingServer && isWorkspaceOwner && !isDemoMode && (
               <Button size="sm" variant="secondary" className="mt-2" href={COMPANY_AI_SETUP_PATH}>Connect AI server</Button>
             )}

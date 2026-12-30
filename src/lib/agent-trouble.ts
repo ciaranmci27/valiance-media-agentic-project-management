@@ -108,3 +108,72 @@ export function classifyFailure(error: unknown): AccountTroubleKind | null {
   const text = typeof error === 'string' ? error : '';
   return WORDS.find(([, words]) => words.test(text))?.[0] ?? null;
 }
+
+// ── Chat bots ─────────────────────────────────────────────────────────────
+
+/**
+ * Why a connected chat bot stopped receiving messages. The agent itself is
+ * fine, so none of these changes its status: the chat app's row in Setup, the
+ * pages of the agents it reaches, the banner and one notice say it.
+ * lib/chat/health.ts finds them; a bot nobody writes to has none.
+ */
+export const CHAT_PROBLEMS = [
+  'token_refused', 'webhook_gone', 'webhook_elsewhere', 'delivery_failing', 'requests_refused', 'relay_silent', 'unreadable',
+] as const;
+export type ChatProblem = (typeof CHAT_PROBLEMS)[number];
+
+export const isChatProblem = (value: unknown): value is ChatProblem => (CHAT_PROBLEMS as readonly unknown[]).includes(value);
+
+/** One bot's trouble, as GET /api/workspace/agents/chat-troubles answers it. */
+export interface ChatTrouble {
+  connection_id: string;
+  provider: string;
+  provider_label: string;
+  display_name: string;
+  bot_handle: string | null;
+  problem: ChatProblem;
+  since: string;
+  /** The agents it reaches, of those this person sees. */
+  agent_ids: string[];
+  /** Whether this person was told: they manage the bot, or it is their way to their own assistant. */
+  mine: boolean;
+}
+
+type ChatBot = Pick<ChatTrouble, 'provider' | 'provider_label' | 'display_name' | 'bot_handle'>;
+
+/** The bot by name: "Telegram bot @nova_bot", "Slack app Acme". */
+export const chatBotName = (bot: ChatBot): string => (bot.provider === 'slack'
+  ? `${bot.provider_label} app ${bot.display_name}` : `${bot.provider_label} bot ${bot.bot_handle || bot.display_name}`);
+
+/** What is wrong with it, in one sentence. */
+export function chatProblemLine(problem: ChatProblem, provider: string, label: string): string {
+  switch (problem) {
+    case 'token_refused': return `${label} no longer accepts its token.`;
+    case 'webhook_gone': return `${label} no longer sends its messages here.`;
+    case 'webhook_elsewhere': return `${label} now sends its messages somewhere else.`;
+    case 'delivery_failing': return `${label} can't deliver its messages to this app.`;
+    case 'requests_refused': return provider === 'discord' ? "The relay's requests fail the check." : `${label}'s requests fail the signing check.`;
+    case 'relay_silent': return 'The relay stopped checking in.';
+    case 'unreadable': return "Its saved token can't be read: the encryption key changed.";
+  }
+}
+
+/** What to do about it, for an Owner (who can) or anyone else (who asks one). */
+export function chatProblemFix(problem: ChatProblem, provider: string, owner: boolean): string {
+  if (!owner) return 'Ask an Owner to fix it.';
+  switch (problem) {
+    case 'token_refused':
+      if (provider === 'slack') return 'Copy the bot token from your Slack app again, then choose Replace token or secret in its menu.';
+      if (provider === 'discord') return 'Reset the token in the Discord Developer Portal, choose Replace token in its menu, then give the relay the new one too.';
+      return 'Copy its token from BotFather, then choose Replace token in its menu.';
+    case 'webhook_gone': return 'Choose Replace token in its menu and paste its token again to connect it back.';
+    case 'webhook_elsewhere': return 'Another app is using this bot. Get a new token from BotFather, then choose Replace token in its menu.';
+    case 'delivery_failing': return "Check that this app opens at its public address. If it does, choose Replace token in its menu and paste its token again.";
+    case 'requests_refused':
+      if (provider === 'slack') return 'The signing secret is wrong. Choose Replace token or secret in its menu.';
+      if (provider === 'discord') return 'Give it the current relay secret (PM_RELAY_SECRET), or make a new one from its menu.';
+      return 'Choose Replace token in its menu to set its webhook again.';
+    case 'relay_silent': return 'Start it again on its host, or check its log.';
+    case 'unreadable': return 'Put the old key back, or disconnect the bot and connect it again.';
+  }
+}

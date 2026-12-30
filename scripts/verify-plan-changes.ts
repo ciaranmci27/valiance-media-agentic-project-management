@@ -239,7 +239,7 @@ async function main() {
     const [rachel, known, bare] = await planned(mailIn.message, { items: [person('Rachel Moss', { email: 'Rachel@Crest.example', company: 'Crest', project_id: ids.crest }), person('Theo Hart', { email: 'theo_h@crest.example', project_id: ids.crest }), person('Ines Vale')] });
     check('contact: it waits for an OK', rachel.state === 'pending' && rachel.decision === 'propose', rachel);
     const denied = await refused(() => inboxPlans.acceptPlanItem(lou, rachel.id));
-    check('contact: saving one needs permission to manage contacts, and it goes on waiting', denied === 403 && (await item(rachel.id)).state === 'pending', denied);
+    check('contact: without permission to manage contacts it is not there for them, and it goes on waiting', denied === 404 && (await item(rachel.id)).state === 'pending', denied);
     const saved = await inboxPlans.acceptPlanItemView(morgan, rachel.id);
     const contact = async (contactId: unknown) => (await q<{ name: string; email: string; deleted_at: string | null; links: number }>('SELECT name, email, deleted_at, (SELECT count(*)::int FROM pm.project_contacts pc WHERE pc.contact_id = c.id) AS links FROM pm.contacts c WHERE id = $1', [contactId]))[0];
     const one = await contact(saved.created?.id);

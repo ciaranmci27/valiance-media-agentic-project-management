@@ -1577,6 +1577,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setProjects(prev => [optimistic, ...prev]);
     if (skipSupabase) return optimistic;
 
+    // What the server said about a refused project, else a plain line.
+    let reason = 'Failed to create project';
     try {
       const response = await fetch('/api/workspace/projects', {
         method: 'POST',
@@ -1584,7 +1586,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         body: JSON.stringify(project),
       });
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || 'Failed to create project');
+      if (!response.ok) {
+        reason = payload.error || reason;
+        throw new Error(reason);
+      }
       const newProject = payload.data as Project;
       setProjects(prev => prev.map(p => p.id === optimisticId ? newProject : p));
 
@@ -1615,7 +1620,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return newProject;
     } catch (err) {
       setProjects(prev => prev.filter(p => p.id !== optimisticId));
-      toast('error', 'Failed to create project');
+      toast('error', reason);
       return undefined;
     }
   };

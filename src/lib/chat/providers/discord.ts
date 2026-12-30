@@ -464,6 +464,14 @@ export const discordAdapter: ChatAdapter = {
     };
   },
 
+  async checkReceiving(credentials) {
+    // Messages come through the relay, which checks in on its own (relaySilent).
+    const me = await call('GET', '/users/@me', { token: credentials.bot_token, noRetry: true });
+    if (me.status === 401) return 'token_refused';
+    if (!ok(me)) throw refused(me, 'Discord did not check the token');
+    return null;
+  },
+
   async disconnect(credentials) {
     // The channel webhooks it made go with it; the relay is the install's to stop.
     for (const [key, value] of Object.entries(credentials)) {

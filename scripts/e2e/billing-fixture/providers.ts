@@ -101,9 +101,11 @@ let store = {
   stopTimerAt: (id: string, end: string) => editTime('stop-at', id, (entry) => ({ ...entry, end_time: end, segments: lastPart(entry, end) })),
   stopTimer: (id: string) => editTime('stop', id, (entry) => ({ ...entry, end_time: now(), segments: lastPart(entry, now()) })),
   updateTimeEntry: (id: string, body: Partial<TimeEntry>) => editTime('time', id, (entry) => ({ ...entry, ...body }), body),
-  deleteTimeEntry: (id: string) => editTime('trash', id, () => null),
+  // As in the app: the entry goes once the server has answered; one that was never saved goes at once.
+  deleteTimeEntry: async (id: string) => { await wait(); return editTime('trash', id, () => null); },
+  discardTimeEntry: (id: string) => { void editTime('discard', id, () => null); },
   addTimeEntry: (body: Partial<TimeEntry>) => { writes.push({ what: 'add', body }); },
-  restoreRecord: async () => true, retryTimeEntry: () => {}, discardTimeEntry: () => {},
+  restoreRecord: async () => true, retryTimeEntry: () => {},
   team: [{ id: 'owner', name: 'Casey', role: 'owner', status: 'active' }, { id: 'sam', name: 'Sam', role: 'member', status: 'active' }],
   invoicesLoading: false, loadErrors: [] as string[],
   projects: [] as Project[],

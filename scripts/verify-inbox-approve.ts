@@ -227,7 +227,7 @@ async function main() {
     const other = await email({ inbox: ids.otherInbox });
     check('access: another inbox may not be touched', await refused(() => approve(lou, other.conversation, [job.id])) >= 403);
     const partly = await approve(lou, first.conversation, [job.id, person.id, away.id]);
-    check('access: each line needs its own permission: the task goes, the contact and the far project wait', partly.undo.approved.join() === job.id && partly.failed.map((one) => one.id).sort().join() === [person.id, away.id].sort().join()
+    check('access: each line needs its own permission: the task goes, the contact and the far project wait, unsaid', partly.undo.approved.join() === job.id && partly.failed.length === 0 && partly.finished && !JSON.stringify(partly).includes(person.id) && !JSON.stringify(partly).includes(away.id) && (await mail(first.message)).status === 'needs_human'
       && (await item(person.id)).state === 'pending' && (await item(away.id)).state === 'pending' && (await q('SELECT count(*)::int AS n FROM pm.contacts WHERE name = $1', ['Theo Hart']))[0].n === 0, partly);
 
     const path = `/api/v1/inbox/threads/${first.conversation}/approve`;
@@ -243,7 +243,7 @@ async function main() {
     check('API: and takes it back', back.status === 200 && back.body.data.undone.length === 2 && (await mail(first.message)).status === 'needs_human', back.body);
     await grant(ids.lou, ['tasks.create'], 'app', 'deny');
     const without = await approve(await as(ids.lou), first.conversation, [away.id]);
-    check('access: without permission to add tasks nothing is added', without.failed.length === 1 && without.undo.approved.length === 0, without);
+    check('access: without permission to add tasks nothing is added', without.failed.length === 0 && without.undo.approved.length === 0 && (await item(away.id)).state === 'pending', without);
   }
   finish();
 }

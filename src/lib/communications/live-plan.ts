@@ -83,7 +83,7 @@ export function livePlan(detail: InboxThreadDetail): LivePlan {
   const first = plans[0];
   const newest = plans[plans.length - 1];
   return {
-    summary: newest?.plan?.summary ?? triage?.summary ?? null,
+    summary: newest?.plan?.summary || triage?.summary || null,
     at: newest?.plan?.created_at ?? triage?.created_at ?? null,
     agent: triage?.member ?? detail.inbox.handler,
     triage,

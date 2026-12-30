@@ -39,6 +39,8 @@ import { addTaskFile, type TaskFilesContext } from '@/lib/task-files/service';
 import { assertAssistantThread } from './assistant-mail';
 import { comms } from './db';
 import { inboxPeopleIds, memberTriagesInbox } from './inbox-visibility';
+import { readIn } from './read-in';
+import { PLAN_RULE_COLUMNS, refusalFor, usableByAny, viewerById, withheldIds } from './plan-permissions';
 import { normalizeAddress, isHostname } from './email/addresses';
 import { defaultAssigneeIds, defaultAssigneesForProject, defaultProjectForMessage, inboxDecisionRecipients, inboxDefaults, isMissingSchema } from './inbox-handlers';
 import { messageFacts, type MessageFacts } from './speaker';
@@ -583,12 +585,12 @@ export async function prepare(actor: PlanActor, message: PlanMessage, facts: Mes
     : { data: [], error: null };
   if (memberError) throw memberError;
   const activeMembers = new Set(((memberRows ?? []) as { id: string; status: string | null }[]).filter((row) => (row.status ?? 'active') === 'active').map((row) => row.id));
-  // A personal inbox's person instructing their agent: held to their own reach, as their Add would be.
+  // A personal inbox's person instructing their agent: held to their own permissions and reach, as their Add would be.
   const speakerAccess = facts?.inboxPerson && facts.senderMemberId ? await resolveMemberAccess(db, facts.senderMemberId) : null;
   const speakerReach = new Map<number, boolean>();
   if (speakerAccess && facts?.senderMemberId) {
     const person = { access: speakerAccess, memberId: facts.senderMemberId, channel: 'app' as const };
-    for (const [index, item] of items.entries()) speakerReach.set(index, (await reachOf(db, person, item)) === 'ok');
+    for (const [index, item] of items.entries()) speakerReach.set(index, (await reachOf(db, person, item)) === 'ok' && !await refusalFor(db, person, { type: item.type, payload: item }));
   } else if (facts?.inboxPerson) {
     // Their access could not be read: nothing applies on their word alone.
     items.forEach((_, index) => speakerReach.set(index, false));
@@ -745,8 +747,10 @@ function savesContacts(actor: PlanActor): boolean {
   return callerHolds(callerOf(actor, null), 'contacts.manage');
 }
 
+const CONTACT_DENIED = 'Saving a contact needs permission to manage contacts';
+
 function assertSavesContacts(actor: PlanActor): void {
-  if (!savesContacts(actor)) throw new PlanError(403, 'FORBIDDEN', 'Saving a contact needs permission to manage contacts', { reason: 'missing_permission', permission: 'contacts.manage' });
+  if (!savesContacts(actor)) throw new PlanError(403, 'FORBIDDEN', CONTACT_DENIED, { reason: 'missing_permission', permission: 'contacts.manage' });
 }
 
 /** The live contact with this email, however it is written. */
@@ -1373,6 +1377,13 @@ async function inboxPeople(db: SupabaseClient, inboxId: string): Promise<string[
   return inboxPeopleIds(db, inboxId);
 }
 
+/** What of these waiting items at least one person on the inbox may use. An inbox with nobody on it yet waits as it always did. */
+export async function waitsForSomeone<T extends Row>(db: SupabaseClient, inboxId: string, waiting: T[]): Promise<T[]> {
+  if (!waiting.length) return waiting;
+  const people = await inboxPeople(db, inboxId);
+  return people.length ? usableByAny(db, people, waiting) : waiting;
+}
+
 /** The first name of the agent that handles an inbox, for what people read. */
 export async function inboxAgentName(db: SupabaseClient, inboxId: string): Promise<string> {
   const { data: inbox } = await comms(db).from('inboxes').select('handler_member_id').eq('id', inboxId).maybeSingle();
@@ -1424,33 +1435,42 @@ export async function syncWaitingNotification(db: SupabaseClient, message: PlanM
   if (!planIds.length) return;
   const [{ data: pending, error: pendingError }, { data: owed, error: owedError }] = await Promise.all([
     // Being accepted still waits until it is done.
-    planIds.length ? comms(db).from('plan_items').select('type, payload').in('plan_id', planIds).in('state', ['pending', 'accepting']) : Promise.resolve({ data: [], error: null }),
+    comms(db).from('plan_items').select(PLAN_RULE_COLUMNS).in('plan_id', planIds).in('state', ['pending', 'accepting']),
     comms(db).from('reply_points').select('what').eq('message_id', message.id).eq('state', 'open').eq('to_agent', false),
   ]);
   if (pendingError) throw pendingError;
   if (owedError) throw owedError;
-  const waiting = ((pending ?? []) as { type: string }[]).length + ((owed ?? []) as unknown[]).length;
-  if (!waiting) {
-    const { error: readError } = await db.from('team_member_notifications').update({ is_read: true })
+  const items = (pending ?? []) as unknown as (Row & { type: string; payload: Row })[];
+  const replies = (owed ?? []).length;
+  /** Nothing on it waits: for one person, or for anybody. */
+  const settle = async (person?: string) => {
+    const query = db.from('team_member_notifications').update({ is_read: true })
       .eq('entity_type', 'question').eq('entity_id', message.id).eq('is_read', false);
+    const { error: readError } = await (person ? query.eq('user_id', person) : query);
     if (readError) throw readError;
-    return;
-  }
-  const asks = ((pending ?? []) as { type: string; payload: Row }[]).filter((p) => p.type === 'ask');
-  const proposals = ((pending ?? []) as { type: string }[]).length - asks.length;
-  const parts = [
-    asks.length ? (asks[0].payload.question as string) : null,
-    proposals ? `${proposals} suggestion${proposals === 1 ? '' : 's'} to add` : null,
-    (owed ?? []).length ? `${(owed ?? []).length} repl${(owed ?? []).length === 1 ? 'y' : 'ies'} owed` : null,
-  ].filter(Boolean);
+  };
+  if (!items.length && !replies) return settle();
   // The inbox's decision recipient when it names one (as POST /notifications audience owner), else everyone who can act on it.
   const recipients = (await inboxDecisionRecipients(db, message.inbox_id)) ?? await inboxPeople(db, message.inbox_id);
   for (const person of recipients) {
+    // Each is told of what they may use, and of nothing else.
+    const withheld = await withheldIds(db, await viewerById(db, person), items);
+    const mine = items.filter((item) => !withheld.has(String(item.id)));
+    const asks = mine.filter((item) => item.type === 'ask');
+    const proposals = mine.length - asks.length;
+    if (!mine.length && !replies) {
+      await settle(person);
+      continue;
+    }
     // A receipt: the decision itself is the inbox's to show.
     await upsertNotification(db, {
       userId: person,
       title: `${agentName || 'Your agent'} needs you on "${(message.subject ?? 'an email').slice(0, 80)}"`,
-      message: parts.join(' · ').slice(0, 300),
+      message: [
+        asks.length ? (asks[0].payload.question as string) : null,
+        proposals ? `${proposals} suggestion${proposals === 1 ? '' : 's'} to add` : null,
+        replies ? `${replies} repl${replies === 1 ? 'y' : 'ies'} owed` : null,
+      ].filter(Boolean).join(' · ').slice(0, 300),
       link: inboxLink(message),
       entityType: 'question',
       entityId: message.id,
@@ -1669,7 +1689,10 @@ async function finishLive(actor: PlanActor, message: PlanMessage, planId: string
 
   if (source.assistant_person_id) await planAssistant(db, message, source, body.items);
   if (!(planRow as Row | null)?.triage_id) {
-    const shape = triageOf(body, items);
+    // What nobody on the inbox may use waits for nobody: it is kept, and holds no email open.
+    const waiting = items.filter((i) => i.state === 'pending');
+    const usable = await waitsForSomeone(db, message.inbox_id, waiting);
+    const shape = triageOf(body, items.filter((i) => !waiting.includes(i) || usable.includes(i)));
     const links = items.filter((i) => i.state === 'done' && i.task_id).map((i) => ({
       task_id: i.task_id as string,
       relation: i.type === 'create_task' ? 'created' : i.type === 'link_task' ? ((i.payload as Row).relation as string) : 'updated',
@@ -1852,6 +1875,37 @@ export function decisionHolds(latest: TriageHold | undefined, items: StoredItem[
   return asksDecision(latest) && !items.some((item) => item.plan_id === latest.plan_id && item.type === 'ask' && !!item.result.superseded);
 }
 
+/**
+ * The emails that need a person only for lines this viewer is not shown
+ * (`withheld`, of the conversations' `waiting` items). To them it reads as
+ * one with nothing to approve; to whoever may use those lines it still waits.
+ */
+export async function heldForOthers(db: SupabaseClient, waiting: readonly Row[], withheld: ReadonlySet<string>): Promise<Set<string>> {
+  const hidden = waiting.filter((item) => withheld.has(String(item.id)));
+  if (!hidden.length) return new Set();
+  const conversations = [...new Set(hidden.map((item) => item.conversation_id as string))];
+  const [plans, asks] = await Promise.all([
+    readIn<{ id: string; message_id: string }>(conversations, (chunk, from, to, count) => comms(db).from('plans').select('id, message_id', count ? { count } : undefined)
+      .eq('mode', 'live').in('conversation_id', chunk).order('id').range(from, to)),
+    readIn<Row>(conversations, (chunk, from, to, count) => comms(db).from('plan_items').select(STORED_COLUMNS, count ? { count } : undefined)
+      .eq('mode', 'live').eq('type', 'ask').in('conversation_id', chunk).order('id').range(from, to)),
+  ]);
+  const messageOf = new Map(plans.map((plan) => [plan.id, plan.message_id]));
+  const on = (items: readonly Row[]) => new Set(items.map((item) => messageOf.get(item.plan_id as string)).filter((id): id is string => !!id));
+  const shown = on(waiting.filter((item) => !withheld.has(String(item.id))));
+  const only = [...on(hidden)].filter((id) => !shown.has(id));
+  if (!only.length) return new Set();
+  // Each email's rows come in one chunk, its newest first.
+  const triage = await readIn<Row & TriageHold & { message_id: string; message: { reviewed_at: string | null } | { reviewed_at: string | null }[] }>(only, (chunk, from, to, count) => comms(db).from('triage')
+    .select('message_id, plan_id, outcome, question_for_human, questions, message:messages!inner(reviewed_at)', count ? { count } : undefined).in('message_id', chunk)
+    .order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to));
+  return new Set(only.filter((id) => {
+    const latest = triage.find((row) => row.message_id === id);
+    const reviewed = latest && (Array.isArray(latest.message) ? latest.message[0] : latest.message)?.reviewed_at;
+    return !!latest && (!!reviewed || !decisionHolds(latest, asks.map((row) => ({ ...row, result: row.result ?? {} }) as unknown as StoredItem)));
+  }));
+}
+
 interface MessageState extends PlanMessage { status: string; reviewed_at: string | null }
 
 /**
@@ -1879,11 +1933,14 @@ export async function settleMessages(db: SupabaseClient, conversationId: string,
     const { error } = await (from ? query.in('status', from) : query);
     if (error) throw error;
   };
+  const inboxId = ((rows.data ?? []) as MessageState[])[0]?.inbox_id;
+  const open = items.filter((item) => item.state === 'pending' || item.state === 'accepting');
+  const usable = inboxId ? await waitsForSomeone(db, inboxId, open as unknown as Row[]) : [];
   for (const message of (rows.data ?? []) as MessageState[]) {
     const planIds = ((plans.data ?? []) as { id: string; message_id: string }[]).filter((plan) => plan.message_id === message.id).map((plan) => plan.id);
     if (!planIds.length) continue;
     const mine = items.filter((item) => planIds.includes(item.plan_id));
-    const waits = mine.some((item) => item.state === 'pending' || item.state === 'accepting');
+    const waits = usable.some((item) => planIds.includes(item.plan_id as string));
     const owed = ((points.data ?? []) as { message_id: string | null }[]).some((point) => point.message_id === message.id);
     const latest = ((triage.data ?? []) as (TriageHold & { id: string; message_id: string })[])
       .find((row) => row.message_id === message.id);
@@ -1894,17 +1951,18 @@ export async function settleMessages(db: SupabaseClient, conversationId: string,
       await update('messages', message.id, { status: 'needs_human', reviewed_at: null, reviewed_by: null }, ['handled', 'ignored', 'needs_human']);
       continue;
     }
-    if (message.status === 'needs_human' && !decisionHolds(latest, mine)) {
+    // One somebody was done with, kept for a teammate's lines alone (markThreadHandled), waits for no question any more.
+    if (message.status === 'needs_human' && (!!message.reviewed_at || !decisionHolds(latest, mine))) {
       if (latest?.plan_id && latest.outcome === 'needs_human') {
         const made = mine.some((item) => item.type === 'create_task' && ['accepted', 'done'].includes(item.state));
         await update('triage', latest.id, { outcome: owed ? 'needs_reply' : made ? 'task' : 'no_action' });
       }
       await update('messages', message.id, { status: 'handled' }, ['needs_human']);
       // A plan that came in at the same moment keeps it waiting.
-      const { data: late, error: lateError } = await comms(db).from('plan_items').select('id').eq('conversation_id', conversationId).eq('mode', 'live')
-        .in('state', ['pending', 'accepting']).in('plan_id', planIds).limit(1);
+      const { data: late, error: lateError } = await comms(db).from('plan_items').select(PLAN_RULE_COLUMNS).eq('conversation_id', conversationId).eq('mode', 'live')
+        .in('state', ['pending', 'accepting']).in('plan_id', planIds);
       if (lateError) throw lateError;
-      if ((late ?? []).length) await update('messages', message.id, { status: 'needs_human' }, ['handled']);
+      if ((await waitsForSomeone(db, message.inbox_id, (late ?? []) as unknown as Row[])).length) await update('messages', message.id, { status: 'needs_human' }, ['handled']);
     } else if (replied.includes(message.id) && !owed && latest?.plan_id && latest.outcome === 'needs_reply') {
       await update('triage', latest.id, { outcome: 'no_action' });
     }
@@ -1975,6 +2033,13 @@ async function assertCanReach(actor: PlanActor, item: PlanItemRequest): Promise<
   if (reach === 'task_gone') throw new PlanError(404, 'NOT_FOUND', 'That task no longer exists');
   if (reach === 'reminder_gone') throw new PlanError(404, 'NOT_FOUND', 'That reminder no longer exists');
   if (reach === 'denied') throw new PlanError(403, 'FORBIDDEN', 'You cannot open what this would change');
+}
+
+/** Approving takes what the same action takes on its own screen or route, from whoever approves, as it is now (plan-permissions.ts). */
+async function assertMayAccept(actor: PlanActor, payload: PlanItemRequest): Promise<void> {
+  const refusal = await refusalFor(actor.db, { access: actor.access, memberId: actor.memberId, channel: actor.channel, ...(actor.channel === 'api' ? { scopes: actor.scopes ?? [] } : {}) }, { type: payload.type, payload });
+  if (refusal === 'reach') throw new PlanError(403, 'FORBIDDEN', 'You cannot open what this would change');
+  if (refusal) throw new PlanError(403, 'FORBIDDEN', payload.type === 'create_contact' ? CONTACT_DENIED : 'You do not have permission to do this', { reason: 'missing_permission', type: payload.type });
 }
 
 /**
@@ -2119,7 +2184,7 @@ async function acceptOne(actor: PlanActor, item: Row, message: PlanMessage, payl
   if (off) throw moduleOff(off);
   const applied = parentItemOf(payload) !== null ? underParent(payload, parentTaskId) : payload;
   await assertCanReach(actor, applied);
-  if (applied.type === 'create_contact') assertSavesContacts(actor);
+  await assertMayAccept(actor, payload);
   // Claimed before it applies: of two accepts at once (two Adds, Add all twice),
   // only the one that moves it off pending applies it; the other is told so.
   // A stuck claim is taken over the same way: the takeover stamps updated_at,
@@ -2275,9 +2340,10 @@ export async function resolveAccept(actor: PlanActor, itemId: string, edits: Pla
  * A person turns a proposal down. As resolveAccept, the notification sync is
  * the caller's. A group's parent takes its waiting pieces with it (children),
  * all at one moment, so one Restore brings them back together. leftOut: it
- * was unticked in an Approve, which the habit question reads.
+ * was unticked in an Approve, which the habit question reads. keepWaiting:
+ * pieces that are not this person's to turn down, which wait on by themselves.
  */
-export async function resolveDismiss(actor: PlanActor, itemId: string, loaded?: { item: Row; message: PlanMessage }, { leftOut = false }: { leftOut?: boolean } = {}): Promise<ResolvedItem> {
+export async function resolveDismiss(actor: PlanActor, itemId: string, loaded?: { item: Row; message: PlanMessage }, { leftOut = false, keepWaiting = new Set() }: { leftOut?: boolean; keepWaiting?: ReadonlySet<string> } = {}): Promise<ResolvedItem> {
   const { item, message } = loaded ?? await loadPlanItem(actor.db, itemId);
   if (!ACCEPTABLE_STATES.includes(item.state as string)) throw new PlanError(409, 'CONFLICT', 'Only a waiting proposal can be dismissed', { reason: 'not_pending', state: item.state });
   const at = new Date().toISOString();
@@ -2290,7 +2356,7 @@ export async function resolveDismiss(actor: PlanActor, itemId: string, loaded?: 
   const row = ((rows ?? []) as Row[])[0];
   if (!row) throw new PlanError(409, 'CONFLICT', 'Only a waiting proposal can be dismissed', { reason: 'not_pending', state: 'accepting' });
   if (row.type !== 'create_task' || parentItemOf(row.payload) !== null || !mayHaveWaitingPieces(item)) return { result: {}, row, message };
-  const pieces = await waitingPieces(actor.db, row);
+  const pieces = (await waitingPieces(actor.db, row)).filter((piece) => !keepWaiting.has(String(piece.id)));
   if (!pieces.length) return { result: {}, row, message };
   const skipped: Row[] = [];
   for (const piece of pieces) {

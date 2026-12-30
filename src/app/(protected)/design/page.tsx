@@ -773,7 +773,7 @@ function UndoBlock() {
             </Button>
             <Button size="sm" variant="danger" icon={<KeyRound size={13} aria-hidden="true" />} onClick={() => setConfirm(true)}>Revoke key</Button>
           </div>
-          <p className="text-xs text-zinc-400">Only what cannot be undone asks first, with a sentence-case question.</p>
+          <p className="text-xs text-zinc-400">Only what cannot be undone asks first, with a sentence-case question. A time entry asks too.</p>
         </div>
       </Card>
       <ConfirmDialog

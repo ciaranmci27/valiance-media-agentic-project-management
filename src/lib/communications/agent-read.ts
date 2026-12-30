@@ -17,6 +17,8 @@ import { inboxHandling, isMissingSchema } from './inbox-handlers';
 import { readPage } from '@/lib/api/pagination';
 import { senderCheckOf, standingOf } from './sender-standing';
 import { PROPOSALS_WAITING } from './inbox-decisions';
+import { PLAN_RULE_COLUMNS, planViewer, shownRows, withheldIds } from './plan-permissions';
+import { heldForOthers } from './plans';
 
 /**
  * What the agent API returns. Reads are plain queries joined here (no
@@ -248,12 +250,45 @@ async function latestTriageByMessage(supabase: SupabaseClient, messageIds: strin
   const latest = new Map<string, Row>();
   if (messageIds.length === 0) return latest;
   const triage = await rows<Row>(comms(supabase).from('triage')
-    .select('id, message_id, member_id, outcome, urgent, category, summary, question_for_human, suggested_reply, project_id, project_ids, summarized_at, created_at')
+    .select('id, message_id, member_id, plan_id, outcome, urgent, category, summary, question_for_human, suggested_reply, project_id, project_ids, summarized_at, created_at')
     .in('message_id', messageIds)
     .order('created_at', { ascending: false }));
   for (const row of triage) if (!latest.has(row.message_id as string)) latest.set(row.message_id as string, row);
   return latest;
 }
+
+/**
+ * What a reader is not shown (plan-permissions.ts). held: the emails that need
+ * a person only for suggestions kept from them, which are handled to them.
+ * partial: the plans with such a suggestion, whose summary speaks of it.
+ */
+interface Unshown { held: Set<string>; partial: Set<string> }
+async function heldFrom(supabase: SupabaseClient, access: AccessContext | null | undefined, memberId: string | null | undefined, threadId?: string): Promise<Unshown> {
+  const viewer = access && memberId ? await planViewer({ service: supabase, access, memberId, scopes: [] }) : null;
+  if (!viewer) return { held: new Set(), partial: new Set() };
+  const lines = comms(supabase).from('plan_items').select(PLAN_RULE_COLUMNS).eq('mode', 'live');
+  // One conversation is read whole: a summary still speaks of a line somebody dismissed.
+  const read = await rows<Row>((threadId ? lines.eq('conversation_id', threadId) : lines.in('state', ['pending', 'accepting'])).order('created_at', { ascending: false }).limit(1000));
+  const withheld = await withheldIds(supabase, viewer, read);
+  return {
+    held: await heldForOthers(supabase, read.filter((item) => ['pending', 'accepting'].includes(item.state as string)), withheld),
+    partial: new Set(read.filter((item) => withheld.has(item.id as string)).map((item) => item.plan_id as string)),
+  };
+}
+
+/** An email and its newest triage as somebody reads them it does not wait on. */
+const settledStatus = (message: Row, held: ReadonlySet<string>) => (message.status === 'needs_human' && held.has(message.id as string) ? 'handled' : message.status);
+function settledTriage(message: Row, triage: Row | undefined, { held, partial }: Unshown): Row | undefined {
+  if (!triage) return undefined;
+  const { plan_id: planId, ...said } = triage;
+  return {
+    ...said,
+    ...(triage.outcome === 'needs_human' && settledStatus(message, held) !== message.status ? { outcome: 'no_action' } : {}),
+    ...(partial.has(planId as string) ? { summary: '' } : {}),
+  };
+}
+/** The most held emails one request names in its filter. Past it, the oldest keep their place in the list and still read as handled. */
+const HELD_NAMED = 100;
 
 export async function listMessages(
   supabase: SupabaseClient,
@@ -261,12 +296,18 @@ export async function listMessages(
   filters: { status: string | null; projectId: string | null },
   page: { offset: number; limit: number },
   access?: AccessContext,
+  memberId?: string,
 ): Promise<{ data: Row[]; total: number }> {
   if (inboxIds.length === 0) return { data: [], total: 0 };
+  const unshown = await heldFrom(supabase, access, memberId);
+  const { held } = unshown;
+  const heldList = `(${[...held].slice(0, HELD_NAMED).join(',')})`;
   let query = comms(supabase).from('messages').select(LIST_COLUMNS, { count: 'exact' })
     .in('inbox_id', inboxIds)
     .neq('status', 'receiving');
-  if (filters.status) query = query.eq('status', filters.status);
+  if (filters.status === 'handled' && held.size) query = query.or(`status.eq.handled,and(status.eq.needs_human,id.in.${heldList})`);
+  else if (filters.status) query = query.eq('status', filters.status);
+  if (filters.status === 'needs_human' && held.size) query = query.not('id', 'in', heldList);
   if (filters.projectId) {
     if (!visibleProject(access, filters.projectId)) return { data: [], total: 0 };
     // Conversations filed on the project, whatever else they are filed on.
@@ -301,14 +342,14 @@ export async function listMessages(
     data: messages.map((message) => {
       const sender = senders.find((row) => row.message_id === message.id);
       const thread = threadById.get(message.thread_id as string);
-      const latest = triage.get(message.id as string);
+      const latest = settledTriage(message, triage.get(message.id as string), unshown);
       return {
         id: message.id,
         inbox_id: message.inbox_id,
         thread_id: message.thread_id,
         conversation_id: message.thread_id,
         channel: message.channel,
-        status: message.status,
+        status: settledStatus(message, held),
         subject: message.subject,
         from: sender ? { address: sender.address, name: sender.name } : null,
         received_at: message.received_at,
@@ -384,7 +425,7 @@ export async function taskEmails(supabase: SupabaseClient, inboxIds: string[], t
  * add"), oldest first. An answered question sends its email back to New, so
  * it leaves this list; so does marking the thread handled.
  */
-export async function waitingQuestions(supabase: SupabaseClient, inboxIds: string[], limit = 50, access?: AccessContext): Promise<Row[]> {
+export async function waitingQuestions(supabase: SupabaseClient, inboxIds: string[], limit = 50, access?: AccessContext, memberId?: string): Promise<Row[]> {
   if (inboxIds.length === 0) return [];
   const messages = await filterAssistantMail(supabase, access, await rows<Row>(comms(supabase).from('messages').select('id, thread_id, subject, received_at')
     .in('inbox_id', inboxIds).eq('status', 'needs_human').order('received_at').limit(500)), m => m.thread_id);
@@ -399,9 +440,11 @@ export async function waitingQuestions(supabase: SupabaseClient, inboxIds: strin
     rows<{ id: string; message_id: string }>(comms(supabase).from('plans').select('id, message_id').in('message_id', ids).eq('mode', 'live')),
   ]);
   // Suggestions waiting on a person, read from the plan items themselves (a plan's triage only carries a real question).
+  // Counted as the reader is shown them.
   const waitingItems = plans.length
-    ? await rows<{ plan_id: string }>(comms(supabase).from('plan_items').select('plan_id').in('plan_id', plans.map((plan) => plan.id))
-      .in('state', ['pending', 'accepting']).neq('type', 'ask'))
+    ? await shownRows(supabase, access && memberId ? await planViewer({ service: supabase, access, memberId, scopes: [] }) : null,
+      await rows<Row & { plan_id: string }>(comms(supabase).from('plan_items').select(PLAN_RULE_COLUMNS).in('plan_id', plans.map((plan) => plan.id))
+        .in('state', ['pending', 'accepting']).neq('type', 'ask')))
     : [];
   const messageOfPlan = new Map(plans.map((plan) => [plan.id, plan.message_id]));
   const suggestions = new Map<string, number>();
@@ -574,6 +617,7 @@ async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMe
     return textPart(currentRow as { id: unknown; subject: unknown }, (filled(words) ? words : htmlAsText(currentRow)) ?? '', textOffset, maxChars);
   }
   const ids = threadMessages.map((row) => row.id as string);
+  const unshown = await heldFrom(supabase, access, memberId, message.thread_id);
 
   const [recipients, triage, links, attachments, candidates, answers] = await Promise.all([
     rows<Row>(comms(supabase).from('participants').select('message_id, kind, address, name, contact_id, position').in('message_id', ids).order('position')),
@@ -616,10 +660,10 @@ async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMe
     const mine = (kind: string) => recipients
       .filter((r) => r.message_id === row.id && r.kind === kind)
       .map((r) => ({ address: r.address, name: r.name, contact_id: r.contact_id }));
-    const latest = triage.get(row.id as string);
+    const latest = settledTriage(row, triage.get(row.id as string), unshown);
     return {
       id: row.id,
-      status: row.status,
+      status: settledStatus(row, unshown.held),
       subject: row.subject,
       internet_message_id: row.internet_message_id,
       received_at: row.received_at,

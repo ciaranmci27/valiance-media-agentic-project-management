@@ -14,12 +14,19 @@ import { afterResponseOrNow } from '@/lib/api/after-response';
 import { firstInRequest } from '@/lib/api/request-memo';
 import { assertId, assertTriagesInbox, InboxError, inboxChannel, loadTriageableThread, many, PLAN_ITEM_VIEW_COLUMNS, presentPlanItems, settleReplyIfDone, type InboxContext } from './inbox-service';
 import { comms } from './db';
-import { inboxAgentName, loadPlanItem, PlanError, resolveAccept, resolveDismiss, restoreItem, settleMessages, syncWaitingNotification, undoItem, undoPlan, type PlanActor, type PlanItemEdits, type PlanMessage, type ResolvedItem, type SettledAlongside } from './plans';
+import { conversationItems, inboxAgentName, loadPlanItem, PlanError, resolveAccept, resolveDismiss, restoreItem, settleMessages, syncWaitingNotification, undoItem, undoPlan, type PlanActor, type PlanItemEdits, type PlanMessage, type ResolvedItem, type SettledAlongside } from './plans';
+import { planViewer, shownRows, withheldIds } from './plan-permissions';
 import { calendarDate } from '@/lib/schemas/shared';
 import type { InboxPlanItem } from './inbox-types';
 import { taskPath } from '@/lib/task-path';
 
 type Row = Record<string, unknown>;
+
+/** What still can be settled of this conversation and is not this person's to see: their request settles none of it. */
+export async function hiddenLines(ctx: InboxContext, conversationId: string): Promise<Set<string>> {
+  const viewer = await planViewer(ctx);
+  return viewer ? withheldIds(ctx.service, viewer, await conversationItems(ctx.service, conversationId)) : new Set();
+}
 
 /** A person resolving the agent's work: in the app, or through their own key (its scopes then count too). */
 export function actorOf(ctx: InboxContext): PlanActor {
@@ -40,7 +47,10 @@ async function readableItem(ctx: InboxContext, itemId: string) {
   const { item, message } = await inboxErrors(() => loadPlanItem(ctx.service, assertId(itemId, 'item id')));
   // The message names the inbox: no need to read the thread to check it.
   await assertTriagesInbox(ctx, message.inbox_id);
-  return { item, message };
+  // A line they are not shown answers as one that never was (plan-permissions.ts).
+  const hidden = await hiddenLines(ctx, message.thread_id);
+  if (hidden.has(String(item.id))) throw new InboxError(404, 'Plan item not found');
+  return { item, message, hidden };
 }
 
 /** The message's "needs you" notification follows what still waits: after the answer, once per message per request. */
@@ -127,7 +137,7 @@ async function acceptResolved(ctx: InboxContext, itemId: string, edits: AcceptEd
   const loaded = await readableItem(ctx, itemId);
   let resolved: ResolvedItem;
   try {
-    resolved = await inboxErrors(() => resolveAccept(actorOf(ctx), itemId, edits, loaded, keepWaiting));
+    resolved = await inboxErrors(() => resolveAccept(actorOf(ctx), itemId, edits, loaded, new Set([...(keepWaiting ?? []), ...loaded.hidden])));
   } catch (error) {
     // A group's parent may have gone in before its piece failed: what waits on the message still syncs.
     await syncAfter(ctx, loaded.message).catch((syncError) => console.error('[inbox] accept: sync after a failed accept failed:', syncError));
@@ -180,7 +190,7 @@ export async function acceptPlanItemView(ctx: InboxContext, itemId: string, edit
 
 async function dismissResolved(ctx: InboxContext, itemId: string, settle: Settle = settleAfter) {
   const loaded = await readableItem(ctx, itemId);
-  const resolved = await inboxErrors(() => resolveDismiss(actorOf(ctx), itemId, loaded));
+  const resolved = await inboxErrors(() => resolveDismiss(actorOf(ctx), itemId, loaded, { keepWaiting: loaded.hidden }));
   await settle(ctx, resolved.message);
   return resolved;
 }
@@ -318,7 +328,7 @@ export async function undoWholePlanView(ctx: InboxContext, planId: string): Prom
   const undone = await undoWholePlan(ctx, planId);
   const rows = await many<Row>(comms(ctx.service).from('plan_items').select(PLAN_ITEM_VIEW_COLUMNS)
     .eq('plan_id', assertId(planId, 'plan id')).neq('type', 'ask').order('position'));
-  return { ...undone, plan_items: await presentPlanItems(ctx, rows) };
+  return { ...undone, plan_items: await presentPlanItems(ctx, await shownRows(ctx.service, await planViewer(ctx), rows)) };
 }
 
 export async function resolveReplyPoint(ctx: InboxContext, pointId: string): Promise<{ resolved: true }> {

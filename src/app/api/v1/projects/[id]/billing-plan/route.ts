@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { withApi } from '@/lib/api/middleware';
 import { success } from '@/lib/api/response';
 import { logAudit } from '@/lib/api/audit';
+import { badRequest } from '@/lib/api/errors';
 import { moneyRpcError } from '@/lib/api/money-api';
 import { fetchBillingPlan, saveBillingPlan } from '@/lib/supabase/queries';
 import { calendarDate } from '@/lib/schemas/shared';
@@ -43,9 +44,17 @@ export const GET = withApi(async ({ supabase, params }) => {
  */
 export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemberId }) => {
   const before = await fetchBillingPlan(supabase, params.id);
+  const changes = body as z.infer<typeof updatePlanSchema>;
+  // The Billing window's rule (planProblem in billing-setup.ts), for a change to what it is about: pausing an old plan stays possible.
+  const plan = { ...before, ...changes };
+  if ((['hours_trigger', 'cap_mode', 'cap_value', 'min_amount'] as const).some((field) => changes[field] !== undefined)
+    && plan.cap_mode === 'amount' && plan.cap_value !== null && plan.cap_value < plan.min_amount
+    && (plan.hours_trigger === 'days_of_month' || plan.hours_trigger === 'every_weeks')) {
+    throw badRequest('The limit (cap_value) is under the smallest draft (min_amount), so nothing would be drafted.', { reason: 'cap_under_minimum' });
+  }
   let saved;
   try {
-    saved = await saveBillingPlan(supabase, params.id, body as z.infer<typeof updatePlanSchema>);
+    saved = await saveBillingPlan(supabase, params.id, changes);
   } catch (error) {
     throw moneyRpcError(error as { code?: string; message: string }, 'Project');
   }

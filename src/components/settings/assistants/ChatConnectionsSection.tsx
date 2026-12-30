@@ -16,6 +16,7 @@ import { connectionHealthBadge, type LogoBadge } from '@/lib/logos';
 import { Toggle } from '@/components/ui/inputs/Toggle';
 import { toast } from '@/components/ui/Toast';
 import { workspaceApi } from '@/lib/agent-workspace';
+import { chatProblemFix, chatProblemLine } from '@/lib/agent-trouble';
 import { useDemo } from '@/lib/demo-context';
 import { invalidateTables, useRead, setReadData } from '@/lib/query-cache';
 import { chatConnectionsReadFor, chatConnectionsRead } from '@/lib/reads';
@@ -39,7 +40,8 @@ const PROVIDER_WAITING: Record<string, string> = { discord: 'Waiting for relay',
 
 /**
  * One honest word for a connection (chatConnectionHealth decides): Off;
- * Not receiving when the provider's requests fail the check; Waiting until
+ * Not receiving when the provider's requests fail the check or it stopped
+ * sending them here; Waiting until
  * anything verified arrives (Slack's URL check, a Discord relay's hello,
  * Telegram's first message: "One step left"); Pick the agent (company); Connected while it
  * heard something in the last CHAT_CONNECTED_DAYS days; else Quiet.
@@ -66,14 +68,11 @@ export function telegramLink(handle: string | null | undefined): string | null {
 function statusLine(connection: ChatConnectionView, health: ChatConnectionHealth): string {
   const heard = connection.last_inbound_at ? formatAgo(connection.last_inbound_at, { midSentence: true }) : null;
   if (health === 'not_receiving') {
-    if (connection.provider === 'slack') return "Slack's requests fail the signing check: the signing secret is wrong. Replace it from the row menu.";
     // Refused after the last good request: the secret is the problem. Otherwise a relay that went quiet stopped.
     const refusedLast = !!connection.last_refused_at && (!connection.last_inbound_at || connection.last_refused_at > connection.last_inbound_at);
-    if (connection.provider === 'discord' && !refusedLast && relaySilent(connection)) {
-      return `The relay stopped checking in${heard ? `: last heard ${heard}` : ''}. Start it again on its host, or check its log.`;
-    }
-    if (connection.provider === 'discord') return "The relay's requests fail the check: give it the current relay secret (PM_RELAY_SECRET), or make a new one from the row menu.";
-    return "Telegram's requests fail the check. Replace the token from the row menu to set its webhook again.";
+    const problem = connection.problem?.kind ?? (!refusedLast && relaySilent(connection) ? 'relay_silent' : 'requests_refused');
+    const line = chatProblemLine(problem, connection.provider, connection.provider_label);
+    return `${line}${problem === 'relay_silent' && heard ? ` Last heard ${heard}.` : ''} ${chatProblemFix(problem, connection.provider, true)}`;
   }
   if (health === 'waiting') {
     if (connection.provider === 'slack') return 'Next: paste the Request URL into Event Subscriptions. If Slack says it did not respond, the signing secret is wrong.';
