@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { delayInputSchema } from '@/lib/task-delays';
 import { AI_READINESS } from '@/lib/types';
 import { calendarDate, clearableDate, commentText, criterionText, longText, tagList, titleText } from './shared';
 
@@ -83,4 +84,7 @@ export const updateTaskSchema = z.object({
   // A move to another project: what happens to people on it who cannot open
   // the new project. Left out, the move is refused and names them.
   lost_access: z.enum(['refuse', 'unassign', 'add_to_project']).optional(),
+  // Why it is late, with a later due_date or status done. A later date that
+  // moves other steps of its work later is refused without it.
+  delay: delayInputSchema.optional(),
 });

@@ -9689,7 +9689,9 @@ CREATE POLICY reply_points_select ON pm.reply_points FOR SELECT TO authenticated
     WHERE m.thread_id = conversation_id AND pm.can_read_message(m.id)
   ));
 REVOKE ALL ON pm.plans, pm.plan_items, pm.reply_points FROM PUBLIC, anon, authenticated;
-GRANT SELECT ON pm.plans, pm.plan_items, pm.reply_points TO authenticated;
+GRANT SELECT ON pm.plans, pm.reply_points TO authenticated;
+-- Live updates only. The server answers the rest, without what a person may not see.
+GRANT SELECT (id, plan_id, conversation_id, position, state, created_at, updated_at) ON pm.plan_items TO authenticated;
 GRANT ALL ON pm.plans, pm.plan_items, pm.reply_points TO service_role;
 -- Meetings: read by whoever can read the inbox; written only by the server.
 ALTER TABLE pm.meetings ENABLE ROW LEVEL SECURITY;
@@ -15861,7 +15863,7 @@ GRANT SELECT, REFERENCES, TRIGGER, MAINTAIN ON pm.permission_modules TO authenti
 GRANT INSERT, SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON pm.permission_modules TO service_role;
 REVOKE ALL ON pm.plan_items FROM PUBLIC, anon, authenticated, service_role;
 GRANT INSERT, SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON pm.plan_items TO service_role;
-GRANT SELECT ON pm.plan_items TO authenticated;
+GRANT SELECT (id, plan_id, conversation_id, position, state, created_at, updated_at) ON pm.plan_items TO authenticated;
 REVOKE ALL ON pm.plans FROM PUBLIC, anon, authenticated, service_role;
 GRANT INSERT, SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON pm.plans TO service_role;
 GRANT SELECT ON pm.plans TO authenticated;
@@ -45430,19 +45432,19 @@ CREATE OR REPLACE TRIGGER runtime_wake_notify AFTER INSERT ON pm.event_feed
 -- PROJECT EXPERIENCE (20261214030435_project_experience.sql)
 -- ============================================================
 -- One workspace per installation. A project has a shared document and
--- each member's private document. Only the server can access any of them.
+-- each member's private document. A member also has one for every project. Only the server can access any of them.
 CREATE TABLE IF NOT EXISTS pm.project_experience (
   document_key text PRIMARY KEY,
   project_id uuid REFERENCES pm.projects(id) ON DELETE CASCADE,
   member_id uuid REFERENCES pm.team_members(id) ON DELETE CASCADE,
   revision integer NOT NULL CHECK (revision >= 0),
   document jsonb NOT NULL CHECK (jsonb_typeof(document) = 'object'),
-  CHECK (document_key = CASE
-    WHEN project_id IS NULL THEN 'workspace'
+  CONSTRAINT project_experience_key_check CHECK (document_key = CASE
+    WHEN project_id IS NULL AND member_id IS NULL THEN 'workspace'
+    WHEN project_id IS NULL THEN 'member:' || member_id::text
     WHEN member_id IS NULL THEN 'project:' || project_id::text
     ELSE 'personal:' || project_id::text || ':' || member_id::text
-  END),
-  CHECK (project_id IS NOT NULL OR member_id IS NULL)
+  END)
 );
 ALTER TABLE pm.project_experience ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON pm.project_experience FROM PUBLIC, anon, authenticated;
@@ -45459,16 +45461,25 @@ CREATE OR REPLACE FUNCTION pm.save_project_experience(
   p_workspace_revision integer, p_document jsonb
 ) RETURNS boolean
 LANGUAGE plpgsql SET search_path = pm AS $$
+DECLARE
+  v_before jsonb;
+  v_after jsonb := coalesce(p_document->'start', '{}');
+  v_changed text[];
+  v_saved boolean;
 BEGIN
-  IF p_project IS NOT NULL THEN
+  IF p_project IS NOT NULL OR p_member IS NOT NULL THEN
     PERFORM 1 FROM pm.project_experience WHERE document_key = 'workspace'
       AND revision = p_workspace_revision FOR SHARE;
     IF NOT FOUND THEN RETURN false; END IF;
+  END IF;
+  IF p_project IS NOT NULL THEN
     PERFORM 1 FROM pm.projects WHERE id = p_project AND deleted_at IS NULL FOR SHARE;
     IF NOT FOUND THEN RETURN false; END IF;
   END IF;
+  SELECT coalesce(document->'start', '{}') INTO v_before
+    FROM pm.project_experience WHERE document_key = p_key FOR UPDATE;
 
-  IF p_revision = 0 AND p_project IS NOT NULL THEN
+  IF p_revision = 0 AND (p_project IS NOT NULL OR p_member IS NOT NULL) THEN
     INSERT INTO pm.project_experience (document_key, project_id, member_id, revision, document)
       VALUES (p_key, p_project, p_member, 1, p_document)
       ON CONFLICT DO NOTHING;
@@ -45476,7 +45487,22 @@ BEGIN
     UPDATE pm.project_experience SET revision = revision + 1, document = p_document
       WHERE document_key = p_key AND revision = p_revision;
   END IF;
-  RETURN FOUND;
+  v_saved := FOUND;
+
+  -- Someone's preference for every project replaces what single projects
+  -- remembered for the same choice. Layout and grouping are one choice.
+  IF v_saved AND p_project IS NULL AND p_member IS NOT NULL THEN
+    v_before := coalesce(v_before, '{}');
+    SELECT coalesce(array_agg(k), '{}') INTO v_changed
+      FROM unnest(ARRAY['landing', 'layout', 'group', 'scope', 'foldDone']) AS k
+      WHERE v_before->k IS DISTINCT FROM v_after->k;
+    IF v_changed && ARRAY['layout', 'group'] THEN v_changed := v_changed || ARRAY['layout', 'group']; END IF;
+    UPDATE pm.project_experience SET revision = revision + 1,
+        document = CASE WHEN (document->'start') - v_changed = '{}' THEN document - 'start'
+          ELSE jsonb_set(document, '{start}', (document->'start') - v_changed) END
+      WHERE member_id = p_member AND project_id IS NOT NULL AND document->'start' ?| v_changed;
+  END IF;
+  RETURN v_saved;
 END $$;
 REVOKE ALL ON FUNCTION pm.save_project_experience(text,uuid,uuid,integer,integer,jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION pm.save_project_experience(text,uuid,uuid,integer,integer,jsonb) TO service_role;
@@ -54061,3 +54087,11 @@ BEGIN
   END IF;
 END;
 $do$;
+
+-- ============================================================
+-- MEMBER PREFERENCES (20261230080930_member_preferences.sql)
+-- ============================================================
+-- One person's own project preferences, for every project. The migration only
+-- changes objects defined earlier in this file, which already carry its final
+-- state: pm.project_experience (project_experience_key_check),
+-- pm.save_project_experience() and the column grants on pm.plan_items.

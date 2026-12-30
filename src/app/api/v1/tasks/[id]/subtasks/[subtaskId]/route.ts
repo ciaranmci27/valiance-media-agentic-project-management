@@ -42,7 +42,7 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
   if (close?.sentToReview && member) await commentSentToReview(supabase, subtaskId, member);
   // A step of work started from a template: what follows it moves with it.
   const settled = updates.status !== undefined
-    ? await settleTemplateStep(supabase, { memberId: teamMemberId, access, scopes }, { id: subtaskId, template_run_id: before.template_run_id }, currentActorVia() === 'mcp' ? 'mcp' : 'api') : null;
+    ? await settleTemplateStep(supabase, { memberId: teamMemberId, access, scopes }, { id: subtaskId, template_run_id: before.template_run_id }, currentActorVia() === 'mcp' ? 'mcp' : 'api', { tell: true }) : null;
   const data = {
     id: row.id, task_id: id, title: row.title, status: row.status, completed: row.status === 'done', sort_order: row.sort_order,
     ...(close?.sentToReview && member ? { sent_to_review: true, note: sentToReviewNote(member) } : {}),

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { NextRequest } from 'next/server';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createFullSchemaDatabase } from './full-schema-db';
@@ -29,6 +29,9 @@ async function main() {
     const migration = readFileSync('supabase/migrations/20261214030435_project_experience.sql','utf8');
     await db.exec(migration);
     await db.exec(migration);
+    // The newest version of the table and its save, safe to run twice.
+    const latest = readFileSync('supabase/migrations/' + readdirSync('supabase/migrations').find(name => name.endsWith('_member_preferences.sql')), 'utf8');
+    await db.exec('BEGIN;' + latest + 'COMMIT; BEGIN;' + latest + 'COMMIT;');
     assert.equal(await id("SELECT has_table_privilege('authenticated','pm.project_experience','SELECT')::text AS id"), 'false');
     // A workspace publication won between reading permission to pin and the personal write.
     const stale = await service.rpc('save_project_experience', {
@@ -71,6 +74,26 @@ async function main() {
     await assert.rejects(writeExperience(service, member, { ...personal, revision: 1, settings: { start: { layout: 'calendar' } } }), { statusCode: 403 });
     await writeExperience(service, member, { ...personal, revision: 1, settings: { ...personal.settings, views: [] } });
     await writeExperience(service, member, { ...personal, revision: 2, settings: {} });
+    // Preferences for every project: private, under the same policy, and newer than what one project remembered.
+    await writeExperience(service, owner, { ...first, revision: 3, defaults: presets.list });
+    const prefer = (start: object | undefined, revision: number): ExperienceWrite => ({ scope: 'member', revision, settings: start ? { start } : {} } as ExperienceWrite);
+    await writeExperience(service, member, { ...personal, revision: 3, settings: { start: { layout: 'calendar', group: 'status', landing: 'tasks' }, views: [] } });
+    await writeExperience(service, owner, { ...personal, revision: 0 });
+    const preferred = await writeExperience(service, member, prefer({ layout: 'board' }, 0));
+    assert.equal(preferred.workspace.history.length, 1);
+    assert.equal(preferred.overrides, undefined);
+    const remembered = await readExperience(service, member, projectId);
+    assert.deepEqual(remembered.personal, { revision: 5, settings: { start: { landing: 'tasks' }, views: [] } });
+    assert.equal(resolveExperience(remembered, '2020-01-01').layout, 'board');
+    assert.deepEqual((await readExperience(service, owner, projectId)).personal.settings, personal.settings);
+    assert.deepEqual((await readExperience(service, owner)).member, { revision: 0, settings: {} });
+    assert.deepEqual((await readExperience(service, owner)).overrides, []);
+    await assert.rejects(writeExperience(service, member, prefer({ layout: 'list' }, 0)), { statusCode: 409 });
+    await writeExperience(service, owner, { ...first, revision: 4, defaults: { ...presets.list, pins: false } });
+    await assert.rejects(writeExperience(service, member, prefer({ layout: 'list' }, 1)), { statusCode: 403 });
+    await writeExperience(service, member, prefer(undefined, 1));
+    await db.exec('RESET ROLE; BEGIN;' + latest + 'COMMIT;');
+    assert.equal((await readExperience(service, member)).member.revision, 2);
     const key = `pk_live_${randomUUID().replace(/-/g, '')}`;
     await db.query("INSERT INTO pm.api_keys(name,key_prefix,key_hash,team_member_id,created_by,scopes,permissions) VALUES ('Fixture','pk_live',$1,$2,$2,ARRAY['projects.read'],'scoped')", [createHash('sha256').update(key).digest('hex'), ownerId]);
     const route = await import('../src/app/api/v1/project-experience/route');
@@ -88,7 +111,7 @@ async function main() {
     const read = outcomeResult(await tool.run(tool.input.parse({ projectId }), routeCaller({ key, origin }), { memberId: ownerId }), tool.write);
     assert.ok(JSON.stringify(read).includes('"ready":true'));
     const setter = PM_TOOLS.find(t => t.name === 'set_project_experience')!;
-    const change = { ...personal, settings: { views: [] } };
+    const change = { ...personal, revision: 1, settings: { views: [] } };
     const saved = outcomeResult(await setter.run(setter.input.parse({ change }), routeCaller({ key, origin }), { memberId: ownerId }), setter.write);
     assert.ok(JSON.stringify(saved).includes('"views":[]'));
     const { riskOf } = await import('../src/lib/api/write-risk');

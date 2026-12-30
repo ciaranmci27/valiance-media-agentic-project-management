@@ -6,7 +6,7 @@ import { countsFrom } from '@/lib/template-due';
 import { blankTask, documentOf, draftOf, type Draft, type DraftSub } from '@/lib/template-editor';
 import type { ChangeTemplateRunInput } from '@/lib/template-run-view';
 import type { TemplateTask } from '@/lib/task-templates';
-import { DelayFields, useDelayForm } from '@/components/delays/DelayFields';
+import { DelayFields, useChangeReason } from '@/components/delays/DelayFields';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { DueControl } from '@/components/templates/editor/DueControl';
 import { RunEffects } from './RunEffects';
@@ -66,13 +66,11 @@ export function StepRulePanel({ loaded, step, joining = null, reload, onClose }:
     return JSON.stringify(before) === JSON.stringify(rule) ? null : { date_rules: [{ step, date_rule: rule }] };
   }, [draft, start, key, step, mainKey]);
   const preview = useRunPreview(loaded, input);
-  const late = !!preview.result?.late;
-  const why = useDelayForm({ on: late });
-  const [told, setTold] = useState(false);
+  const why = useChangeReason(preview.result);
   const submit = async () => {
     if (!input) return;
-    if (late && why.missing) { setTold(true); return; }
-    if (await save({ ...input, ...(late && why.input ? { delay: why.input } : {}), expected_revision: run.revision }, `Saved what dates ${title}`)) onClose();
+    if (!why.ready()) return;
+    if (await save({ ...input, ...why.delay, expected_revision: run.revision }, `Saved what dates ${title}`)) onClose();
   };
   const title = joining ?? run.steps.find((entry) => entry.key === step)?.title ?? 'This step';
   const index = draft?.items.findIndex((item) => item.key === key || item.subtasks.some((sub) => sub.key === key)) ?? -1;
@@ -91,10 +89,10 @@ export function StepRulePanel({ loaded, step, joining = null, reload, onClose }:
       {draft && item ? (
         <>
           <DueControl draft={draft} step={item} index={index} blocked={parent?.key === key ? countsFrom(draft, key) : new Set()} names={names} label={title} onChange={patch} compact={parent?.key !== key} />
-          {late && (
+          {why.asks && (
             <section aria-labelledby="run-rule-why">
               <h3 id="run-rule-why" className="mb-3 text-sm font-semibold text-white">Why is it later?</h3>
-              <DelayFields form={why} run={run} disabled={busy} told={told} />
+              <DelayFields form={why.form} run={run} disabled={busy} told={why.told} />
             </section>
           )}
           <section aria-labelledby="run-rule-what">

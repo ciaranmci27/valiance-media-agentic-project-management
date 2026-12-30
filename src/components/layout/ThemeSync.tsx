@@ -7,7 +7,7 @@ import { applySystemTheme, applyTheme, getActiveTheme, getSavedTheme } from '@/l
 
 /**
  * Applies the signed-in member's saved theme once it loads, so the choice in
- * Settings > Account > Appearance follows them across devices.
+ * Settings > Preferences > Appearance follows them across devices.
  *
  * - Light or Dark: applied and remembered on this device for flash-free paint.
  * - System (null): any Light or Dark left on this device (another account, or a

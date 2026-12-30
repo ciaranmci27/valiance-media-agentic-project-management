@@ -81,6 +81,7 @@ const NOT_COMPARED: Record<string, Record<string, string>> = {
     parent_task_id: 'The subtask record sends it',
     project_id: 'A move has its own rules and tests (test:move-and-resend)',
     lost_access: 'What a move does with people who lose access',
+    delay: 'It says why with a later due_date or status done, and has its own tests (test:task-delays)',
   },
   subtask: { project_id: 'Its parent says which', initiative_id: 'Its parent says which. Another one is refused' },
   'time entry': {

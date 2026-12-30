@@ -8,6 +8,7 @@
  * is asked for a new date and when. New code on a database without the update
  * is in verify-template-upgrade.
  */
+import { dateReasons } from './lib/date-reasons';
 import { checker, day, LOGINS, reasonOf, templateWorld, type Answer, type Loose } from './lib/template-world';
 
 const { check, finish } = checker('task-delays');
@@ -403,7 +404,7 @@ async function main() {
   await report(askedSteps.photo.id, { details: 'Rained off' });
   check('asked: a step someone explained is not told about', await ask(await noon('2031-09-11')) >= 0 && await ask(await noon('2031-09-12')) >= 0 && !(await heard(p.owner)).some((n) => /Photograph/.test(n.message)), await heard(p.owner));
   await q('DELETE FROM pm.team_member_notifications');
-  await send(asked, { steps: [{ step: 'sketch', due_date: '2031-09-12' }] });
+  await send(asked, { steps: [{ step: 'sketch', due_date: '2031-09-12' }], delay: { details: 'The wall was wet' } });
   check('asked: a new date that is missed too is a new question', await ask(await noon('2031-09-15')) > 0 && (await heard(p.nina))[0]?.message.includes('September 12'), await heard(p.nina));
   await settings({ tell_owner_after: null });
   check('asked: never told when the workspace says so', await ask(await noon('2031-09-16')) + await ask(await noon('2031-09-22')) + await ask(await noon('2031-09-30')) >= 0 && (await heard(p.owner)).length === 0, await heard(p.owner));
@@ -435,6 +436,7 @@ async function main() {
   await q("UPDATE pm.initiatives SET status = 'on_hold' WHERE name = 'Library mural'").catch(() => q("UPDATE pm.initiatives SET status = 'paused' WHERE name = 'Library mural'"));
   check('asked: nothing while the work is paused', await ask(await noon('2031-10-28')) === 0);
   w.as(LOGINS.owner);
+  await dateReasons(w, check);
   await w.close();
 
   finish();

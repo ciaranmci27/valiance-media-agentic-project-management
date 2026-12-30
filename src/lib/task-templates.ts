@@ -4,6 +4,7 @@ import {
   dateRuleSchema, dayOffFor, dayOffSchema, inputValueError, inputValuesOf, lagDate, planDates, startFromWorkDays, templateInputSchema, TEMPLATE_INPUTS_MAX, TEMPLATE_KEY,
   type DateRule, type DayOff, type StepDate, type TemplateInput,
 } from '@/lib/template-dates';
+import { delayInputSchema } from '@/lib/task-delays';
 import { MONDAY_TO_FRIDAY, workCalendar, type WorkingDays } from '@/lib/work-calendar';
 
 /**
@@ -313,6 +314,8 @@ export const reflowTemplateRunSchema = z.object({
   dry_run: z.boolean().optional(),
   /** Move the tasks the caller may edit even when others would have to move too. Left out: refused (403 cannot_edit_steps). */
   allow_partial: z.boolean().optional(),
+  /** Why it gets later. Needed when any task moves later. */
+  delay: delayInputSchema.optional(),
 }).strict();
 export type ReflowTemplateRunInput = z.infer<typeof reflowTemplateRunSchema>;
 

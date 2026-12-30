@@ -144,9 +144,10 @@ import { INBOX_CACHE_PREFIX, INBOX_TABLE_NAMES } from '@/lib/communications/db';
 import { PM_SCHEMA } from '@/lib/supabase/schema';
 import { parsePaymentRuleError } from '@/lib/invoice-payments';
 import { restoreFromTrash, TRASH_TABLES, TrashError, type TrashTable } from '@/lib/supabase/trash';
-import { workspaceApi } from '@/lib/agent-workspace';
+import { workspaceApi, WorkspaceApiError } from '@/lib/agent-workspace';
 import { demoChangeRun, demoUndoRun, type DemoRunContext, type DemoRunEntry } from '@/lib/template-run-demo';
 import type { ChangeTemplateRunInput, TemplateRunChangeResult, TemplateRunMove } from '@/lib/template-run-view';
+import { afterEdit, oneEachRun, type DateQuestion, type SettleAnswer } from '@/lib/date-questions';
 import type { DelayInput, TaskDelay } from '@/lib/task-delays';
 import { demoCorrectDelay, demoDelay, demoChangeDelay } from '@/lib/task-delays-demo';
 import { localStarts } from '@/lib/template-ui';
@@ -195,6 +196,8 @@ type SuggestionTaskOverrides = { priority?: string; assigned_to?: string | null;
 /** `silent` skips the per-task error toast, for bulk actions that report one summary. */
 export interface TaskWriteOptions {
   silent?: boolean;
+  /** Demo only: why it gets later, asked already. What follows moves with it and nobody asks again. */
+  delay?: DelayInput;
 }
 
 /** A dataset the boot load can fail to read. */
@@ -430,6 +433,12 @@ interface AppContextType extends TimeTracking {
   explainTemplateRunChange: (runId: string, changeId: string, delay: DelayInput) => Promise<TaskDelay | null>;
   /** Says why a task is late, with its new date when that is known. Later steps of started work move with it. */
   reportTaskDelay: (taskId: string, delay: DelayInput, dueDate?: string | null) => Promise<void>;
+  /** Edits just made that other tasks' later dates wait on, for the one window that asks why. */
+  dateQuestions: DateQuestion[];
+  /** One reason for all of them: their later dates move. Throws what the server refused; what it saved is not asked again. */
+  answerDateQuestions: (delay: DelayInput) => Promise<void>;
+  /** Not now: the dates stay waiting, and whoever answers for the work is told. */
+  leaveDatesWaiting: () => void;
   /** Puts right what was said about a delay. */
   correctDelay: (delayId: string, delay: DelayInput) => Promise<void>;
 
@@ -679,6 +688,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Settings > Workspace > Projects as the boot load read it (see homeOnly below).
   const [bootProjectsMode, setBootProjectsMode] = useState<ProjectsModeView | null>(null);
   const [tasks, setTasksState] = useState<Task[]>([]);
+  const [dateQuestions, setDateQuestions] = useState<DateQuestion[]>([]);
+  // The latest edit of each step: an answer to an earlier one, arriving late, asks nothing.
+  const latestSettle = useRef(new Map<string, number>());
   const [team, setTeamState] = useState<TeamMember[]>([]);
   const [contacts, setContactsState] = useState<Contact[]>([]);
   const [contactEmails, setContactEmailsState] = useState<ContactEmail[]>([]);
@@ -1850,13 +1862,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // A step of work started from a template: what follows it moves with it.
     const settles = !!existingTask?.template_run_id && ['status', 'due_date', 'finished_on'].some(field => field in updates);
     if (skipSupabase) {
-      if (settles) settleStepInDemo(existingTask, updates);
+      if (settles) settleStepInDemo(existingTask, updates, options?.delay);
       return true;
     }
 
     try {
       await patchTask(supabase, id, updates, updates.assignee_ids, undefined, updates.blocked_by_ids);
-      if (settles) void settleStep(existingTask.template_run_id!, id);
+      if (settles) void settleStep(existingTask, updates);
       if (!reorderOnly) kickWorkWebhooks();
 
       if (existingTask && !reorderOnly) {
@@ -2271,7 +2283,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (section && written.section) Object.assign(section, written.section);
     invalidateTables(RUN_TABLES);
   };
-  const settleStepInDemo = (task: Task, updates: Partial<Task>) => {
+  const askWhy = (task: Task, updates: Partial<Task>, answer: SettleAnswer | null) => {
+    const done = (updates.status ?? task.status) === 'done';
+    const due = (updates.due_date === undefined ? task.due_date : updates.due_date)?.slice(0, 10) ?? null;
+    setDateQuestions(was => afterEdit(was, { task_id: task.id, title: updates.title ?? task.title, run_id: task.template_run_id!, due_date: done ? null : due }, answer));
+  };
+  const settleStepInDemo = (task: Task, updates: Partial<Task>, delay?: DelayInput) => {
     const entry = demoProjectSectionTemplateRuns.find(e => e.run.run_id === task.template_run_id);
     if (!entry) return;
     const context = demoRunContext(entry, tasks);
@@ -2280,8 +2297,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // As it will be once the edit lands, except for what the change itself works out.
     const rows = tasks.map(t => (t.id === task.id ? { ...t, ...updates, finished_on: done ? finished : null } : t));
     try {
-      const written = demoChangeRun(entry, { ...context, tasks: rows }, { steps: [done ? { step: task.id, finished_on: finished } : { step: task.id, due_date: updates.due_date === undefined ? task.due_date : updates.due_date }] }, 'finished');
+      const written = demoChangeRun(entry, { ...context, tasks: rows }, { steps: [done ? { step: task.id, finished_on: finished } : { step: task.id, due_date: updates.due_date === undefined ? task.due_date : updates.due_date }] }, 'finished', delay);
       writeDemoRun(entry, written);
+      // With the workspace asking every time: only an edit that made it later.
+      const later = done || (!!task.due_date && !!updates.due_date && updates.due_date > task.due_date);
+      askWhy(task, updates, written.result.needs_reason && !later && !written.result.waiting.length ? null : written.result);
       const others = written.result.moved.filter(move => move.task_id !== task.id).length;
       if (others) sayMoved(entry.run.run_id, others, written.result.change_id);
     } catch { /* A date the template would not take was the person's to give. */ }
@@ -2293,9 +2313,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       void undoTemplateRunChange(runId, changeId).catch(error => { toast('error', error instanceof Error ? error.message : 'Could not undo that'); });
     } : null);
   };
-  const settleStep = async (runId: string, taskId: string) => {
+  const settlePath = (runId: string) => `/api/workspace/task-templates/runs/${encodeURIComponent(runId)}/settle`;
+  const settleStep = async (task: Task, updates: Partial<Task>) => {
+    const runId = task.template_run_id!;
+    const turn = (latestSettle.current.get(task.id) ?? 0) + 1;
+    latestSettle.current.set(task.id, turn);
     try {
-      const moved = await workspaceApi<{ change_id: string | null; moved: TemplateRunMove[] } | null>(`/api/workspace/task-templates/runs/${encodeURIComponent(runId)}/settle`, { method: 'POST', body: { task_id: taskId } });
+      const moved = await workspaceApi<SettleAnswer | null>(settlePath(runId), { method: 'POST', body: { task_id: task.id, ...(updates.due_date !== undefined ? { due_from: task.due_date?.slice(0, 10) ?? null } : {}) } });
+      if (latestSettle.current.get(task.id) === turn) askWhy(task, updates, moved);
       if (moved) showMoves(moved.moved);
       if (moved?.moved.length) sayMoved(runId, moved.moved.length, moved.change_id);
     } catch { /* The edit itself is saved; what follows shows under Dates to update. */ }
@@ -2351,11 +2376,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
     invalidateTables(RUN_TABLES);
     return saved;
   };
+  const explainInDemo = (entry: DemoRunEntry, task: Task, delay: DelayInput): boolean => {
+    const done = task.status === 'done';
+    if (done && !task.finished_on) return false;
+    const written = demoChangeRun(entry, demoRunContext(entry, tasks), { steps: [done ? { step: task.id, finished_on: task.finished_on! } : { step: task.id, due_date: task.due_date }] }, 'finished', delay);
+    writeDemoRun(entry, written);
+    if (written.apply) return true;
+    const made = entry.changes?.find(change => change.entry.late?.task_id === task.id && !change.entry.undone && !demoChangeDelay(change.entry.id))?.entry;
+    if (!made?.late) return false;
+    demoDelay(delay, demoDelayContext(entry.run.run_id), { ...made.late, run_id: entry.run.run_id, change_id: made.id });
+    return true;
+  };
   const reportTaskDelay = async (taskId: string, delay: DelayInput, dueDate?: string | null): Promise<void> => {
     if (skipSupabase) {
       const task = tasks.find(t => t.id === taskId);
       if (!task) throw new Error('This is not in the demo.');
-      if (dueDate && task.template_run_id) await changeTemplateRun(task.template_run_id, { steps: [{ step: taskId, due_date: dueDate }], delay });
+      const waits = task.status === 'done' || dueDate === task.due_date?.slice(0, 10);
+      // Saved before anyone said why: now what waited moves, or the change it made already is explained.
+      const waited = waits && task.template_run_id ? explainInDemo(demoRun(task.template_run_id), task, delay) : false;
+      if (waited) { /* Said with that change. */ }
+      else if (dueDate && !waits && task.template_run_id) await changeTemplateRun(task.template_run_id, { steps: [{ step: taskId, due_date: dueDate }], delay });
       else {
         const said = demoDelay(delay, demoDelayContext(task.template_run_id), { task_id: taskId, from: task.due_date, to: dueDate ?? null, days: task.due_date && dueDate ? workingDaysBetween(task.due_date.slice(0, 10), dueDate, demoCalendarOf(task.project_id) ?? MONDAY_TO_FRIDAY) : null, run_id: task.template_run_id ?? null, change_id: null });
         setTasks(prev => prev.map(t => (t.id === taskId ? { ...t, ...(dueDate ? { due_date: dueDate, delayed_since: null } : { delayed_since: t.delayed_since ?? said.created_at }) } : t)));
@@ -2367,6 +2407,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
       await refreshSlice('tasks');
     }
     invalidateTables(RUN_TABLES);
+  };
+  const answerDateQuestions = async (delay: DelayInput): Promise<void> => {
+    for (const question of dateQuestions) {
+      try {
+        await reportTaskDelay(question.task_id, delay, question.due_date);
+      } catch (error) {
+        // The one before it moved the same dates already.
+        const reason = error instanceof WorkspaceApiError ? (error.details as { reason?: string } | null)?.reason : null;
+        if (reason !== 'nothing_later') throw error;
+      }
+      setDateQuestions(was => was.filter(other => other.task_id !== question.task_id));
+    }
+  };
+  const leaveDatesWaiting = () => {
+    setDateQuestions([]);
+    if (skipSupabase) return;
+    for (const { run_id, task_id } of oneEachRun(dateQuestions)) {
+      // They also show under Dates to update, so nothing is lost when this fails.
+      void workspaceApi(settlePath(run_id), { method: 'POST', body: { task_id, tell_owner: true } }).catch(() => {});
+    }
   };
   const correctDelay = async (delayId: string, delay: DelayInput): Promise<void> => {
     if (skipSupabase) demoCorrectDelay(delayId, delay, demoDelayContext(null));
@@ -5026,6 +5086,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       undoTemplateRunChange,
       explainTemplateRunChange,
       reportTaskDelay,
+      dateQuestions,
+      answerDateQuestions,
+      leaveDatesWaiting,
       correctDelay,
       addCriterion,
       toggleCriterion,

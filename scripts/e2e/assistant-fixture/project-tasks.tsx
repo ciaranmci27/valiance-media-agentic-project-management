@@ -60,7 +60,7 @@ export function ProjectTasksFixture() {
     <ProjectTasksContext.Provider value={services}>
       {handoff ? <Suspense><Handoff /></Suspense> : <ProjectTaskViews projectId="sample" defaults={params.has('board') ? presets.board : presets.list}
         saved={saved ? view : undefined} newTaskProjectSectionId={scoped ? 'design' : undefined}
-        onSections={scoped ? undefined : () => {}} onOpenView={scoped ? undefined : () => { setSaved(false); setFilters(defaultFilters); }}
+        onOpenView={scoped ? undefined : () => { setSaved(false); setFilters(defaultFilters); }}
         onOpenTask={setOpen} onDeleteTask={() => {}} />}
       {open && <TaskDetailPanel task={allTasks.find(task => task.id === open)!} onClose={() => setOpen(null)} onDelete={() => {}} />}
       {createPortal(<PanelRoot />, document.body)}

@@ -42,7 +42,7 @@ export function ProjectDefaultOptions({ defaults, blocked, change }: {
             description="Start with these tasks collapsed. People can expand them at any time."
             checked={defaults.foldDone} disabled={blocked} onChange={foldDone => change({ foldDone })} />
         )}
-        <SwitchRow label="Allow personal pins" description="Let people choose their own starting view for each project."
+        <SwitchRow label="Allow personal choices" description="Let people keep their own view in each project and in Settings > Preferences."
           checked={defaults.pins} disabled={blocked} onChange={pins => change({ pins })} />
         <SwitchRow label="Suggest the creator as assignee" description="Preselect the creator when they can be assigned to the task."
           checked={defaults.assignMe} disabled={blocked} onChange={assignMe => change({ assignMe })} />

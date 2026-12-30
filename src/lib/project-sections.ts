@@ -90,6 +90,10 @@ export function projectSectionStateLabel(initiative: Pick<ProjectSection, 'statu
   return health ? `${projectSectionStatusLabel(initiative.status)}, ${health.toLowerCase()}` : projectSectionStatusLabel(initiative.status);
 }
 
+/** A section's own page. */
+export const projectSectionHref = (projectId: string, sectionId: string) =>
+  `/projects/${encodeURIComponent(projectId)}/initiatives/${encodeURIComponent(sectionId)}`;
+
 /** Done ones sit behind "Show done". */
 export const isOpenProjectSection = (initiative: Pick<ProjectSection, 'status'>) => initiative.status !== 'done';
 

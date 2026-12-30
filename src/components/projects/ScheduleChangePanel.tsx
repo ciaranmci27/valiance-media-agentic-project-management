@@ -11,9 +11,12 @@ import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
 import { clientUuid } from '@/lib/client-uuid';
 import { scheduleSummary, scheduleExplanation } from '@/components/tasks/task-schedule-details';
-import { presentPlan, type PlanRequest, type PresentedPlan } from '@/lib/project-plan';
+import { MoveList } from '@/components/templates/run/RunEffects';
+import { useTemplateRun } from '@/components/templates/run/useTemplateRun';
+import { presentPlan, pushedByPlan, type PlanRequest, type PresentedPlan } from '@/lib/project-plan';
 import { useRead } from '@/lib/query-cache';
-import { workspaceDaysRead } from '@/lib/reads';
+import { useBillingToday, workspaceDaysRead } from '@/lib/reads';
+import { previewChange } from '@/lib/template-run-view';
 import type { Task } from '@/lib/types';
 
 type Dates = { start_date: string | null; due_date: string | null };
@@ -28,6 +31,9 @@ async function send<T>(body: PlanRequest): Promise<T> {
   return json.data;
 }
 
+/** What a preview says will move, to see whether it still holds. */
+const planned = ({ moves, follows, allowed }: PresentedPlan) => JSON.stringify([moves, follows ?? [], allowed]);
+
 export function ScheduleChangePanel({ target, close }: { target: ScheduleTarget; close: () => void }) {
   const { isDemoMode } = useDemo();
   const { tasks, getProject, updateTask, refreshData } = useApp();
@@ -35,10 +41,13 @@ export function ScheduleChangePanel({ target, close }: { target: ScheduleTarget;
   const title = useId();
   const [task] = useState(target.task);
   const project = task.project_id;
+  const today = useBillingToday();
+  const started = useTemplateRun(isDemoMode ? task.template_run_id ?? null : null).data;
   const original = { start_date: task.start_date ?? null, due_date: task.due_date };
   const [draft, setDraft] = useState(target.dates ?? original);
   const [reason, setReason] = useState('');
-  const [preview, setPreview] = useState<PresentedPlan>();
+  const [preview, setPreview] = useState<PresentedPlan & { reason: string }>();
+  const [told, setTold] = useState(false);
   const [batch, setBatch] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -46,20 +55,27 @@ export function ScheduleChangePanel({ target, close }: { target: ScheduleTarget;
   const dirty = draft.start_date !== original.start_date || draft.due_date !== original.due_date;
   const { requestClose, dialog } = useDiscardGuard(!batch && (dirty || !!reason), close, 'Your date changes have not been applied.', { links: true });
   const dismiss = () => { if (!writing.current) requestClose(); };
-  const input = { project, original, change: { id: task.id, ...draft }, reason };
+  const input = { project, original, change: { id: task.id, ...draft }, reason: reason.trim() };
+  const missing = !!preview?.needs_reason && !input.reason;
   const reset = () => { setPreview(undefined); setError(''); };
   const demoPlan = () => {
     const state = { tasks: tasks.filter(t => t.project_id === project), calendar: getProject(project)?.schedule_calendar ?? null };
-    return { ...presentPlan(state, input.change, workspaceDays), version: JSON.stringify(state) };
+    const plan = presentPlan(state, input.change, workspaceDays);
+    const moved = started?.state && draft.due_date !== original.due_date
+      ? previewChange(started.run, started.state, { steps: [{ step: task.id, due_date: draft.due_date }] }, today).result.moved : [];
+    const follows = moved.filter(move => move.task_id !== task.id && !!move.from && !!move.to && move.to > move.from && !plan.moves.some(entry => entry.id === move.task_id));
+    return { ...plan, version: JSON.stringify(state), needs_reason: follows.length > 0 || pushedByPlan(plan.moves, task.id).length > 0, follows };
   };
+  const ask = async (): Promise<PresentedPlan> => (isDemoMode ? demoPlan() : send<PresentedPlan>({ ...input, action: 'preview' }));
   async function run(action: 'preview' | 'apply' | 'undo') {
     if (writing.current) return;
+    if (action === 'apply' && missing) { setTold(true); return; }
     writing.current = true;
     setBusy(true);
     setError('');
     try {
       if (action === 'preview') {
-        setPreview(isDemoMode ? demoPlan() : await send<PresentedPlan>({ ...input, action }));
+        setPreview({ ...await ask(), reason: input.reason });
         return;
       }
       if (!preview) return;
@@ -71,11 +87,20 @@ export function ScheduleChangePanel({ target, close }: { target: ScheduleTarget;
         })) throw new Error('Dates changed. Review the schedule again.');
         for (const move of preview.moves) {
           await updateTask(move.id, action === 'apply' ? { start_date: move.start_date, due_date: move.due_date }
-            : { start_date: move.fromStart, due_date: move.fromDue });
+            : { start_date: move.fromStart, due_date: move.fromDue }, input.reason && action === 'apply' ? { delay: { details: input.reason } } : undefined);
         }
         if (action === 'apply') setBatch('demo');
       } else {
-        if (action === 'apply') setBatch((await send<{ batch: string }>({ ...input, action, version: preview.version })).batch);
+        if (action === 'apply') {
+          // A plan is held to the reason it was worked out with, so one written since needs it worked out again.
+          const now = preview.reason === input.reason ? preview : { ...await ask(), reason: input.reason };
+          if (planned(now) !== planned(preview)) {
+            setPreview(now);
+            setError('Dates changed meanwhile. Check what moves, then apply again.');
+            return;
+          }
+          setBatch((await send<{ batch: string }>({ ...input, action, version: now.version })).batch);
+        }
         else await send({ project, action, batch });
         void refreshData(['tasks']);
       }
@@ -89,6 +114,7 @@ export function ScheduleChangePanel({ target, close }: { target: ScheduleTarget;
     }
   }
   const disabled = !!batch || busy;
+  const moving = (preview?.moves.length ?? 0) + (preview?.follows?.length ?? 0);
   return (
     <TaskPanelShell labelledBy={title} onClose={dismiss} after={dialog}
       header={<PanelHeader id={title} title={batch ? 'Dates updated' : 'Plan a date change'} detail={task.title} onClose={dismiss} />}
@@ -99,9 +125,9 @@ export function ScheduleChangePanel({ target, close }: { target: ScheduleTarget;
         </> : preview ? <>
           <Button variant="secondary" disabled={busy} onClick={reset}>Edit dates</Button>
           <Button disabled={busy || !preview.allowed} onClick={() => void run('apply')}>
-            {busy ? 'Saving…' : 'Apply to ' + preview.moves.length + (preview.moves.length === 1 ? ' task' : ' tasks')}
+            {busy ? 'Saving' : 'Apply to ' + moving + (moving === 1 ? ' task' : ' tasks')}
           </Button>
-        </> : <Button disabled={busy || !dirty} onClick={() => void run('preview')}>{busy ? 'Checking…' : 'Preview impact'}</Button>}
+        </> : <Button disabled={busy || !dirty} onClick={() => void run('preview')}>{busy ? 'Checking' : 'Preview impact'}</Button>}
       </div>}>
       <div className="space-y-5 p-5">
         {!batch && <>
@@ -110,11 +136,12 @@ export function ScheduleChangePanel({ target, close }: { target: ScheduleTarget;
             <DateInput clearable disabled={disabled} label="Start" value={draft.start_date ?? ''} onChange={value => { reset(); setDraft({ ...draft, start_date: value || null }); }} />
             <DateInput clearable disabled={disabled} label="Due" value={draft.due_date ?? ''} onChange={value => { reset(); setDraft({ ...draft, due_date: value || null }); }} />
           </div>
-          <Textarea label="Reason (optional)" disabled={disabled} maxLength={1000} value={reason} onChange={value => { reset(); setReason(value); }} />
+          <Textarea label={preview?.needs_reason ? 'Why do other tasks move later?' : 'Reason'} required={!!preview?.needs_reason} disabled={disabled} maxLength={1000} value={reason} onChange={setReason}
+            description={preview?.needs_reason ? undefined : 'Needed only when other tasks move later.'} error={told && missing ? 'Say why other tasks move later.' : undefined} />
         </>}
         {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
         {preview && <div aria-live="polite" className="space-y-3 text-sm">
-          <p className="text-zinc-400">{{ warn: 'Warn only. Dependent dates stay in place.', consume: 'Use available time before moving dependent work.', preserve: 'Keep planned gaps between tasks.' }[preview.policy]}</p>
+          <p className="text-zinc-400">{{ warn: preview.follows?.length ? 'Warn only. Other dependent dates stay in place.' : 'Warn only. Dependent dates stay in place.', consume: 'Use available time before moving dependent work.', preserve: 'Keep planned gaps between tasks.' }[preview.policy]}</p>
           {!batch && preview.conflicts.map(({ id, title, reason }, index) => <p key={id + index} className="text-amber-300"><strong>{title}</strong> · {scheduleExplanation(reason)}</p>)}
           {preview.moves.map(move => <div key={move.id} className="space-y-1 border-t border-white/[0.08] pt-3">
             <p className="font-medium text-white">{move.title}</p>
@@ -126,6 +153,10 @@ export function ScheduleChangePanel({ target, close }: { target: ScheduleTarget;
             </dl>
             <p className="text-xs text-zinc-400">{scheduleExplanation(move.reason)}</p>
           </div>)}
+          {!!preview.follows?.length && <div className="space-y-2 border-t border-white/[0.08] pt-3">
+            <p className="font-medium text-white">By the template they came from</p>
+            <MoveList moves={preview.follows} />
+          </div>}
         </div>}
       </div>
     </TaskPanelShell>

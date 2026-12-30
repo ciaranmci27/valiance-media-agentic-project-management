@@ -1,4 +1,4 @@
-import { Bell, CircleArrowUp, Code2, Database, Globe, LayoutGrid, Mail, Receipt, ShieldCheck, User, type LucideIcon } from 'lucide-react';
+import { Bell, CircleArrowUp, Code2, Database, Globe, LayoutGrid, Mail, Receipt, ShieldCheck, SlidersHorizontal, User, type LucideIcon } from 'lucide-react';
 import { AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, PROVIDER_PLANS_HREF } from '@/lib/ai-home';
 import { hourApprovalsExist } from '@/lib/finance/finance-views';
 import { useAuth } from '@/lib/auth-context';
@@ -15,7 +15,7 @@ import { ownKeysInSettings, seesDevelopers, webhooksSectionState } from '@/lib/d
  */
 
 /** Core groups, then the install's own Settings sections (src/custom), keyed `custom:<key>`. */
-export type SettingsGroupKey = 'workspace' | 'updates' | 'account' | 'notifications' | 'billing' | 'portal' | 'email' | 'developers' | 'security' | 'data' | `custom:${string}`;
+export type SettingsGroupKey = 'workspace' | 'updates' | 'account' | 'preferences' | 'notifications' | 'billing' | 'portal' | 'email' | 'developers' | 'security' | 'data' | `custom:${string}`;
 
 export interface SettingsGroup {
   key: SettingsGroupKey;
@@ -48,10 +48,12 @@ export const EMAIL_PAGES = {
   newShared: '/settings/email/shared/new',
 } as const;
 
+export const PREFERENCES_HREF = '/settings/preferences';
+
 export const SETTINGS_GROUPS: SettingsGroup[] = [
   // Your own account first: everyone has it, so it is also where /settings opens.
   { key: 'account', href: '/settings/account', label: 'Account', icon: User,
-    subtitle: 'Manage your profile, sign-in details, time zone and appearance.', sectionIds: ['profile', 'timezone', 'sign-in', 'password', 'appearance'] },
+    subtitle: 'Manage your profile and how you sign in.', sectionIds: ['profile', 'sign-in', 'password'] },
   // New versions of the app and how to install them (Owners only).
   { key: 'updates', href: '/settings/updates', label: 'Updates', icon: CircleArrowUp,
     subtitle: 'Check for new versions and choose when to install them.', sectionIds: ['updates'] },
@@ -62,6 +64,9 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   // the encryption key moved to Security. Old /settings/workspace#<id> links move on (movedSections).
   { key: 'workspace', href: '/settings/workspace', label: 'Workspace', icon: LayoutGrid,
     subtitle: 'Choose which features your team uses and how the workspace looks.', sectionIds: ['features', 'projects-mode', 'project-experience', 'working-days', 'sidebar', 'brand', 'region', 'company-knowledge'] },
+  // What someone may set for themselves, beside the workspace's own choices. Notifications, right below, keep their own page.
+  { key: 'preferences', href: PREFERENCES_HREF, label: 'Preferences', icon: SlidersHorizontal,
+    subtitle: 'Choose how projects, times and colors work for you.', sectionIds: ['project-view', 'timezone', 'appearance'] },
   { key: 'notifications', href: '/settings/notifications', label: 'Notifications', icon: Bell,
     subtitle: 'Choose which updates you receive and how they reach you.', sectionIds: ['notifications'] },
   // Invoice details (Client invoicing) and hour approvals (either money
@@ -144,7 +149,7 @@ const NONE_MOVED: Readonly<Record<string, string>> = {};
  * /settings/<group>#<id> link on the wrong page goes on to the page that holds
  * it now. Only these ids, so an anchor inside a page never sends anyone away.
  */
-export const MOVED_WITHIN_SETTINGS: readonly string[] = ['sign-in-methods', 'encryption'];
+export const MOVED_WITHIN_SETTINGS: readonly string[] = ['sign-in-methods', 'encryption', 'timezone', 'appearance'];
 
 /**
  * Where an old #<id> link on this Settings page goes instead, or null to stay:
@@ -288,6 +293,7 @@ export function useSettingsAccess() {
     workspace: show.features || show.projectsMode || show.sidebar || show.brand || show.region || show.companyKnowledge,
     updates: show.updates,
     account: true,
+    preferences: true,
     notifications: true,
     billing: show.invoiceDetails || show.hourApprovals,
     portal: show.analyticsExclusions,

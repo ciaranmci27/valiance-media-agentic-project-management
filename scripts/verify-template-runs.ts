@@ -25,16 +25,25 @@ async function main() {
   const change = await import('../src/app/api/workspace/task-templates/runs/[runId]/change/route');
   const changes = await import('../src/app/api/workspace/task-templates/runs/[runId]/changes/route');
   const undo = await import('../src/app/api/workspace/task-templates/runs/[runId]/changes/[changeId]/undo/route');
+  const taskDelays = await import('../src/app/api/workspace/tasks/[id]/delays/route');
   const settle = await import('../src/app/api/workspace/task-templates/runs/[runId]/settle/route');
   const v1Run = await import('../src/app/api/v1/task-templates/runs/[runId]/route');
   const v1Change = await import('../src/app/api/v1/task-templates/runs/[runId]/change/route');
   const v1Task = await import('../src/app/api/v1/tasks/[id]/route');
 
   const read = (runId: string) => session(oneRun.GET, 'GET', `${base}/runs/${runId}`, { runId });
-  const send = (runId: string, body: Loose) => session(change.POST, 'POST', `${base}/runs/${runId}/change`, { runId }, body);
+  // Moving others later needs a reason, refused without one (scripts/lib/date-reasons.ts proves that). Here someone always has one.
+  const WHY = { details: 'Held up' };
+  const say = async (call: (body: Loose) => Promise<Answer>, body: Loose) => {
+    const answer = await call(body);
+    return reasonOf(answer) === 'reason_required' ? call({ ...body, delay: WHY }) : answer;
+  };
+  const send = (runId: string, body: Loose) => say((sent) => session(change.POST, 'POST', `${base}/runs/${runId}/change`, { runId }, sent), body);
   const back = (runId: string, changeId: string) => session(undo.POST, 'POST', `${base}/runs/${runId}/changes/${changeId}/undo`, { runId, changeId });
   const history = async (runId: string) => (await session(changes.GET, 'GET', `${base}/runs/${runId}/changes?limit=100`, { runId }));
   const tell = (runId: string, taskId: string) => session(settle.POST, 'POST', `${base}/runs/${runId}/settle`, { runId }, { task_id: taskId });
+  /** Why the date a task already has is late: what waited for that moves. */
+  const explain = (taskId: string, due_date: string) => session(taskDelays.POST, 'POST', `/api/workspace/tasks/${taskId}/delays`, { id: taskId }, { ...WHY, due_date });
   const dates = async (runId: string) => Object.fromEntries(Object.entries(await stepsOf(runId)).map(([key, step]) => [key, step.due_date as string | null]));
   const said = (answer: Answer) => ({ status: answer.status, error: answer.body?.error, data: answer.body?.data });
   const told = (memberId: string) => q<Loose>("SELECT title, message, category FROM pm.team_member_notifications WHERE user_id = $1 AND entity_type = 'template_run' ORDER BY created_at", [memberId]);
@@ -132,7 +141,7 @@ async function main() {
 
   // ══ Finishing where tasks are edited ══════════════════════════════════
   const key = await w.key(p.owner, ['tasks.read', 'tasks.manage_all', 'tasks.create']);
-  const patch = (taskId: string, body: Loose, apiKey = key) => w.v1(v1Task.PATCH, 'PATCH', `/api/v1/tasks/${taskId}`, { id: taskId }, apiKey, body);
+  const patch = (taskId: string, body: Loose, apiKey = key) => say((sent) => w.v1(v1Task.PATCH, 'PATCH', `/api/v1/tasks/${taskId}`, { id: taskId }, apiKey, sent), body);
   await quiet();
   const at = await stepsOf(run);
   // Far from now, so the finish is written as the database has it: the date cannot be in the future.
@@ -141,14 +150,14 @@ async function main() {
   check('a run in the past starts on its plan', same(await dates(past), P), await dates(past));
   const t = await stepsOf(past);
   const tail = async () => { const d = await dates(past); return [d.poster, d.print, d.hang]; };
-  const lateFinish = await patch(t.book.id, { status: 'done', finished_on: '2026-03-10' });
+  const lateFinish = await patch(t.book.id, { status: 'done', finished_on: '2026-03-10', delay: WHY });
   check('finished late through the API: what follows moves, and the answer says so', lateFinish.status === 200 && same(await tail(), ['2026-03-13', '2026-03-20', '2026-03-23']) && lateFinish.body.data.template_change?.moved?.length === 3, { ...said(lateFinish), tail: await tail() });
   await patch(t.book.id, { finished_on: '2026-03-06' });
   check('corrected to the day it was due: everything goes back', same(await tail(), ['2026-03-11', '2026-03-18', '2026-03-19']), await tail());
-  await patch(t.book.id, { finished_on: '2026-03-10' });
+  await patch(t.book.id, { finished_on: '2026-03-10', delay: WHY });
   await patch(t.book.id, { status: 'in_progress' });
   check('reopened: everything goes back', same(await tail(), ['2026-03-11', '2026-03-18', '2026-03-19']), await tail());
-  await patch(t.book.id, { status: 'done', finished_on: '2026-03-10' });
+  await patch(t.book.id, { status: 'done', finished_on: '2026-03-10', delay: WHY });
   // Reopened and finished again with nothing telling the run in between.
   await q("UPDATE pm.tasks SET status = 'todo' WHERE id = $1", [t.book.id]);
   await patch(t.book.id, { status: 'done', finished_on: '2026-03-06' });
@@ -166,11 +175,14 @@ async function main() {
   w.as(LOGINS.owner);
   await q("UPDATE pm.tasks SET due_date = '2026-03-12' WHERE id = $1", [t.poster.id]);
   const board = await tell(past, t.poster.id);
-  check('a date given on the board moves what follows', board.status === 200 && same(await tail(), ['2026-03-12', '2026-03-19', '2026-03-20']) && board.body.data?.moved?.length === 2, { ...said(board), tail: await tail() });
+  check('a later date given on the board leaves what follows waiting for a reason', board.status === 200 && same(await tail(), ['2026-03-12', '2026-03-16', '2026-03-17']) && board.body.data?.needs_reason === true && board.body.data.waiting?.length === 2, { ...said(board), tail: await tail() });
+  const why = await explain(t.poster.id, '2026-03-12');
+  check('said, it moves what follows', why.status === 201 && same(await tail(), ['2026-03-12', '2026-03-19', '2026-03-20']) && why.body.data?.template_change?.moved?.length === 2, { ...said(why), tail: await tail() });
   const nothing = await tell(past, t.poster.id);
   check('telling it again does nothing', nothing.status === 200 && nothing.body.data === null, said(nothing));
   await q("UPDATE pm.tasks SET due_date = '2026-04-10' WHERE id = $1", [t.poster.id]);
   await tell(past, t.poster.id);
+  await explain(t.poster.id, '2026-04-10');
   const pushed = (await history(past)).body.data.rows[0];
   check('one that pushes the end says from when to when', pushed.kind === 'finished' && day(pushed.finish_from) === '2026-04-01' && day(pushed.finish_to) === '2026-04-20' && /^Moved "Draw the poster" to .*, and moved 2 other steps$/.test(pushed.summary), { pushed, tail: await tail() });
   await q("UPDATE pm.tasks SET due_date = '2026-03-14' WHERE id = $1", [t.poster.id]);
@@ -505,7 +517,7 @@ async function main() {
     const actor = { db: getServiceClient(), memberId: p.owner, access: (await resolveMemberAccess(getServiceClient(), p.owner))!, channel: 'app' as const, asPerson: true };
     const item = { type: 'update_task' as const, intent: 'change' as const, task_id: m.poster.id, changes: { due_date: '2031-03-17' } };
     const did = await applyItem(actor, { id: messageId, thread_id: conversationId, inbox_id: inboxId, subject: 'The poster' }, item as never);
-    check('a date taken from an email moves what follows', same(await dates(mailed), { ...PLAN, poster: '2031-03-17', print: '2031-03-24', hang: '2031-03-25' }) && (did.followed as Loose[])?.length === 1, { did, dates: await dates(mailed) });
+    check('a later date taken from an email is saved, and what follows waits for a reason', same(await dates(mailed), { ...PLAN, poster: '2031-03-17' }) && !did.followed && (await read(mailed)).body.data.run.dates_to_update.length === 2, { did, dates: await dates(mailed) });
     const itemId = (await q("INSERT INTO pm.plan_items (plan_id, conversation_id, mode, intent, position, type, payload, state, decision, result) VALUES ($1, $4, 'live', 'change', 0, 'update_task', $2, 'done', 'apply', $3) RETURNING id", [mailPlan, JSON.stringify(item), JSON.stringify(did), conversationId]))[0].id;
     check('and undoing that brings all of it back', (await undoItem(actor, itemId)).undone === true && same(await dates(mailed), PLAN) && (await read(mailed)).body.data.run.dates_to_update.length === 0, await dates(mailed));
 
@@ -516,7 +528,9 @@ async function main() {
     await q('UPDATE pm.task_template_run_tasks SET planned_due_date = NULL WHERE task_id = $1', [r.poster.id]);
     const repeats = await session(repeat.PUT, 'PUT', `/api/workspace/tasks/${r.poster.id}/repeat`, { id: r.poster.id }, { recurrence: { freq: 'monthly', interval: 1, month_day: 20 } });
     const given = repeats.body?.data?.due_date;
-    check('a due date a repeat gives a step moves what follows', repeats.status === 200 && repeats.body.data.due_date_set === true && (await dates(undated)).poster === given && (await dates(undated)).print! > given && (await dates(undated)).hang! > (await dates(undated)).print!, { ...said(repeats), dates: await dates(undated) });
+    check('a due date a repeat gives a step leaves what follows waiting for a reason', repeats.status === 200 && repeats.body.data.due_date_set === true && (await dates(undated)).poster === given && (await dates(undated)).print === r.print.due_date && (await read(undated)).body.data.run.dates_to_update.length > 0, { ...said(repeats), dates: await dates(undated) });
+    const repeated = await explain(r.poster.id, given);
+    check('said, what follows moves too', repeated.status === 201 && (await dates(undated)).print! > given && (await dates(undated)).hang! > (await dates(undated)).print!, { ...said(repeated), dates: await dates(undated) });
 
     // Twelve people date steps of one run at the same moment: every one of them is followed.
     const crowd = (await session(create.POST, 'POST', base, {}, {
@@ -525,14 +539,14 @@ async function main() {
     })).body.data;
     const market = (await session(use.POST, 'POST', `${base}/${crowd.id}/run`, { id: crowd.id }, { project_id: launches, start_date: '2031-03-03', create_initiative: true })).body.data.run.id as string;
     const stalls = await stepsOf(market);
-    await Promise.all(Array.from({ length: 12 }, (_, i) => patch(stalls[`ask${i}`].id, { due_date: '2031-03-11' })));
+    await Promise.all(Array.from({ length: 12 }, (_, i) => patch(stalls[`ask${i}`].id, { due_date: '2031-03-11', delay: WHY })));
     const placed = await dates(market);
     check('twelve at once: each is followed, none is left waiting', Array.from({ length: 12 }, (_, i) => placed[`map${i}`]).every((date) => date === '2031-03-12') && (await read(market)).body.data.run.dates_to_update.length === 0, { placed, left: (await read(market)).body.data.run.dates_to_update });
   })();
 
   // ══ The older way to move the key dates ═══════════════════════════════
   const reflow = await import('../src/app/api/workspace/task-templates/runs/[runId]/reflow/route');
-  const shift = (runId: string, body: Loose) => session(reflow.POST, 'POST', `${base}/runs/${runId}/reflow`, { runId }, { key_dates: { start: '2026-05-11' }, ...body });
+  const shift = (runId: string, body: Loose) => say((sent) => session(reflow.POST, 'POST', `${base}/runs/${runId}/reflow`, { runId }, { key_dates: { start: '2026-05-11' }, ...sent }), body);
   const movedBy = (answer: Answer) => Object.fromEntries((answer.body?.data?.moved ?? []).map((m: Loose) => [m.item_key, m.to]));
   const finishedLate = await start({ start_date: '2026-05-04' });
   await q("UPDATE pm.tasks SET status = 'done', finished_on = '2026-05-12' WHERE id = $1", [(await stepsOf(finishedLate)).book.id]);

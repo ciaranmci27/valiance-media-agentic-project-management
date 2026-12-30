@@ -199,6 +199,12 @@ function displayValue(key: string, value: unknown): string | null {
   return value.trim() || 'Clear';
 }
 
+const startLabels: Record<keyof NonNullable<ViewSettings['start']>, string> = {
+  landing: 'Open first', layout: 'Layout', group: 'Group by', scope: 'Show tasks',
+  foldDone: 'Fold completed tasks', priority: 'Show priority', updated: 'Show last update',
+  showTags: 'Show tags', showSection: 'Show section', assignMe: 'Suggest task creator as assignee',
+};
+
 /** A shared view replaces the project settings document. Make resets explicit
  * and interpret only this route's strictly validated layout and filters. */
 function projectViewRows(body: unknown, add: (label: string, value: string | null) => void,
@@ -209,6 +215,14 @@ function projectViewRows(body: unknown, add: (label: string, value: string | nul
     add(parsed.success && parsed.data.scope === 'workspace' ? 'Workspace defaults (owner only)' : 'Shared project settings', null);
     return;
   }
+  const words = (value: string) => value[0].toUpperCase() + value.slice(1).replaceAll('_', ' ');
+  if (parsed.data.scope === 'member') {
+    add('Who sees it', 'Only the agent itself, in every project');
+    for (const [key, value] of Object.entries(parsed.data.settings.start ?? {})) {
+      add(startLabels[key as keyof typeof startLabels], typeof value === 'boolean' ? (value ? 'Yes' : 'No') : words(value));
+    }
+    return;
+  }
   const { projectId, settings } = parsed.data;
   const project = resolve('project', projectId);
   add('Project', project);
@@ -217,23 +231,17 @@ function projectViewRows(body: unknown, add: (label: string, value: string | nul
   const show = (label: string, value: string | null) => {
     if (project) add(label, value?.trim() && !/[\r\n]|:\/\//.test(value) && !uuid.test(value) ? value : null);
   };
-  const words = (value: string) => value[0].toUpperCase() + value.slice(1).replaceAll('_', ' ');
-  const labels: Record<keyof NonNullable<ViewSettings['start']>, string> = {
-    landing: 'Open first', layout: 'Layout', group: 'Group by', scope: 'Show tasks',
-    foldDone: 'Fold completed tasks', priority: 'Show priority', updated: 'Show last update',
-    showTags: 'Show tags', showSection: 'Show section', assignMe: 'Suggest task creator as assignee',
-  };
   function start(prefix: string, layout: ViewSettings['start']) {
     if (!layout || !Object.keys(layout).length) return show('Starting view', 'Use workspace defaults');
     for (const [key, value] of Object.entries(layout)) {
       const text = typeof value === 'boolean' ? (value ? 'Yes' : 'No')
         : value === 'mine' ? 'Each person’s own tasks' : words(value);
-      show(prefix + labels[key as keyof typeof labels], text);
+      show(prefix + startLabels[key as keyof typeof startLabels], text);
     }
   }
   start('', settings.start);
   const specified = Object.keys(settings.start ?? {}).length;
-  if (specified > 0 && specified < Object.keys(labels).length) {
+  if (specified > 0 && specified < Object.keys(startLabels).length) {
     show('Other starting settings', 'Reset to workspace defaults');
   }
   const views = settings.views ?? [];

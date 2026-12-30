@@ -204,12 +204,17 @@ Templates for the same kind of work can sit in a group: `list_template_groups`, 
 
 ## Say why something is late
 
-A delay has a reason from the workspace's list, who it waits on, and details. Send at least one of them.
+A date that moves other tasks later needs a reason. A date that holds nobody up does not. A delay has a reason from the workspace's list, who it waits on, and details. Send at least one of them.
 
-1. **Read the list**: `list_delay_reasons` (`GET /api/v1/delay-reasons`). Never pick an archived one. `needs_details` means details are required with it, and `settings.reason_required` that the two tools below refuse a later date without a reason. A plain `update_task` still saves one: say why afterwards, or use `report_task_delay` instead.
-2. **With a new date**: `change_template_run` takes `delay`, or `report_task_delay` (`POST /api/v1/tasks/:id/delays`) with `due_date` for any task. Both move what follows a step of template work.
-3. **No new date yet**: `report_task_delay` without `due_date`. The task shows as delayed until it gets one.
-4. **Afterwards**: `explain_template_run_change` for an entry in the history with `late` and no `delay`.
+1. **Look first**: `change_template_run` with `dry_run` answers `needs_reason`, and `moved` says what gets later.
+2. **Read the list**: `list_delay_reasons` (`GET /api/v1/delay-reasons`). Never pick an archived one. `needs_details` means details are required with it. `settings.reason_required` means a `reason_id` is needed every time a step gets later, also when nothing else moves.
+3. **With a new date**: `change_template_run`, `update_task` and `reflow_template_run` take `delay`. `report_task_delay` (`POST /api/v1/tasks/:id/delays`) takes `due_date`, for any task. All of them move what follows a step of template work.
+4. **Refused without one**: `422 reason_required`. Nothing was saved. `details.moves` is what would get later, `details.hidden` how many more you may not see, `details.reasons` the list. Send the same request again with `delay`. Never make a reason up: ask the person when you do not know it.
+5. **Finished late**: the finish is always saved. Send `delay` with it to move what follows. Without it the later dates wait (`template_change.needs_reason`), the owner of the work is told once, and `report_task_delay` on the finished task moves them.
+6. **No new date yet**: `report_task_delay` without `due_date`. The task shows as delayed until it gets one.
+7. **Afterwards**: `explain_template_run_change` for an entry in the history with `late` and no `delay`.
+
+Every delay writes itself into the section's log. `list_initiative_entries` with `include_delays` lists them among the entries, so never add one by hand.
 
 ```json
 { "task_id": "<task id>", "due_date": "2027-01-20", "reason_id": "<reason id>", "waiting_on": { "name": "Northwind Labels" }, "details": "The proof came back with the wrong size" }

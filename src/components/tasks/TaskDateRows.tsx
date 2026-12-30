@@ -3,12 +3,14 @@
 import { useEffect, useEffectEvent, useState } from 'react';
 import { Calendar, CalendarCheck, Milestone } from 'lucide-react';
 import { useApp } from '@/lib/store';
-import { useBillingToday } from '@/lib/reads';
+import { delayReasonsRead, useBillingToday } from '@/lib/reads';
+import { useDemo } from '@/lib/demo-context';
+import { useRead } from '@/lib/query-cache';
 import { previewChange, type ChangeTemplateRunInput } from '@/lib/template-run-view';
 import type { Task } from '@/lib/types';
 import { Button } from '@/components/ui/Button';
 import { DateInput } from '@/components/ui/inputs/DateInput';
-import { DelayFields, useDelayForm } from '@/components/delays/DelayFields';
+import { DelayFields, useChangeReason } from '@/components/delays/DelayFields';
 import { RunEffects } from '@/components/templates/run/RunEffects';
 import { StepRulePanel } from '@/components/templates/run/StepRulePanel';
 import { runDay } from '@/components/templates/run/run-words';
@@ -22,7 +24,8 @@ type StepView = LoadedRun['run']['steps'][number];
 /**
  * A task's due date, and once it is done the day it was finished. A step of
  * work started from a template also says what dates it, and a new date shows
- * what moves with it, and asks why it is later, before anything is saved.
+ * what moves with it, and asks why when others get later, before anything is
+ * saved. A date that moves nothing else is saved at once.
  * onPending says while a picked date waits to be saved, for the panel to ask
  * before it closes.
  */
@@ -34,6 +37,8 @@ export function TaskDateRows({ task, canEdit, overdue, onPending }: { task: Task
     : tasks.find((other) => other.initiative_id === task.initiative_id && other.template_run_id)?.template_run_id ?? null;
   const { data: loaded, reload } = useTemplateRun(task.template_run_id ?? beside);
   const step = task.template_run_id ? loaded?.run.steps.find((entry) => entry.task_id === task.id) : undefined;
+  const { isDemoMode } = useDemo();
+  const asksEveryTime = useRead(step ? delayReasonsRead(isDemoMode) : null).data?.settings.reason_required ?? false;
   const [pending, setPendingState] = useState<{ field: Field; value: string } | null>(null);
   const setPending = (next: { field: Field; value: string } | null) => { setPendingState(next); onPending?.(!!next); };
   const [ruling, setRuling] = useState(false);
@@ -46,9 +51,9 @@ export function TaskDateRows({ task, canEdit, overdue, onPending }: { task: Task
     if (value === ((task[field] ?? '') as string).slice(0, 10)) { setPending(null); return; }
     const mayAsk = !!step && !!loaded && (loaded.run.can.change || loaded.run.can.steps.includes(step.key));
     if (mayAsk && loaded.state) {
-      // Nothing gets later, nothing else moves and nothing is out of order: it is only this task's date.
+      // Nothing else moves, nothing is out of order and nobody has to say why: it is only this task's date.
       const { result, problem } = previewChange(loaded.run, loaded.state, change(field, value), today);
-      if (!problem && !result.late && !result.waiting.length && !result.date_warnings.some((warning) => !warning.existing) && !result.moved.some((move) => move.step !== step.key)) { setPending(null); void updateTask(task.id, { [field]: value || null }); return; }
+      if (!problem && !(result.late && asksEveryTime) && !result.waiting.length && !result.date_warnings.some((warning) => !warning.existing) && !result.moved.some((move) => move.step !== step.key)) { setPending(null); void updateTask(task.id, { [field]: value || null }); return; }
     }
     if (mayAsk) setPending({ field, value });
     else void updateTask(task.id, { [field]: value || null });
@@ -123,17 +128,15 @@ function PendingDate({ loaded, step, input, field, reload, onPick, onClose }: {
 }) {
   const preview = useRunPreview(loaded, input);
   const { busy, error, save, dialog } = useRunSave(loaded.run, reload);
-  const late = !!preview.result?.late;
-  const why = useDelayForm({ on: late });
-  const [told, setTold] = useState(false);
+  const why = useChangeReason(preview.result);
   // What was refused was the date it was saved with, not the one picked since.
   const [tried, setTried] = useState<string | null>(null);
   const picked = JSON.stringify(input);
   const better = preview.problem?.code === 'day_off' ? preview.problem.suggestion : undefined;
   const submit = async () => {
-    if (late && why.missing) { setTold(true); return; }
+    if (!why.ready()) return;
     setTried(picked);
-    if (await save({ ...input, ...(late && why.input ? { delay: why.input } : {}), expected_revision: loaded.run.revision }, field === 'due_date' ? 'New date saved' : 'Finish saved')) onClose();
+    if (await save({ ...input, ...why.delay, expected_revision: loaded.run.revision }, field === 'due_date' ? 'New date saved' : 'Finish saved')) onClose();
   };
   return (
     <>
@@ -143,10 +146,10 @@ function PendingDate({ loaded, step, input, field, reload, onPick, onClose }: {
           ? <p role="status" className="text-sm text-amber-300">{runDay(input.steps![0].due_date!)} is a day off.</p>
           : (
             <>
-              {(late || (why.dirty && !preview.result && !preview.problem)) && (
+              {(why.asks || (why.form.dirty && !preview.result && !preview.problem)) && (
                 <div role="group" aria-labelledby={`why-${field}`}>
                   <p id={`why-${field}`} className="mb-3 text-sm font-semibold text-white">Why is it later?</p>
-                  <DelayFields form={why} run={loaded.run} disabled={busy} told={told} />
+                  <DelayFields form={why.form} run={loaded.run} disabled={busy} told={why.told} />
                 </div>
               )}
               <RunEffects run={loaded.run} preview={preview} own={new Set([step.key])} />

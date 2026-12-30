@@ -3,9 +3,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   assignTemplateKeys, calendarDateLabel, hasDateRules, keyDatesOf, type TemplateKeyDate, type TemplateRole, type TemplateTask,
 } from '@/lib/task-templates';
-import { changeRun, datesToUpdate, finishOf, lateBy, planChanges, runDates, type RunChange, type RunPlan, type RunState, type RunStep } from '@/lib/template-run';
+import { changeRun, datesToUpdate, finishOf, lateBy, onlyDaysChanged, planChanges, pushedLater, runDates, workingDaysBetween, type RunChange, type RunPlan, type RunState, type RunStep } from '@/lib/template-run';
 import {
-  asRunChange, calendarChanged, changeDirection, changeResult, describeChange, runView, taskItems, type ChangeTemplateRunInput, type RunReader, type TemplateRunChangeResult, type TemplateRunHistoryEntry, type TemplateRunView,
+  acceptsOnly, asRunChange, calendarChanged, changeDirection, changeResult, describeChange, moveView, needsReason, runView, taskItems, type ChangeTemplateRunInput, type RunReader, type TemplateRunChangeResult, type TemplateRunHistoryEntry, type TemplateRunView,
 } from '@/lib/template-run-view';
 import type { TemplateInput } from '@/lib/template-dates';
 import { MONDAY_TO_FRIDAY } from '@/lib/work-calendar';
@@ -20,7 +20,8 @@ import { deliverDueNotifications } from '@/lib/notification-delivery';
 import { currentActorVia } from './request-context';
 import { assertProjectWritable } from './request-gate';
 import { groupNamesOf, missingTemplatesSchema, reachableProjects, reaches, readsAllProjects, requireRead, runnerToday, templatesMigrationPending } from './task-templates';
-import { answerFor, correctDelay, delayOfChange, delayRow, delaySight, delaysOfChanges, explainedAmong, writeDelay, type DelayAnswer, type DelayVia } from './task-delays';
+import { answerFor, checkEditDelay, correctDelay, delayOfChange, delayRow, delaySight, delaysOfChanges, explainedAmong, readDelayReasons, reasonNeeded, saidWhy, writeDelay, type DelayAnswer, type DelayVia, type PushedMoves } from './task-delays';
+import { upsertNotification } from './notifications';
 import { readWorkspaceDays } from './working-days';
 import { byNeed, countRuns, RUN_FILTERS, runMatches, runRow, type TemplateRunCounts, type TemplateRunFilter, type TemplateRunRow } from '@/lib/template-run-list';
 import type { DelayInput, LateBy } from '@/lib/task-delays';
@@ -39,6 +40,10 @@ import type { DelayInput, LateBy } from '@/lib/task-delays';
  *   open step is theirs, so nobody else's date moves.
  * - Skipping, who fills a role, what a step counts
  *   from, someone else's step: tasks.manage_all.
+ * - Moving anybody else's step later, whoever does it: only with why (delay).
+ *   Asked without: 422 reason_required, nothing written. Saved already where
+ *   tasks are edited: those steps keep their dates and wait as dates to update
+ *   until someone says why.
  * - Accepting dates that are out of date: tasks.manage_all, or the run's
  *   owner (its section's owner; whoever started it when it has no section of
  *   its own).
@@ -70,6 +75,8 @@ interface LoadedRun {
   name: string;
   project: string | null;
   calendarChanged: boolean;
+  /** What waits to be moved later waits only because of that: nobody is late. */
+  onlyDaysChanged: boolean;
   reader: RunReader;
   /** The person who answers for it. */
   ownerId: string | null;
@@ -146,6 +153,8 @@ function runFrom(read: RunRead, { project, days, groups, today }: RunContext, ca
   const planned = runDates(state);
   state.steps = state.steps.map((step) => (step.planned_start === null && step.start && !step.done ? { ...step, planned_start: planned.get(step.key)?.start ?? null } : step));
 
+  const daysChanged = calendarChanged(snapshot.calendar, calendar);
+
   // Who is asking, and what of it is theirs.
   const manageAll = callerHolds(caller, 'tasks.manage_all');
   const guest = caller.access.role === 'guest';
@@ -161,7 +170,7 @@ function runFrom(read: RunRead, { project, days, groups, today }: RunContext, ca
   return {
     row, section, steps, state, roles: listOf<TemplateRole>(snapshot.roles), fingerprint: read.fingerprint ?? '', revision: revisionFrom(read.fingerprint ?? '', calendar), project: project.name ?? null, today, ownerId,
     name: (snapshot.run_name as string | undefined) || section?.name || (snapshot.name as string | undefined) || 'Template',
-    calendarChanged: calendarChanged(snapshot.calendar, calendar),
+    calendarChanged: daysChanged, onlyDaysChanged: daysChanged && onlyDaysChanged(state, snapshot.calendar as RunState['calendar']),
     reader: { sees, own: new Set(steps.filter(editable).map((step) => step.item_key as string)), change: manageAll, dates: manageAll || (callerHolds(caller, 'tasks.create') && callerHolds(caller, 'tasks.manage_assigned') && steps.every((step) => step.trashed || step.done || editable(step))), accept: manageAll || owns, late: !guest },
   };
 }
@@ -188,7 +197,7 @@ function viewWith(run: LoadedRun, names: ReadonlyMap<string, string>, groups: Re
     id: row.id, name: run.name, template: { id: row.template_id, name: row.snapshot?.name ?? '', version: row.template_version }, project_id: row.project_id, project_name: run.project,
     section: section ? { id: section.id, name: section.name, status: section.status, in_trash: !!section.deleted_at, made_by_run: !!row.initiative_id } : null,
     owner: run.ownerId ? { kind: 'member', id: run.ownerId, name: names.get(run.ownerId) ?? null } : groupId ? { kind: 'group', id: groupId, name: groups.get(groupId) ?? null } : null,
-    run_by: row.run_by, created_at: row.created_at, revision: run.revision, roles: run.roles, names, calendar_changed: run.calendarChanged,
+    run_by: row.run_by, created_at: row.created_at, revision: run.revision, roles: run.roles, names, calendar_changed: run.calendarChanged, only_days_changed: run.onlyDaysChanged,
     waits_on: new Map(run.steps.map((step) => [step.task_id as string, listOf<string>(step.blocked_by)])),
   }, run.reader);
 }
@@ -519,6 +528,22 @@ export interface ChangeOptions {
   schedule_batch?: string;
 }
 
+/** What a change moves later besides what it is about, as this caller may know it. */
+function pushedBy(run: LoadedRun, state: RunState, change: RunChange, plan: RunPlan, late: LateBy | null): PushedMoves {
+  const { sees } = run.reader;
+  const pushed = pushedLater(plan, change);
+  const shown = pushed.filter((move) => !sees || sees.has(move.key));
+  const known = !late || run.reader.late || (!!late.task_id && state.steps.some((step) => step.task_id === late.task_id && (!sees || sees.has(step.key))));
+  return { late: known ? late : null, hidden: pushed.length - shown.length, moves: shown.map((move) => { const { task_id, title, from, to } = moveView(state, move); return { task_id, title, from, to }; }) };
+}
+
+/** The answer when others would move later and nobody said why: nothing moved, and this is what waits. */
+function leftWaiting(result: TemplateRunChangeResult, change: RunChange, run: LoadedRun, plan: RunPlan): TemplateRunChangeResult {
+  const edited = new Set((change.steps ?? []).map((entry) => entry.step));
+  const others = [...plan.moves, ...plan.waiting].filter((move) => !edited.has(move.key));
+  return { ...result, change_id: null, moved: [], waiting: [...result.moved.filter((move) => !edited.has(move.step)), ...result.waiting], needs_reason: true, hidden: others.filter((move) => run.reader.sees && !run.reader.sees.has(move.key)).length };
+}
+
 /** Changes a run, or says what a change would do (dry_run). */
 export async function changeTemplateRun(service: SupabaseClient, caller: AgentCaller, runId: string, input: ChangeTemplateRunInput, options: ChangeOptions): Promise<TemplateRunChangeResult> {
   for (let attempt = 0; ; attempt++) {
@@ -533,11 +558,17 @@ export async function changeTemplateRun(service: SupabaseClient, caller: AgentCa
     const names = await namesOf(service, Object.values(plan.role_members));
     const said = describeChange(state, change, plan, names, run.roles, options.kind === 'finished');
     const late = onlyJoins(change, attach) ? null : lateBy(state, change, plan, options.kind === 'finished');
-    const result = changeResult({ ...run, id: runId, state }, plan, said, input.dry_run === true, late);
+    const settled = options.kind === 'finished';
+    const pushes = needsReason(change, plan, run.onlyDaysChanged);
     const conflicts = Object.keys(change.key_dates ?? {}).length ? plan.date_warnings.filter((warning) => !warning.existing) : [];
     // A finish or a date given elsewhere is already saved: it is asked about, never refused.
-    const delay = await delayOfChange(service, input.delay, late, { roles: shownRoles(run), roleMembers: plan.role_members, must: options.kind !== 'finished' && !input.dry_run });
+    const { row: delay, needed } = await delayOfChange(service, input.delay, late, {
+      roles: shownRoles(run), roleMembers: plan.role_members, must: !settled && !input.dry_run, pushes, exempt: run.onlyDaysChanged && acceptsOnly(change), shown: pushedBy(run, state, change, plan, late),
+    });
+    const result = changeResult({ ...run, id: runId, state }, plan, said, input.dry_run === true, late, needed);
     if (input.dry_run) return result;
+    // Nobody else's date moves later without a word: they wait until someone says why.
+    if (settled && needed && pushes) return leftWaiting(result, change, run, plan);
     if (conflicts.length) throw new ApiError(409, 'CONFLICT', 'Resolve the date conflicts before applying.', { reason: 'date_conflict', date_warnings: conflicts });
     if (!planChanges(plan, state) && !(options.kind === 'finished' && plan.finish.from.date !== plan.finish.to.date)) return result;
 
@@ -572,20 +603,38 @@ async function revisionOf(service: SupabaseClient, run: LoadedRun): Promise<stri
 /**
  * A step was finished, reopened or given another date where tasks are edited
  * (the list, the board, the API): what follows it moves by the template's
- * rules. Later dates at once, earlier ones wait for the run's owner. Null:
- * nothing follows it, or nothing moved. Never fails the edit that called it.
+ * rules. Earlier dates wait for the run's owner. Later ones move only with a
+ * reason (delay): without it nothing moves, the answer says needs_reason and
+ * what waits. Null: nothing follows it, or nothing moved. Without a delay it
+ * never fails the edit that called it.
  */
-export async function settleTemplateStep(service: SupabaseClient, caller: AgentCaller, task: { id: string; template_run_id?: string | null }, via: ChangeOptions['via']): Promise<Settled | null> {
-  return task.template_run_id ? settleRun(service, caller, task.template_run_id, [task.id], via) : null;
+export async function settleTemplateStep(service: SupabaseClient, caller: AgentCaller, task: { id: string; template_run_id?: string | null }, via: ChangeOptions['via'], options: SettleOptions = {}): Promise<Settled | null> {
+  return task.template_run_id ? settleRun(service, caller, task.template_run_id, [task.id], via, options) : null;
 }
-type Settled = Pick<TemplateRunChangeResult, 'change_id' | 'moved' | 'waiting' | 'hidden' | 'finish'>;
+type Settled = Pick<TemplateRunChangeResult, 'change_id' | 'moved' | 'waiting' | 'hidden' | 'finish' | 'late' | 'needs_reason'> & {
+  /** The delay sent with it was kept with this change. */
+  explained: boolean;
+};
+export interface SettleOptions {
+  /** Why it is late: what follows moves later with it. */
+  delay?: DelayInput;
+  /** The project schedule change this follows. */
+  batch?: string;
+  /** Tell whoever answers for the work when dates are left waiting: nobody is there to be asked. */
+  tell?: boolean;
+  /** The due date the task had before, when that is what changed. */
+  due_from?: string | null;
+  /** Only what waits for a reason: anything else this edit moved is done already. */
+  waiting_only?: boolean;
+}
 
 /**
  * The same for tasks changed by anything else that writes dates: the
- * project's schedule (batch), an email's plan, a repeat. One change for each
- * run: they are returned, for an undo to take back.
+ * project's schedule (batch, and the reason given there), an email's plan, a
+ * repeat. One change for each run: they are returned, for an undo to take
+ * back. Later dates nobody gave a reason for wait, and the run's owner is told.
  */
-export async function settleTemplateTasks(service: SupabaseClient, caller: AgentCaller, taskIds: string[], batch?: string): Promise<{ run_id: string; change_id: string }[]> {
+export async function settleTemplateTasks(service: SupabaseClient, caller: AgentCaller, taskIds: string[], options: Pick<SettleOptions, 'batch' | 'delay'> = {}): Promise<{ run_id: string; change_id: string }[]> {
   const made: { run_id: string; change_id: string }[] = [];
   const byRun = new Map<string, string[]>();
   for (let i = 0; i < taskIds.length; i += 100) {
@@ -596,7 +645,11 @@ export async function settleTemplateTasks(service: SupabaseClient, caller: Agent
     for (const row of (data ?? []) as { id: string; template_run_id: string }[]) byRun.set(row.template_run_id, [...(byRun.get(row.template_run_id) ?? []), row.id]);
   }
   for (const [runId, ids] of byRun) {
-    const settled = await settleRun(service, caller, runId, ids, currentActorVia(), batch);
+    // A reason this workspace does not take (words, where it asks for one from its list) leaves the dates waiting.
+    const settled = await settleRun(service, caller, runId, ids, currentActorVia(), { ...options, tell: true }).catch((error) => {
+      if (!options.delay || !(error instanceof ApiError) || error.statusCode >= 500) throw error;
+      return settleRun(service, caller, runId, ids, currentActorVia(), { batch: options.batch, tell: true });
+    });
     if (settled?.change_id) made.push({ run_id: runId, change_id: settled.change_id });
   }
   return made;
@@ -637,44 +690,134 @@ export async function followersOfSchedule(service: SupabaseClient, batch: string
   return ((data ?? []) as { id: string; run_id: string }[]).map((row) => ({ run_id: row.run_id, change_id: row.id }));
 }
 
-async function settleRun(service: SupabaseClient, caller: AgentCaller, runId: string, taskIds: string[], via: ChangeOptions['via'], batch?: string): Promise<Settled | null> {
+async function settleRun(service: SupabaseClient, caller: AgentCaller, runId: string, taskIds: string[], via: ChangeOptions['via'], options: SettleOptions = {}): Promise<Settled | null> {
   try {
     const run = await loadRun(service, caller, runId);
     if (run.section?.deleted_at || !hasDateRules(run.state.items)) return null;
     const ids = new Set(taskIds);
     const steps = run.state.steps.filter((step) => ids.has(step.task_id) && step.place === 'here' && run.reader.own.has(step.key) && !(step.done && !step.finished_on));
     if (!steps.length) return null;
-    const entries = steps.map((step) => (step.done ? { step: step.key, finished_on: step.finished_on! } : { step: step.key, due_date: step.due }));
+    const change = { steps: steps.map((step) => (step.done ? { step: step.key, finished_on: step.finished_on! } : { step: step.key, due_date: step.due })) };
     // A date that does not hold up here (a day off, say) was the person's to give: what follows still counts from it.
-    const plan = changeRun(run.state, { steps: entries }, { direction: 'later', settled: true });
+    const plan = changeRun(run.state, change, { direction: 'later', settled: true });
     if (plan.problems.some((problem) => problem.code !== 'day_off')) return null;
     const own = new Set(steps.map((step) => step.key));
+    const pushes = pushedLater(plan, change).length > 0;
+    if (options.waiting_only && !pushes) return null;
     // The last step can move the end with nothing after it: that is kept in the history too.
     const movesEnd = plan.finish.from.date !== plan.finish.to.date && !!plan.finish.from.date && !!plan.finish.to.date;
-    if (!plan.moves.some((move) => !own.has(move.key)) && !plan.waiting.length && !movesEnd) return null;
-    if (plan.problems.length) return await settleOnDayOff(service, caller, run, steps, plan, via, batch);
-    const { change_id, moved, waiting, hidden, finish } = await changeTemplateRun(service, caller, run.row.id, { steps: entries }, { via, kind: 'finished', schedule_batch: batch });
-    return { change_id, moved: moved.filter((move) => !ids.has(move.task_id)), waiting, hidden, finish };
+    const late = lateBy(run.state, change, plan, true);
+    const asks = !options.delay && await asksEveryTime(service, steps, late, options);
+    if (!plan.moves.some((move) => !own.has(move.key)) && !plan.waiting.length && !movesEnd) {
+      return asks ? { change_id: null, moved: [], waiting: [], hidden: 0, finish: { original: null, from: plan.finish.from.date, to: plan.finish.to.date, open: plan.finish.to.open }, late, needs_reason: true, explained: false } : null;
+    }
+    const delay = late ? options.delay : undefined;
+    const settled = plan.problems.length ? await settleOnDayOff(service, caller, run, steps, change, plan, via, { ...options, delay })
+      : await changeTemplateRun(service, caller, run.row.id, { ...change, ...(delay ? { delay } : {}) }, { via, kind: 'finished', schedule_batch: options.batch });
+    if (!settled) return null;
+    const left = pushes && settled.needs_reason && settled.change_id === null;
+    if (left && options.tell) await tellDatesWait(service, caller, run, steps, settled.waiting.length + settled.hidden);
+    const { change_id, moved, waiting, hidden, finish } = settled;
+    return { change_id, moved: moved.filter((move) => !ids.has(move.task_id)), waiting, hidden, finish, late: settled.late, needs_reason: left || asks, explained: !!delay && !!change_id };
   } catch (error) {
+    // A reason someone just gave is answered for: they hear why it was not kept.
+    if (options.delay) throw error;
     if (!(error instanceof ApiError) || error.statusCode >= 500 || (error.details as Row | undefined)?.reason === 'run_changed') console.error('[template-runs] could not move what follows', taskIds, error);
     return null;
   }
 }
 
-async function settleOnDayOff(service: SupabaseClient, caller: AgentCaller, run: LoadedRun, steps: RunStep[], plan: RunPlan, via: ChangeOptions['via'], batch?: string): Promise<Settled | null> {
-  const change = { steps: steps.map((step) => (step.done ? { step: step.key, finished_on: step.finished_on! } : { step: step.key, due_date: step.due })) };
-  const own = new Set(steps.map((step) => step.task_id));
+/** With the workspace asking every time: whether this edit made its own task later and nobody said why yet. */
+async function asksEveryTime(service: SupabaseClient, steps: readonly RunStep[], late: LateBy | null, { due_from }: SettleOptions): Promise<boolean> {
+  const step = steps.find((entry) => entry.task_id === late?.task_id);
+  // An open step says what it is due now, not whether that is later than it was.
+  if (!late || !step || (!step.done && !(due_from && step.due && step.due > due_from))) return false;
+  const { ready, settings } = await readDelayReasons(service);
+  return ready && settings.reason_required && !await saidWhy(service, step.task_id, late.to);
+}
+
+async function settleOnDayOff(service: SupabaseClient, caller: AgentCaller, run: LoadedRun, steps: RunStep[], change: RunChange, plan: RunPlan, via: ChangeOptions['via'], options: SettleOptions): Promise<Omit<Settled, 'explained'> | null> {
   const said = describeChange(run.state, change, plan, new Map(), [], true);
   const late = lateBy(run.state, change, plan, true);
-  const result = changeResult({ ...run, id: run.row.id }, plan, said, false, late);
+  const pushes = needsReason(change, plan, false);
+  const { row: delay, needed } = await delayOfChange(service, options.delay, late, { roles: shownRoles(run), roleMembers: plan.role_members, must: false, pushes, shown: pushedBy(run, run.state, change, plan, late) });
+  const result = changeResult({ ...run, id: run.row.id }, plan, said, false, late, needed);
+  if (needed && pushes) return leftWaiting(result, change, run, plan);
+  if (!plan.moves.length && plan.finish.from.date === plan.finish.to.date) return result;
   const { ops, undo } = opsOf(run, run.state, plan, []);
-  if (!plan.moves.length && plan.finish.from.date === plan.finish.to.date) return { change_id: null, moved: [], waiting: result.waiting, hidden: result.hidden, finish: result.finish };
   const id = await write(service, caller, run, ops, {
-    via, kind: 'finished', summary: said, finish_from: plan.finish.from.date, finish_to: plan.finish.to.date, late, undo, schedule_batch: batch, notices: noticesOf(run, run.state, plan), event: eventOf(run, run.state, plan, 'finished', said),
+    via, kind: 'finished', summary: said, finish_from: plan.finish.from.date, finish_to: plan.finish.to.date, late, undo, schedule_batch: options.batch, notices: noticesOf(run, run.state, plan), event: eventOf(run, run.state, plan, 'finished', said),
+    ...(delay ? { delay: { ...delay, via } } : {}),
   });
   // Someone else's change came first: worked out again from what it left.
-  if (!id) { await pause(1); return settleRun(service, caller, run.row.id, [...own], via, batch); }
-  return { change_id: id, moved: result.moved.filter((move) => !own.has(move.task_id)), waiting: result.waiting, hidden: result.hidden, finish: result.finish };
+  if (!id) { await pause(1); return settleRun(service, caller, run.row.id, steps.map((step) => step.task_id), via, options); }
+  return { ...result, change_id: id };
+}
+
+/**
+ * Tells whoever answers for the work that later dates wait for a reason. Once
+ * for a task and the date it is late to, read or not; never the one who left
+ * them waiting. It names no step: the plan it opens shows each reader theirs.
+ */
+async function tellDatesWait(service: SupabaseClient, caller: AgentCaller, run: LoadedRun, steps: readonly RunStep[], waiting: number): Promise<void> {
+  const to = run.ownerId ?? (run.row.run_by as string | null);
+  if (!to || to === caller.memberId || !waiting) return;
+  const step = [...steps].sort((a, b) => a.task_id.localeCompare(b.task_id))[0];
+  const entity = `${run.row.id}:waits:${step.task_id}:${step.done ? step.finished_on : step.due}`;
+  const [{ data: person, error }, { data: told, error: toldError }] = await Promise.all([
+    service.from('team_members').select('status, role, notification_prefs').eq('id', to).maybeSingle(),
+    service.from('team_member_notifications').select('id').eq('user_id', to).eq('entity_type', 'template_run').eq('entity_id', entity).limit(1),
+  ]);
+  if (error || toldError) throw error ?? toldError;
+  if (!person || person.status !== 'active' || person.role === 'agent' || (person.notification_prefs as Row | null)?.task_updates === false || told?.length) return;
+  await upsertNotification(service, {
+    userId: to, title: `Dates wait in ${run.name}`.slice(0, 300), message: `${waiting === 1 ? '1 date gets' : `${waiting} dates get`} later. Open the plan to say why and move ${waiting === 1 ? 'it' : 'them'}.`,
+    link: `/projects/${run.row.project_id}${run.section ? `/initiatives/${run.section.id}` : ''}`, entityType: 'template_run', entityId: entity, category: 'task_updates', projectId: run.row.project_id, actorId: caller.memberId,
+  });
+  tell(service, [to]);
+}
+
+/** The due date a step's template gave it last. Null: it is no step here, or has none. */
+export async function plannedDue(service: SupabaseClient, runId: string, taskId: string): Promise<string | null> {
+  const { data, error } = await service.from('task_template_run_tasks').select('planned_due_date').eq('run_id', runId).eq('task_id', taskId).maybeSingle();
+  if (error) throw error;
+  return data?.planned_due_date ? String(data.planned_due_date).slice(0, 10) : null;
+}
+
+type DatedTask = { id: string; template_run_id?: string | null; due_date: string | null };
+
+/** What another due date on a task would move later in its work started from a template. Null: it is no step the caller may change. */
+export async function pushedByDate(service: SupabaseClient, caller: AgentCaller, task: DatedTask, to: string | null): Promise<PushedMoves | null> {
+  const run = task.template_run_id ? await loadRun(service, caller, task.template_run_id).catch((error) => {
+    // Its work was left behind: a date like any other task's.
+    if (error instanceof ApiError && error.statusCode < 500) return null;
+    throw error;
+  }) : null;
+  const step = run?.state.steps.find((entry) => entry.task_id === task.id && entry.place === 'here' && run.reader.own.has(entry.key));
+  if (!run || !step || run.section?.deleted_at) return null;
+  // As it will be once the edit is saved, which is what moves the rest.
+  const state: RunState = { ...run.state, steps: run.state.steps.map((entry) => (entry === step ? { ...entry, due: to, done: false, finished_on: null } : entry)) };
+  const change = { steps: [{ step: step.key, due_date: to }] };
+  const plan = changeRun(state, change, { direction: 'later', settled: true });
+  const from = task.due_date?.slice(0, 10);
+  const late = from && to && to > from ? { task_id: task.id, from, to, days: workingDaysBetween(from, to, state.calendar) } : null;
+  const follows = hasDateRules(run.state.items) && plan.problems.every((problem) => problem.code === 'day_off');
+  return pushedBy(run, state, change, follows ? plan : { ...plan, moves: [] }, late);
+}
+
+/**
+ * A due date about to be saved on a task by the API, checked before anything
+ * of that edit is. Refused (422 reason_required) when it moves other steps of
+ * its work later, or the workspace asks every time, and no delay says why.
+ */
+export async function checkStepDate(service: SupabaseClient, caller: AgentCaller, task: DatedTask, to: string | null, delay?: DelayInput): Promise<void> {
+  const pushed = await pushedByDate(service, caller, task, to);
+  const others = !!pushed && pushed.moves.length + pushed.hidden > 0;
+  const later = !!task.due_date && !!to && to > task.due_date.slice(0, 10);
+  if (delay) return checkEditDelay(service, caller, task, delay, later || others);
+  if (!pushed || !(others || later)) return;
+  const view = await readDelayReasons(service);
+  if (view.ready && (others || view.settings.reason_required)) throw reasonNeeded(view, pushed);
 }
 
 // ── History and undo ────────────────────────────────────────────────────
@@ -767,14 +910,14 @@ export async function explainTemplateRunChange(service: SupabaseClient, caller: 
   return answerFor(service, caller, id);
 }
 
-/** Why a finished step was late: said about the change its finish made, when that is still unexplained. Null: it made none. */
-export async function explainLateFinish(service: SupabaseClient, caller: AgentCaller, runId: string, taskId: string, input: DelayInput, via: DelayVia): Promise<DelayAnswer | null> {
+/** Why a step was late, finished or given another date (to) where tasks are edited: said about the change that made. Null: it made none. */
+export async function explainLateFinish(service: SupabaseClient, caller: AgentCaller, runId: string, taskId: string, input: DelayInput, via: DelayVia, to?: string): Promise<DelayAnswer | null> {
   const { data, error } = await service.from('task_template_run_changes').select('id, kind, late, undoes').eq('run_id', runId).order('created_at', { ascending: false }).limit(1000);
   if (error) throw error;
   const rows = (data ?? []) as Row[];
   const undone = new Set(rows.map((row) => row.undoes));
   const change = rows.find((row) => (row.late as LateBy | null)?.task_id === taskId && !undone.has(row.id));
-  return change?.kind === 'finished' ? explainTemplateRunChange(service, caller, runId, change.id, input, via) : null;
+  return change?.kind === 'finished' && (!to || (change.late as LateBy).to === to) ? explainTemplateRunChange(service, caller, runId, change.id, input, via) : null;
 }
 
 /** What a change wrote that is no longer as it left it: the steps' titles, or what else. */

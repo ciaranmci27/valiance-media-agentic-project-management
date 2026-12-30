@@ -9,6 +9,29 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.153 (2026-12-30)
+
+### Added
+
+- **Settings > Preferences.** Choose the page projects open on, the task view, your tasks or everyone's, and whether finished tasks are folded. Time zone and light or dark moved here from Account. API: `/project-experience` takes the scope `member`, MCP `set_project_experience`.
+- **A project opens as you left it.** Change the view inside a project and it stays that way for you, on every device. Your own choice wins over the project's, and the project's over the workspace's. An Owner can still turn this off with Allow personal choices.
+
+- **See what a delay moves, before it moves.** When a new date pushes other tasks later, one window shows each task's old and new date and asks why. Changes that push nothing never ask. Finishing late always saves; the later dates wait until someone says why, and whoever answers for the work is told.
+- **Delays write themselves into a section's Log**: who said why, how many days, and what moved. API: `include_delays=true` on `GET /projects/{id}/initiatives/{initiativeId}/entries`, and the same on MCP `list_initiative_entries`.
+
+### Changed
+
+- **One list for a project and its sections.** Each section's row shows its status, owner, progress, target date and next task. The separate Section progress page is gone; old links open the list. Sections a template started look and work like any other, start folded, and stay as you leave them.
+- **A launch reads as one list.** Tasks run by due date with the finished ones folded. The Plan card shows its dates and what needs attention, and the steps are under its menu. A section always opens with everyone's tasks.
+- **An agent or API call must say why it pushes other tasks later.** `PATCH /tasks/{id}` and MCP `update_task` take `delay` (`reason`, `waiting_on`, `details`). A date that moves other template tasks later without it answers `422` and saves nothing. Moving a launch's own dates follows the same rule.
+- A due date can be picked by mouse in the menu for several selected tasks.
+- Board columns keep a comfortable height when they hold little.
+- "Allow personal pins" is now "Allow personal choices".
+
+### Database
+
+- `20261230080930_member_preferences.sql`
+
 ## 2.0.152 (2026-12-30)
 
 ### Added

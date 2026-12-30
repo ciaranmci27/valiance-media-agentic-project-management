@@ -19,7 +19,6 @@ import { Bone, EmptyCard, Skeleton, SubNav, TabViewSwitchProvider } from '@/comp
 import { ProjectTaskViews } from '@/components/projects/ProjectTaskViews';
 import { useBoardScope } from '@/components/projects/useBoardScope';
 import { BOARD_SCOPE_PARAM } from '@/lib/board-default';
-import { ProjectSectionsTab } from '@/components/project-sections/ProjectSectionsTab';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { FileAttachments } from '@/components/ui/FileAttachments';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -42,8 +41,8 @@ import { HomeProjectPill } from '@/components/projects/HomeProjectPill';
 import { HiddenByHomeOnly } from '@/components/projects/HiddenByHomeOnly';
 import { BriefTab } from '@/components/projects/BriefTab';
 import { useProjectViews } from '@/components/projects/use-project-views';
-import { emptyExperience, projectDestination, resolveExperience, workspaceFor } from '@/lib/project-experience';
-import { useProjectExperience } from '@/components/projects/useProjectExperience';
+import { chosenScope, emptyExperience, projectDestination, resolveExperience } from '@/lib/project-experience';
+import { useProjectExperience, useRememberedView } from '@/components/projects/useProjectExperience';
 import { PROJECT_VIEW_ALIASES, resolveProjectView, type ProjectView } from '@/lib/project-tabs';
 
 /** One line each on a phone: the row is as tall as the longest of them. */
@@ -57,7 +56,6 @@ function projectSubtitle(view: ProjectView, innerView: string | null, options: {
   switch (view) {
     case 'overview': return 'See progress and what needs attention.';
     case 'tasks': return 'See who’s on each task and when it’s due.';
-    case 'initiatives': return 'Compare progress across project sections.';
     case 'communication': return communicationViews(innerView, options.canReadInbox, options.canReadCommunications).active === 'sent'
       ? 'Review emails sent to the client.'
       : 'Read emails received about this project.';
@@ -126,10 +124,12 @@ function ProjectDetail({ projectId }: { projectId: string }) {
   const requestedLayout = searchParams.get('layout');
   const linkedLayout = requestedLayout === 'list' || requestedLayout === 'board' || requestedLayout === 'calendar' || requestedLayout === 'timeline' ? requestedLayout : null;
   const linkAssignee = searchParams.get(BOARD_SCOPE_PARAM);
-  const configured = workspaceFor(experience.workspace, created) || experience.personal.settings.start || experience.project.settings.start;
-  const applied = useBoardScope(projectId, linkAssignee, configured ? start.scope : null, saved,
-    !!project && (!!preferences.data || preferences.failed));
+  const remember = useRememberedView(projectId, created);
+  const applied = useBoardScope(projectId, linkAssignee, chosenScope(experience, created), saved,
+    !!project && (!!preferences.data || preferences.failed), remember);
   const requestedTab = projectDestination(searchParams, start.landing);
+  // Links to the old page of section cards open the list by section.
+  const sectionsLink = requestedTab === 'initiatives';
   // A missing project may be the home project while Settings hides it
   // (Projects only). The setting names only the home project, so asking
   // tells nothing about any other project.
@@ -161,7 +161,7 @@ function ProjectDetail({ projectId }: { projectId: string }) {
 
   // Warms what a view reads when the pointer rests on its tab or its switch.
   const viewWarm: Partial<Record<ProjectView, () => void>> = {
-    initiatives: () => void warmRead(projectSectionsRead(projectId, isDemoMode)),
+    tasks: () => void warmRead(projectSectionsRead(projectId, isDemoMode)),
     brief: isDemoMode ? undefined : () => void warmRead(projectBriefRead(projectId)),
     communication: canReadInbox ? () => void warmRead(inboxLandingRead(projectId, isDemoMode)) : undefined,
     billing: canReadInvoices && !isDemoMode
@@ -184,7 +184,7 @@ function ProjectDetail({ projectId }: { projectId: string }) {
     key,
     label: views.length === 1 && views[0] !== key ? viewLabel(views[0]) : tabLabel(key),
     warm: viewWarm[views[0]],
-    views: (key === 'tasks' ? views.slice(0, 1) : views).map((view) => ({ key: view, label: viewLabel(view), warm: viewWarm[view] })),
+    views: views.map((view) => ({ key: view, label: viewLabel(view), warm: viewWarm[view] })),
     ...(key === 'time' && { live: clockedIn }),
   }));
 
@@ -355,10 +355,8 @@ function ProjectDetail({ projectId }: { projectId: string }) {
         );
       case 'tasks':
         return <ProjectTaskViews projectId={projectId} mineNote active={activeView === 'tasks' && applied}
-          defaults={start} saved={saved} linkedLayout={linkedLayout} onOpenView={openSaved}
-          onSections={() => { viewSwitchFocus.current = true; openView('initiatives'); }} onOpenTask={setViewingTaskId} onDeleteTask={handleDeleteTask} />;
-      case 'initiatives':
-        return <ProjectSectionsTab projectId={projectId} />;
+          defaults={start} saved={saved} linkedLayout={sectionsLink ? 'list' : linkedLayout} linkedGroup={sectionsLink ? 'section' : null}
+          onOpenView={openSaved} onRemember={remember} onOpenTask={setViewingTaskId} onDeleteTask={handleDeleteTask} />;
       case 'time':
         return timeTrackingOn ? (
           <TimeTrackingPanel projectId={projectId} />

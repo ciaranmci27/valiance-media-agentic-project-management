@@ -60,6 +60,8 @@ interface BoardViewProps {
   revealMatches?: boolean;
   editable?: (task: Task) => boolean;
   foldDone?: boolean;
+  /** The least height its columns keep on a page with a lot above them. */
+  minHeight?: number;
   showTags?: boolean;
   showSection?: boolean;
   subtaskMatches?: Map<string, SubtaskMatch>;
@@ -175,7 +177,7 @@ function ColumnFooter({
   );
 }
 
-export function BoardView({ tasks, onAddTask, editable, revealMatches, foldDone = true, showTags, showSection, onViewTask, onDeleteTask, onStatusChange, onReorder, subtaskMatches }: BoardViewProps) {
+export function BoardView({ tasks, onAddTask, editable, revealMatches, foldDone = true, minHeight = 400, showTags, showSection, onViewTask, onDeleteTask, onStatusChange, onReorder, subtaskMatches }: BoardViewProps) {
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dropIndicator, setDropIndicator] = useState<DropIndicator | null>(null);
   const draggedTaskIdRef = useRef<string | null>(null);
@@ -183,7 +185,7 @@ export function BoardView({ tasks, onAddTask, editable, revealMatches, foldDone 
   const boardRef = useRef<HTMLDivElement | null>(null);
   // The board fills the rest of the viewport on desktop, so columns scroll
   // inside it and the page does not scroll a second time around them.
-  const { style: fillStyle } = useFillHeight({ min: 400 }, boardRef);
+  const { style: fillStyle } = useFillHeight({ min: minHeight }, boardRef);
   const scrollAreasRef = useRef<Record<string, HTMLDivElement | null>>({});
   const dragPointerRef = useRef<{ x: number; y: number } | null>(null);
   const autoScrollRafRef = useRef<number | null>(null);

@@ -1,8 +1,10 @@
 'use client';
 
 import { useId, useState } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { BookMarked, CalendarDays, ChartNoAxesGantt, ChevronDown, Columns3, Copy, Layers, List, Plus, Trash2 } from 'lucide-react';
+import { PREFERENCES_HREF } from '@/components/settings/settings-groups';
+import { BookMarked, CalendarDays, ChartNoAxesGantt, ChevronDown, Columns3, Copy, List, Plus, Trash2 } from 'lucide-react';
 import { TaskPanelShell } from '@/components/tasks/TaskPanelShell';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -20,6 +22,7 @@ import { clientUuid } from '@/lib/client-uuid';
 import { useAuth } from '@/lib/auth-context';
 import { scopeOfFilter } from '@/lib/board-default';
 import { resolveExperience, savedViewSchema, type SavedView, type ViewSettings } from '@/lib/project-experience';
+import { PROJECT_SECTION_LABEL } from '@/lib/project-sections';
 import { useApp } from '@/lib/store';
 import type { ViewMode } from '@/lib/types';
 import { Bone, Skeleton } from './TabLayout';
@@ -35,7 +38,6 @@ interface Props {
   onGroup: (group: Group) => void;
   onLayout: (layout: ViewMode) => void;
   onOpenView?: (id: string | null) => void;
-  onSections?: () => void;
   onAddSection: () => void;
 }
 
@@ -49,10 +51,10 @@ const layouts = {
 export function ProjectViewOptions(props: Props) {
   const { access } = useAuth();
   const [open, setOpen] = useState(false);
-  const { layout, onOpenView, onSections } = props;
+  const { layout, onOpenView } = props;
   const { label, icon: Icon } = layouts[layout];
   // A section board shares the layout picker, but has no project-wide actions.
-  const grouped = layout === 'list' && onOpenView && onSections;
+  const grouped = layout === 'list' && onOpenView;
   const title = grouped ? `List by ${props.group}` : label;
   const actions: RowAction[] = (Object.keys(layouts) as ViewMode[]).map(key => {
     const option = layouts[key];
@@ -60,7 +62,7 @@ export function ProjectViewOptions(props: Props) {
   });
   if (grouped) {
     actions.push(
-      { label: 'By section', checked: props.group === 'section', divider: true, onClick: () => props.onGroup('section') },
+      { label: `By ${PROJECT_SECTION_LABEL.lower}`, checked: props.group === 'section', divider: true, onClick: () => props.onGroup('section') },
       { label: 'By status', checked: props.group === 'status', onClick: () => props.onGroup('status') },
     );
     if (props.completed) {
@@ -71,12 +73,11 @@ export function ProjectViewOptions(props: Props) {
       });
     }
   }
-  if (onOpenView && onSections) {
+  if (onOpenView) {
     actions.push(
       { label: 'Saved views and defaults', icon: <BookMarked size={14} />, divider: true, onClick: () => setOpen(true) },
-      { label: 'Section progress', icon: <Layers size={14} />, divider: true, onClick: onSections },
     );
-    if (hasPermission(access, 'initiatives.manage')) actions.push({ label: 'New section', icon: <Plus size={14} />, onClick: props.onAddSection });
+    if (hasPermission(access, 'initiatives.manage')) actions.push({ label: `New ${PROJECT_SECTION_LABEL.lower}`, icon: <Plus size={14} />, divider: true, onClick: props.onAddSection });
   }
   return (
     <div data-task-view="" className="flex">
@@ -125,7 +126,7 @@ function ViewsPanel({ projectId, layout, group, onOpenView, close }: Pick<Props,
   }
 
   async function setStart(key: Audience, reset: boolean) {
-    if (!data || (!reset && (!scope || (key === 'personal' && !pins)))) return;
+    if (!data || (!reset && !scope)) return;
     const settings = { ...data[key].settings };
     if (reset) delete settings.start;
     else settings.start = { ...settings.start, ...start, landing: 'tasks' };
@@ -219,23 +220,23 @@ function ViewsPanel({ projectId, layout, group, onOpenView, close }: Pick<Props,
             </form>
             <section className="space-y-3">
               <h3 className="text-sm font-semibold text-white">Starting view</h3>
-              <p className="text-sm text-zinc-400">Open Tasks in {layout === 'list' ? `list view by ${group}` : layout} with {scope === 'mine' ? 'your own tasks' : 'all visible tasks'}. Other filters stay out of the default.</p>
-              {!scope && <p className="text-xs text-zinc-400">Select Me in the assignee filter or clear it before setting a default.</p>}
-              {!pins && <p className="text-xs text-zinc-400">Personal pins are off in workspace settings.</p>}
-              {(['personal', 'project'] as const).map(key => {
-                if (key === 'project' && !canManage) return null;
-                const saved = data[key].settings.start;
-                return (
-                  <div key={key} className="flex flex-wrap items-center gap-2">
-                    <Button variant="secondary" size="sm" disabled={saving || !scope || (key === 'personal' && !pins)} onClick={() => void setStart(key, false)}>
-                      {key === 'personal' ? 'Pin for me' : 'Set project default'}
-                    </Button>
-                    {saved && <Button variant="ghost" size="sm" disabled={saving} onClick={() => void setStart(key, true)}>
-                      {key === 'personal' ? 'Reset my pin' : 'Reset project default'}
-                    </Button>}
-                  </div>
-                );
-              })}
+              <p className="text-sm text-zinc-400">
+                {pins ? 'This project opens the way you last left it.' : 'Your workspace sets how projects open for everyone.'}
+                {pins && <> Your usual view for every project is in <Link href={PREFERENCES_HREF} className="rounded font-medium text-brand-300 hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Preferences</Link>.</>}
+              </p>
+              {pins && data.personal.settings.start && (
+                <Button variant="secondary" size="sm" disabled={saving} onClick={() => void setStart('personal', true)}>Forget my changes here</Button>
+              )}
+              {canManage && <>
+                <p className="text-sm text-zinc-400">
+                  For everyone without a choice of their own, open Tasks as {layout === 'list' ? `a list by ${group}` : `a ${layout}`} with {scope === 'mine' ? 'their own tasks' : 'all visible tasks'}.
+                  {!scope && ' Select Me in the assignee filter or clear it first.'}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button variant="secondary" size="sm" disabled={saving || !scope} onClick={() => void setStart('project', false)}>Set project default</Button>
+                  {data.project.settings.start && <Button variant="ghost" size="sm" disabled={saving} onClick={() => void setStart('project', true)}>Reset project default</Button>}
+                </div>
+              </>}
             </section>
           </>}
       </div>

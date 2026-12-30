@@ -35,10 +35,10 @@ type Row = Record<string, unknown>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export type DelayVia = 'app' | 'api' | 'mcp';
 
-const missing = (error: { code?: string } | null | undefined) => ['42P01', '42703', 'PGRST205', 'PGRST204', 'PGRST202', '42883'].includes(error?.code ?? '');
+export const delaysMissing = (error: { code?: string } | null | undefined) => ['42P01', '42703', 'PGRST205', 'PGRST204', 'PGRST202', '42883'].includes(error?.code ?? '');
 const migrationPending = () => new ApiError(503, 'SERVICE_UNAVAILABLE', 'Delays need the latest database update. Apply it (npm run db:migrate), then try again.', { reason: 'migration_pending' });
 function fail(error: { code?: string } | null | undefined): never {
-  if (missing(error)) throw migrationPending();
+  if (delaysMissing(error)) throw migrationPending();
   throw error;
 }
 const invalid = (message: string, details: Record<string, unknown>) => new ApiError(422, 'VALIDATION_ERROR', message, details);
@@ -60,7 +60,7 @@ export async function readDelayReasons(service: SupabaseClient): Promise<DelayRe
   ]);
   const error = reasons.error ?? business.error;
   if (error) {
-    if (missing(error)) return { ready: false, reasons: [], settings: DEFAULT_DELAY_SETTINGS };
+    if (delaysMissing(error)) return { ready: false, reasons: [], settings: DEFAULT_DELAY_SETTINGS };
     throw error;
   }
   const list = ((reasons.data ?? []) as Row[]).map(reasonOf);
@@ -157,7 +157,7 @@ async function findDelays(service: SupabaseClient, column: 'task_id' | 'change_i
     try {
       rows.push(...await readAll<Row>((from, to) => service.from('task_delays').select(DELAY).in(column, batch).order('created_at', { ascending: false }).order('id').range(from, to)));
     } catch (error) {
-      if (missing(error as { code?: string })) return [];
+      if (delaysMissing(error as { code?: string })) return [];
       throw error;
     }
   }
@@ -220,11 +220,15 @@ export async function delaysOfRuns(service: SupabaseClient, sight: DelaySight, r
   return sight === 'none' ? [] : (await findDelays(service, 'run_id', runIds)).filter((delay) => !delay.undone).map((delay) => delayFor(sight, delay)!);
 }
 
+/** The same as records, undone ones too, before anyone decided who may read them. */
+export const delayRecordsOfRuns = (service: SupabaseClient, runIds: string[]) => findDelays(service, 'run_id', runIds);
+export const delayRecordsOfTasks = (service: SupabaseClient, taskIds: string[]) => findDelays(service, 'task_id', taskIds);
+
 /** Which of these changes someone said why about: that, never what. */
 export async function explainedAmong(service: SupabaseClient, changeIds: string[]): Promise<Set<string>> {
   if (!changeIds.length) return new Set();
   const { data, error } = await service.from('task_delays').select('change_id').in('change_id', changeIds);
-  if (error) { if (missing(error)) return new Set(); throw error; }
+  if (error) { if (delaysMissing(error)) return new Set(); throw error; }
   return new Set(((data ?? []) as { change_id: string }[]).map((row) => row.change_id));
 }
 
@@ -412,7 +416,8 @@ export interface ReportDelayAnswer extends DelayAnswer {
  * Says why a task is late, with its new date when that is known. A step of
  * work started from a template moves what follows it by the template's rules,
  * in the same change. Without a date the task shows as delayed until it gets
- * one, or someone resolves it.
+ * one, or someone resolves it. A step finished late, or already on the date
+ * said here, moves what still waits for a reason.
  */
 export async function reportTaskDelay(service: SupabaseClient, caller: AgentCaller, taskId: string, input: ReportDelayInput, via: DelayVia): Promise<ReportDelayAnswer> {
   const task = await taskFor(service, caller, taskId, 'edit');
@@ -421,26 +426,32 @@ export async function reportTaskDelay(service: SupabaseClient, caller: AgentCall
   if (to && done) throw invalid('This is finished, so it needs no new date. Say why without one.', { reason: 'task_done', field: 'due_date' });
   assertProjectWritable(task.project_id);
   const step = task.template_run_id ? await import('./template-runs') : null;
-  if (step && to) {
+  // What it holds up may still wait for this: it was finished late, or already has the date said here.
+  if (step && (done || to === task.due_date)) {
+    const change = await step.settleTemplateStep(service, caller, task, via, { delay, waiting_only: true });
+    if (change?.explained) return { task_id: task.id, due_date: task.due_date, ...await answerForChange(service, caller, task.id, change) };
+  }
+  if (step && to && to !== task.due_date) {
     const change = await step.changeTemplateRun(service, caller, task.template_run_id!, { steps: [{ step: task.id, due_date: to }], delay }, { via }).catch((error) => {
       // Its work was left behind (another project): a date like any other task's.
       if (error instanceof ApiError && ['step_moved_project', 'unknown_step'].includes(String((error.details as Row | undefined)?.reason))) return null;
       throw error;
     });
-    if (change) {
-      const { change_id, moved, waiting, hidden, finish } = change;
-      const [said] = change_id ? await findDelays(service, 'change_id', [change_id]) : [];
-      const sight = delaySight(caller);
-      return { task_id: task.id, due_date: to, delay_id: said?.id ?? '', delay: said ? delayFor(sight, said) : null, template_change: { change_id, moved: moved.filter((move) => move.task_id !== task.id), waiting, hidden, finish } };
-    }
+    if (change) return { task_id: task.id, due_date: to, ...await answerForChange(service, caller, task.id, change) };
   }
-  // Finished late: when its finish already moved the work's own finish, that change is what this explains.
-  if (step && done) {
-    const explained = await step.explainLateFinish(service, caller, task.template_run_id!, task.id, delay, via);
+  // The change its finish or its new date already made is what this explains.
+  if (step && (done || to === task.due_date)) {
+    const explained = await step.explainLateFinish(service, caller, task.template_run_id!, task.id, delay, via, to);
     if (explained) return { task_id: task.id, due_date: task.due_date, ...explained, template_change: null };
   }
   const { due_date: from, start_date: start } = task;
   const until = to ?? (done ? task.finished_on : null);
+  // A step already on the date it was given late: late against the date the template gives it.
+  const planned = step && to && to === from ? await step.plannedDue(service, task.template_run_id!, task.id) : null;
+  if (planned && to! > planned && !(await saidWhy(service, task.id, to!))) {
+    const said = await writeDelay(service, caller, { ...await delayRow(service, delay, await rolesOf(service, caller, task.template_run_id)), task_id: task.id, run_id: task.template_run_id, due_from: planned, due_to: to, days: await daysLate(service, task.project_id, planned, to!), via });
+    return { task_id: task.id, due_date: to!, ...await answerFor(service, caller, said!), template_change: null };
+  }
   if (to && from && to <= from) throw invalid(`That is not later than ${from}. Change the due date itself to bring it forward.`, { reason: 'nothing_later', field: 'due_date' });
   if (done && !(from && until && until > from)) throw invalid('This was not finished late, so there is nothing to explain.', { reason: 'nothing_later' });
   if (to && start && start > to) throw invalid('The due date is before the start date.', { reason: 'before_start', field: 'due_date' });
@@ -451,6 +462,29 @@ export async function reportTaskDelay(service: SupabaseClient, caller: AgentCall
   return { task_id: task.id, due_date: to ?? from, ...await answerFor(service, caller, written!), template_change: null };
 }
 
+/** The delay a change to its run was saved with, and what else that change moved. */
+async function answerForChange(service: SupabaseClient, caller: AgentCaller, taskId: string, change: Pick<TemplateRunChangeResult, 'change_id' | 'moved' | 'waiting' | 'hidden' | 'finish'>): Promise<Omit<ReportDelayAnswer, 'task_id' | 'due_date'>> {
+  const { change_id, moved, waiting, hidden, finish } = change;
+  const [said] = change_id ? await findDelays(service, 'change_id', [change_id]) : [];
+  const sight = delaySight(caller);
+  return { delay_id: said?.id ?? '', delay: said ? delayFor(sight, said) : null, template_change: { change_id, moved: moved.filter((move) => move.task_id !== taskId), waiting, hidden, finish } };
+}
+
+/**
+ * The reason sent with an edit of a task's date, checked before anything of
+ * the edit is saved. A date that is not later has nothing to explain.
+ */
+export async function checkEditDelay(service: SupabaseClient, caller: AgentCaller, task: { template_run_id?: string | null }, delay: DelayInput, later: boolean): Promise<void> {
+  if (!later) throw invalid('Nothing gets later, so there is no delay to explain.', { reason: 'nothing_later', field: 'delay' });
+  await delayRow(service, delay, await rolesOf(service, caller, task.template_run_id ?? null));
+}
+
+/** Keeps the reason sent with a later date nothing else moved with. */
+export async function keepEditDelay(service: SupabaseClient, caller: AgentCaller, task: { id: string; project_id: string; template_run_id?: string | null }, delay: DelayInput, from: string, to: string, via: DelayVia): Promise<void> {
+  const row = await delayRow(service, delay, await rolesOf(service, caller, task.template_run_id ?? null));
+  await writeDelay(service, caller, { ...row, task_id: task.id, run_id: task.template_run_id ?? null, due_from: from, due_to: to, days: await daysLate(service, task.project_id, from, to), via });
+}
+
 async function daysLate(service: SupabaseClient, projectId: string, from: string, to: string): Promise<number> {
   // includes-deleted: only the project's working days are read, for a task the caller was already allowed to change.
   const [project, days] = await Promise.all([service.from('projects').select('schedule_calendar').eq('id', projectId).maybeSingle(), readWorkspaceDays(service)]);
@@ -458,17 +492,47 @@ async function daysLate(service: SupabaseClient, projectId: string, from: string
   return workingDaysBetween(from, to, projectDays((project.data as Row | null)?.schedule_calendar as never, days.calendar) ?? MONDAY_TO_FRIDAY);
 }
 
-/** What a change to a run says about being late, checked before it is written. Null: it says nothing. */
-export async function delayOfChange(service: SupabaseClient, delay: DelayInput | undefined, late: LateBy | null, options: { roles: readonly TemplateRole[]; roleMembers: Readonly<Record<string, string | null>>; must: boolean }): Promise<Row | null> {
-  if (!delay && !(late && options.must)) return null;
+/** What a refusal says about a change that moves other tasks later: only what the caller may see, and how many more there are. */
+export interface PushedMoves { moves: { task_id: string; title: string; from: string | null; to: string | null }[]; hidden: number; late: LateBy | null }
+
+/** 422: the date change needs a reason. It carries what would move and the reasons there are, so the next call can be the last one. */
+export function reasonNeeded(view: DelayReasonsView, { moves, hidden, late }: PushedMoves, how = 'Send the same request again with delay: a reason_id from reasons, waiting_on or details.'): ApiError {
+  const n = moves.length + hidden;
+  return invalid(n ? `This moves ${n} other ${n === 1 ? 'task' : 'tasks'} later. Say why, and it is saved.` : 'Say why it gets later: this workspace asks for a reason.', {
+    reason: 'reason_required', field: view.settings.reason_required ? 'delay.reason_id' : 'delay', late, moves, hidden,
+    reasons: view.reasons.filter((reason) => !reason.archived).map(({ id, name, needs_details }) => ({ id, name, needs_details: needs_details || view.settings.details_required })),
+    hint: view.settings.reason_required ? 'Send the same request again with delay.reason_id, one of reasons.' : how,
+  });
+}
+
+export interface DelayCheck {
+  roles: readonly TemplateRole[];
+  roleMembers: Readonly<Record<string, string | null>>;
+  /** Refuse without a reason; false for a dry run and for what is saved already. */
+  must: boolean;
+  /** Others move later, so it needs one whatever the workspace asks. */
+  pushes: boolean;
+  /** Nobody is late (only working days changed): never asked. */
+  exempt?: boolean;
+  shown: PushedMoves;
+}
+
+/** What a change to a run says about being late, checked before it is written. needed: it has to say why and does not yet. */
+export async function delayOfChange(service: SupabaseClient, delay: DelayInput | undefined, late: LateBy | null, options: DelayCheck): Promise<{ row: Row | null; needed: boolean }> {
+  if (!delay && !late) return { row: null, needed: false };
   const view = await readDelayReasons(service);
   if (!delay) {
-    if (view.ready && view.settings.reason_required) {
-      throw invalid('Say why it gets later: this workspace asks for a reason.', { reason: 'reason_required', field: 'delay.reason_id', late, hint: 'Send delay with a reason_id from GET /delay-reasons.' });
-    }
-    return null;
+    // A database without reasons yet has nowhere to keep one.
+    const needed = view.ready && !options.exempt && (options.pushes || view.settings.reason_required);
+    if (needed && options.must) throw reasonNeeded(view, options.shown);
+    return { row: null, needed };
   }
   if (!late) throw invalid('Nothing gets later, so there is no delay to explain. Use note instead.', { reason: 'nothing_later', field: 'delay' });
   const row = await delayRow(service, delay, { view, ...options });
-  return { ...row, task_id: late.task_id, due_from: late.from, due_to: late.to, days: late.days };
+  return { row: { ...row, task_id: late.task_id, due_from: late.from, due_to: late.to, days: late.days }, needed: false };
+}
+
+/** Whether someone already said why a task is due on (or was finished on) this date. */
+export async function saidWhy(service: SupabaseClient, taskId: string, to: string): Promise<boolean> {
+  return (await findDelays(service, 'task_id', [taskId])).some((delay) => !delay.undone && delay.due_to === to);
 }

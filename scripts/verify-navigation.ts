@@ -105,7 +105,7 @@ function check(label: string, ok: boolean, detail?: unknown) {
   const links: [string | null, string][] = [
     [null, 'overview/overview'],
     ['tasks', 'tasks/tasks'],
-    ['initiatives', 'tasks/initiatives'],
+    ['initiatives', 'tasks/tasks'],
     ['communication', 'communication/communication'],
     ['communications', 'communication/communication'],
     ['time', 'time/time'],
@@ -155,7 +155,7 @@ function check(label: string, ok: boolean, detail?: unknown) {
     homeNavTabs('h1', noModules).map((n) => n.tab).join() === 'overview,tasks,files,credentials,settings', homeNavTabs('h1', noModules));
   const active = (path: string, tab: string | null) => activeHomeNavTab(path, tab, 'h1', home, custom);
   check('the open tab lights its entry', active('/projects/h1', 'time') === 'time');
-  check('a view lights the tab it sits in (Sections lights Tasks)', active('/projects/h1', 'initiatives') === 'tasks');
+  check('a view lights the tab it sits in (Portal lights Settings; an old Sections link, Tasks)', active('/projects/h1', 'portal') === 'settings' && active('/projects/h1', 'initiatives') === 'tasks');
   check('an install view under Settings lights Settings', active('/projects/h1', 'x-fleet') === 'settings');
   check('no ?tab= lights the Overview', active('/projects/h1', null) === 'overview');
   check('a view the home project lacks lights where the page lands', active('/projects/h1', 'portal') === 'settings' && active('/projects/h1', 'billing') === 'overview');

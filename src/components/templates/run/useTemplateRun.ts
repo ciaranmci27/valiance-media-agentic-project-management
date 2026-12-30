@@ -69,6 +69,12 @@ export const reasonFor = (error: unknown): string | null => {
   return typeof reason === 'string' ? reason : null;
 };
 
+/** What a change refused for want of a reason would move later. */
+export function refusedMoves(error: unknown): { moves: { task_id: string; title: string; from: string | null; to: string | null }[]; hidden: number } {
+  const details = error instanceof WorkspaceApiError ? error.details as Partial<ReturnType<typeof refusedMoves>> | null | undefined : null;
+  return { moves: details?.moves ?? [], hidden: details?.hidden ?? 0 };
+}
+
 /**
  * What a change would do. Worked out here at once for someone who sees every
  * step (the same code the server runs when it is sent), else asked for.

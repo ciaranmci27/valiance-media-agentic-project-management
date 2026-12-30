@@ -2,8 +2,8 @@
  * A project page's tabs and the views inside them. Pure, so the mapping from
  * a ?tab= value to what opens is checked on its own (scripts/verify-navigation.ts).
  *
- * The URL's ?tab= names a view, never just a tab: ?tab=initiatives opens the
- * Tasks tab on its Sections view. Every view has its own key, so a link
+ * The URL's ?tab= names a view, never just a tab: ?tab=portal opens the
+ * Settings tab on its Portal view. Every view has its own key, so a link
  * built when a view sat elsewhere (Context as `brief` and Keys as
  * `credentials` under Files, an install's x-<key> tab) still opens the same
  * screen. A tab's own key is its first view's key.
@@ -11,7 +11,7 @@
 
 /** The core views, in the order they sit inside their tab. */
 export type ProjectCoreView =
-  | 'overview' | 'tasks' | 'initiatives' | 'communication' | 'time' | 'billing'
+  | 'overview' | 'tasks' | 'communication' | 'time' | 'billing'
   | 'files' | 'credentials' | 'settings' | 'portal' | 'brief';
 
 /** A core view, or an install's own tab (src/custom `projectTabs`), keyed x-<key>. */
@@ -20,7 +20,7 @@ export type ProjectView = ProjectCoreView | `x-${string}`;
 /** The core tabs, by how often people use them, each with its views in order. */
 export const PROJECT_TABS = [
   ['overview'],
-  ['tasks', 'initiatives'],
+  ['tasks'],
   ['communication'],
   ['time'],
   ['billing'],
@@ -45,11 +45,13 @@ export const DEFAULT_PROJECT_VIEW: ProjectView = 'overview';
  * notifications the database writes (?tab=invoices) and client message
  * approval emails already sent (?tab=communications). The Agents tab's links
  * open the Overview, whose People card names the agents and opens each one's setup.
+ * Sections once had a page of cards: its links open Tasks as a list by section.
  */
 export const PROJECT_VIEW_ALIASES: Readonly<Record<string, ProjectCoreView>> = {
   invoices: 'billing',
   communications: 'communication',
   agents: 'overview',
+  initiatives: 'tasks',
 };
 
 export interface ProjectTabLayoutTab {
@@ -135,7 +137,7 @@ export function homeNavTabs(homeId: string, layout: readonly ProjectTabLayoutTab
 
 /**
  * Which of those entries is open: the tab the page shows for this ?tab=
- * (the same answer as the page, so Sections lights Tasks), or null away
+ * (the same answer as the page, so Portal lights Settings), or null away
  * from the home project's page.
  */
 export function activeHomeNavTab(

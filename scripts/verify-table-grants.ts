@@ -68,7 +68,7 @@ const MEMBER_TABLES: Record<string, string> = {
   maintenance_runs: 'SELECT', meetings: 'SELECT', member_identities: 'SELECT',
   message_candidates: 'SELECT', message_endpoints: 'SELECT', messages: 'SELECT',
   own_domains: 'SELECT', participants: 'SELECT', permission_modules: 'SELECT',
-  plan_items: 'SELECT', plans: 'SELECT', portal_events: 'SELECT',
+  plans: 'SELECT', portal_events: 'SELECT',
   project_agents: 'SELECT', project_billing_plans: 'SELECT',
   project_billing_runs: 'SELECT', project_budget_history: 'SELECT',
   questions: 'SELECT', reply_drafts: 'SELECT', reply_points: 'SELECT',
@@ -120,7 +120,7 @@ const MEMBER_TABLES: Record<string, string> = {
  * Column grants members hold besides MEMBER_TABLES: reads limited to the
  * non-financial columns (rates and pay stay server-side).
  */
-const MEMBER_COLUMN_SELECT = ['projects', 'project_time_entries'];
+const MEMBER_COLUMN_SELECT = ['projects', 'project_time_entries', 'plan_items'];
 
 const ANON_TABLES: Record<string, string> = { workspace_brand: 'SELECT' };
 

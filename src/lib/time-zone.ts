@@ -1,6 +1,6 @@
 /**
  * The one time zone rule: times show, and repeats and schedules are saved,
- * in the signed-in person's profile time zone (Settings > Account). A
+ * in the signed-in person's profile time zone (Settings > Preferences). A
  * profile nobody has set yet takes the browser's zone on first sign-in
  * (TimeZoneSync), and until the profile loads the browser's zone stands in.
  *

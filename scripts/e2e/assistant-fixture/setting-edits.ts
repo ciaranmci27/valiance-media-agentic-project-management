@@ -193,9 +193,9 @@ async function exerciseProjectDefaults(page: Page, screenshot: (name: string) =>
   }
   await choose('Starting task filter', 'My tasks');
   await section.getByText(/Version 2 is current/).waitFor();
-  await toggle('Allow personal pins').click();
+  await toggle('Allow personal choices').click();
   await section.getByText(/Version 3 is current/).waitFor();
-  await toggle('Allow personal pins').and(page.locator('[aria-checked=false]:enabled')).waitFor();
+  await toggle('Allow personal choices').and(page.locator('[aria-checked=false]:enabled')).waitFor();
   assert.deepEqual(writes.map(w => [w.revision, w.scope === 'workspace' && w.apply]), [[0, 'new'], [1, 'new'], [2, 'new']]);
   const list = { ...compatibility, landing: 'tasks', layout: 'list', group: 'section', pins: false };
   assert.deepEqual(data.workspace.history.at(-1)?.defaults, list);

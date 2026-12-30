@@ -44,7 +44,7 @@ import type {
 } from '@/lib/types';
 import { isInboxFilter, isInboxTab, type InboxAttention } from '@/lib/communications/inbox-view';
 import {
-  DEMO_ADMIN_TEAM_MEMBER_ID, demoProjectSectionDetail, demoProjectSectionEntryViews, demoProjectSections, demoProjectSectionView, demoProjects,
+  DEMO_ADMIN_TEAM_MEMBER_ID, demoProjectSectionDetail, demoProjectSectionEntryViews, demoProjectSections, demoProjectSectionTemplateRuns, demoProjectSectionView, demoProjects,
   demoTasks, demoTaskTemplateRuns, demoTaskTemplates, demoTeam, demoTemplateDrafts, demoScheduleOccurrences, demoSchedules,
 } from '@/lib/demo-data';
 import { demoTemplateNow, demoTemplates } from '@/lib/template-demo';
@@ -55,7 +55,7 @@ import type { AgentTreeNode } from '@/lib/api/agent-hierarchy';
 import type { ScheduleKind, ScheduleOccurrenceView, ScheduleView } from '@/lib/schedules';
 import { templateFromSection, type SectionTemplate } from '@/lib/template-from-section';
 import { localDraftPreview, type TemplateDraftDetail, type TemplateDraftView } from '@/lib/template-ui';
-import { sortProjectSections, type ProjectSectionDetail, type ProjectSectionEntryView, type ProjectSectionView } from '@/lib/project-sections';
+import { sortProjectSections, type ProjectSectionDetail, type ProjectSectionView } from '@/lib/project-sections';
 import type { ProjectSectionEntryKind, ProjectSectionEntryStatus } from '@/lib/types';
 import type { ProfileActivityPage, TeamProfile } from '@/lib/team/profile';
 import type { GroupMemberView, GroupView } from '@/lib/groups';
@@ -85,7 +85,9 @@ import type { DelayReportAnswer, REPORT_STATUSES } from '@/lib/delay-report';
 import { demoTemplateGroups } from '@/lib/template-groups-demo';
 import type { TemplateGroup } from '@/lib/template-groups';
 import type { TemplateRunCounts, TemplateRunFilter, TemplateRunRow } from '@/lib/template-run-list';
-import { demoDelayReasons, demoTaskDelays } from '@/lib/task-delays-demo';
+import { demoDelayReasons, demoPlainDelays, demoRunDelays, demoTaskDelays } from '@/lib/task-delays-demo';
+import { demoSectionDelays } from '@/lib/template-run-demo';
+import { logPage, type SectionLogRow } from '@/lib/section-log';
 import type { TemplateRunHistoryEntry, TemplateRunView } from '@/lib/template-run-view';
 import { profileTimeZone } from '@/lib/time-zone';
 
@@ -1732,22 +1734,26 @@ export interface ProjectSectionEntryFilters {
   page?: number;
 }
 
-/** A page of a section's log, newest first (the Log panel, filtered by kind). */
-export function projectSectionEntriesRead(projectId: string, initiativeId: string, isDemo = false, filters: ProjectSectionEntryFilters = {}): Read<{ rows: ProjectSectionEntryView[]; total: number }> {
+/** A page of a section's log, newest first (the Log panel, filtered by kind). Unfiltered it lists the delays of its work too. */
+export function projectSectionEntriesRead(projectId: string, initiativeId: string, isDemo = false, filters: ProjectSectionEntryFilters = {}): Read<{ rows: SectionLogRow[]; total: number }> {
   const page = Math.max(1, filters.page ?? 1);
   return {
     key: `initiative-entries:${isDemo ? 'demo:' : ''}${initiativeId}:${filters.kind ?? 'all'}:${filters.status ?? 'all'}:${page}`,
-    tables: ['initiative_entries'],
+    tables: ['initiative_entries', 'task_delays', 'task_template_run_changes'],
     load: async () => {
       if (isDemo) {
         const rows = demoProjectSectionEntryViews(initiativeId)
           .filter((e) => (!filters.kind || e.kind === filters.kind) && (!filters.status || e.status === filters.status));
-        return { rows: rows.slice((page - 1) * 50, page * 50), total: rows.length };
+        const runs = demoProjectSectionTemplateRuns.filter((run) => run.initiative_id === initiativeId);
+        const taskAt = (id: string | null) => demoTasks.find((task) => task.id === id);
+        const delays = filters.kind || filters.status ? [] : demoSectionDelays(initiativeId, runs,
+          [...demoRunDelays(new Set(runs.map((run) => run.run.run_id))), ...demoPlainDelays().filter((delay) => taskAt(delay.task_id)?.initiative_id === initiativeId)], (id) => taskAt(id)?.title ?? null);
+        return { rows: logPage(rows, 0, rows.length, delays, { offset: (page - 1) * 50, limit: 50 }), total: rows.length + delays.length };
       }
-      const query = new URLSearchParams({ page: String(page) });
+      const query = new URLSearchParams({ page: String(page), include_delays: 'true' });
       if (filters.kind) query.set('kind', filters.kind);
       if (filters.status) query.set('status', filters.status);
-      const data = await workspaceApi<{ entries: ProjectSectionEntryView[]; meta?: { total?: number } }>(
+      const data = await workspaceApi<{ entries: SectionLogRow[]; meta?: { total?: number } }>(
         `${projectSectionsPath(projectId)}/${encodeURIComponent(initiativeId)}/entries?${query}`);
       return { rows: data.entries ?? [], total: data.meta?.total ?? data.entries?.length ?? 0 };
     },

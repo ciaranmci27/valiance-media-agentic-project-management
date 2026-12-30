@@ -41,4 +41,13 @@ export function presentPlan(state: Snapshot, change: Exclude<PlanRequest, {actio
     allowed: !!rows.length && (calendar.policy === 'warn' || !conflicts.length),
   };
 }
-export type PresentedPlan = ReturnType<typeof presentPlan> & { version: string };
+/** What a plan moves later besides the task it is about: moving these needs a reason. */
+export const pushedByPlan = <T extends { id: string; fromDue: string | null; due_date: string | null }>(moves: readonly T[], root: string): T[] =>
+  moves.filter((move) => move.id !== root && !!move.fromDue && !!move.due_date && move.due_date > move.fromDue);
+export type PresentedPlan = ReturnType<typeof presentPlan> & {
+  version: string;
+  /** Other tasks move later, so applying it needs a reason. */
+  needs_reason?: boolean;
+  /** Steps that move with it by the template they came from. */
+  follows?: { task_id: string; title: string; from: string | null; to: string | null }[];
+};

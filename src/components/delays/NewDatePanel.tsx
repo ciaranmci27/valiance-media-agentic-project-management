@@ -16,17 +16,17 @@ import { RunFormPanel } from '@/components/templates/run/RunFormPanel';
 import { runDay } from '@/components/templates/run/run-words';
 import { useRunSave } from '@/components/templates/run/useRunSave';
 import { useRunPreview, useTemplateRun, type LoadedRun } from '@/components/templates/run/useTemplateRun';
-import { DelayFields, useDelayForm } from './DelayFields';
+import { DelayFields, useChangeReason } from './DelayFields';
 
 const TITLE = 'Set a new date';
 
-/** A step of started work getting later, from a list: its new date (picked there already, or here), why, and what moves with it before it is saved. */
-export function NewDatePanel({ task, due, onClose }: { task: Task; due?: string; onClose: () => void }) {
+/** A new date for a step of started work, from a list: what moves with it, and why when others get later, before it is saved. */
+export function NewDatePanel({ task, onClose }: { task: Task; onClose: () => void }) {
   const { data, failed, reload } = useTemplateRun(task.template_run_id);
   const { getProject } = useApp();
   const sections = useProjectSectionNames();
   const detail = [task.title, taskPlace(task.initiative_id ? sections.get(task.initiative_id) : null, getProject(task.project_id)?.name)].filter(Boolean).join(' · ');
-  if (data?.run.steps.some((step) => step.task_id === task.id)) return <Ready task={task} detail={detail} picked={due} loaded={data} reload={reload} onClose={onClose} />;
+  if (data?.run.steps.some((step) => step.task_id === task.id)) return <Ready task={task} detail={detail} loaded={data} reload={reload} onClose={onClose} />;
   return (
     <RunFormPanel id="new-date-title" title={TITLE} detail={detail} dirty={false} busy={false} canSave={false} saveLabel="Save new date" error={null} onSave={() => {}} onClose={onClose}>
       {data ? <EmptyState compact title="Not part of the plan any more" description="Open the task to change its date." />
@@ -35,25 +35,22 @@ export function NewDatePanel({ task, due, onClose }: { task: Task; due?: string;
   );
 }
 
-function Ready({ task, detail, picked = '', loaded, reload, onClose }: { task: Task; detail: string; picked?: string; loaded: LoadedRun; reload: () => void; onClose: () => void }) {
+function Ready({ task, detail, loaded, reload, onClose }: { task: Task; detail: string; loaded: LoadedRun; reload: () => void; onClose: () => void }) {
   const { run } = loaded;
   const today = useBillingToday();
   const step = run.steps.find((entry) => entry.task_id === task.id)!;
-  const [due, setDue] = useState(picked);
-  const [told, setTold] = useState(false);
-  const why = useDelayForm();
+  const [due, setDue] = useState('');
   const { busy, error, save, dialog } = useRunSave(run, reload);
   const input = useMemo((): ChangeTemplateRunInput | null => (due ? { steps: [{ step: step.key, due_date: due }] } : null), [due, step.key]);
   const preview = useRunPreview(loaded, input);
   const better = preview.problem?.code === 'day_off' ? preview.problem.suggestion : undefined;
-  const late = !!preview.result?.late;
+  const why = useChangeReason(preview.result);
   const submit = async () => {
-    if (!input || !preview.result) return;
-    if (why.missing) { setTold(true); return; }
-    if (await save({ ...input, ...(late && why.input ? { delay: why.input } : {}), expected_revision: run.revision }, 'New date saved')) onClose();
+    if (!input || !preview.result || !why.ready()) return;
+    if (await save({ ...input, ...why.delay, expected_revision: run.revision }, 'New date saved')) onClose();
   };
   return (
-    <RunFormPanel id="new-date-title" title={TITLE} detail={detail} dirty={!!due || why.dirty} busy={busy} canSave={!!preview.result} saveLabel="Save new date" error={error} after={dialog} onSave={() => void submit()} onClose={onClose}>
+    <RunFormPanel id="new-date-title" title={TITLE} detail={detail} dirty={!!due || why.form.dirty} busy={busy} canSave={!!preview.result} saveLabel="Save new date" error={error} after={dialog} onSave={() => void submit()} onClose={onClose}>
       <div className="space-y-4">
         <DateInput label="New due date" value={due} onChange={setDue} minDate={today} disabled={busy} required description={step.due_date ? `${step.due_date < today ? 'It was due' : 'Due now'} ${runDay(step.due_date)}.` : undefined} />
         {better && (
@@ -62,7 +59,7 @@ function Ready({ task, detail, picked = '', loaded, reload, onClose }: { task: T
             <Button variant="secondary" onClick={() => setDue(better)}>Use {runDay(better)}</Button>
           </div>
         )}
-        <DelayFields form={why} run={run} disabled={busy} told={told} />
+        {why.asks && <DelayFields form={why.form} run={run} disabled={busy} told={why.told} />}
       </div>
       <section aria-labelledby="new-date-what">
         <h3 id="new-date-what" className="mb-3 text-sm font-semibold text-white">What changes</h3>

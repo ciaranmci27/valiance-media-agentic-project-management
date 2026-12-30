@@ -9,7 +9,8 @@ type Params = { id: string; initiativeId: string };
 /**
  * A section's log, the dated record, newest first: updates, decisions,
  * issues (open or resolved) and notes. Filters: kind, status (issues). 50 a
- * page by default (limit up to 100).
+ * page by default (limit up to 100). include_delays=true lists the delays of
+ * its work too, by time (needs delays.view and no filter).
  *
  * Permission: initiatives.read; never a guest.
  */

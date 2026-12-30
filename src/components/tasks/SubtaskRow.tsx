@@ -78,7 +78,7 @@ export function SubtaskRow({ task, parent, onOpen, className = '', board = false
   const title = useRef<HTMLButtonElement>(null);
   const [saving, setSaving] = useState(false);
   /** A step of started work getting later: what moves with it, and why, before it is saved. */
-  const [newDate, setNewDate] = useState<{ due?: string } | null>(null);
+  const [newDate, setNewDate] = useState(false);
   const ask = useAskAiAction(task);
   const move = useSubtaskMenuActions(task, rights.edit);
   const actions: RowAction[] = [
@@ -128,10 +128,8 @@ export function SubtaskRow({ task, parent, onOpen, className = '', board = false
   const dateProps = {
     compact: { label: date }, clearable: true, disabled: saving,
     minDate: task.start_date || undefined, value: task.due_date || '',
-    onChange: (value: string) => {
-      if (task.template_run_id && !done && task.due_date && value > task.due_date.slice(0, 10)) setNewDate({ due: value });
-      else void save({ due_date: value || null });
-    },
+    // Saved at once. When others have to move later for it, the shared window asks why.
+    onChange: (value: string) => void save({ due_date: value || null }),
   };
   return (
     <div className={`@container min-w-0 rounded-lg hover:bg-white/[0.03] ${className}`} aria-busy={saving}>
@@ -202,7 +200,7 @@ export function SubtaskRow({ task, parent, onOpen, className = '', board = false
         <div className="ml-auto flex max-w-full flex-wrap items-center justify-end">
           {review && <button type="button" className={`min-h-10 px-1 text-xs text-brand-300 ${focus}`} onClick={review}>Review</button>}
           <DelayedPill task={task} className="mr-1" />
-          {redate && task.template_run_id && overdue && rights.edit && <Button variant="secondary" aria-label={`Set a new date for ${task.title}`} className="mr-1" onClick={() => setNewDate({})}>Set new date</Button>}
+          {redate && task.template_run_id && overdue && rights.edit && <Button variant="secondary" aria-label={`Set a new date for ${task.title}`} className="mr-1" onClick={() => setNewDate(true)}>Set new date</Button>}
           {showPriority && <PriorityBadge priority={task.priority} />}
           {!board && (rights.edit ? (
             <DateInput {...dateProps} title={due} ariaLabel={`${task.title}, ${due}`} inputClassName={`${controlSize} ${dateClass}`} />
@@ -238,7 +236,7 @@ export function SubtaskRow({ task, parent, onOpen, className = '', board = false
         </div>
       </div>
       {move.dialog}
-      {newDate && <NewDatePanel task={task} due={newDate.due} onClose={() => setNewDate(null)} />}
+      {newDate && <NewDatePanel task={task} onClose={() => setNewDate(false)} />}
     </div>
   );
 }

@@ -60,7 +60,7 @@ export async function exerciseProjectTasks(page: Page, screenshot: (name: string
   await search.fill('');
   await button('List by section').click();
   await item('By section').waitFor();
-  await menu.getByText('Section progress').waitFor();
+  assert.equal(await menu.getByText('Section progress').count(), 0, 'The list by section shows progress itself');
   await screenshot('project-menu');
   await item('By status').click();
   assert.equal(await item('By status').getAttribute('aria-checked'), 'true');

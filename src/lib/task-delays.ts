@@ -111,7 +111,7 @@ export interface LateBy { task_id: string | null; from: string; to: string; days
 export function delayProblem(delay: DelayInput, reasons: readonly DelayReason[], settings: Pick<DelaySettings, 'reason_required' | 'details_required'>): { reason: string; field: string; message: string } | null {
   const reason = delay.reason_id ? reasons.find((entry) => entry.id === delay.reason_id) : null;
   if (delay.reason_id && !reason) return { reason: 'unknown_reason', field: 'delay.reason_id', message: 'That reason is not on the list any more. Pick another one.' };
-  if (settings.reason_required && !reason) return { reason: 'reason_required', field: 'delay.reason_id', message: 'Pick a reason: this workspace asks for one when a date moves later.' };
+  if (settings.reason_required && !reason) return { reason: 'reason_required', field: 'delay.reason_id', message: 'Pick a reason from the list.' };
   if ((settings.details_required || reason?.needs_details) && !delay.details) {
     return { reason: 'details_required', field: 'delay.details', message: reason && !settings.details_required ? `"${reason.name}" needs details. Say what happened.` : 'Say what happened: this workspace asks for details.' };
   }

@@ -45,7 +45,8 @@ async function main() {
   const patch = (id: string, body: Loose) => session(one.PATCH, 'PATCH', `${base}/${id}`, { id }, body);
   const runPlan = (id: string, body: Loose) => session(run.POST, 'POST', `${base}/${id}/run`, { id }, { project_id: launches, ...body });
   const see = (id: string, body: Loose) => session(preview.POST, 'POST', `${base}/${id}/preview`, { id }, { project_id: launches, ...body });
-  const change = (runId: string, body: Loose) => session(reflow.POST, 'POST', `${base}/runs/${runId}/reflow`, { runId }, body);
+  // A later start moves other tasks later, so it says why.
+  const change = (runId: string, body: Loose) => session(reflow.POST, 'POST', `${base}/runs/${runId}/reflow`, { runId }, { delay: { details: 'The hall was double booked' }, ...body });
   const dates = async (runId: string) => Object.fromEntries(Object.entries(await w.stepsOf(runId)).map(([key, step]) => [key, step.start_date ? `${step.start_date}>${step.due_date}` : step.due_date]));
   const same = (a: unknown, b: Record<string, unknown>) => JSON.stringify(Object.entries(a as object).sort()) === JSON.stringify(Object.entries(b).sort());
 
@@ -136,6 +137,8 @@ async function main() {
     && (await create(word(keyFromLabel('Constructor')))).status === 201, { status: words.status, body: words.body?.error });
 
   // ══ Changing dates ═════════════════════════════════════════════════════
+  const unsaid = await session(reflow.POST, 'POST', `${base}/runs/${longerRun}/reflow`, { runId: longerRun }, { key_dates: { start: '2031-03-10' } });
+  check('changing: moving everything later without a reason is refused, and nothing moves', unsaid.status === 422 && unsaid.body.error.details.reason === 'reason_required' && unsaid.body.error.details.moves.length === 5 && same(await dates(longerRun), five), { status: unsaid.status, error: unsaid.body?.error });
   const week = await change(longerRun, { key_dates: { start: '2031-03-10' } });
   check('changing: everything follows, with the lead time the run started with', week.status === 200
     && same(await dates(longerRun), { proof: '2031-03-20', venue: '2031-03-17', delivery: '2031-04-25', courier: '2031-04-18', stand: '2031-04-30>2031-05-02' }), { status: week.status, error: week.body?.error, dates: await dates(longerRun) });
@@ -148,7 +151,7 @@ async function main() {
   // A person made one step longer: it keeps that length, not the rule's.
   const stand = (await w.stepsOf(firstRun)).stand;
   await q("UPDATE pm.tasks SET start_date = '2031-04-01' WHERE id = $1", [stand.id]);
-  await change(firstRun, { key_dates: { start: '2031-03-03' } });
+  await change(firstRun, { key_dates: { start: '2031-03-03' }, delay: undefined });
   check('changing: a start someone moved keeps the length they gave it', (await dates(firstRun)).stand === '2031-03-29>2031-04-11', await dates(firstRun));
 
   // ══ Drafts and schedules ═══════════════════════════════════════════════

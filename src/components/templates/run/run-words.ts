@@ -15,8 +15,8 @@ export function lateness(days: number | null): { text: string; tone: 'good' | 'p
   return days > 0 ? { text: `${count(days, 'working day')} later`, tone: 'problem' } : { text: `${count(-days, 'working day')} earlier`, tone: 'good' };
 }
 
-/** Why dates are out of date: what they count from moved. */
-export const whyToUpdate = (run: Pick<TemplateRunView, 'calendar_changed' | 'dates_to_update'>) => (run.calendar_changed ? 'Working days changed since this started.' : `What ${run.dates_to_update.length === 1 ? 'it counts' : 'they count'} from changed.`);
+/** Why dates are out of date: what they count from moved, or nobody is late and the working days changed. */
+export const whyToUpdate = (run: Pick<TemplateRunView, 'calendar_changed' | 'dates_to_update' | 'update_needs_reason'>) => (run.calendar_changed && !run.update_needs_reason ? 'Working days changed since this started.' : `What ${run.dates_to_update.length === 1 ? 'it counts' : 'they count'} from changed.`);
 
 /** Steps this change moves to an earlier date that was waiting to be accepted: a longer lead time can still bring one forward. */
 export function takenEarlier(run: Pick<TemplateRunView, 'dates_to_update'>, moves: readonly Pick<TemplateRunMove, 'step' | 'from' | 'to'>[]): number {

@@ -1,6 +1,6 @@
 import { riskOf } from '../src/lib/api/write-risk';
 import assert from 'node:assert/strict';
-import { projectDestination, openingAssignees, emptyExperience, experienceWriteSchema, publishExperience, resolveExperience, presets, viewSettingsSchema, type ExperienceWrite } from '../src/lib/project-experience';
+import { projectDestination, openingAssignees, emptyExperience, chosenScope, experienceWriteSchema, publishExperience, resolveExperience, presets, viewSettingsSchema, type ExperienceWrite } from '../src/lib/project-experience';
 
 const blank = emptyExperience();
 const today = '2026-12-14T12:00:00Z';
@@ -23,6 +23,28 @@ assert.equal(experienceWriteSchema.safeParse({ ...publish, defaults: { ...preset
 assert.equal(viewSettingsSchema.safeParse({ start: { pins: true } }).success, false);
 assert.equal(viewSettingsSchema.safeParse({ views: [{ name: 'x', filters: { search: 'private' } }] }).success, false);
 
+// Person, then project, then workspace. What someone last chose inside one project wins there.
+const preferring = (data: typeof all, start: Record<string, unknown>, revision: number) =>
+  publishExperience(data, { scope: 'member', revision, settings: { start } } as ExperienceWrite, today);
+const mine = preferring(project, { layout: 'timeline', scope: 'mine' }, 0);
+assert.equal(resolveExperience(mine, older).layout, 'timeline');
+assert.equal(resolveExperience(mine, older).scope, 'mine');
+const inside = publishExperience(mine, { scope: 'personal', projectId: 'a', settings: { start: { layout: 'calendar', group: 'status' } }, revision: 0 }, today);
+assert.equal(resolveExperience(inside, older).layout, 'calendar');
+// A new preference applies everywhere, so it clears the same remembered choice and nothing else.
+const rescoped = preferring(inside, { layout: 'timeline', scope: 'everyone' }, 1);
+assert.equal(resolveExperience(rescoped, older).layout, 'calendar');
+const relaid = preferring(rescoped, { layout: 'list', group: 'section', scope: 'everyone' }, 2);
+assert.deepEqual(relaid.personal.settings, {});
+assert.equal(resolveExperience(relaid, older).layout, 'list');
+assert.equal(resolveExperience(publishExperience(relaid, { ...publish, defaults: { ...presets.board, pins: false }, revision: 2, apply: 'all' }, today), older).layout, 'board');
+assert.equal(chosenScope(emptyExperience(), older), null);
+assert.equal(chosenScope(preferring(emptyExperience(), { layout: 'list' }, 0), older), null);
+assert.equal(chosenScope(preferring(emptyExperience(), { scope: 'everyone' }, 0), older), 'everyone');
+assert.equal(chosenScope(all, older), 'everyone');
+assert.equal(experienceWriteSchema.safeParse({ scope: 'member', revision: 0, settings: { start: { assignMe: true } } }).success, false);
+assert.equal(experienceWriteSchema.safeParse({ scope: 'member', revision: 0, settings: { views: [] } }).success, false);
+
 import { homeNavTabs, projectTabLayout } from '../src/lib/project-tabs';
 
 const params = (value: string) => new URLSearchParams(value);
@@ -44,6 +66,7 @@ assert.equal(writeRisk(), 5);
 assert.equal(writeRisk('workspace'), 5);
 assert.equal(writeRisk('project'), 5);
 assert.equal(writeRisk('personal'), 2);
+assert.equal(writeRisk('member'), 2);
 console.log('Project experience inheritance, scope, revisions, locks, links and write classes passed');
 
 import { legacyScope, rememberScope } from '../src/lib/board-default';
@@ -63,12 +86,12 @@ import { audienceBreakdown, changeLayout, describeStart, optionChanges, workspac
 
 const custom = { ...presets.board, pins: false, assignMe: true };
 assert.deepEqual(changeLayout(custom, presets.list), { ...presets.list, pins: false, assignMe: true });
-assert.equal(describeStart(custom), 'Tasks first · Board by status · Everyone, including unassigned · Pins off');
-assert.equal(describeStart({ ...presets.list, landing: 'overview', scope: 'mine' }), 'Overview first · List by section · My tasks · Pins allowed');
+assert.equal(describeStart(custom), 'Tasks first · Board by status · Everyone, including unassigned · Personal choices off');
+assert.equal(describeStart({ ...presets.list, landing: 'overview', scope: 'mine' }), 'Overview first · List by section · My tasks · Personal choices allowed');
 assert.match(describeStart({ ...presets.list, group: 'status' }), /List by status/);
 assert.match(describeStart(presets.calendar), /Calendar/);
 assert.deepEqual(optionChanges(presets.list, presets.list), []);
-assert.deepEqual(optionChanges(custom, { ...custom, pins: true, updated: false }), ['Updated column off', 'Pins allowed']);
+assert.deepEqual(optionChanges(custom, { ...custom, pins: true, updated: false }), ['Updated column off', 'Personal choices allowed']);
 const visible = [{ id: 'a', name: 'Catalog' }, { id: 'b', name: 'Roadmap' }];
 assert.deepEqual(audienceBreakdown(visible, ['b', 'c', 'c']), { inherited: 1, exceptions: [visible[1]], unavailable: 1 });
 assert.deepEqual(audienceBreakdown(visible, []), { inherited: 2, exceptions: [], unavailable: 0 });

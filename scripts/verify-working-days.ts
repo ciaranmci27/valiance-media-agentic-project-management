@@ -95,7 +95,7 @@ async function routes() {
   await q("UPDATE pm.task_templates SET day_off = 'keep' WHERE id = $1", [chain]);
   check('using: the template’s own choice wins over both', (await use(chain, launches)).dates.week === '2031-06-05');
 
-  const asked = await session(reflow.POST, 'POST', `/api/workspace/task-templates/runs/${now.id}/reflow`, { runId: now.id }, { key_dates: { start: '2031-06-11' } });
+  const asked = await session(reflow.POST, 'POST', `/api/workspace/task-templates/runs/${now.id}/reflow`, { runId: now.id }, { key_dates: { start: '2031-06-11' }, delay: { details: 'The supplier needs more time' } });
   check('changing dates: the days count, and the run keeps the day-off choice it started with', asked.status === 200 && (await dates(now.id)).answer === '2031-06-17' && (await dates(now.id)).week === '2031-06-16', { error: asked.body?.error, dates: await dates(now.id) });
 
   const section = (await q<{ id: string }>('SELECT initiative_id AS id FROM pm.task_template_runs WHERE id = $1', [now.id]))[0].id;

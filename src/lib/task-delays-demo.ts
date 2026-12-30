@@ -76,6 +76,8 @@ export function demoCorrectDelay(id: string, input: DelayInput, context: DemoDel
   delays.splice(delays.indexOf(old), 1);
   return Object.assign(next, { first_said_at: old.first_said_at ?? old.created_at });
 }
+/** What was said about tasks that are not steps of started work. */
+export const demoPlainDelays = (): TaskDelay[] => delays.filter((delay) => !delay.run_id);
 export const demoTaskDelays = (taskId: string): TaskDelay[] => delays.filter((delay) => delay.task_id === taskId);
 export const demoChangeDelay = (changeId: string): TaskDelay | null => delays.find((delay) => delay.change_id === changeId) ?? null;
 export const demoRunDelays = (runs: ReadonlySet<string>): TaskDelay[] => delays.filter((delay) => delay.run_id && runs.has(delay.run_id));

@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { presentPlan, type Snapshot, type PlanRequest } from '@/lib/project-plan';
+import { presentPlan, pushedByPlan, type Snapshot, type PlanRequest } from '@/lib/project-plan';
 import { accessAllowsProject } from './access';
 import { callerChannel, callerHolds, type AgentCaller } from './agent-owners';
 import { assertProjectWritable } from './request-gate';
 import { readPage, type PaginationParams } from './pagination';
 import { liveTaskIds } from './task-guards';
-import { canTakeBack, followersOfSchedule, settleTemplateTasks, takeBackFollowers } from './template-runs';
-import { delaySight, delaysOfEvents, readableTask } from './task-delays';
+import { canTakeBack, followersOfSchedule, pushedByDate, settleTemplateTasks, takeBackFollowers } from './template-runs';
+import { delaySight, delaysOfEvents, readableTask, readDelayReasons, reasonNeeded, type PushedMoves } from './task-delays';
 import type { TaskDelay } from '@/lib/task-delays';
 import { readProjectsMode } from './home-project';
 import { readWorkspaceDays } from './working-days';
@@ -71,6 +71,17 @@ export async function taskDateHistory(service: SupabaseClient, caller: AgentCall
   return { entries: await eventsFor(service, caller, task.id, (data ?? []) as unknown as EventRow[]), total: count ?? 0, page: page.page, limit: page.limit };
 }
 
+/** What a plan moves later besides the task it is about: by the timeline, and by the template that task came from. */
+async function othersPushed(service: SupabaseClient, caller: AgentCaller, moves: ReturnType<typeof presentPlan>['moves'], root: { id: string; due_date: string | null }): Promise<PushedMoves> {
+  const own = moves.find((move) => move.id === root.id);
+  const mine = pushedByPlan(moves, root.id).map(({ id, title, fromDue, due_date }) => ({ task_id: id, title, from: fromDue, to: due_date }));
+  const { data, error } = own?.due_date && own.due_date !== root.due_date ? await service.from('tasks').select('template_run_id').eq('id', root.id).is('deleted_at', null).maybeSingle() : { data: null, error: null };
+  // Before the database update no task knows its run.
+  if (error && !['42703', 'PGRST204'].includes(error.code)) throw error;
+  const step = data?.template_run_id ? await pushedByDate(service, caller, { id: root.id, due_date: root.due_date, template_run_id: data.template_run_id as string }, own!.due_date) : null;
+  return { late: step?.late ?? null, hidden: 0, moves: [...mine, ...(step?.moves ?? []).filter((move) => !mine.some((entry) => entry.task_id === move.task_id))] };
+}
+
 export async function projectSchedule(service: SupabaseClient, caller: AgentCaller, input: PlanRequest) {
   const { project } = input;
   if (!callerHolds(caller, 'tasks.manage_all') || !accessAllowsProject(caller.access, project, callerChannel(caller))) {
@@ -104,15 +115,22 @@ export async function projectSchedule(service: SupabaseClient, caller: AgentCall
   // A preview binds the full graph, calendar, dates, reason, recipient and
   // calculated output. Only the server generates the final list of writes.
   const version = createHash('sha256').update(JSON.stringify([actor,state,input.change,input.reason,plan])).digest('hex');
-  if (input.action === 'preview') return { ...plan, version };
+  const pushed = await othersPushed(service, caller, plan.moves, root);
+  // What follows by a template moves with it, though the timeline's own plan does not hold it.
+  if (input.action === 'preview') return { ...plan, version, needs_reason: pushed.moves.length > 0, follows: pushed.moves.filter((move) => !plan.moves.some((entry) => entry.id === move.task_id)) };
   if (input.version !== version) throw conflict(changed);
   if (!plan.allowed) throw badRequest('Resolve schedule conflicts before applying these dates.');
+  // Someone else has to wait: the reason is part of the change, and the steps that follow by a template carry it too.
+  if (pushed.moves.length && !input.reason) {
+    const view = await readDelayReasons(service);
+    throw reasonNeeded({ ...view, settings: { ...view.settings, reason_required: false } }, pushed, 'Preview the same change again with reason saying why, then apply it.');
+  }
   const { data, error } = await service.rpc('apply_schedule', {
     ...actor, p_snapshot: state, p_reason: input.reason,
     p_moves: plan.moves.map(({ id, start_date, due_date }) => ({ id, start_date, due_date })),
   });
   if (error) throw error;
   if (!data) throw conflict(changed);
-  await settleTemplateTasks(service, caller, plan.moves.map((move) => move.id), data as string);
+  await settleTemplateTasks(service, caller, plan.moves.map((move) => move.id), { batch: data as string, ...(input.reason ? { delay: { details: input.reason } } : {}) });
   return { batch: data as string };
 }

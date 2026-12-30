@@ -2531,8 +2531,8 @@ interface DemoSite {
 }
 interface DemoSiteWork {
   work: ReturnType<typeof workCalendar>;
-  /** Done this many working days after (or before) it was due. */
-  finished: (key: string, days?: number) => void;
+  /** Done this many working days after (or before) it was due. Late, someone said why. */
+  finished: (key: string, days?: number, delay?: ChangeTemplateRunInput['delay']) => void;
   /** Given a new date this many working days later, and why. */
   later: (key: string, days: number, delay?: ChangeTemplateRunInput['delay']) => void;
   started: (...keys: string[]) => void;
@@ -2581,17 +2581,21 @@ function demoSite({ project, name, description, site, ago, status = 'active', he
     const written = demoChangeRun(entry, context(), input, kind);
     if (written.apply) tasks = written.apply(tasks);
     if (written.section) Object.assign(section, written.section);
-    if ((entry.changes?.length ?? 0) > before) entry.changes![0].entry = { ...entry.changes![0].entry, created_at: at };
+    if ((entry.changes?.length ?? 0) > before) {
+      const made = entry.changes![0].entry;
+      if (made.delay) made.delay.created_at = at;
+      entry.changes![0].entry = { ...made, created_at: at };
+    }
   };
   const dueOf = (key: string) => tasks.find(t => t.id === ids.get(key))!.due_date!;
   const edit = (key: string, patch: Partial<Task>) => { tasks = tasks.map(t => (t.id === ids.get(key) ? { ...t, ...patch } : t)); };
   play({
     work,
-    finished: (key, days = 0) => {
+    finished: (key, days = 0, delay = { reason_id: REASON(2) }) => {
       const due = dueOf(key);
       const on = days ? (days > 0 ? work.after(due, days) : work.before(due, -days))! : due;
       edit(key, { status: 'done', finished_on: on, completed_at: `${on}T15:00:00Z` });
-      change({ steps: [{ step: key, finished_on: on }] }, 'finished', `${on}T15:00:00Z`);
+      change({ steps: [{ step: key, finished_on: on }], ...(days > 0 ? { delay } : {}) }, 'finished', `${on}T15:00:00Z`);
     },
     later: (key, days, delay) => change({ steps: [{ step: key, due_date: work.after(dueOf(key), days)! }], ...(delay ? { delay } : {}) }, 'change', daysAgo(1)),
     started: (...keys) => keys.forEach(key => edit(key, { status: 'in_progress' })),
@@ -2602,7 +2606,7 @@ function demoSite({ project, name, description, site, ago, status = 'active', he
 }
 
 demoSite({ project: P_CREST, name: 'Website build: careers site', description: 'A careers site for Crest, with design, content and hosting side by side.', site: 'the careers site', ago: 28, sort_order: 3 }, ({ finished, later, started, shared }) => {
-  finished('discovery', 3);
+  finished('discovery', 3, { reason_id: REASON(3), details: 'The board met a week later than planned.' });
   finished('hosting');
   finished('content', -2);
   finished('wireframes');
@@ -2617,7 +2621,7 @@ demoSite({ project: P_BLOOM, name: 'Website build: help center', description: 'A
 });
 demoSite({ project: 'c3c3c3c3-0003-4000-8000-000000000003', name: 'Website build: developer docs', description: 'Guides and reference for people building on NeoForge.', site: 'the developer docs', ago: 21, health: 'at_risk', sort_order: 10 }, ({ finished, later, started }) => {
   finished('discovery');
-  finished('hosting', 2);
+  finished('hosting', 2, { reason_id: REASON(1), waiting_on: { name: 'The hosting company' } });
   finished('wireframes');
   finished('content');
   later('design_home', 6, { reason_id: REASON(4), waiting_on: { member_id: TM2 } });
@@ -2632,7 +2636,7 @@ demoSite({ project: P_CREST, name: 'Website build: investor site', description: 
 demoSite({ project: P_BLOOM, name: 'Website build: landing page', description: 'One page for the spring campaign.', site: 'the landing page', ago: 95, status: 'done', health: null, sort_order: 11 }, ({ finished }) => {
   finished('discovery');
   finished('hosting');
-  finished('content', 4);
+  finished('content', 4, { reason_id: REASON(10) });
   finished('wireframes');
   finished('design_home');
   finished('design_inner', 2);

@@ -27,7 +27,7 @@ import { compatibility, type SavedView, type WorkspaceDefaults } from '@/lib/pro
 import { ProjectSectionPanel } from '@/components/project-sections/ProjectSectionPanel';
 import { ProjectViewOptions } from './ProjectViewOptions';
 import { useInlineProjectTask } from './InlineProjectTask';
-import { calendarRows, projectRows, revealTaskMatches, saveSelected, selectionFor, visibleInSection } from '@/lib/project-rows';
+import { calendarRows, finishedAway, isFoldMemory, projectRows, revealTaskMatches, saveSelected, sectionFacts, sectionFolded, selectionFor, visibleInSection } from '@/lib/project-rows';
 import { subtaskMatchLabel } from '@/lib/subtasks';
 import { NewTaskPanel } from '@/components/tasks/NewTaskPanel';
 import { TaskMoveDialog } from '@/components/tasks/MoveTaskDialog';
@@ -40,6 +40,9 @@ import { CalendarView } from '@/components/views/CalendarView';
 import { ProjectSectionNamesProvider } from '@/components/project-sections/ProjectSectionBits';
 import { Bone, EmptyCard, Skeleton, TabToolbar, ToolbarButton } from './TabLayout';
 import { restoreOrder, useUndoTrash } from './useUndoTrash';
+import { useRemembered } from '@/lib/use-remembered';
+import { NeedsApprovalDrafts } from '@/components/templates/TemplateDraftCards';
+import { SectionTrashNotice } from '@/components/project-sections/SectionTrashNotice';
 
 const ProjectTimeline = dynamic(() => import('./ProjectTimeline').then(module => module.ProjectTimeline));
 const ScheduleChangePanel = dynamic(() => import('./ScheduleChangePanel').then(module => module.ScheduleChangePanel));
@@ -62,14 +65,16 @@ function finishSubtasksMessage(parents: Task[], openCount: number): string {
  * task and the single-task delete confirm belong to the page, which owns
  * the task panel.
  */
-export function ProjectTaskViews({ projectId, active = true, defaults = compatibility, saved, linkedLayout, onOpenView, onSections, taskFilter, newTaskProjectSectionId = null, emptyTitle = 'No tasks yet', emptyDescription, mineNote = false, onOpenTask, onDeleteTask }: {
+export function ProjectTaskViews({ projectId, active = true, defaults = compatibility, saved, linkedLayout, linkedGroup, onOpenView, onRemember, taskFilter, newTaskProjectSectionId = null, emptyTitle = 'No tasks yet', emptyDescription, mineNote = false, onOpenTask, onDeleteTask }: {
   projectId: string;
   active?: boolean;
   defaults?: WorkspaceDefaults;
   saved?: SavedView;
   linkedLayout?: ViewMode | null;
+  linkedGroup?: WorkspaceDefaults['group'] | null;
+  /** A layout, grouping or fold someone picked, to open the project the same way next time. */
+  onRemember?: (choice: Partial<Pick<WorkspaceDefaults, 'layout' | 'group' | 'foldDone'>>) => void;
   onOpenView?: (id: string | null) => void;
-  onSections?: () => void;
   /** Say so while only the viewer's own tasks show, with a way to everyone's (the project's Tasks tab). */
   mineNote?: boolean;
   /** Which of the project's tasks these views show; all of them when left out. */
@@ -92,13 +97,19 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
   const [planning, setPlanning] = useState<ScheduleTarget | null>(null);
   const scoped = !!newTaskProjectSectionId;
 
-  const visit = JSON.stringify([projectId, saved?.id, linkedLayout]);
+  const visit = JSON.stringify([projectId, saved?.id, linkedLayout, linkedGroup]);
   const [choice, setChoice] = useState<{ visit: string; layout?: ViewMode; group?: WorkspaceDefaults['group'] }>({ visit });
   if (choice.visit !== visit) setChoice({ visit });
   const viewMode = choice.layout ?? linkedLayout ?? saved?.start.layout ?? defaults.layout;
-  const setViewMode = (layout: ViewMode) => setChoice({ ...choice, layout });
-  const group = scoped ? 'status' : choice.group ?? saved?.start.group ?? defaults.group;
-  const sectioned = viewMode === 'list' && group === 'section';
+  // A saved view is its own arrangement: changing it leaves the project's usual one alone.
+  const remember = saved ? undefined : onRemember;
+  const setViewMode = (layout: ViewMode) => {
+    setChoice({ ...choice, layout });
+    remember?.({ layout });
+  };
+  const group = choice.group ?? linkedGroup ?? saved?.start.group ?? defaults.group;
+  // One section's own list needs no grouping: what is due first, then what is done.
+  const sectioned = viewMode === 'list' && (scoped || group === 'section');
   const [sectionPanel, setSectionPanel] = useState<string | null>(null);
   const canManageSections = hasPermission(access, 'initiatives.manage');
   // A new task being drafted in the side panel, with a calendar day's date when it came from one.
@@ -125,6 +136,10 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
     () => (scoped ? NO_PROJECT_SECTIONS : new Map(sections.map((section) => [section.id, section.name]))),
     [scoped, sections],
   );
+
+  // Which sections this person folded or opened here, on this device.
+  const [folds, setFolds] = useRemembered<Record<string, boolean>>(`section-folds:${teamMemberId}:${projectId}`, {}, isFoldMemory);
+  const [showFinished, setShowFinished] = useState(false);
 
   const keep = taskFilter ?? (() => true);
   // The whole column, every task of the project: a drag resequences it all,
@@ -167,7 +182,7 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
     return true;
   } : null;
   const matches = projectRows(everyProjectTask, passes, {
-    sectioned, initiativeIds, loading: sectionList.loading, failed: sectionList.failed,
+    sectioned: sectioned && !scoped, initiativeIds, loading: sectionList.loading, failed: sectionList.failed,
   });
   const projectTasks = matches.parents;
   const completedCount = sectioned ? projectTasks.filter(task => task.status === 'done').length : 0;
@@ -195,7 +210,8 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
 
   // Changing the set the user is looking at starts a fresh selection, even
   // when returning to the previous search. Reconcile before showing any dialog.
-  const scope = JSON.stringify([visit, active, group, defaults.foldDone, projectId, newTaskProjectSectionId, teamMemberId, desktop, viewMode, filters]);
+  // Folding finished tasks is remembered as a default, and is not such a change.
+  const scope = JSON.stringify([visit, active, group, projectId, newTaskProjectSectionId, teamMemberId, desktop, viewMode, filters]);
   const initialRows = () => ({
     scope, selected: new Set<string>(),
     collapsed: new Set<string>(reveal ? [] : [
@@ -204,11 +220,19 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
     ]),
   });
   const [list, setList] = useState(initialRows);
+  // Where each section stands counts all of its tasks, whatever the filters are.
+  const facts = sectionFacts(scoped ? [] : allProjectTasks, projectSectionNames);
+  const finishedSections = new Set(sections.filter(s => s.status === 'done').map(s => s.id));
+  const away = new Set(sections.filter(s => finishedAway(s.status, facts.get(s.id))).map(s => s.id));
+  const foldsSections = sectioned && !scoped && !reveal;
+  const folded = (id: string) => sectionFolded(id, facts.get(id), finishedSections.has(id), folds) || (away.has(id) && !showFinished);
+  const collapsed = foldsSections
+    ? new Set([...list.collapsed, ...[...projectSectionNames.keys(), 'none'].filter(folded)]) : list.collapsed;
   const editable = (t: Task) => !matches.throughSubtasks.has(t.id) && canEditTask(access, t, teamMemberId);
   const selectableTaskIds = active && desktop && viewMode === 'list'
     ? selectionFor(matches, editable, t => sectioned
-      ? visibleInSection(t, projectSectionNames, list.collapsed)
-      : !list.collapsed.has(t.status))
+      ? visibleInSection(t, projectSectionNames, collapsed)
+      : !collapsed.has(t.status))
     : [];
   const selectedTaskIds = new Set(selectableTaskIds.filter(id => list.selected.has(id)));
   if (scope !== list.scope || (!busy && selectedTaskIds.size !== list.selected.size)) {
@@ -219,10 +243,15 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
   }
   const setSelectedTaskIds = (selected: Set<string>) => setList({ ...list, selected });
   const toggleGroup = (key: string) => {
-    const collapsed = new Set(list.collapsed);
-    if (collapsed.has(key)) collapsed.delete(key);
-    else collapsed.add(key);
-    setList({ ...list, collapsed });
+    if (foldsSections && (key === 'none' || projectSectionNames.has(key))) {
+      setFolds({ ...folds, [key]: !folded(key) });
+      return;
+    }
+    const next = new Set(list.collapsed);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    setList({ ...list, collapsed: next });
+    if (!reveal && (key === 'completed' || key === 'done')) remember?.({ foldDone: next.has(key) });
   };
 
   // Match what people can see when a project changes underneath a pending write.
@@ -405,10 +434,13 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
           <ProjectViewOptions projectId={projectId} layout={viewMode} onLayout={setViewMode} group={group}
             completed={completedCount ? {
               count: completedCount,
-              visible: !list.collapsed.has('completed'),
+              visible: !collapsed.has('completed'),
               toggle: () => toggleGroup('completed'),
             } : undefined}
-            onGroup={next => setChoice({ ...choice, layout: 'list', group: next })}
+            onGroup={next => {
+              setChoice({ ...choice, layout: 'list', group: next });
+              remember?.({ layout: 'list', group: next });
+            }}
             onOpenView={onOpenView && (id => {
               setChoice({ visit });
               // Reopening the same link does not change the URL or rerun the page's scope effect.
@@ -416,7 +448,7 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
                 assigneeIds: saved.start.scope === 'mine' && teamMemberId ? [teamMemberId] : saved.filters.assigneeIds });
               onOpenView(id);
             })}
-            onSections={onSections} onAddSection={() => setSectionPanel('new')} />
+            onAddSection={() => setSectionPanel('new')} />
         )}
         extra={<>
           {/* Bulk Actions (desktop-only, like the selection that feeds it) */}
@@ -439,6 +471,7 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
                   setShowBulkMenu(false);
                   bulkMenuRef.current?.querySelector('button')?.focus({ preventScroll: true });
                 }}
+                ignoreOutsideSelector='[role="dialog"][aria-label="Date picker"]'
                 align="start"
                 width={248}
                 className="bg-surface-raised rounded-lg shadow-xl border border-white/[0.08] py-1 max-h-[70vh] overflow-y-auto"
@@ -538,6 +571,7 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
         )}
       />
 
+      {!scoped && <><SectionTrashNotice projectId={projectId} /><NeedsApprovalDrafts projectId={projectId} /></>}
       <TaskNotices tasks={allProjectTasks} savedView={saved && onOpenView
         ? { name: saved.name, onReset: () => onOpenView(null) } : undefined} />
       {sectionPanel && canManageSections && (sectionPanel === 'new' || projectSectionNames.has(sectionPanel)) && (
@@ -553,7 +587,7 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
         <Skeleton label="Loading sections" className="space-y-3"><Bone className="h-9 w-full" /><Bone className="h-12 w-full" /></Skeleton>
       ) : matches.sectionState === 'failed' ? (
         <EmptyState framed variant="error" title="Couldn’t load sections" onRetry={sectionList.reload} />
-      ) : !sectioned && viewMode !== 'calendar' && allProjectTasks.length === 0 ? (
+      ) : viewMode !== 'calendar' && allProjectTasks.length === 0 && !(sectioned && (projectSectionNames.size || inline)) ? (
         <EmptyCard
           icon={<LayoutGrid />}
           title={emptyTitle}
@@ -575,6 +609,7 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
         <>
           {viewMode === 'board' && (
             <BoardView
+              minHeight={scoped ? 560 : undefined}
               onAddTask={canCreateTasks ? status => setNewTask({ status }) : undefined}
               editable={editable}
               foldDone={defaults.foldDone} showTags={defaults.showTags} showSection={defaults.showSection}
@@ -591,21 +626,23 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
           {viewMode === 'list' && (
             <ListView
               editable={editable}
-              projectId={projectId}
               sections={sectioned ? projectSectionNames : undefined}
-              finishedSections={new Set(sections.filter(s => s.status === 'done').map(s => s.id))}
+              sectionInfo={sectioned ? new Map(sections.map(section => [section.id, { section, facts: facts.get(section.id)! }])) : undefined}
+              finishedSections={finishedSections}
+              finishedAway={{ ids: away, shown: showFinished, toggle: () => setShowFinished(!showFinished) }}
+              onNewSection={canManageSections && !scoped ? () => setSectionPanel('new') : undefined}
               priorityColumn={defaults.priority} updatedColumn={defaults.updated}
               onEditSection={canManageSections ? setSectionPanel : undefined}
               inline={inline}
               onAdd={canCreateTasks ? begin : undefined}
-              onMoveSection={canManageTasks ? (task, id) => { void updateTask(task.id, { initiative_id: id }); } : undefined}
+              onMoveSection={canManageTasks && !scoped ? (task, id) => { void updateTask(task.id, { initiative_id: id }); } : undefined}
               tasks={projectTasks}
               onViewTask={handleViewTask}
               onDeleteTask={onDeleteTask}
               selectedIds={selectedTaskIds}
               selectVisible={selectableTaskIds.length ? { all: allSelectableSelected, toggle: selectAllTasks, busy } : undefined}
               onToggleSelect={busy ? undefined : toggleTaskSelection}
-              collapsed={list.collapsed}
+              collapsed={collapsed}
               toggleGroup={toggleGroup}
               matchingChildren={filtering && allProjectTasks.length ? matches.children : undefined}
               onStatusChange={handleStatusChange}

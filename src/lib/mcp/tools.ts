@@ -100,6 +100,8 @@ const order = z.enum(['asc', 'desc']).optional().describe('Default desc');
 const date = calendarDate;
 const TASK_STATUS = z.enum(['backlog', 'todo', 'in_progress', 'in_review', 'done']);
 const PRIORITY = z.enum(['low', 'medium', 'high', 'urgent']);
+/** Why dates move later. Kept to one line, since agents read it on every turn: the route checks it (lib/task-delays) and says what is wrong. */
+const delayFields = z.looseObject({}).describe('Why: reason_id (list_delay_reasons), waiting_on { member_id | role | name }, details');
 const TASK_TYPE = z.enum(['engineering', 'research', 'audit', 'marketing', 'copywriting', 'operations', 'general']);
 // null or human_only: a person does it. needs_spec: meant for an agent,
 // spec not written yet. ai_ready: specced, the only value agents claim.
@@ -697,12 +699,13 @@ export const PM_TOOLS: PmTool[] = [
     name: 'list_initiative_entries',
     lead: "List a section's log: updates, decisions, issues.",
     progressLabel: 'Listing section entries',
-    detail: 'The dated record, newest first, 50 a page: kind update, decision, issue (status open or resolved) or note, each with its author. Filters: kind, status. Needs initiatives.read; guests never read it.',
+    detail: 'The dated record, newest first, 50 a page: kind update, decision, issue (status open or resolved) or note, each with its author. Filters: kind, status. include_delays: true also lists every delay of its work by time, as kind delay, automatic true: who said why, the task, and what moved with it (moved_later, finish_days). Nobody edits those. Delays need delays.view and no filter. Needs initiatives.read; guests never read it.',
     input: z.object({
       project_id: id('project_id'),
       initiative_id: id('initiative_id'),
       kind: PROJECT_SECTION_ENTRY_KIND.optional(),
       status: z.enum(['open', 'resolved']).optional(),
+      include_delays: z.boolean().optional(),
       page,
       limit: limit(50),
     }).strict(),
@@ -941,7 +944,7 @@ export const PM_TOOLS: PmTool[] = [
     lead: "Change a task's fields, status or blockers.",
     progressLabel: 'Updating a task',
     detail:
-      'Send only what changes. acceptance_criteria REPLACES every criterion and clears their satisfied flags; use add_acceptance_criterion or update_acceptance_criterion for one. Changing assignees needs tasks.manage_all. project_id moves it: you must be able to change it and to create tasks in the new project; its subtasks, comments, files and reminders go with it and its goal and section are cleared (unless you name a section there). Anyone on it who cannot open the new project refuses the move by name: send lost_access unassign to take them off, or add_to_project to add them (needs project_members.manage). If your rules send finished work to review, status done moves it to in_review instead (sent_to_review: true). Answers with the bare task row.',
+      'Send only what changes. acceptance_criteria REPLACES them all and clears satisfied flags; for one, use add_ or update_acceptance_criterion. Changing assignees needs tasks.manage_all. project_id moves it with all it holds (you must be able to create tasks there) and clears its goal and section unless you name a section there. People on it who cannot open that project stop the move: lost_access unassign removes them, add_to_project adds them (project_members.manage). If your work is reviewed, done becomes in_review (sent_to_review: true). A due_date that moves other tasks later needs delay (else 422, nothing saved). Finishing late saves; later dates then wait for report_task_delay. Answers with the bare task row.',
     input: z.object({
       task_id: id('task_id'),
       title: z.string().min(1).max(500).optional(),
@@ -949,9 +952,9 @@ export const PM_TOOLS: PmTool[] = [
       status: TASK_STATUS.optional(),
       priority: PRIORITY.optional(),
       due_date: date.nullable().optional(),
-      reviewer_id: id('reviewer_id').nullable().optional().describe('An active person already assigned to this task. Needs tasks.manage_all. Null clears.'),
-      delay_note: z.string().trim().min(1).max(1000).nullable().optional().describe('Record a delay, or send null to resolve it.'),
-      finished_on: date.optional().describe('The day a finished task was really finished, when that is not the day it was marked done'),
+      reviewer_id: id('reviewer_id').nullable().optional().describe('An active person already assigned to it. Needs tasks.manage_all. Null clears.'),
+      delay_note: z.string().trim().min(1).max(1000).nullable().optional().describe('Record a delay; null resolves it.'),
+      finished_on: date.optional().describe('The day it was really finished, when not the day it was marked done'),
       start_date: date.nullable().optional(),
       milestone: z.boolean().optional(),
       fixed_date: z.boolean().optional(),
@@ -960,12 +963,13 @@ export const PM_TOOLS: PmTool[] = [
       assignee_ids: z.array(id('assignee_ids')).max(20).optional(),
       project_id: id('project_id').optional(),
       project_goal_id: id('project_goal_id').nullable().optional(),
-      initiative_id: id('initiative_id').nullable().optional().describe("The section it belongs to, in its project; null takes it out. A subtask follows its parent's"),
+      initiative_id: id('initiative_id').nullable().optional().describe("Its section, in its project; null takes it out. A subtask follows its parent's"),
       task_type: TASK_TYPE.nullable().optional(),
       ai_readiness: AI_READINESS.nullable().optional(),
       acceptance_criteria: z.array(z.string().min(1).max(2000)).max(50).optional(),
       blocked_by_ids: z.array(id('blocked_by_ids')).max(50).optional(),
       lost_access: z.enum(['refuse', 'unassign', 'add_to_project']).optional(),
+      delay: delayFields.optional(),
     }).strict().refine(
       atLeastOne(['title', 'description', 'status', 'priority', 'due_date', 'start_date', 'milestone', 'fixed_date', 'buffer_days', 'delay_note', 'finished_on', 'reviewer_id', 'tags', 'assignee_ids', 'project_id', 'project_goal_id', 'initiative_id', 'task_type', 'ai_readiness', 'acceptance_criteria', 'blocked_by_ids']),
       'Send at least one field to change',
@@ -1203,7 +1207,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'reflow_template_run',
     lead: "Change a live template run's key dates.",
     progressLabel: 'Reflowing template run',
-    detail: 'Prefer change_template_run: it can say why, is kept in the history and can be undone. Use run.id for one run, including runs sharing a section or without a section. Only sections created by the run follow its dates. key_dates holds only the key dates that change. Due dates recompute from key date plus offset, or the date_rule of each step (dependencies never move dates), and a start date moves by the same days, so a task keeps its length. A task moves only while it is not done, not in Trash and still due on the date the run planned; one someone changed by hand comes back in kept (reason hand_changed) and moves only when its id is in include_task_ids. Tasks you may not edit come back in kept (cannot_edit); when open ones would have to move, can_apply is false and applying is refused (403 cannot_edit_steps, with can_edit_all naming who can) unless allow_partial is true; done and trashed ones in ignored. tasks.manage_all includes reading tasks in the project. Only readers of all tasks see steps moved elsewhere, as { reason: moved_project } in ignored without task details. The section target date follows the main key date the same way. warnings name every new date before today. Fixed dates stay put. date_warnings flags reversed key dates and dependency conflicts after holds. One marked existing was there before and stops nothing; resolve the others before applying (409 date_conflict). Send dry_run true first and include its preview_token on apply. 409 run_not_live: the run has no linked tasks; 409 run_changed: read it again.',
+    detail: 'Prefer change_template_run: it is kept in the history and can be undone. Moving tasks later needs delay (else 422). Use run.id for one run, including runs sharing a section or without a section. Only sections created by the run follow its dates. key_dates holds only the key dates that change. Due dates recompute from key date plus offset, or the date_rule of each step (dependencies never move dates), and a start date moves by the same days, so a task keeps its length. A task moves only while it is not done, not in Trash and still due on the date the run planned; one someone changed by hand comes back in kept (reason hand_changed) and moves only when its id is in include_task_ids. Tasks you may not edit come back in kept (cannot_edit); when open ones would have to move, can_apply is false and applying is refused (403 cannot_edit_steps, with can_edit_all naming who can) unless allow_partial is true; done and trashed ones in ignored. tasks.manage_all includes reading tasks in the project. Only readers of all tasks see steps moved elsewhere, as { reason: moved_project } in ignored without task details. The section target date follows the main key date the same way. warnings name every new date before today. Fixed dates stay put. date_warnings flags reversed key dates and dependency conflicts after holds. One marked existing was there before and stops nothing; resolve the others before applying (409 date_conflict). Send dry_run true first and include its preview_token on apply. 409 run_not_live: the run has no linked tasks; 409 run_changed: read it again.',
     input: z.object({
       run_id: id('run_id'),
       key_dates: z.record(z.string(), date).describe('Only the key dates that change, by key: { "launch": "2027-03-08" }'),
@@ -1211,6 +1215,7 @@ export const PM_TOOLS: PmTool[] = [
       preview_token: z.string().regex(/^[0-9a-f]{64}$/).optional().describe('The dry run preview_token. A changed plan returns 409 run_changed.'),
       dry_run: z.boolean().optional().describe('true: answer the plan, writing nothing'),
       allow_partial: z.boolean().optional().describe('true: move only the tasks you may edit, leaving the others on their old dates'),
+      delay: delayFields.optional(),
     }).strict(),
     permission: 'tasks.create',
     method: 'POST',

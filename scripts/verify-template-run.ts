@@ -10,7 +10,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { hasDateRules, keyDatesOf, planRun, templateDocumentSchema, templateIssues, type TemplateDocument, type TemplateSubtask, type TemplateTask } from '../src/lib/task-templates';
 import type { DateLimit, DayOff, TemplateInput } from '../src/lib/template-dates';
-import { applyPlan, changeRun, datesToUpdate, finishOf, isHandSet, lateBy, latestStart, planChanges, runDates, workingDayFor, workingDaysBetween, type RunChange, type RunPlan, type RunState, type RunStep } from '../src/lib/template-run';
+import { applyPlan, changeRun, datesToUpdate, finishOf, isHandSet, lateBy, latestStart, planChanges, pushesOthers, runDates, workingDayFor, workingDaysBetween, type RunChange, type RunPlan, type RunState, type RunStep } from '../src/lib/template-run';
 import { addDays, workCalendar, type WorkingDays } from '../src/lib/work-calendar';
 
 let passed = 0;
@@ -319,6 +319,20 @@ check('days that do not exist are refused', isDeepStrictEqual(codes({ key_dates:
 check('a finish cannot be a day to come', isDeepStrictEqual(codes({ steps: [{ step: 'a', finished_on: '2031-03-11' }] }, late.run), ['finish_in_future']) && isDeepStrictEqual(codes({ steps: [{ step: 'a', finished_on: '2031-03-10' }] }, late.run), []));
 check('a step is changed once in one change', isDeepStrictEqual(codes({ steps: [{ step: 'b', due_date: '2031-03-13' }, { step: 'b', due_date: '2031-03-14' }] }), ['duplicate_step']) && isDeepStrictEqual(codes({ steps: [{ step: 'b', skipped: true, due_date: '2031-03-13' }] }), ['step_skipped']));
 check('nothing left counts from the start: there is no latest start', latestStart({ ...run, steps: run.steps.map((step) => ({ ...step, done: true, finished_on: step.due })) }, '2031-06-01') === null);
+// Whether others move later: what someone has to say why for.
+const pushes = (from: RunState, what: RunChange, options: Parameters<typeof changeRun>[2] = {}) => pushesOthers(changeRun(from, what, options), what);
+check('a later date pushes the steps that count from it', pushes(run, { steps: [{ step: 'a', due_date: '2031-03-12' }] }));
+check('the last step pushes nobody, however late', !pushes(run, { steps: [{ step: 'd', due_date: '2031-05-20' }] }));
+check('an earlier date pushes nobody', !pushes(run, { steps: [{ step: 'a', due_date: '2031-03-05' }] }) && !pushes(run, { key_dates: { start: '2031-02-24' } }));
+check('a later key date pushes the steps dated from it', pushes(run, { key_dates: { start: '2031-03-10' } }));
+check('a step told to follow again, or given another rule, is the one that changed', (() => {
+  const byHand = change(run, { steps: [{ step: 'd', due_date: '2031-03-12' }] }).run;
+  return due(byHand, 'd') === '2031-03-12' && !pushes(byHand, { follow_again: ['d'] }) && !pushes(run, { rules: [{ step: 'd', date_rule: { from: 'a', days: 60 } }] });
+})());
+const waitingRun = finish(run, 'a', '2031-03-11');
+check('a late finish pushes what follows, and so does accepting those dates', pushes(waitingRun, { steps: [{ step: 'a', finished_on: '2031-03-11' }] }, { direction: 'later', settled: true }) && pushes(waitingRun, { update_dates: true }));
+check('the dates it left count from the day the work was planned to end', (() => { const what = { update_dates: true }; const by = lateBy(waitingRun, what, changeRun(waitingRun, what)); return by?.task_id === null && by.days === 2 && by.from < by.to; })(), lateBy(waitingRun, { update_dates: true }, changeRun(waitingRun, { update_dates: true })));
+
 // What a step counts from, changed in this run.
 const reruled = change(run, { rules: [{ step: 'd', date_rule: { from: 'a', days: 10 } }] });
 check('a step can count from another one in this run', due(reruled.run, 'd') === '2031-03-21' && due(change(reruled.run, { steps: [{ step: 'a', due_date: '2031-03-10' }] }).run, 'd') === '2031-03-24' && due(reruled.run, 'c') === '2031-03-19', reruled.plan);

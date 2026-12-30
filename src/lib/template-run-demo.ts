@@ -1,10 +1,12 @@
 import type { demoProjectSectionTemplateRuns } from './demo-data';
 import { assignTemplateKeys, keyDatesOf, type TaskTemplateView, type TemplateRole } from './task-templates';
-import { applyPlan, changeRun, finishOf, lateBy, planChanges, type RunState, type RunStep } from './template-run';
+import { applyPlan, changeRun, finishOf, lateBy, planChanges, pushedLater, workingDaysBetween, type RunState, type RunStep } from './template-run';
 import {
-  asRunChange, changeResult, describeChange, runView, type ChangeTemplateRunInput, type TemplateRunChangeResult, type TemplateRunHistoryEntry, type TemplateRunView,
+  asRunChange, changeResult, describeChange, needsReason, runView, type ChangeTemplateRunInput, type TemplateRunChangeResult, type TemplateRunHistoryEntry, type TemplateRunView,
 } from './template-run-view';
 import { WorkspaceApiError } from './agent-workspace';
+import type { SectionLogDelay } from './section-log';
+import type { TaskDelay } from './task-delays';
 import { demoChangeDelay, demoDelay, demoDelayReasons, demoRunDelays } from './task-delays-demo';
 import { delayReport, saidAbout, type DelayReportAnswer, type DelayReportChange } from './delay-report';
 import { runRow, type TemplateRunRow } from './template-run-list';
@@ -21,7 +23,7 @@ import { MONDAY_TO_FRIDAY, type WorkingDays } from './work-calendar';
 export type DemoRunEntry = (typeof demoProjectSectionTemplateRuns)[number];
 /** Tasks as they were before a change; null is one the change put there. */
 type Before = Map<string, Task | null>;
-export interface DemoRunChange { entry: TemplateRunHistoryEntry; /** The change this one took back. */ undoes?: string; before: Before; run: Pick<DemoRunEntry, 'run' | 'dates' | 'role_members' | 'items' | 'tasks' | 'trashed'> }
+export interface DemoRunChange { entry: TemplateRunHistoryEntry; /** The change this one took back. */ undoes?: string; /** Other steps it moved later. */ pushed?: number; before: Before; run: Pick<DemoRunEntry, 'run' | 'dates' | 'role_members' | 'items' | 'tasks' | 'trashed'> }
 
 const day = (value: string | null | undefined) => (value ? value.slice(0, 10) : null);
 let changes = 0;
@@ -74,7 +76,7 @@ export function demoRunView(entry: DemoRunEntry, context: DemoRunContext): { run
     project_id: entry.project_id, project_name: context.projectName,
     section: section ? { id: section.id, name: section.name, status: section.status, in_trash: false, made_by_run: !!entry.initiative_id } : null,
     owner: section?.owner_member_id ? { kind: 'member', id: section.owner_member_id, name: context.nameOf(section.owner_member_id) } : null,
-    run_by: null, created_at: entry.run.created_at, revision: revisionOf(entry), roles: rolesOf(context), names, calendar_changed: false,
+    run_by: null, created_at: entry.run.created_at, revision: revisionOf(entry), roles: rolesOf(context), names, calendar_changed: false, only_days_changed: false,
     waits_on: new Map(context.tasks.map((task) => [task.id, task.blocked_by_ids.filter((id) => here.has(id) && !done.has(id))])),
   }, { sees: null, own: new Set(state.steps.map((step) => step.key)), change: true, dates: true, accept: true, late: true });
   return { run, state };
@@ -83,7 +85,9 @@ export function demoRunView(entry: DemoRunEntry, context: DemoRunContext): { run
 /** What the store does with a change: tasks to replace, take off and put back. */
 export interface DemoRunWrite { result: TemplateRunChangeResult; apply: ((tasks: Task[]) => Task[]) | null; section: { start_date?: string | null; target_date?: string | null } | null }
 
-export function demoChangeRun(entry: DemoRunEntry, context: DemoRunContext, input: ChangeTemplateRunInput, kind: 'change' | 'finished' = 'change'): DemoRunWrite {
+export function demoChangeRun(entry: DemoRunEntry, context: DemoRunContext, input: ChangeTemplateRunInput, kind: 'change' | 'finished' = 'change', why?: ChangeTemplateRunInput['delay']): DemoRunWrite {
+  // A date saved already may turn out to hold nobody up: then there is nothing to explain.
+  const said = input.delay ?? why;
   let state = demoRunState(entry, context);
   const byId = new Map(context.tasks.map((task) => [task.id, task]));
   const links = [...entry.tasks];
@@ -107,11 +111,23 @@ export function demoChangeRun(entry: DemoRunEntry, context: DemoRunContext, inpu
   const names = new Map(Object.values(plan.role_members).flatMap((id): [string, string][] => (id ? [[id, context.nameOf(id) ?? '']] : [])));
   const summary = describeChange(state, change, plan, names, rolesOf(context), kind === 'finished');
   const late = onlyJoins ? null : lateBy(state, change, plan, kind === 'finished');
+  const delay = late ? said : undefined;
   if (!late && input.delay) throw new Error('Nothing gets later, so there is no delay to explain.');
-  if (late && !input.delay && !input.dry_run && kind !== 'finished' && demoDelayReasons().settings.reason_required) {
-    throw new WorkspaceApiError('Say why it gets later: this workspace asks for a reason.', 422, 'VALIDATION_ERROR', { reason: 'reason_required' });
+  const pushed = pushedLater(plan, change);
+  const pushes = needsReason(change, plan, false);
+  const needed = !!late && !delay && (pushes || demoDelayReasons().settings.reason_required);
+  const result = changeResult({ id: entry.run.run_id, revision: revisionOf(entry), state, reader: { sees: null, late: true } }, plan, summary, input.dry_run === true, late, needed);
+  if (needed && !input.dry_run && kind !== 'finished') {
+    const keys = new Set(pushed.map((move) => move.key));
+    throw new WorkspaceApiError(pushes ? `This moves ${pushed.length} other ${pushed.length === 1 ? 'task' : 'tasks'} later. Say why, and it is saved.` : 'Say why it gets later: this workspace asks for a reason.', 422, 'VALIDATION_ERROR', {
+      reason: 'reason_required', late, moves: result.moved.filter((move) => keys.has(move.step)), hidden: 0,
+    });
   }
-  const result = changeResult({ id: entry.run.run_id, revision: revisionOf(entry), state, reader: { sees: null, late: true } }, plan, summary, input.dry_run === true, late);
+  // Saved already: the others wait until someone says why.
+  if (needed && pushes && kind === 'finished') {
+    const own = new Set((change.steps ?? []).map((step) => step.step));
+    return { result: { ...result, change_id: null, moved: [], waiting: [...result.moved.filter((move) => !own.has(move.step)), ...result.waiting] }, apply: null, section: null };
+  }
   // A finish or a date that moves nothing else is the task's own business.
   const alone = kind === 'finished' && !plan.moves.some((move) => !change.steps?.some((step) => step.step === move.key));
   const movesEnd = kind === 'finished' && plan.finish.from.date !== plan.finish.to.date;
@@ -125,12 +141,12 @@ export function demoChangeRun(entry: DemoRunEntry, context: DemoRunContext, inpu
   const saved = { run: entry.run, dates: entry.dates, role_members: entry.role_members, items: entry.items, tasks: entry.tasks, trashed: entry.trashed };
   const id = `demo-change-${++changes}`;
   entry.changes = [{
-    before, run: saved,
+    before, run: saved, pushed: pushed.length,
     entry: {
       id, kind, summary, note: input.note || null, actor_id: context.me, actor_name: context.me ? context.nameOf(context.me) : null, finish_from: plan.finish.from.date, finish_to: plan.finish.to.date,
       created_at: new Date().toISOString(), undone: null, can_undo: !alone,
       late: late && { ...late, title: state.steps.find((step) => step.task_id === late.task_id)?.title ?? null },
-      delay: late && input.delay ? demoDelay(input.delay, { ...context, roles: rolesOf(context), roleMembers: plan.role_members }, { ...late, run_id: entry.run.run_id, change_id: id }) : null, explained: !!(late && input.delay), can_explain: !!late,
+      delay: late && delay ? demoDelay(delay, { ...context, roles: rolesOf(context), roleMembers: plan.role_members }, { ...late, run_id: entry.run.run_id, change_id: id }) : null, explained: !!delay, can_explain: !!late,
     },
   }, ...(entry.changes ?? [])];
   const written = (task: Task): Task => {
@@ -181,6 +197,22 @@ export function demoUndoRun(entry: DemoRunEntry, context: DemoRunContext, change
     return [...tasks.flatMap((task) => { const old = change.before.get(task.id); return old === null ? [] : [old ? { ...task, due_date: old.due_date, start_date: old.start_date, finished_on: old.finished_on, assignee_ids: old.assignee_ids } : task]; }),
       ...[...change.before.values()].filter((task): task is Task => !!task && !known.has(task.id))];
   };
+}
+
+/** The delays in a section's log, as the server lists them (lib/api/section-log.ts). */
+export function demoSectionDelays(sectionId: string, runs: readonly DemoRunEntry[], delays: readonly TaskDelay[], titleOf: (taskId: string) => string | null, calendar: WorkingDays = MONDAY_TO_FRIDAY): SectionLogDelay[] {
+  const changes = new Map(runs.flatMap((run) => (run.changes ?? []).map((change) => [change.entry.id, change] as const)));
+  return delays.flatMap((delay): SectionLogDelay[] => {
+    const change = delay.change_id ? changes.get(delay.change_id) : undefined;
+    if (change?.entry.undone) return [];
+    const [from, to] = [change?.entry.finish_from, change?.entry.finish_to];
+    return [{
+      id: delay.id, kind: 'delay', automatic: true, initiative_id: sectionId, task_id: delay.task_id, task_title: change?.entry.late?.title ?? (delay.task_id ? titleOf(delay.task_id) : null), run_id: delay.run_id,
+      reason: delay.reason, waiting_on: delay.waiting_on, details: delay.details, has_details: delay.has_details, days: delay.days, due_from: delay.due_from, due_to: delay.due_to,
+      moved_later: change ? change.pushed ?? 0 : null, finish_days: from && to ? workingDaysBetween(from, to, calendar) : null,
+      created_by: delay.by?.id ?? null, created_by_name: delay.by?.name ?? null, created_at: delay.first_said_at ?? delay.created_at,
+    }];
+  }).sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
 /** One line of the list of started work. */

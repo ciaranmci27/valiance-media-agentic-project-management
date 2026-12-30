@@ -2,7 +2,7 @@
 
 import { useUndoTrash } from '@/components/projects/useUndoTrash';
 import { useState } from 'react';
-import { CheckCircle2, CircleAlert, Edit, Gavel, Link2, Megaphone, Plus, RotateCcw, ScrollText, StickyNote, Trash2, type LucideIcon } from 'lucide-react';
+import { CalendarClock, CheckCircle2, CircleAlert, Edit, Gavel, Link2, Megaphone, Plus, RotateCcw, ScrollText, StickyNote, Trash2, type LucideIcon } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -14,7 +14,10 @@ import {
   PROJECT_SECTION_ENTRY_BODY_MAX, PROJECT_SECTION_ENTRY_KIND_LABELS, PROJECT_SECTION_ENTRY_TITLE_MAX, PROJECT_SECTION_LABEL, PROJECT_SECTION_READ_LIMITS,
   type ProjectSectionEntryView,
 } from '@/lib/project-sections';
+import { delayMoved, delayTitle, type SectionLogDelay, type SectionLogRow } from '@/lib/section-log';
 import { timeAgo, taskTimesTooltip } from '@/lib/task-times';
+import { DelayNote } from '@/components/delays/DelayNote';
+import { runDay } from '@/components/templates/run/run-words';
 import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
 import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/inputs/TextInput';
@@ -36,7 +39,8 @@ import { addProjectSectionEntry, trashProjectSectionEntry, updateProjectSectionE
  * notes, newest first, a page of 50 at a time. Standing knowledge belongs in
  * the brief; a proposed task is a task suggestion, never an entry. Anyone
  * who may log adds entries and resolves or reopens issues; an entry's author
- * edits it.
+ * edits it. Every delay of the section's work is in it by itself, among the
+ * entries by time, and nobody edits one here.
  */
 
 const KIND_STYLE: Record<ProjectSectionEntryKind, { icon: LucideIcon; tone: string; placeholder: string }> = {
@@ -128,7 +132,7 @@ export function ProjectSectionLog({ projectId, sectionId, canLog, openIssueCount
               compact
               icon={<ScrollText />}
               title="Nothing logged yet"
-              description={canLog ? 'Add the first update, decision, issue or note above.' : 'Updates, decisions, issues and notes show here.'}
+              description={canLog ? 'Add the first update, decision, issue or note above. Delays add themselves.' : 'Updates, decisions, issues, notes and delays show here.'}
             />
           ) : (
             <EmptyState
@@ -141,7 +145,7 @@ export function ProjectSectionLog({ projectId, sectionId, canLog, openIssueCount
         ) : (
           <ul className="divide-y divide-white/[0.06]">
             {(first.data?.rows ?? []).map((entry) => (
-              <EntryItem key={entry.id} entry={entry} projectId={projectId} canLog={canLog} onOpenTask={onOpenTask} />
+              <LogRow key={entry.id} row={entry} projectId={projectId} canLog={canLog} onOpenTask={onOpenTask} />
             ))}
             {Array.from({ length: pages - 1 }, (_, index) => (
               <LogPage
@@ -191,7 +195,7 @@ function LogPage({ page, projectId, sectionId, filters, canLog, onOpenTask }: {
   return (
     <>
       {(read.data?.rows ?? []).map((entry) => (
-        <EntryItem key={entry.id} entry={entry} projectId={projectId} canLog={canLog} onOpenTask={onOpenTask} />
+        <LogRow key={entry.id} row={entry} projectId={projectId} canLog={canLog} onOpenTask={onOpenTask} />
       ))}
     </>
   );
@@ -203,6 +207,62 @@ function KindBadge({ kind }: { kind: ProjectSectionEntryKind }) {
     <span className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full ${tone}`} aria-hidden="true">
       <Icon size={14} />
     </span>
+  );
+}
+
+function LogRow({ row, ...rest }: { row: SectionLogRow; projectId: string; canLog: boolean; onOpenTask: (taskId: string) => void }) {
+  return row.kind === 'delay' ? <DelayItem delay={row} onOpenTask={rest.onOpenTask} /> : <EntryItem entry={row} {...rest} />;
+}
+
+/** A delay the section's work had: who said why, the task and what moved with it. It writes itself, so it has no actions. */
+function DelayItem({ delay, onOpenTask }: { delay: SectionLogDelay; onOpenTask: (taskId: string) => void }) {
+  const { tasks } = useApp();
+  const task = delay.task_id ? tasks.find((entry) => entry.id === delay.task_id) : undefined;
+  const moved = delayMoved(delay);
+  return (
+    <li className="flex gap-3 px-4 py-4 sm:px-5">
+      <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-rose-500/[0.14] text-rose-300" aria-hidden="true">
+        <CalendarClock size={14} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-zinc-400">
+          <span className="font-medium">Delay</span>
+          <span aria-hidden="true">·</span>
+          <span>Added automatically</span>
+        </p>
+        <h4 className="mt-0.5 break-words text-sm font-medium leading-snug text-white">{delayTitle(delay)}</h4>
+        <div className="mt-1.5"><DelayNote delay={delay} /></div>
+        {moved && <p className="mt-1.5 text-sm text-zinc-300">{moved}</p>}
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-400">
+          <span>{delay.created_by_name ?? 'Someone'}</span>
+          <span aria-hidden="true">·</span>
+          <Tooltip content={taskTimesTooltip(delay.created_at, delay.created_at)}>
+            <time dateTime={delay.created_at}>{timeAgo(delay.created_at)}</time>
+          </Tooltip>
+          {delay.task_id && delay.due_from && delay.due_to && (
+            <>
+              <span className="max-sm:hidden" aria-hidden="true">·</span>
+              <span className="max-sm:basis-full">{runDay(delay.due_from)} to {runDay(delay.due_to)}</span>
+            </>
+          )}
+          {task && <TaskLink task={task} onOpenTask={onOpenTask} />}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function TaskLink({ task, onOpenTask }: { task: Task; onOpenTask: (taskId: string) => void }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onOpenTask(task.id)}
+      className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full bg-white/[0.05] px-2 py-0.5 text-zinc-300 hover:bg-white/[0.08] hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+    >
+      <Link2 size={12} className="flex-shrink-0" aria-hidden="true" />
+      <span className="sr-only">Linked task: </span>
+      <span className="truncate">{task.title}</span>
+    </button>
   );
 }
 
@@ -322,17 +382,7 @@ function EntryItem({ entry, projectId, canLog, onOpenTask }: {
                   <span>Resolved{entry.resolved_by_name ? ` by ${entry.resolved_by_name}` : ''} {timeAgo(entry.resolved_at)}</span>
                 </>
               )}
-              {linked && (
-                <button
-                  type="button"
-                  onClick={() => onOpenTask(linked.id)}
-                  className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full bg-white/[0.05] px-2 py-0.5 text-zinc-300 hover:bg-white/[0.08] hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-                >
-                  <Link2 size={12} className="flex-shrink-0" aria-hidden="true" />
-                  <span className="sr-only">Linked task: </span>
-                  <span className="truncate">{linked.title}</span>
-                </button>
-              )}
+              {linked && <TaskLink task={linked} onOpenTask={onOpenTask} />}
             </div>
           </>
         )}

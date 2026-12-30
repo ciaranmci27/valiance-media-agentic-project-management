@@ -122,7 +122,7 @@ function Asking({ settings }: { settings: DelaySettings }) {
   const days = [...new Set([...DAYS, ...(after && after <= TELL_OWNER_MAX_DAYS ? [after] : [])])].sort((a, b) => a - b);
   return (
     <div className="space-y-4 px-5 pt-1">
-      <Toggle label="Ask for a reason" description="When a step of started work gets a later date. Dates changed in bulk can be explained after, in History." checked={settings.reason_required} onChange={(on) => save({ reason_required: on })} />
+      <Toggle label="Ask for a reason every time" description="Also when nothing else moves. Off: only when a date moves other tasks later." checked={settings.reason_required} onChange={(on) => save({ reason_required: on })} />
       <Toggle label="Ask for details too" description="Every reason needs a line on what happened." checked={settings.details_required} onChange={(on) => save({ details_required: on })} />
       <Select visibleLabel="Tell the owner when a late step gets no new date" value={after === null ? '' : String(after)} onChange={(value) => save({ tell_owner_after: value ? Number(value) : null })}
         options={[...days.map((n) => ({ value: String(n), label: `After ${n} working ${n === 1 ? 'day' : 'days'}` })), { value: '', label: 'Never' }]} />

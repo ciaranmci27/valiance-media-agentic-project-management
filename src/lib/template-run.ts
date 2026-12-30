@@ -775,10 +775,27 @@ export function lateBy(state: RunState, change: RunChange, plan: RunPlan, settle
     return from && to > from ? [{ task_id: step.task_id, from, to, days: workingDaysBetween(from, to, state.calendar) }] : [];
   }).sort((a, b) => b.days - a.days);
   if (own.length) return own[0];
-  const [from, to] = [plan.finish.from.date, plan.finish.to.date];
+  // The finish already counts dates that wait, so accepting them is late against the last date the steps still have.
+  const from = change.update_dates ? plannedEnd(state.steps, new Map(), (step) => step.place !== 'here') : plan.finish.from.date;
+  const to = plan.finish.to.date;
   if (from && to && to > from) return { task_id: null, from, to, days: workingDaysBetween(from, to, state.calendar) };
   const later = plan.moves.find((move) => move.from && move.to && move.to > move.from);
   return later ? { task_id: null, from: later.from!, to: later.to!, days: 0 } : null;
+}
+
+/**
+ * What a plan moves later besides the steps the change is about: somebody
+ * else has to wait, so someone has to say why.
+ */
+export function pushedLater(plan: Pick<RunPlan, 'moves'>, change: RunChange): StepMove[] {
+  const edited = new Set([...(change.steps ?? []).map((entry) => entry.step), ...(change.follow_again ?? []), ...(change.rules ?? []).map((entry) => entry.step)]);
+  return plan.moves.filter((move) => !edited.has(move.key) && !!move.from && !!move.to && move.to > move.from);
+}
+export const pushesOthers = (plan: Pick<RunPlan, 'moves'>, change: RunChange): boolean => pushedLater(plan, change).length > 0;
+
+/** Whether every date that waits to be moved later does so only because working days changed since the work was started: nobody is late. */
+export function onlyDaysChanged(state: RunState, startedWith: WorkingDays): boolean {
+  return !datesToUpdate({ ...state, calendar: startedWith }).some((move) => !!move.from && !!move.to && move.to > move.from);
 }
 
 /** Whether a plan does anything at all. */

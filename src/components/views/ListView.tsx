@@ -6,13 +6,14 @@ import { Task } from '@/lib/types';
 import { TaskRow, TaskRowDesktop, listGrid } from '@/components/tasks/TaskRow';
 import { SubtaskRow } from '@/components/tasks/SubtaskRow';
 import type { SubtaskMatch } from '@/components/tasks/TaskCard';
-import { LayoutGrid, ArrowUp, ArrowDown, ArrowUpDown, ChevronDown, Pencil, Plus } from 'lucide-react';
+import { LayoutGrid, ArrowUp, ArrowDown, ArrowUpDown, ChevronDown, Plus } from 'lucide-react';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { Checkbox } from '@/components/ui/inputs/Checkbox';
 import { IconButton } from '@/components/ui/IconButton';
 import { Button } from '@/components/ui/Button';
-import { sectionGroups, visibleInSection } from '@/lib/project-rows';
-import { projectSectionHref } from '@/components/project-sections/ProjectSectionsTab';
+import { byDueDate, doneFolded, doneToggledKey, sectionGroups, type SectionFacts } from '@/lib/project-rows';
+import { PROJECT_SECTION_LABEL, type ProjectSectionView } from '@/lib/project-sections';
+import { SectionGroupHeader } from '@/components/project-sections/SectionGroupHeader';
 
 type SortField = 'title' | 'priority' | 'due_date' | 'updated';
 type SortDir = 'asc' | 'desc';
@@ -34,9 +35,14 @@ interface ListViewProps {
   editable: (task: Task) => boolean;
   priorityColumn: boolean;
   updatedColumn: boolean;
+  /** Group by these sections, by due date, with each one's finished tasks folded.
+   * An empty map is one plain list: the tasks of a single section. */
   sections?: ReadonlyMap<string, string>;
+  sectionInfo?: ReadonlyMap<string, { section: ProjectSectionView; facts: SectionFacts }>;
   finishedSections: Set<string>;
-  projectId: string;
+  /** Finished sections with nothing left in them step aside until asked for. */
+  finishedAway?: { ids: ReadonlySet<string>; shown: boolean; toggle: () => void };
+  onNewSection?: () => void;
   selectVisible?: { all: boolean; busy: boolean; toggle: () => void };
   inline?: { key: string; form: React.ReactNode };
   onAdd?: (sectionId: string | null) => void;
@@ -65,7 +71,7 @@ interface ListDropIndicator {
 const SCROLL_EDGE_PX = 72;
 const SCROLL_MAX_STEP_PX = 16;
 
-export function ListView({ tasks, editable, sections, projectId, priorityColumn, updatedColumn, selectVisible, inline, onAdd, onEditSection, onMoveSection, finishedSections, collapsed, toggleGroup, matchingChildren, onViewTask, onDeleteTask, selectedIds, onToggleSelect, onStatusChange, onReorder, subtaskMatches }: ListViewProps) {
+export function ListView({ tasks, editable, sections, sectionInfo, finishedAway, onNewSection, priorityColumn, updatedColumn, selectVisible, inline, onAdd, onEditSection, onMoveSection, finishedSections, collapsed, toggleGroup, matchingChildren, onViewTask, onDeleteTask, selectedIds, onToggleSelect, onStatusChange, onReorder, subtaskMatches }: ListViewProps) {
   const [sortField, setSortField] = useState<SortField | null>(null);
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
@@ -79,6 +85,7 @@ export function ListView({ tasks, editable, sections, projectId, priorityColumn,
   // would land somewhere other than where the row was released; rows are
   // simply not draggable until the sort is cleared (third click on the
   // active header).
+  const plain = sections?.size === 0;
   const canDrag = sortField === null && (sections ? !!onMoveSection : Boolean(onReorder || onStatusChange));
 
   const handleSort = (field: SortField) => {
@@ -146,8 +153,8 @@ export function ListView({ tasks, editable, sections, projectId, priorityColumn,
   const sortedTasks = useMemo(() => {
     // Manual mode: the board's exact per-group order (sort_order), so the
     // two views tell the same story and drag indices mean the same thing.
-    // Section membership has its own order, unaffected by Board moves.
-    if (!sortField && sections) return [...tasks].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    // Inside a section, what is due first comes first.
+    if (!sortField && sections) return [...tasks].sort(byDueDate);
     if (!sortField) return [...tasks].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
     return [...tasks].sort((a, b) => {
       let cmp = 0;
@@ -174,10 +181,22 @@ export function ListView({ tasks, editable, sections, projectId, priorityColumn,
   }, [tasks, sortField, sortDir, sections]);
 
   const groups = sections ? sectionGroups(sortedTasks, sections)
-    .filter(g => !matchingChildren || g.tasks.length || g.key === inline?.key) : STATUS_GROUPS
+    // Work outside every section shows while there is some, or while a row could be dropped there.
+    .filter(g => plain || g.key === inline?.key || g.tasks.length > 0 || (g.key === 'none' ? !!draggedTaskId : !matchingChildren))
+    .filter(g => !finishedAway?.ids.has(g.key) || finishedAway.shown || !!matchingChildren) : STATUS_GROUPS
     .map(g => ({ ...g, tasks: sortedTasks.filter(t => t.status === g.key) }))
     // Backlog stays even when empty: its header is where a row is dropped to shelve it.
     .filter(g => g.tasks.length > 0 || g.key === 'backlog');
+
+  // Inside a section: what is open, then one line that opens what is finished.
+  const rowsOf = (group: { key: string; tasks: Task[] }): (Task | 'done')[] => {
+    if (!sections) return group.tasks;
+    const finished = group.tasks.filter(t => t.status === 'done');
+    const open = group.tasks.filter(t => t.status !== 'done');
+    // Filters show every match, so nothing found sits behind a fold.
+    if (!finished.length || matchingChildren && !collapsed.has('completed')) return [...open, ...finished];
+    return [...open, 'done', ...(doneFolded(group.key, collapsed) ? [] : finished)];
+  };
 
   const groupTasksOf = (group: string) =>
     groups.find(g => g.key === group)?.tasks ?? [];
@@ -306,7 +325,7 @@ export function ListView({ tasks, editable, sections, projectId, priorityColumn,
           <span className="text-[11px] font-semibold text-zinc-400 cursor-default">Assignees</span>
         </Tooltip>
         {priorityColumn && <SortHeader field="priority" hint="Sort by priority, urgent first">Priority</SortHeader>}
-        {updatedColumn && <div className="hidden xl:block">
+        {updatedColumn && <div className="hidden xl:flex">
           <SortHeader field="updated" hint="Sort by last activity on the task">Updated</SortHeader>
         </div>}
         <SortHeader field="due_date" hint="Sort by deadline, or by start if there’s no deadline. Undated tasks come last.">Dates</SortHeader>
@@ -336,6 +355,19 @@ export function ListView({ tasks, editable, sections, projectId, priorityColumn,
           {/* A quiet section label, not a boxed bar: no background and no
               border of its own, so the group reads as structure instead of
               competing with the rows for attention. */}
+          {!plain && sectionInfo?.has(group.key) ? (
+            <SectionGroupHeader
+              {...sectionInfo.get(group.key)!}
+              matching={matchingChildren ? group.tasks.length : null}
+              open={!collapsed.has(group.key)}
+              onToggle={() => toggleGroup(group.key)}
+              onEdit={onEditSection && (() => onEditSection(group.key))}
+              onAdd={onAdd && !finishedSections.has(group.key) ? () => {
+                if (collapsed.has(group.key)) toggleGroup(group.key);
+                onAdd(group.key);
+              } : undefined}
+            />
+          ) : !plain && (
           <div className="flex items-center gap-1 pr-2 border-b border-white/[0.08]">
           <button
             type="button"
@@ -349,37 +381,35 @@ export function ListView({ tasks, editable, sections, projectId, priorityColumn,
               aria-hidden="true"
             />
             {!sections && <span className={`w-2 h-2 rounded-full ${group.dot}`} aria-hidden="true" />}
-            <span className="flex min-w-0 flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:gap-2">
-            <GroupLabel as="span" className="max-w-full break-words">{group.label}</GroupLabel>
+            <span className="flex min-w-0 items-center gap-2">
+            <GroupLabel as="span" className="min-w-0 break-words">{group.label}</GroupLabel>
             <span className="shrink-0 text-xs text-zinc-500 tabular-nums">
-              {sections && !matchingChildren ? `${group.tasks.filter(t => t.status === 'done').length}/${group.tasks.length} done` :
-                matchingChildren && sections ? `${group.tasks.length} matching` : group.tasks.length}
+              {matchingChildren && sections ? `${group.tasks.length} matching` : group.tasks.length}
             </span>
             </span>
           </button>
-          {sections && group.key !== 'none' && (
-            <Button variant="ghost" size="sm" href={projectSectionHref(projectId, group.key)} aria-label={`Details for ${group.label}`}>Details</Button>
-          )}
-          {sections && onEditSection && group.key !== 'none' && (
-            <IconButton icon={<Pencil />} label={`Edit ${group.label}`} onClick={() => onEditSection(group.key)} />
-          )}
-          {sections && onAdd && !finishedSections.has(group.key) && (
+          {sections && onAdd && (
             <IconButton icon={<Plus />} label={`Add task to ${group.label}`} onClick={() => {
               if (collapsed.has(group.key)) toggleGroup(group.key);
-              onAdd(group.key === 'none' ? null : group.key);
+              onAdd(null);
             }} />
           )}
           </div>
+          )}
           {sections && inline?.key === group.key && inline.form}
-          {sections && finishedSections.has(group.key) && (
-            <p className="px-4 py-1 text-xs text-zinc-400">
-              {group.tasks.some(t => t.status !== 'done') ? 'Completed section with unfinished work' : 'Completed section'}
-            </p>
+          {sections && finishedSections.has(group.key) && group.tasks.some(t => t.status !== 'done') && (
+            <p className="px-4 py-2 text-xs text-amber-300">This {PROJECT_SECTION_LABEL.lower} is done but has unfinished work.</p>
           )}
 
           {!collapsed.has(group.key) && (
             <div className="divide-y divide-white/[0.04]">
-              {group.tasks.filter(t => !sections || visibleInSection(t, sections, collapsed)).map((task, rowIndex) => (
+              {rowsOf(group).map((task, rowIndex) => task === 'done' ? (
+                <button key="done" type="button" aria-expanded={!doneFolded(group.key, collapsed)} onClick={() => toggleGroup(doneToggledKey(group.key))}
+                  className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-xs font-medium text-zinc-400 transition-colors hover:bg-white/[0.03] hover:text-zinc-200 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500">
+                  <ChevronDown size={14} className={`text-zinc-500 transition-transform motion-reduce:transition-none ${doneFolded(group.key, collapsed) ? '-rotate-90' : ''}`} aria-hidden="true" />
+                  {group.tasks.filter(t => t.status === 'done').length} done
+                </button>
+              ) : (
                 <div key={task.id}>
                   {draggedTaskId
                     && dropIndicator?.group === group.key
@@ -428,6 +458,16 @@ export function ListView({ tasks, editable, sections, projectId, priorityColumn,
           )}
         </div>
       ))}
+      {!plain && !matchingChildren && (onNewSection || !!finishedAway?.ids.size) && (
+        <div className="flex flex-wrap items-center gap-1 px-2 py-1.5">
+          {onNewSection && <Button variant="ghost" size="sm" icon={<Plus size={14} aria-hidden="true" />} onClick={onNewSection}>New {PROJECT_SECTION_LABEL.lower}</Button>}
+          {!!finishedAway?.ids.size && (
+            <Button variant="ghost" size="sm" className="ml-auto" aria-expanded={finishedAway.shown} onClick={finishedAway.toggle}>
+              {finishedAway.shown ? 'Hide' : 'Show'} {finishedAway.ids.size} done {finishedAway.ids.size === 1 ? PROJECT_SECTION_LABEL.lower : PROJECT_SECTION_LABEL.lowerPlural}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

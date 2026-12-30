@@ -3,7 +3,6 @@
 import { useAuth } from '@/lib/auth-context';
 import { canOpenInbox, canReadClientEmail, hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { useCustomProjectTabs } from '@/lib/extensions/hooks';
-import { PROJECT_SECTION_LABEL } from '@/lib/project-sections';
 import { projectTabLayout, type ProjectCoreView, type ProjectTabLayoutTab, type ProjectView } from '@/lib/project-tabs';
 import type { Project } from '@/lib/types';
 
@@ -11,7 +10,6 @@ import type { Project } from '@/lib/types';
 export const PROJECT_VIEW_LABELS: Record<ProjectCoreView, string> = {
   overview: 'Overview',
   tasks: 'Tasks',
-  initiatives: PROJECT_SECTION_LABEL.plural,
   communication: 'Inbox',
   time: 'Time',
   files: 'Files',
@@ -50,8 +48,6 @@ export function useProjectViews(project: Project | undefined) {
   const canOpen: Record<ProjectCoreView, boolean> = {
     overview: true,
     tasks: true,
-    // Shown to anyone who can open the project; empty, it says what one is.
-    initiatives: true,
     communication: canReadInbox || canReadCommunications,
     // Shown whenever the viewer may use time, on or off for this project.
     time: !!project && canReadTime,

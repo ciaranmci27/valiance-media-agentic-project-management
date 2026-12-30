@@ -162,3 +162,46 @@ assert.equal(placeInProject({ initiative_id: 'north', parent_task_id: 'p' }, nam
 assert.equal(placeInProject({ initiative_id: null, parent_task_id: 'p' }, named, parents), 'Welcome page');
 assert.equal(placeInProject({ initiative_id: null, parent_task_id: null }, named, parents), '', 'A task in no section has no label');
 assert.equal(placeInProject({ initiative_id: 'in-trash', parent_task_id: 'hidden' }, named, parents), '');
+
+import { byDueDate, doneFolded, doneToggledKey, finishedAway, isFoldMemory, sectionFacts, sectionFolded } from '../src/lib/project-rows';
+
+{
+  const work = (id: string, over: Partial<Task> = {}): Task => ({
+    id, title: id, project_id: 'p', status: 'todo', created_at: '2026-01-0' + ((id.length % 9) + 1), assignee_ids: [], tags: [], initiative_id: 'spring', ...over,
+  } as unknown as Task);
+  // Inside a section, what is due first comes first. A start date stands in for a missing deadline. Undated work comes last.
+  const sorted = [work('none'), work('late', { due_date: '2026-03-09' }), work('soon', { due_date: '2026-03-01T00:00:00Z' }), work('starts', { start_date: '2026-03-04' })].sort(byDueDate);
+  assert.deepEqual(sorted.map(t => t.id), ['soon', 'starts', 'late', 'none']);
+
+  const spring = new Map([['spring', 'Spring'], ['autumn', 'Autumn'], ['empty', 'Empty']]);
+  const facts = sectionFacts([
+    work('a', { status: 'done', due_date: '2026-01-01' }), work('b', { due_date: '2026-03-02' }), work('c', { due_date: '2026-02-02' }),
+    work('shelved', { status: 'backlog', due_date: '2026-01-02' }), work('child', { parent_task_id: 'b', due_date: '2026-01-03' }),
+    work('d', { initiative_id: 'autumn', status: 'done', template_run_id: 'run' }), work('trashed', { initiative_id: 'gone' }),
+  ], spring);
+  const row = (id: string) => { const { next, ...rest } = facts.get(id)!; return { ...rest, next: next?.id ?? null }; };
+  assert.deepEqual(row('spring'), { done: 1, total: 4, next: 'c', fromTemplate: false });
+  assert.deepEqual(row('autumn'), { done: 1, total: 1, next: null, fromTemplate: true });
+  assert.deepEqual(row('empty'), { done: 0, total: 0, next: null, fromTemplate: false });
+
+  // Template work starts folded, a section made by hand open, a finished one folded. A person's own choice then holds.
+  assert.equal(sectionFolded('spring', facts.get('spring'), false, {}), false);
+  assert.equal(sectionFolded('autumn', facts.get('autumn'), false, {}), true);
+  assert.equal(sectionFolded('autumn', facts.get('autumn'), false, { autumn: false }), false);
+  assert.equal(sectionFolded('spring', facts.get('spring'), true, {}), true);
+  assert.equal(sectionFolded('spring', facts.get('spring'), false, { spring: true }), true);
+  assert.equal(isFoldMemory({ spring: true }), true);
+  assert.equal(isFoldMemory(['spring']) || isFoldMemory({ spring: 'yes' }) || isFoldMemory(null), false);
+
+  // A finished section steps aside only once nothing is left in it.
+  assert.equal(finishedAway('done', facts.get('autumn')), true);
+  assert.equal(finishedAway('done', facts.get('spring')), false);
+  assert.equal(finishedAway('active', facts.get('autumn')), false);
+
+  // One section's finished tasks open or fold on their own, whichever way the rest are.
+  assert.equal(doneFolded('spring', new Set(['completed'])), true);
+  assert.equal(doneFolded('spring', new Set(['completed', doneToggledKey('spring')])), false);
+  assert.equal(doneFolded('autumn', new Set(['completed', doneToggledKey('spring')])), true);
+  assert.equal(doneFolded('spring', new Set([doneToggledKey('spring')])), true);
+  console.log('Section order, facts, folding and memory passed');
+}

@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 
 type Params = { params: Promise<{ id: string; initiativeId: string }> };
 
-/** A section's log, newest first, 50 a page (filters kind, status). Answers { entries, meta }. */
+/** A section's log, newest first, 50 a page (filters kind, status; include_delays=true lists the delays of its work too). Answers { entries, meta }. */
 export async function GET(request: Request, { params }: Params) {
   return workspaceRoute(request, async ({ service, caller }) => {
     const { id, initiativeId } = await params;

@@ -215,7 +215,7 @@ table[`POST ${P}/projects/{id}/schedule`] = {
 table[`PUT ${P}/project-experience`] = {
   class: 5,
   does: 'change project defaults',
-  byBody: body => body?.scope === 'personal' ? { class: 2, does: 'save a personal project view' } : null,
+  byBody: body => body?.scope === 'personal' || body?.scope === 'member' ? { class: 2, does: 'save a personal project view' } : null,
 };
 // A chat message: a DM to a member is internal; into a channel, where
 // people outside the company may be, it is outward.

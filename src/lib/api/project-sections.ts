@@ -6,6 +6,7 @@ import {
 } from '@/lib/project-sections';
 import { keyDatesOf, mainKeyDate, type TemplateKeyDate } from '@/lib/task-templates';
 import type { ProjectSection, ProjectSectionEntry, ProjectSectionEntryKind, ProjectSectionEntryStatus } from '@/lib/types';
+import { logPage, type SectionLogRow } from '@/lib/section-log';
 import { restoreFromTrash } from '@/lib/supabase/trash';
 import { accessAllowsProject } from './access';
 import { callerChannel, callerHolds, type AgentCaller } from './agent-owners';
@@ -13,6 +14,7 @@ import { SCOPED_PINNED_LIMITS, missingScopeColumns } from './context-scopes';
 import { trashApiError, trashForApi } from './trash';
 import { ApiError, badRequest, forbidden, notFound } from './errors';
 import { readPage } from './pagination';
+import { sectionDelays } from './section-log';
 
 /**
  * Sections for the API (v1, MCP) and the session routes. Routes run on
@@ -560,6 +562,8 @@ export async function restoreProjectSection(service: SupabaseClient, caller: Age
 export interface EntryFilters {
   kind?: ProjectSectionEntryKind | null;
   status?: ProjectSectionEntryStatus | null;
+  /** The delays of the section's work among the entries, by time. Only when nothing is filtered: a delay is no kind anyone writes. */
+  include_delays?: boolean;
   offset: number;
   limit: number;
 }
@@ -569,7 +573,7 @@ export function entryFiltersFrom(searchParams: URLSearchParams): Omit<EntryFilte
   const status = searchParams.get('status');
   if (kind && !['update', 'decision', 'issue', 'note'].includes(kind)) throw unprocessable('kind is update, decision, issue or note', { reason: 'invalid_filter' });
   if (status && !['open', 'resolved'].includes(status)) throw unprocessable('status is open or resolved', { reason: 'invalid_filter' });
-  return { kind: (kind as ProjectSectionEntryKind | null) || null, status: (status as ProjectSectionEntryStatus | null) || null };
+  return { kind: (kind as ProjectSectionEntryKind | null) || null, status: (status as ProjectSectionEntryStatus | null) || null, include_delays: searchParams.get('include_delays') === 'true' };
 }
 
 /** A section's log, newest first, paged (50 a page by default). */
@@ -579,16 +583,20 @@ export async function listEntries(
   projectId: string,
   initiativeId: string,
   filters: EntryFilters,
-): Promise<{ rows: ProjectSectionEntryView[]; total: number }> {
+): Promise<{ rows: SectionLogRow[]; total: number }> {
   await loadProjectSectionRow(service, caller, projectId, initiativeId);
   requireLog(caller);
+  const delays = filters.include_delays && !filters.kind && !filters.status ? await sectionDelays(service, caller, projectId, initiativeId) : [];
+  // Each delay above pushes an entry down one place, so the page starts at most that many entries sooner.
+  const start = Math.max(0, filters.offset - delays.length);
   let query = service.from('initiative_entries').select(ENTRY_COLUMNS, { count: 'exact' }).eq('initiative_id', initiativeId).is('deleted_at', null);
   if (filters.kind) query = query.eq('kind', filters.kind);
   if (filters.status) query = query.eq('status', filters.status);
-  const { data, count, error } = await readPage(query.order('created_at', { ascending: false }).order('id'), filters);
+  const { data, count, error } = await readPage(query.order('created_at', { ascending: false }).order('id'), { offset: start, limit: filters.offset + filters.limit - start });
   if (error) fail(error);
-  const rows = (data ?? []) as Row[];
-  return { rows: await presentEntries(service, rows), total: count ?? rows.length };
+  const entries = await presentEntries(service, (data ?? []) as Row[]);
+  const total = count ?? entries.length;
+  return { rows: logPage(entries, start, total, delays, filters), total: total + delays.length };
 }
 
 /** A task an entry names must be live and in the section's project. */

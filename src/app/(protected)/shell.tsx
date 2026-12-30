@@ -20,6 +20,7 @@ import { WorkspaceNotices } from '@/components/layout/WorkspaceNotices';
 import { KeyboardShortcuts } from '@/components/layout/KeyboardShortcuts';
 import { AskHost } from '@/components/chat/AskPanel';
 import { RecordPeekHost } from '@/components/tasks/RecordPeekHost';
+import { DateQuestionsHost } from '@/components/delays/DateQuestionsHost';
 import { AskButton } from '@/components/chat/AskButton';
 import { ToastContainer } from '@/components/ui/Toast';
 import { PanelRoot } from '@/components/ui/panel-stack';
@@ -186,6 +187,8 @@ function StoreGate({ children }: { children: React.ReactNode }) {
           <AskHost />
           {/* The one task peek: a task opens over any page, beside the chat (RecordPeekHost). */}
           <RecordPeekHost />
+          {/* The one question a date asks: why other tasks have to move later. */}
+          <DateQuestionsHost />
           <AskButton />
         </>
       )}

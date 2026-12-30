@@ -21,7 +21,10 @@ export function DateChange({ from, to, late = false }: { from: string | null; to
   );
 }
 
-export function MoveList({ moves, past }: { moves: readonly TemplateRunMove[]; past?: ReadonlySet<string> }) {
+/** A move as a list shows it. What a refusal names has no start dates. */
+export type ShownMove = Pick<TemplateRunMove, 'task_id' | 'title' | 'from' | 'to'> & Partial<TemplateRunMove>;
+
+export function MoveList({ moves, past }: { moves: readonly ShownMove[]; past?: ReadonlySet<string> }) {
   return (
     <ul className={LIST}>
       {moves.map((move) => {
@@ -30,7 +33,7 @@ export function MoveList({ moves, past }: { moves: readonly TemplateRunMove[]; p
           <li key={move.task_id} className="px-3 py-2">
             <p className="break-words text-sm text-zinc-100">{move.title}</p>
             <p className="mt-0.5 text-xs">{startOnly && <span className="text-zinc-400">Starts </span>}
-              <DateChange from={startOnly ? move.start_from : move.from} to={startOnly ? move.start_to : move.to} late={past?.has(move.step)} /></p>
+              <DateChange from={(startOnly ? move.start_from : move.from) ?? null} to={(startOnly ? move.start_to : move.to) ?? null} late={!!move.step && past?.has(move.step)} /></p>
           </li>
         );
       })}

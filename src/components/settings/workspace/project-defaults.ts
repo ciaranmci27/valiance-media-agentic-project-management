@@ -26,7 +26,7 @@ export function describeStart(value: WorkspaceDefaults) {
     value.landing === 'overview' ? 'Overview first' : 'Tasks first',
     layout,
     value.scope === 'mine' ? 'My tasks' : 'Everyone, including unassigned',
-    value.pins ? 'Pins allowed' : 'Pins off',
+    value.pins ? 'Personal choices allowed' : 'Personal choices off',
   ].join(' · ');
 }
 
@@ -41,7 +41,7 @@ export function optionChanges(saved: WorkspaceDefaults, next: WorkspaceDefaults)
     showTags: next.showTags ? 'Card tags on' : 'Card tags off',
     showSection: next.showSection ? 'Card sections on' : 'Card sections off',
     foldDone: next.foldDone ? 'Fold completed tasks' : 'Show completed tasks',
-    pins: next.pins ? 'Pins allowed' : 'Pins off',
+    pins: next.pins ? 'Personal choices allowed' : 'Personal choices off',
     assignMe: next.assignMe ? 'Suggest creator' : 'No suggested assignee',
   };
   return (Object.keys(labels) as (keyof WorkspaceDefaults)[])

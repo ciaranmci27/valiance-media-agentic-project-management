@@ -171,10 +171,10 @@ async function main() {
   const written = await as('00000000-0000-0000-0000-0000000000b1', `UPDATE public.team_member_notifications SET is_read = true RETURNING is_read`);
   check('bridge: a member writes through the old name, into pm', written.length === 1 && (await q<{ is_read: boolean }>(bridged, `SELECT is_read FROM pm.team_member_notifications`))[0]?.is_read === true);
   // Known gap, for the moments of a deploy: a table that grants members some
-  // columns only (projects, project_time_entries) cannot be read by members
+  // columns only (projects, project_time_entries, plan_items) cannot be read by members
   // through a view, which names every column. The server (service role) can.
   const columnTables = await q<{ t: string }>(bridged, `SELECT DISTINCT c.relname t FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid WHERE c.relnamespace = 'pm'::regnamespace AND a.attacl IS NOT NULL ORDER BY 1`);
-  check('bridge: the known column-grant gap is only projects and project_time_entries', JSON.stringify(columnTables.map((r) => r.t)) === JSON.stringify(['project_time_entries', 'projects']), columnTables);
+  check('bridge: the known column-grant gap is only plan_items, projects and project_time_entries', JSON.stringify(columnTables.map((r) => r.t)) === JSON.stringify(['plan_items', 'project_time_entries', 'projects']), columnTables);
   await bridged.close();
 
   // 2. Installing 2.0 next to another app changes nothing of theirs.

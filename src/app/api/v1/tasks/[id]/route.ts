@@ -3,7 +3,7 @@ import { withApi } from '@/lib/api/middleware';
 import { currentActorVia } from '@/lib/api/request-context';
 import { success } from '@/lib/api/response';
 import { updateTaskSchema } from '@/lib/schemas';
-import { badRequest, forbidden, notFound } from '@/lib/api/errors';
+import { ApiError, badRequest, forbidden, notFound } from '@/lib/api/errors';
 import { patchTask } from '@/lib/supabase/queries';
 import { logAudit } from '@/lib/api/audit';
 import { trashForApi } from '@/lib/api/trash';
@@ -11,8 +11,10 @@ import { accessAllows, accessAllowsProject } from '@/lib/api/access';
 import { assertAssigneesCanOpenProject, assertBlockersInProject, assertGoalInProject } from '@/lib/api/task-guards';
 import { loadParentTask, setTaskParentAs, subtaskRuleError } from '@/lib/api/subtasks';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { withDelayNotes } from '@/lib/api/task-delays';
-import { settleTemplateStep } from '@/lib/api/template-runs';
+import { checkEditDelay, keepEditDelay, reportTaskDelay, withDelayNotes } from '@/lib/api/task-delays';
+import { checkStepDate, settleTemplateStep } from '@/lib/api/template-runs';
+import type { DelayInput } from '@/lib/task-delays';
+import type { AgentCaller } from '@/lib/api/agent-owners';
 import { applyClosePolicy, commentSentToReview, loadMemberRules, sentToReviewNote } from '@/lib/api/agent-rules';
 import { readTaskInFull } from '@/lib/api/task-read';
 import { finishTaskMove, lostAccessError, movingIds, planTaskMove, prepareTaskMove, resolveLostAccess, type LostAccessChoice } from '@/lib/api/task-move';
@@ -29,6 +31,26 @@ async function currentAssigneeIds(supabase: SupabaseClient, taskId: string): Pro
   return (data || []).map((row: { member_id: string }) => row.member_id);
 }
 
+/** Keeps the reason sent with an edit nothing else moved with. Finished on time, there is nothing to keep. */
+async function keepReason(supabase: SupabaseClient, caller: AgentCaller, before: { id: string; project_id: string; due_date: string | null; template_run_id?: string | null }, after: { status?: unknown; due_date?: unknown }, delay: DelayInput, via: 'api' | 'mcp'): Promise<void> {
+  if (after.status === 'done') {
+    await reportTaskDelay(supabase, caller, before.id, delay, via).catch((error) => {
+      if (!(error instanceof ApiError) || (error.details as { reason?: string } | undefined)?.reason !== 'nothing_later') throw error;
+    });
+  } else if (before.due_date && typeof after.due_date === 'string' && after.due_date > before.due_date) {
+    await keepEditDelay(supabase, caller, before, delay, before.due_date.slice(0, 10), after.due_date.slice(0, 10), via);
+  }
+}
+
+/** The task is saved by now, so sending the same change again would not bring its reason. */
+function savedWithoutReason(error: unknown, id: string): ApiError {
+  console.error('[tasks] a saved change could not move the later dates', error);
+  const known = error instanceof ApiError ? error : new ApiError(500, 'INTERNAL_ERROR', 'The later dates could not be moved.');
+  return new ApiError(known.statusCode, known.code, `The task was saved, but its reason was not. ${known.message}`, {
+    ...(known.details as object | undefined), task_saved: true, hint: `Send the reason with POST /api/v1/tasks/${id}/delays (MCP report_task_delay). The later dates wait until then.`,
+  });
+}
+
 export const GET = withApi(async ({ supabase, params, access, scopes, teamMemberId }) => {
   const task = await readTaskInFull(supabase, params.id, {
     agentsOn: isModuleEnabled(access, 'agents'),
@@ -41,7 +63,7 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
   const id = (params as any).id;
   const { data: before } = await supabase.from('tasks').select('*').eq('id', id).is('deleted_at', null).maybeSingle();
   if (!before) throw notFound('Task');
-  const { assignee_ids, acceptance_criteria, blocked_by_ids, parent_task_id, lost_access, ...updates } = body as any;
+  const { assignee_ids, acceptance_criteria, blocked_by_ids, parent_task_id, lost_access, delay, ...updates } = body as any;
   const canManageAll = scopes.includes('tasks.manage_all') && accessAllows(access, 'tasks.manage_all', 'api');
   // Check the combined dates before a move or parent change has side effects.
   const start = updates.start_date === undefined ? before.start_date : updates.start_date;
@@ -57,6 +79,13 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
   const member = updates.status === 'done' && access.role === 'agent' ? await loadMemberRules(supabase, teamMemberId) : null;
   const close = member ? applyClosePolicy(member, updates.status, before.status) : { status: updates.status, sentToReview: false };
   if (close.sentToReview) updates.status = close.status;
+  const caller = { memberId: teamMemberId, access, scopes };
+  const finished = (updates.status ?? before.status) === 'done';
+  const redated = updates.due_date !== undefined && updates.due_date !== before.due_date;
+  if (delay && !finished && !redated && !close.sentToReview) throw badRequest('delay says why a task is late: send it with a later due_date, or with status done.');
+  // Refused before anything is saved or moved: a later date that moves other steps later, without a reason.
+  if (redated && !finished) await checkStepDate(supabase, caller, before, updates.due_date, delay);
+  else if (delay) await checkEditDelay(supabase, caller, before, delay, true);
   const parentChange = parent_task_id !== undefined && parent_task_id !== before.parent_task_id;
   if (parentChange && updates.project_id !== undefined && updates.project_id !== before.project_id) {
     throw badRequest("Send parent_task_id or project_id, not both: a subtask takes its parent task's project");
@@ -202,11 +231,16 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
     await finishTaskMove(mover, [id, ...moveSubtasks], targetProjectId);
     if (moved.removed.length || moved.added.length) data = { ...data, removed: moved.removed, added_to_project: moved.added };
   }
-  // A step of work started from a template: what follows it moves with it.
+  // A step of work started from a template: what follows it moves with it, later only with a reason.
+  const via = currentActorVia() === 'mcp' ? 'mcp' : 'api';
+  let explained = false;
   if (!isMove && ['status', 'due_date', 'finished_on'].some((field) => updates[field] !== undefined && updates[field] !== before[field])) {
-    const settled = await settleTemplateStep(supabase, { memberId: teamMemberId, access, scopes }, { id, template_run_id: before.template_run_id }, currentActorVia() === 'mcp' ? 'mcp' : 'api');
+    const settled = await settleTemplateStep(supabase, caller, { id, template_run_id: before.template_run_id }, via, { delay, tell: true })
+      .catch((error) => { throw delay ? savedWithoutReason(error, id) : error; });
     if (settled) data = { ...data, template_change: settled };
+    explained = !!settled?.explained;
   }
+  if (delay && !explained) await keepReason(supabase, caller, before, data, delay, via);
   if (close.sentToReview && member) {
     await commentSentToReview(supabase, id, member);
     data = { ...data, sent_to_review: true, note: sentToReviewNote(member) };

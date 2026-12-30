@@ -494,13 +494,13 @@ async function main() {
     const iniId = (await one<Loose>('SELECT initiative_id FROM pm.task_template_runs WHERE id = $1', [runId])).initiative_id;
     const iniBefore = await one<Loose>('SELECT start_date::text, target_date::text FROM pm.initiatives WHERE id = $1', [iniId]);
     const preview = await reflowTemplateRun(service, owner, runId, { key_dates: { start: '2027-01-06' }, dry_run: true } as Loose);
-    const moved = await reflowTemplateRun(service, owner, runId, { key_dates: { start: '2027-01-06' } } as Loose);
+    const moved = await reflowTemplateRun(service, owner, runId, { key_dates: { start: '2027-01-06' }, delay: { details: 'The supplier needs more time' } } as Loose);
     const iniAfter = await one<Loose>('SELECT start_date::text, target_date::text FROM pm.initiatives WHERE id = $1', [iniId]);
     check('change dates: the initiative\'s start follows the earliest key date (said in the dry run and done); its target stays on the main one', iniBefore.start_date === '2027-01-04'
       && iniBefore.target_date === '2027-01-15' && iniAfter.target_date === '2027-01-15'
       && preview.initiative?.start_follows === true && preview.initiative.start_to === '2027-01-06'
       && moved.initiative?.start_follows === true && iniAfter.start_date === '2027-01-06', { iniBefore, preview: preview.initiative, moved: moved.initiative, iniAfter });
-    const golive = await reflowTemplateRun(service, owner, runId, { key_dates: { golive: '2027-01-29' } } as Loose);
+    const golive = await reflowTemplateRun(service, owner, runId, { key_dates: { golive: '2027-01-29' }, delay: { details: 'The supplier needs more time' } } as Loose);
     const iniGolive = await one<Loose>('SELECT start_date::text, target_date::text FROM pm.initiatives WHERE id = $1', [iniId]);
     check('change dates: moving the main key date moves the target; the start stays', golive.initiative?.follows === true && iniGolive.target_date === '2027-01-29'
       && iniGolive.start_date === '2027-01-06', { golive: golive.initiative, iniGolive });

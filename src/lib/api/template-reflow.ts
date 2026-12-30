@@ -7,11 +7,13 @@ import {
   assignTemplateKeys, hasDateRules, isCalendarDate, keyDatesOf, mainKeyDate, planRun, plannedDateIssues, runDatesOf, reflowDateWarnings, reflowStep, sectionMove, stepDatesByKey, templateIssue, type TemplateDateWarning,
   type ReflowTemplateRunInput, type TemplateIssue, type TemplateKeyDate, type TemplateTask,
 } from '@/lib/task-templates';
-import { changeRun, runDates, type RunState, type RunStepDates } from '@/lib/template-run';
+import { changeRun, runDates, workingDaysBetween, type RunState, type RunStepDates } from '@/lib/template-run';
 import { MONDAY_TO_FRIDAY } from '@/lib/work-calendar';
 import { accessAllows, accessAllowsProject, resolveMemberAccess } from './access';
 import { callerChannel, callerHolds, type AgentCaller } from './agent-owners';
+import { currentActorVia } from './request-context';
 import { assertProjectWritable } from './request-gate';
+import { delayOfChange, writeDelay } from './task-delays';
 import { ApiError, forbidden, notFound } from './errors';
 import { canRunTemplates, missingTemplatesSchema, runnerToday, templateErrors } from './task-templates';
 
@@ -44,6 +46,8 @@ import { canRunTemplates, missingTemplatesSchema, runnerToday, templateErrors } 
  *   key date, its start the earliest key date, each only while it still is
  *   the old date. While the section is in Trash nothing moves (409
  *   initiative_in_trash, a dry run too): restore it first.
+ * - Moving other people's tasks later needs a reason (delay): asked without,
+ *   it is refused (422 reason_required) and nothing moves.
  * - A warning names every new date (a key date or a task's due date) that
  *   lands before today in the caller's time zone.
  * - Writing (pm.reflow_task_template_run) is one transaction: the moved tasks
@@ -193,7 +197,7 @@ export async function reflowTemplateRun(service: SupabaseClient, caller: AgentCa
     });
   }
   const { data: runRow, error: runError } = await service.from('task_template_runs')
-    .select(await liveColumns(service, 'id, template_id, snapshot, project_id, start_date, key_dates, original_key_dates, inputs, initiative_id')).eq('id', runId).maybeSingle();
+    .select(await liveColumns(service, 'id, template_id, snapshot, project_id, start_date, key_dates, original_key_dates, inputs, role_members, initiative_id')).eq('id', runId).maybeSingle();
   if (runError) {
     if (missingTemplatesSchema(runError)) throw reflowMigrationPending();
     throw runError;
@@ -443,6 +447,13 @@ export async function reflowTemplateRun(service: SupabaseClient, caller: AgentCa
   assertProjectWritable(run.project_id);
   const datesChange = Object.keys(input.key_dates).some((key) => input.key_dates[key] !== from[key]);
   if (!datesChange && moves.length === 0) return result;
+  const pushed = moved.filter((task) => !!task.from && !!task.to && task.to > task.from && !include.has(task.task_id));
+  // A delay belongs to a task or to a change in the history, which this older way does not write: the last task it moves carries it.
+  const last = [...pushed].sort((a, b) => b.to!.localeCompare(a.to!))[0];
+  const { row: delay } = await delayOfChange(service, input.delay, last ? { task_id: last.task_id, from: last.from!, to: last.to!, days: workingDaysBetween(last.from!, last.to!, dates.calendar ?? MONDAY_TO_FRIDAY) } : null, {
+    roles: Array.isArray(run.snapshot?.roles) ? run.snapshot.roles : [], roleMembers: objectOf(run.role_members) as Record<string, string | null>, must: true, pushes: pushed.length > 0,
+    shown: { late: null, hidden: 0, moves: pushed.map(({ task_id, title, from: was, to: now }) => ({ task_id, title, from: was, to: now })) },
+  });
   const { data, error } = await service.rpc('reflow_task_template_run', {
     p_run_id: run.id,
     p_expected: run.key_dates ?? {},
@@ -466,6 +477,7 @@ export async function reflowTemplateRun(service: SupabaseClient, caller: AgentCa
     if (missingTemplatesSchema(error)) throw reflowMigrationPending();
     throw error;
   }
+  if (delay) await writeDelay(service, caller, { ...delay, run_id: run.id, via: currentActorVia() });
   const answer = (data ?? {}) as { moved?: string[]; initiative_moved?: boolean; initiative_start_moved?: boolean };
   const done = new Set(answer.moved ?? []);
   // A task changed by hand between the read and the write stays where it is.

@@ -6,7 +6,7 @@ import type { ChangeTemplateRunInput } from '@/lib/template-run-view';
 import { DateInput } from '@/components/ui/inputs/DateInput';
 import { NumberInput } from '@/components/ui/inputs/NumberInput';
 import { Checkbox } from '@/components/ui/inputs/Checkbox';
-import { DelayFields, useDelayForm } from '@/components/delays/DelayFields';
+import { DelayFields, useChangeReason } from '@/components/delays/DelayFields';
 import { RunEffects } from './RunEffects';
 import { RunFormPanel } from './RunFormPanel';
 import { count, takenEarlier, whyToUpdate } from './run-words';
@@ -44,14 +44,12 @@ export function RunDatesPanel({ loaded, update = false, reload, onClose }: { loa
   const conflicts = !!input?.key_dates && !!preview.result?.date_warnings.some((warning) => !warning.existing);
 
   const taken = updating || !preview.result ? 0 : takenEarlier(run, preview.result.moved);
-  const late = !!preview.result?.late;
-  const why = useDelayForm({ on: late });
-  const [told, setTold] = useState(false);
+  const why = useChangeReason(preview.result);
 
   const submit = async () => {
     if (!input || !preview.result) return;
-    if (late && why.missing) { setTold(true); return; }
-    if (await save({ ...input, ...(late && why.input ? { delay: why.input } : {}), expected_revision: run.revision }, input.key_dates || input.inputs ? 'New dates saved' : 'Dates updated')) onClose();
+    if (!why.ready()) return;
+    if (await save({ ...input, ...why.delay, expected_revision: run.revision }, input.key_dates || input.inputs ? 'New dates saved' : 'Dates updated')) onClose();
   };
   return (
     <RunFormPanel id="run-dates-title" title="Change dates" detail={run.name} dirty={!!input && !(update && !input.key_dates && !input.inputs && !following.size)} busy={busy}
@@ -72,10 +70,10 @@ export function RunDatesPanel({ loaded, update = false, reload, onClose }: { loa
         <Checkbox checked={updating} disabled={busy} onChange={setUpdating} label={`Update ${count(outOfDate, 'date')} that ${outOfDate === 1 ? 'is' : 'are'} out of date`}
           description={whyToUpdate(run)} />
       )}
-      {late && (
+      {why.asks && (
         <section aria-labelledby="run-dates-why">
           <h3 id="run-dates-why" className="mb-3 text-sm font-semibold text-white">Why is it later?</h3>
-          <DelayFields form={why} run={run} disabled={busy} told={told} />
+          <DelayFields form={why.form} run={run} disabled={busy} told={why.told} />
         </section>
       )}
       <section aria-labelledby="run-dates-what">

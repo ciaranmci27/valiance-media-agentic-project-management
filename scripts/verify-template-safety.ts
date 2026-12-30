@@ -36,7 +36,12 @@ async function main() {
     if (answer.status !== 201) console.log(`  run answered ${answer.status}`, JSON.stringify(answer.body).slice(0, 400));
     return answer;
   };
-  const change = (runId: string, body: Loose) => session(reflow.POST, 'POST', `/api/workspace/task-templates/runs/${runId}/reflow`, { runId }, body);
+  // Moving tasks later needs a reason (verify-task-delays): said here whenever it is asked for.
+  const saying = async <A,>(send: (body: Loose) => Promise<A>, body: Loose): Promise<A> => {
+    const answer = await send(body);
+    return reasonOf(answer as never) === 'reason_required' ? send({ ...body, delay: { details: 'The supplier needs more time' } }) : answer;
+  };
+  const change = (runId: string, body: Loose) => saying((sent) => session(reflow.POST, 'POST', `/api/workspace/task-templates/runs/${runId}/reflow`, { runId }, sent), body);
   const patch = (template: string, body: Loose) => session(one.PATCH, 'PATCH', `/api/workspace/task-templates/${template}`, { id: template }, body);
 
   // ══ Changing a run's dates ═════════════════════════════════════════════
@@ -111,7 +116,7 @@ async function main() {
   check('dates: the refusal names the steps and who can', nina.body?.error?.details?.steps?.length === 2 && nina.body.error.details.can_edit_all?.some((m: Loose) => m.name === 'Olivia'), nina.body?.error);
   await w.grant(p.nina, ['tasks.create', 'tasks.read', 'tasks.manage_assigned', 'projects.read'], 'api');
   const ninaKey = await w.key(p.nina, ['tasks.create', 'tasks.read', 'tasks.manage_assigned', 'projects.read']);
-  const v1Change = (body: Loose) => w.v1(v1Reflow.POST, 'POST', `/api/v1/task-templates/runs/${sharedRun}/reflow`, { runId: sharedRun }, ninaKey, body);
+  const v1Change = (body: Loose) => saying((sent) => w.v1(v1Reflow.POST, 'POST', `/api/v1/task-templates/runs/${sharedRun}/reflow`, { runId: sharedRun }, ninaKey, sent), body);
   check('dates (v1): refused the same way', (await v1Change({ key_dates: { launch: '2031-06-12' } })).status === 403);
   const partial = await v1Change({ key_dates: { launch: '2031-06-12' }, allow_partial: true });
   steps = await w.stepsOf(sharedRun);
@@ -156,7 +161,7 @@ async function main() {
     { key: 'sweep', title: 'Sweep', role: 'art', anchor: 'launch', due_in_days: 0 },
   ] });
   const doorsRun = (await runPlan(starts, { key_dates: { launch: '2031-06-02' } })).body?.data?.run?.id;
-  await w.v1(v1Reflow.POST, 'POST', `/api/v1/task-templates/runs/${doorsRun}/reflow`, { runId: doorsRun }, ninaKey, { key_dates: { launch: '2031-06-12' }, allow_partial: true });
+  await w.v1(v1Reflow.POST, 'POST', `/api/v1/task-templates/runs/${doorsRun}/reflow`, { runId: doorsRun }, ninaKey, { key_dates: { launch: '2031-06-12' }, allow_partial: true, delay: { details: 'The supplier needs more time' } });
   steps = await w.stepsOf(doorsRun);
   check('dates: a partial move leaves what the caller may not edit', steps.words.due_date === '2031-06-07' && steps.doors.start_date === '2031-06-01' && steps.sweep.due_date === '2031-06-02', [steps.words.due_date, steps.doors.start_date, steps.sweep.due_date]);
   const catchUp = await change(doorsRun, { key_dates: { launch: '2031-06-12' } });

@@ -41,8 +41,8 @@ import { previewText } from '@/lib/link-text';
  * header floating over dead space.
  */
 export function listGrid(priority: boolean, updated: boolean) {
-  const regular = priority ? 'grid-cols-[16px_minmax(0,1fr)_80px_88px_92px_32px]' : 'grid-cols-[16px_minmax(0,1fr)_80px_92px_32px]';
-  const wide = priority ? 'xl:grid-cols-[16px_minmax(0,1fr)_80px_88px_84px_92px_32px]' : 'xl:grid-cols-[16px_minmax(0,1fr)_80px_84px_92px_32px]';
+  const regular = priority ? 'grid-cols-[16px_minmax(0,1fr)_80px_88px_112px_32px]' : 'grid-cols-[16px_minmax(0,1fr)_80px_112px_32px]';
+  const wide = priority ? 'xl:grid-cols-[16px_minmax(0,1fr)_80px_88px_84px_112px_32px]' : 'xl:grid-cols-[16px_minmax(0,1fr)_80px_84px_112px_32px]';
   return `items-center gap-x-4 px-4 ${regular} ${updated ? wide : ''}`;
 }
 

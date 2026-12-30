@@ -4,7 +4,7 @@ import { calendarDateLabel, keyDatesOf, mainKeyDate, TEMPLATE_TASKS_MAX, type Te
 import { dueText, partsOf } from './template-due';
 import { dateSource, stepSource } from './template-editor';
 import { dateRuleSchema, type DateLimit, type DateRule, type DayOff, type InputUnit } from './template-dates';
-import { changeRun, datesToUpdate, finishOf, isHandSet, lateBy, runDates, workingDaysBetween, type RunChange, type RunPlan, type RunState, type StepMove } from './template-run';
+import { changeRun, datesToUpdate, finishOf, isHandSet, lateBy, pushesOthers, runDates, workingDaysBetween, type RunChange, type RunPlan, type RunState, type StepMove } from './template-run';
 import { delayInputSchema, type LateBy, type TaskDelay } from './task-delays';
 import { sameDays } from './working-days';
 
@@ -45,7 +45,13 @@ export const changeTemplateRunSchema = z.object({
   /** false: nobody is told. Needs tasks.manage_all. */
   notify: z.boolean().optional(),
 }).strict();
-export const settleTemplateStepSchema = z.object({ task_id: z.string().regex(UUID, 'task_id must be a UUID') }).strict();
+export const settleTemplateStepSchema = z.object({
+  task_id: z.string().regex(UUID, 'task_id must be a UUID'),
+  /** The due date it had before, when that is what changed: tells later from earlier. */
+  due_from: calendarDate.nullable().optional(),
+  /** The person said "Not now": whoever answers for the work is told that dates wait. */
+  tell_owner: z.boolean().optional(),
+}).strict();
 export type ChangeTemplateRunInput = z.infer<typeof changeTemplateRunSchema>;
 
 export interface TemplateRunStepView {
@@ -102,6 +108,8 @@ export interface TemplateRunView {
   dates_to_update: TemplateRunMove[];
   /** Working days changed since it started, which can be why. */
   calendar_changed: boolean;
+  /** Accepting dates_to_update needs a delay: some move later, and not only because working days changed. */
+  update_needs_reason: boolean;
   /** What the reader may do. dates: move its key dates and lead times. steps: give these a date or a finish. */
   can: { change: boolean; dates: boolean; accept: boolean; steps: string[] };
 }
@@ -145,6 +153,8 @@ export interface RunFacts {
   /** Unfinished tasks each task waits on, by task id. */
   waits_on: ReadonlyMap<string, string[]>;
   calendar_changed: boolean;
+  /** Nothing waits but what changed working days moved (onlyDaysChanged). */
+  only_days_changed: boolean;
 }
 
 export interface RunReader {
@@ -210,6 +220,7 @@ export function runView(state: RunState, facts: RunFacts, reader: RunReader): Te
   });
   // Someone who sees part of it learns the people of that part only.
   const shown = reader.sees && new Set(steps.map((step) => step.role));
+  const toUpdate = datesToUpdate(state, dates).filter((move) => sees(move.key));
   return {
     id: facts.id, name: facts.name, template: facts.template, project_id: facts.project_id, project_name: facts.project_name, section: facts.section, owner: facts.owner,
     run_by: facts.run_by, created_at: facts.created_at, revision: facts.revision,
@@ -223,11 +234,23 @@ export function runView(state: RunState, facts: RunFacts, reader: RunReader): Te
     },
     steps,
     hidden_steps: state.steps.filter((entry) => items.has(entry.key) && !sees(entry.key)).length,
-    dates_to_update: datesToUpdate(state, dates).filter((move) => sees(move.key)).map((move) => moveView(state, move)),
+    dates_to_update: toUpdate.map((move) => moveView(state, move)),
     calendar_changed: facts.calendar_changed,
+    update_needs_reason: !facts.only_days_changed && toUpdate.some(movesLater),
     can: { change: reader.change, dates: reader.dates, accept: reader.accept, steps: [...reader.own] },
   };
 }
+
+export const movesLater = (move: { from: string | null; to: string | null }): boolean => !!move.from && !!move.to && move.to > move.from;
+
+/** Whether a change needs a reason because others move later. onlyDays: what waits, waits only because working days changed (onlyDaysChanged). */
+export function needsReason(change: RunChange, plan: RunPlan, onlyDays: boolean): boolean {
+  if (onlyDays && acceptsOnly(change)) return false;
+  return pushesOthers(plan, change);
+}
+/** A change that only accepts the dates that wait. */
+export const acceptsOnly = (change: RunChange): boolean => !!change.update_dates && !change.steps?.length && !change.follow_again?.length && !change.rules?.length
+  && ![change.key_dates, change.inputs, change.roles].some((part) => Object.keys(part ?? {}).length);
 
 /** Whether the working days a run started with are not the ones it goes by now. Runs from before did not keep them. */
 export const calendarChanged = (started: unknown, now: RunState['calendar']) => !!started && typeof started === 'object' && !sameDays(started as RunState['calendar'], now);
@@ -296,6 +319,8 @@ export interface TemplateRunChangeResult {
   /** The step it makes later and by how many working days, or the whole plan (task_id null). Null: nothing gets later. */
   late: LateBy | null;
   dates_to_update: TemplateRunMove[];
+  /** It needs a delay before it is saved: it moves other steps later, or the workspace asks every time. */
+  needs_reason: boolean;
   /** Steps it moves that the caller may not see. */
   hidden: number;
   warnings: RunPlan['warnings'];
@@ -303,7 +328,7 @@ export interface TemplateRunChangeResult {
 }
 
 /** What a change does, for whoever asked: without the steps they may not see. */
-export function changeResult(run: { id: string; revision: string; state: RunState; reader: Pick<RunReader, 'sees' | 'late'> }, plan: RunPlan, summary: string, dryRun: boolean, late: LateBy | null): TemplateRunChangeResult {
+export function changeResult(run: { id: string; revision: string; state: RunState; reader: Pick<RunReader, 'sees' | 'late'> }, plan: RunPlan, summary: string, dryRun: boolean, late: LateBy | null, needsWhy: boolean): TemplateRunChangeResult {
   const { state, reader } = run;
   const sees = (key: string) => !reader.sees || reader.sees.has(key);
   const at = new Map(state.steps.map((step) => [step.key, step]));
@@ -323,6 +348,7 @@ export function changeResult(run: { id: string; revision: string; state: RunStat
     finish: { original: reader.late ? plan.finish.original : null, from: plan.finish.from.date, to: plan.finish.to.date, open: plan.finish.to.open },
     late: !late || reader.late ? late : late.task_id && [...at.values()].some((step) => step.task_id === late.task_id && sees(step.key)) ? late : null,
     dates_to_update: plan.due.filter((move) => sees(move.key)).map((move) => moveView(state, move)),
+    needs_reason: needsWhy,
     hidden: [...plan.moves, ...plan.waiting].filter((move) => !sees(move.key)).length,
     warnings: plan.warnings.filter((warning) => sees(warning.step)),
     // Each names other steps, so only someone who sees them all is told.
@@ -352,9 +378,9 @@ export const changeDirection = (may: { accept: boolean; dates: boolean }, change
  * What a change would do, worked out where the run is shown: the same sum the
  * server does when it is sent. problem: why it would be refused.
  */
-export function previewChange(run: Pick<TemplateRunView, 'id' | 'revision' | 'owner' | 'can'>, state: RunState, input: ChangeTemplateRunInput, today: string): { result: TemplateRunChangeResult; problem: RunPlan['problems'][number] | null; plan: RunPlan } {
+export function previewChange(run: Pick<TemplateRunView, 'id' | 'revision' | 'owner' | 'can' | 'update_needs_reason'>, state: RunState, input: ChangeTemplateRunInput, today: string): { result: TemplateRunChangeResult; problem: RunPlan['problems'][number] | null; plan: RunPlan } {
   const byTask = new Map(state.steps.map((entry) => [entry.task_id, entry.key]));
   const change = asRunChange(input, (ref) => byTask.get(ref) ?? ref);
   const plan = changeRun(state, change, { today, owner: run.owner?.kind === 'member' ? run.owner.id : null, direction: changeDirection(run.can, change, false) });
-  return { plan, problem: plan.problems[0] ?? null, result: changeResult({ id: run.id, revision: run.revision, state, reader: { sees: null, late: true } }, plan, '', true, lateBy(state, change, plan)) };
+  return { plan, problem: plan.problems[0] ?? null, result: changeResult({ id: run.id, revision: run.revision, state, reader: { sees: null, late: true } }, plan, '', true, lateBy(state, change, plan), needsReason(change, plan, !run.update_needs_reason)) };
 }

@@ -23,6 +23,8 @@ import { Bone, Skeleton, useKeptViews } from '@/components/projects/TabLayout';
 import { Tabs, tabId, tabPanelId } from '@/components/ui/Tabs';
 import { Card } from '@/components/ui/Card';
 import { ProjectTaskViews } from '@/components/projects/ProjectTaskViews';
+import { useProjectExperience, useRememberedView } from '@/components/projects/useProjectExperience';
+import { emptyExperience, resolveExperience } from '@/lib/project-experience';
 import { ContextBrief } from '@/components/projects/BriefTab';
 import { ProjectSectionPanel } from '@/components/project-sections/ProjectSectionPanel';
 import { ProjectSectionLog } from '@/components/project-sections/ProjectSectionLog';
@@ -65,9 +67,15 @@ export default function ProjectSectionPage() {
   useEffect(() => { setFilters(defaultFilters); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const project = getProject(projectId);
+  // The same view as the project's own Tasks tab, always with everyone's work.
+  const preferences = useProjectExperience(project ? projectId : null);
+  const created = project?.created_at ?? '';
+  const start = resolveExperience(preferences.data ?? emptyExperience(), created);
+  const remember = useRememberedView(projectId, created);
+  const viewReady = !!preferences.data || preferences.failed;
   const detail = read.data;
   const section = detail?.initiative;
-  const backHref = `/projects/${encodeURIComponent(projectId)}?tab=initiatives`;
+  const backHref = `/projects/${encodeURIComponent(projectId)}?tab=tasks`;
 
   // A task opens over the page (the shell's peek).
   const { openTask } = useTaskUrlParam();
@@ -101,7 +109,7 @@ export default function ProjectSectionPage() {
     ? { role: 'tabpanel' as const, id: tabPanelId('initiative', key), 'aria-labelledby': tabId('initiative', key) }
     : {});
 
-  const back = <HeaderBack href={backHref}>{project ? `${project.name}, ${PROJECT_SECTION_LABEL.plural}` : PROJECT_SECTION_LABEL.plural}</HeaderBack>;
+  const back = <HeaderBack href={backHref}>{project ? project.name : 'Project'}</HeaderBack>;
 
   if (!detail) {
     return (
@@ -140,7 +148,7 @@ export default function ProjectSectionPage() {
   const overdue = !!live.target_date && live.status !== 'done' && isDateOverdue(live.target_date);
   const openIssues = live.open_issue_count;
 
-  // Acts at once: the Sections tab it lands on offers Undo in place.
+  // Acts at once: the Tasks tab it lands on offers Undo in place.
   const doTrash = async () => {
     try {
       await trashProjectSection(projectId, live.id, isDemoMode);
@@ -233,8 +241,14 @@ export default function ProjectSectionPage() {
 
         {kept.has('board') && (
           <div hidden={segment !== 'board'} {...panelProps('board')}>
-            <ProjectTaskViews
+            {!viewReady ? (
+              <Skeleton label="Loading tasks" className="space-y-3"><Bone className="h-9 w-full" /><Bone className="h-40 w-full" /></Skeleton>
+            ) : <ProjectTaskViews
               projectId={projectId}
+              active={segment === 'board'}
+              defaults={start}
+              onRemember={remember}
+              mineNote
               taskFilter={board}
               newTaskProjectSectionId={sectionId}
               emptyTitle={`No tasks in this ${PROJECT_SECTION_LABEL.lower} yet`}
@@ -244,7 +258,7 @@ export default function ProjectSectionPage() {
               }}
               onOpenTask={openTask}
               onDeleteTask={(id) => void trashTask(id)}
-            />
+            />}
           </div>
         )}
 

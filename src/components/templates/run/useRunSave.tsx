@@ -8,7 +8,9 @@ import { DelayDialog } from '@/components/delays/DelayDialog';
 import { toast } from '@/components/ui/Toast';
 import { sayRunChange } from './run-toast';
 import { count, friendlyDays } from './run-words';
-import { problemOf, reasonFor } from './useTemplateRun';
+import { LaterMoves } from '@/components/delays/LaterMoves';
+import type { ShownMove } from './RunEffects';
+import { problemOf, reasonFor, refusedMoves } from './useTemplateRun';
 
 /** What a saved change says: what was asked, and how many other dates moved with it. */
 const said = (words: string, result: TemplateRunChangeResult, asked: ReadonlySet<string>) => {
@@ -20,15 +22,15 @@ const said = (words: string, result: TemplateRunChangeResult, asked: ReadonlySet
  * Saving a change to work started from a template, for every screen that
  * makes one: once at a time, told where it was made with Undo, and read again
  * when someone else changed it first. Render `dialog` beside it: it asks why
- * when a change made with one press gets later and the workspace wants a reason.
+ * when a change made with one press moves others later, with what moves.
  */
 export function useRunSave({ id: runId, roles }: Pick<TemplateRunView, 'id' | 'roles'>, reload: () => void) {
   const { changeTemplateRun, undoTemplateRunChange } = useApp();
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [asking, setAsking] = useState<{ answer: (delay: DelayInput | null) => void } | null>(null);
-  const ask = () => new Promise<DelayInput | null>((resolve) => setAsking({ answer: (delay) => { setAsking(null); resolve(delay); } }));
+  const [asking, setAsking] = useState<{ moves: ShownMove[]; hidden: number; answer: (delay: DelayInput | null) => void } | null>(null);
+  const ask = (cause: unknown) => new Promise<DelayInput | null>((resolve) => setAsking({ ...refusedMoves(cause), answer: (delay) => { setAsking(null); resolve(delay); } }));
 
   const undo = (changeId: string) => {
     void undoTemplateRunChange(runId, changeId).then(() => { sayRunChange('Put back as it was'); }, (cause) => {
@@ -46,7 +48,7 @@ export function useRunSave({ id: runId, roles }: Pick<TemplateRunView, 'id' | 'r
     try {
       const result = await changeTemplateRun(runId, input).catch(async (cause) => {
         if (input.delay || reasonFor(cause) !== 'reason_required') throw cause;
-        const delay = await ask();
+        const delay = await ask(cause);
         return delay && changeTemplateRun(runId, { ...input, delay });
       });
       if (!result) return false;
@@ -66,7 +68,9 @@ export function useRunSave({ id: runId, roles }: Pick<TemplateRunView, 'id' | 'r
     }
   };
   const dialog = asking && (
-    <DelayDialog title="Why is it later?" run={{ roles }} onSave={async (delay) => { asking.answer(delay); return null; }} onClose={() => asking.answer(null)} />
+    <DelayDialog title="Why is it later?" run={{ roles }} pick onSave={async (delay) => { asking.answer(delay); return null; }} onClose={() => asking.answer(null)}>
+      <LaterMoves moves={asking.moves} hidden={asking.hidden} />
+    </DelayDialog>
   );
   return { busy, error, setError, save, dialog };
 }

@@ -56,8 +56,64 @@ export function sectionKey(task: Task, sections: ReadonlyMap<string, string>) {
   return task.initiative_id && sections.has(task.initiative_id) ? task.initiative_id : 'none';
 }
 
-export function visibleInSection(task: Task, sections: ReadonlyMap<string, string>, collapsed: Set<string>) {
-  return !collapsed.has(sectionKey(task, sections)) && !(task.status === 'done' && collapsed.has('completed'));
+/** One section's finished tasks, opened or folded unlike the rest. */
+export const doneToggledKey = (section: string) => 'done-toggled:' + section;
+
+export function doneFolded(section: string, collapsed: ReadonlySet<string>) {
+  return collapsed.has('completed') !== collapsed.has(doneToggledKey(section));
+}
+
+export function visibleInSection(task: Task, sections: ReadonlyMap<string, string>, collapsed: ReadonlySet<string>) {
+  const key = sectionKey(task, sections);
+  return !collapsed.has(key) && !(task.status === 'done' && doneFolded(key, collapsed));
+}
+
+/** What comes first by date: the deadline, or the start without one. Undated work comes last, oldest first. */
+export function byDueDate(a: Task, b: Task) {
+  const left = a.due_date || a.start_date;
+  const right = b.due_date || b.start_date;
+  if (left !== right) {
+    if (!left || !right) return Number(!left) - Number(!right);
+    const order = left.slice(0, 10).localeCompare(right.slice(0, 10));
+    if (order) return order;
+  }
+  return a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
+}
+
+export interface SectionFacts {
+  done: number;
+  total: number;
+  /** The open task that is due first. Backlog is not next. */
+  next: Task | null;
+  fromTemplate: boolean;
+}
+
+/** Where each section stands, from every task in it the viewer can see, whatever the filters are. */
+export function sectionFacts(tasks: Task[], sections: ReadonlyMap<string, string>) {
+  const facts = new Map([...sections.keys()].map(id => [id, { done: 0, total: 0, next: null, fromTemplate: false } as SectionFacts]));
+  for (const task of tasks) {
+    const row = !task.parent_task_id && task.initiative_id ? facts.get(task.initiative_id) : undefined;
+    if (!row) continue;
+    row.total++;
+    if (task.template_run_id) row.fromTemplate = true;
+    if (task.status === 'done') row.done++;
+    else if (task.status !== 'backlog' && (!row.next || byDueDate(task, row.next) < 0)) row.next = task;
+  }
+  return facts;
+}
+
+/** A finished section with nothing left in it steps aside. One with open work stays in sight. */
+export function finishedAway(status: string, facts: SectionFacts | undefined) {
+  return status === 'done' && (!facts || facts.done === facts.total);
+}
+
+/** Work a template started opens as a short row, a section made by hand opens with
+ * its tasks. After that the viewer's own choice holds. */
+export function sectionFolded(id: string, facts: SectionFacts | undefined, finished: boolean, remembered: Readonly<Record<string, boolean>>) {
+  return Object.hasOwn(remembered, id) ? remembered[id] : finished || !!facts?.fromTemplate;
+}
+export function isFoldMemory(value: unknown): value is Record<string, boolean> {
+  return !!value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every(item => typeof item === 'boolean');
 }
 
 export function sectionGroups(tasks: Task[], sections: ReadonlyMap<string, string>) {
