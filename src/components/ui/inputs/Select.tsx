@@ -283,7 +283,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   };
   const chevronSize = size === 'sm' ? 14 : 16;
   // One chrome for the closed button and the open search box, so nothing shifts between them.
-  const fieldClass = `w-full flex items-center justify-between gap-2 text-left rounded-input transition-colors motion-reduce:transition-none ${triggerClassName || (compact ? 'px-2 py-1 text-sm hover:bg-input-bg-hover' : `${fieldSize(size)} ${size === 'sm' ? 'px-2.5' : size === 'lg' ? 'px-3.5' : 'px-3'} ${fieldChrome(error, disabled)}`)}`;
+  const fieldClass = `tap-target w-full flex items-center justify-between gap-2 text-left rounded-input transition-colors motion-reduce:transition-none ${triggerClassName || (compact ? 'px-2 py-1 text-sm hover:bg-input-bg-hover' : `${fieldSize(size)} ${size === 'sm' ? 'px-2.5' : size === 'lg' ? 'px-3.5' : 'px-3'} ${fieldChrome(error, disabled)}`)}`;
   return (
     <div className={`space-y-1.5 ${className}`}>
       {fieldLabel && (
@@ -382,7 +382,8 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
               className={`flex min-w-0 items-center gap-2 ${selected ? 'text-input-text' : 'text-input-text-placeholder'}`}
             >
               {selected?.icon}
-              <span className="truncate">{selected?.label || placeholder}</span>
+              {/* With large text on a phone the choice wraps: cut short it could not be told from another. */}
+              <span className="min-w-0 truncate max-[20rem]:whitespace-normal max-[20rem]:[overflow-wrap:anywhere]">{selected?.label || placeholder}</span>
             </span>
           )}
           {showChevron && (
@@ -459,10 +460,10 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
                         onMouseDown={(event) => event.preventDefault()}
                         onPointerMove={() => setActive(headerIndex)}
                         onClick={() => toggleGroup(group)}
-                        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-input-sm px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-[0.12em] text-input-text-subtle transition-colors motion-reduce:transition-none hover:text-input-text ${headerIndex === active ? 'bg-input-bg-active text-input-text' : ''}`}
+                        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-input-sm px-3 py-1.5 text-left text-[0.6875rem] font-semibold text-input-text-subtle transition-colors motion-reduce:transition-none hover:text-input-text ${headerIndex === active ? 'bg-input-bg-active text-input-text' : ''}`}
                       >
                         <span className="min-w-0 flex-1 truncate">{group}</span>
-                        <span className="flex shrink-0 items-center gap-1.5 font-normal normal-case tracking-normal tabular-nums">
+                        <span className="flex shrink-0 items-center gap-1.5 font-normal tabular-nums">
                           {count}
                           <ChevronDown
                             size={12}
@@ -473,7 +474,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
                       </button>
                     ) : (
                       group && (
-                        <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-input-text-subtle">
+                        <div className="px-3 py-1.5 text-[0.6875rem] font-semibold text-input-text-subtle">
                           {group}
                         </div>
                       )
