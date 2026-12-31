@@ -9,6 +9,8 @@ import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { useAuth } from '@/lib/auth-context';
 import type { profileChat } from '@/components/agent/profile/profile-state';
 import { Bone, Skeleton } from '@/components/projects/TabLayout';
+import { Toggle } from '@/components/ui/inputs/Toggle';
+import { CHAT_SWITCH_LABEL } from '@/lib/agent-chat';
 import { ICONS } from '@/lib/icons';
 import { askWithText } from './assistant/assistant-setup-client';
 import { openAsk } from '@/lib/chat/app-chat-client';
@@ -45,6 +47,10 @@ export interface HowToUseMeProps {
   chat: ReturnType<typeof profileChat>;
   onRetry: () => void;
   onRepair: () => void;
+  /** Turns chat on, for an Owner, while it is off. */
+  onTurnOn?: () => void;
+  /** Opens who can use it, for whoever may change that. */
+  onAccess?: () => void;
   /** Called after an example is tapped (the assistant wizard marks its "Try it" step). */
   onTry?: (example: string) => void;
   /** Default "How to use <name>". */
@@ -64,7 +70,7 @@ export interface HowToUseMeProps {
  * words only: no keys, scopes or ids.
  */
 export function HowToUseMe({
-  agent, kind = 'assistant', does, doesNot = [], examples, channels = [], chat, onRetry, onRepair, onTry, title, afterTitle, action, id,
+  agent, kind = 'assistant', does, doesNot = [], examples, channels = [], chat, onRetry, onRepair, onTurnOn, onAccess, onTry, title, afterTitle, action, id,
 }: HowToUseMeProps) {
   const chatWorks = chat.status === 'ready';
   const Icon = kind === 'assistant' ? ICONS.ai : ICONS.agent;
@@ -124,6 +130,9 @@ export function HowToUseMe({
                 )}
                 {chat.status === 'failed' && <Button size="sm" variant="secondary" onClick={onRetry}>Try again</Button>}
                 {chat.status === 'unavailable' && chat.repair && <Button size="sm" variant="secondary" onClick={onRepair}>Open Settings</Button>}
+                {chat.status === 'off' && chat.fix === 'settings' && <Button size="sm" variant="secondary" onClick={onRepair}>Open Settings</Button>}
+                {chat.status === 'off' && chat.fix === 'switch' && onTurnOn && <Toggle size="sm" checked={false} onChange={onTurnOn} aria-label={CHAT_SWITCH_LABEL} />}
+                {chat.status === 'missing' && onAccess && <Button size="sm" variant="secondary" onClick={onAccess}>Who can use it</Button>}
                 {chatWorks && (
                   <Button size="sm" variant="secondary" onClick={() => openAsk({ agentId: agent.id, context: null })}>Chat now</Button>
                 )}

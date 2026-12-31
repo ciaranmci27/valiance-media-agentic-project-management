@@ -94,6 +94,11 @@ export const hireAgentSchema = z.object({
   runtime_hosted: z.boolean().optional(),
   key_name: z.string().trim().min(1).max(100).optional(),
   scopes: z.array(z.string().max(100)).max(100).optional(),
+  /**
+   * People can chat with this agent (a workspace Owner): it and its key get
+   * both chat powers, beside the scopes. Left out: only what the scopes give.
+   */
+  chat: z.boolean().optional(),
   /** Days its key lasts (1 to 3650), or null for until revoked. Left out: the workspace's agent key lifetime, else 90 days. */
   key_expires_in_days: z.number().int().min(1).max(3650).nullable().optional(),
   /**
@@ -147,6 +152,12 @@ export const patchAgentSchema = z.object({
    * clears it: it follows the AI server's model.
    */
   runtime_model: runtimeModelSchema.nullable().optional(),
+  /**
+   * People can chat with this agent (a workspace Owner, a company agent
+   * only). On: the agent and the key it works with get both chat powers.
+   * Off: it stops acting for people, so nobody can write to it.
+   */
+  chat: z.boolean().optional(),
 }).strict().refine((body) => Object.values(body).some((value) => value !== undefined), 'Send at least one field to change');
 export type PatchAgent = z.infer<typeof patchAgentSchema>;
 

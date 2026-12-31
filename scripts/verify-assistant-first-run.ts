@@ -117,6 +117,7 @@ async function main() {
     check('ready: a message goes straight to it, with no line from the app', ready.body.status === 'pending' && sent.length === 0, { body: ready.body, sent });
 
     const desk = await member('Desk', 'agent');
+    await q("INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect) VALUES ($1, 'agents.act_for', 'api', 'allow')", [desk]);
     await q('INSERT INTO pm.chat_connection_agents (connection_id, agent_id, is_default) VALUES ($1, $2, true)', [companyBot, desk]);
     sent = [];
     const company = await say(501, 'Are you there?', companyBot);

@@ -61,6 +61,8 @@ export function assertMayGiveAgentScopes(access: AccessContext, beyond: readonly
  */
 export async function addAgentScopeGrants(
   service: SupabaseClient, agentId: string, scopes: readonly string[], createdBy: string | null,
+  /** The key this grant is meant for: it may carry the scope already without the agent holding it. */
+  forKeyId: string | null = null,
 ): Promise<{ added: string[]; wasDenied: string[] }> {
   if (scopes.length === 0) return { added: [], wasDenied: [] };
   const { data, error } = await service.from('team_member_permissions').select('permission_key, effect')
@@ -73,11 +75,11 @@ export async function addAgentScopeGrants(
     // A new member grant also activates that scope on any existing key
     // that already carries it. In that case the Owner must change the
     // member's permissions explicitly, outside a single key edit.
-    const keys = await readAll<{ scopes: string[] | null; expires_at: string | null }>((from, to) =>
-      service.from('api_keys').select('scopes, expires_at').eq('team_member_id', agentId)
+    const keys = await readAll<{ id: string; scopes: string[] | null; expires_at: string | null; disabled_at: string | null }>((from, to) =>
+      service.from('api_keys').select('id, scopes, expires_at, disabled_at').eq('team_member_id', agentId)
         .is('revoked_at', null).order('id').range(from, to));
     const now = Date.now();
-    const carried = new Set(keys.filter(key => !key.expires_at || new Date(key.expires_at).getTime() > now).flatMap(key => key.scopes ?? []));
+    const carried = new Set(keys.filter(key => key.id !== forKeyId && !key.disabled_at && (!key.expires_at || new Date(key.expires_at).getTime() > now)).flatMap(key => key.scopes ?? []));
     const shared = rows.map(row => row.permission_key).filter(scope => carried.has(scope));
     if (shared.length) {
       throw new ApiError(409, 'CONFLICT', 'This change would also give another key access. Review the agent’s permissions in Team first.', {

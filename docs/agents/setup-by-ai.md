@@ -35,7 +35,7 @@ Secrets (keys, signing secrets) come back once. The AI should hand them straight
 
 ## Set up an agent
 
-One call does it all: `hire_agent` (`POST /api/v1/agents/hire`), the same as the New agent wizard: name, `template_key`, `project_ids` with `project_settings`, owners, rules, and with `create_key` a key carrying `scopes`. Everything is checked before anything is written; a failure partway undoes what it made.
+One call does it all: `hire_agent` (`POST /api/v1/agents/hire`), the same as the New agent wizard: name, `template_key`, `project_ids` with `project_settings`, owners, rules, with `create_key` a key carrying `scopes`, and with `chat: true` people can chat with it ([Company chat](company-chat.md#let-people-chat-with-an-agent)). In a setup session it needs `runtime_hosted` or `create_key` with it, and chat starts once you press **Allow**. Everything is checked before anything is written; a failure partway undoes what it made.
 
 Or step by step, in the order `pm_guide` recommends:
 

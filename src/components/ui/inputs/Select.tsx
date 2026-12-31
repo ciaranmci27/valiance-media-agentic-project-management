@@ -460,7 +460,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
                         onMouseDown={(event) => event.preventDefault()}
                         onPointerMove={() => setActive(headerIndex)}
                         onClick={() => toggleGroup(group)}
-                        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-input-sm px-3 py-1.5 text-left text-[0.6875rem] font-semibold text-input-text-subtle transition-colors motion-reduce:transition-none hover:text-input-text ${headerIndex === active ? 'bg-input-bg-active text-input-text' : ''}`}
+                        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-input-sm px-3 py-1.5 text-left text-xs font-semibold text-input-text-subtle transition-colors motion-reduce:transition-none hover:text-input-text ${headerIndex === active ? 'bg-input-bg-active text-input-text' : ''}`}
                       >
                         <span className="min-w-0 flex-1 truncate">{group}</span>
                         <span className="flex shrink-0 items-center gap-1.5 font-normal tabular-nums">
@@ -474,7 +474,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
                       </button>
                     ) : (
                       group && (
-                        <div className="px-3 py-1.5 text-[0.6875rem] font-semibold text-input-text-subtle">
+                        <div className="px-3 py-1.5 text-xs font-semibold text-input-text-subtle">
                           {group}
                         </div>
                       )

@@ -1,3 +1,4 @@
+import { hasChatPowers, withChatPowers } from '@/lib/agent-chat';
 import { API_ENDPOINT_PERMISSIONS, PERMISSION_GROUPS, type PermissionKey } from '@/lib/access-control';
 import { AGENT_STATE } from '@/lib/agent-state';
 import { DEFAULT_AGENT_RULES, type AgentRulesDraft } from '@/lib/agent-rules';
@@ -105,6 +106,8 @@ export interface HireDraft {
   createKey: boolean;
   /** Run it on the AI server (it collects the key), or its Owner connects its host. */
   runtimeHosted: boolean;
+  /** People can chat with it. Applies while the AI server runs it: nothing else is known to answer yet. */
+  chat: boolean;
   scopes: string[];
   rules: AgentRulesDraft;
   /** Its limits, pre-filled with the safe defaults (and the template's own); '' is no limit. */
@@ -166,11 +169,27 @@ export function emptyHireDraft(ownerId: string | null): HireDraft {
     projects: {},
     createKey: true,
     runtimeHosted: true,
+    chat: true,
     scopes: [],
     rules: { ...BLANK_HIRE_RULES },
     limits: hireLimitsFor(null),
     keyDays: NEW_AGENT_KEY_DAYS,
   };
+}
+
+/** Whether the draft hires an agent people can chat with. */
+export const draftChats = (draft: Pick<HireDraft, 'chat' | 'createKey' | 'runtimeHosted'>) => draft.chat && draft.createKey && draft.runtimeHosted;
+
+/** The powers the draft gives: chat brings its two beside the ones picked. */
+export const draftPowers = (draft: Pick<HireDraft, 'chat' | 'createKey' | 'runtimeHosted' | 'scopes'>) => (draftChats(draft) ? withChatPowers(draft.scopes, true) : draft.scopes);
+
+/** Picking powers one by one moves the chat switch with them, so the two never disagree. */
+export function setDraftPowers(draft: HireDraft, scopes: string[]): HireDraft {
+  return { ...draft, scopes, chat: draft.runtimeHosted ? hasChatPowers(scopes) : draft.chat };
+}
+
+export function setDraftChat(draft: HireDraft, chat: boolean): HireDraft {
+  return { ...draft, chat, scopes: chat ? draft.scopes : withChatPowers(draft.scopes, false) };
 }
 
 /** What a template fills in that a person may then change (blank fills in nothing). */
@@ -184,7 +203,7 @@ function templateSuggestions(template: AgentTemplateView | null) {
  * rules; role, title and description; each picked project's settings) comes
  * from the new template alone, so nothing of the previous one survives.
  * What the person chose stays: name, owners, projects and their
- * instructions, the escalation target, the key switch, and a title, role or
+ * instructions, the escalation target, the key and chat switches, and a title, role or
  * description they changed from the previous template's suggestion.
  */
 export function applyTemplate(
@@ -195,13 +214,16 @@ export function applyTemplate(
   const was = templateSuggestions(previous);
   const next = templateSuggestions(template);
   const typedRole = normalizeRole(draft.role) ?? '';
+  const powers = template ? template.scopes.filter((s) => allowed.has(s)) : [];
+  // Chat turned off stays off, whatever the template would give.
+  const suggested = draft.chat ? powers : withChatPowers(powers, false);
   return {
     ...draft,
     templateKey: template?.key ?? '',
     title: draft.title.trim() && draft.title !== was.title ? draft.title : next.title,
     description: draft.description.trim() && draft.description !== was.description ? draft.description : next.description,
     role: typedRole && typedRole !== was.role ? draft.role : next.role,
-    scopes: template ? template.scopes.filter((s) => allowed.has(s)) : [],
+    scopes: suggested,
     limits: hireLimitsFor(template),
     rules: {
       ...(template ? { ...DEFAULT_AGENT_RULES, ...template.rules } : BLANK_HIRE_RULES),

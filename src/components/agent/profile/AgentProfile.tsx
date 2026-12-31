@@ -3,6 +3,7 @@
 import { COMPANY_AI_SETUP_PATH } from '@/lib/setup/gate';
 import { aiHomeHref, companyAgentHowTo, orgPresence, runsOnItsOwn } from '@/lib/ai-home';
 import { AgentProfilePanel, ProfileSkeleton } from '@/components/ai/AgentProfilePanel';
+import { useChatSwitch } from './ChatSwitch';
 import { CompanyConnections } from './CompanyConnections';
 import { agentTabOf, assistantSection, managementTab, type AssistantSection, type ManagementView } from '@/lib/agent-sections';
 import { HowToUseMe } from '@/components/ai/HowToUseMe';
@@ -304,6 +305,8 @@ export function AgentProfile({ agentId, embedded }: {
     }
   };
 
+  const chatSwitch = useChatSwitch(agentId, isDemoMode);
+
   // Owner changes live in Connections. Overview only displays the saved owners.
   const ownerEditor = useOwnersRow({
     agentId, agentName: name, owners, ownerGroups, canManage: canEditOwners, ready: !!data,
@@ -356,7 +359,7 @@ export function AgentProfile({ agentId, embedded }: {
   const abilities = (detail: AgentDetail) => (
     <AccessTab key={accessKey} part="abilities" detail={detail} keyPowers={keyPowers} suspended={suspended} />
   );
-  const chat = profileChat(isDemoMode, chats.failed, chats.data, agentId);
+  const chat = profileChat(isDemoMode, chats.failed, chats.data, agentId, data?.chat, chatSwitch.saving || chats.revalidating || chats.refreshPending);
 
   const back = manageAgents ? (
     // The agents home is for agents.manage; an owner without it came from elsewhere.
@@ -429,7 +432,8 @@ export function AgentProfile({ agentId, embedded }: {
                 {howTo && data && !retiredAt && !suspended && (
                   <HowToUseMe agent={{ id: data.agent.id, name }} kind="agent" does={howTo.does} doesNot={howTo.doesNot} examples={howTo.examples}
                     chat={chat}
-                    onRetry={chats.reload} onRepair={() => setTab('access')} />
+                    onRetry={chats.reload} onRepair={() => setTab('access')}
+                    onTurnOn={() => void chatSwitch.set(true)} onAccess={canManage ? () => setTab('projects') : undefined} />
                 )}
               </CardRow>
             </div>
@@ -475,6 +479,10 @@ export function AgentProfile({ agentId, embedded }: {
         {panel('projects', detail.loading ? <PeopleSkeleton personal={personal} own={!!embedded} canAdd={!suspended && (canManage || manageMembers)} />
           : !data ? <Failed onRetry={detail.reload} what="its people and projects" /> : <>
           {!embedded && <AccessTab key={accessKey} part="people" detail={data} keyPowers={keyPowers} suspended={suspended} onAudienceDirty={setAudienceDirty} managedBy={active === 'projects' && ownerEditor.row} />}
+          {!personal && isWorkspaceOwner && !retiredAt && !suspended && active === 'projects' && (
+            <CompanyConnections agentId={agentId} name={name} isDemo={isDemoMode} chat={data.chat ?? null}
+              onChat={(on) => void chatSwitch.set(on)} onSettings={() => setTab('access')} />
+          )}
           <AgentProjects
             detail={data}
             projectAccess={projectAccess}
@@ -485,9 +493,6 @@ export function AgentProfile({ agentId, embedded }: {
             templateLabels={new Map((templates.data ?? []).map((t) => [t.key, t.label]))}
             templates={templates}
           />
-          {!personal && isWorkspaceOwner && !retiredAt && !suspended && active === 'projects' && (
-            <CompanyConnections agentId={agentId} name={name} isDemo={isDemoMode} />
-          )}
         </>)}
 
         {panel('limits', detail.loading ? <SettingsSkeleton billing={manageBilling} own={!!embedded} /> : !data ? <Failed onRetry={detail.reload} what="its settings" /> : <>

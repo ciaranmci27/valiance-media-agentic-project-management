@@ -51,6 +51,16 @@ function check(label: string, ok: boolean, detail?: unknown) {
   check('failed chat access offers retry', profileChat(false, true, undefined, agent.id).status === 'failed');
   check('demo never offers chat', profileChat(true, false, [{ agent }], agent.id).status === 'demo');
   check('access to a different chat does not enable this one', profileChat(false, false, [{ agent }], 'two').status === 'missing');
+  const chatState = { on: true, answers: true, issue: null, can_change: true };
+  const off = profileChat(false, false, [], agent.id, { ...chatState, on: false });
+  check('chat turned off offers an Owner the switch, before the chat list is asked', off.status === 'off' && off.fix === 'switch'
+    && JSON.stringify(profileChat(false, true, undefined, agent.id, { ...chatState, on: false })) === JSON.stringify(off), off);
+  const offForOthers = profileChat(false, false, [], agent.id, { ...chatState, on: false, can_change: false });
+  check('anyone else reads who can turn it on, with no switch', offForOthers.status === 'off' && offForOthers.fix === null && /Owner/.test(offForOthers.words), offForOthers);
+  const silent = profileChat(false, false, [], agent.id, { on: false, answers: false, issue: 'no_listener', can_change: true });
+  check('with nothing to answer it says so and leads to Settings instead of a switch', silent.status === 'off' && silent.fix === 'settings' && /Nothing answers/.test(silent.words), silent);
+  check('just turned on, it waits for the chat list instead of refusing', profileChat(false, false, [], agent.id, chatState, true).status === 'loading'
+    && profileChat(false, false, [], agent.id, chatState).status === 'missing');
   check('chat opens for the matching agent', profileChat(false, false, [{ agent }], agent.id).status === 'ready');
   const unavailable = { reason: 'key_lapsed' as const, fixer: 'you' as const, fix_href: '/ai/agents/one' };
   const down = profileChat(false, false, [{ agent: { ...agent, unavailable } }], agent.id);
@@ -248,6 +258,7 @@ async function serverOwners() {
 // until the next turn to catch independent reads waiting behind the whole profile.
 async function profileReads() {
   const calls: string[] = [];
+  const selects: string[] = [];
   let groupMember = true;
   let liveGroup = true;
   let overlap = false;
@@ -258,6 +269,7 @@ async function profileReads() {
       const { pathname, searchParams } = new URL(String(url));
       const table = pathname.split('/').pop()!;
       calls.push(table);
+      if (table === 'api_keys' || table === 'webhook_endpoints') selects.push(searchParams.get('select') ?? '*');
       if (table === 'agent_limit_state') {
         await new Promise<void>((resolve) => setImmediate(resolve));
         overlap = calls.includes('agent_copies_state') && calls.includes('agent_instances');
@@ -278,8 +290,11 @@ async function profileReads() {
   check('profile: group membership grants both flags in one lookup', detail.is_owner && detail.can_manage && calls.filter((name) => name === 'group_members').length === 1, calls);
   check('profile: worker counts and copies start without waiting for usage', overlap, calls);
   check('profile: the loaded agent supplies its template and hierarchy', detail.template_key === 'builder' && detail.ask_first && !detail.reachable_directly
-    && calls.filter((name) => name === 'team_members').length <= 3, calls);
-  check('profile: no privileged reads for a group owner', !calls.some((name) => ['api_keys', 'webhook_endpoints', 'agent_history'].includes(name)) && !detail.keys && !detail.webhooks);
+    && calls.filter((name) => name === 'team_members').length <= 4, calls);
+  // Whether people can chat with it is worked out from its keys and webhooks, never from a name, an address or a secret, and only the outcome is answered.
+  check('profile: no privileged reads for a group owner', !calls.includes('agent_history') && !detail.keys && !detail.webhooks
+    && !selects.some((select) => /\*|\bname\b|\burl\b|secret|hash/.test(select)), selects);
+  check('profile: a group owner reads how chat stands, and may not change it', JSON.stringify(Object.keys(detail.chat ?? {})) === JSON.stringify(['on', 'answers', 'issue', 'can_change']) && detail.chat?.can_change === false, detail.chat);
   groupMember = false;
   const after = await agentDetail(service, viewer, agent.id);
   check('profile: removal from the group clears both flags on the next request', !after.is_owner && !after.can_manage);
@@ -288,7 +303,7 @@ async function profileReads() {
   liveGroup = false;
   const unowned = await agentDetail(service, viewer, agent.id);
   check('profile: no live group skips both person and membership checks', !unowned.is_owner && !unowned.can_manage && !unowned.owner_groups.length
-    && !calls.includes('group_members') && calls.filter((name) => name === 'team_members').length <= 2, calls);
+    && !calls.includes('group_members') && calls.filter((name) => name === 'team_members').length <= 3, calls);
   access.app_permissions.push('team.manage');
   access.api_permissions.push('team.manage');
   const manager = await agentDetail(service, viewer, agent.id);

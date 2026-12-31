@@ -177,7 +177,7 @@ export async function mintForSession(
     throw forbidden('This is someone else\'s personal agent', { reason: 'delegate_only' });
   }
   if (!agentAccess || !accessAllows(agentAccess, 'agents.act_for', 'api')) {
-    throw forbidden('This agent may not act for people: an Owner grants it Act for a person first', { reason: 'agent_cannot_act_for', needs: 'agents.act_for' });
+    throw forbidden('Chat is off for this agent. An Owner can turn on "People can chat with this agent" on its page.', { reason: 'agent_cannot_act_for', needs: 'agents.act_for' });
   }
   const principal = await principalFor(service, person.memberId);
   return insertToken(service, {

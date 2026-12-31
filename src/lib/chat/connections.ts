@@ -16,6 +16,7 @@ import {
   type ChatChannelRouteView, type ChatConnectionHealth, type ChatConnectionAgentsInput, type ChatConnectionAgentView, type ChatConnectionKind, type ChatConnectionView,
   type ChatListenMode, type ChatProvider, type CreateChatChannelInput, type CreateChatConnection, type UpdateChatChannelInput, type UpdateChatConnection,
 } from './types';
+import { keysAnswerChat } from './chat-ready';
 
 /**
  * Chat connections, managed by an Owner: paste what the provider gave you,
@@ -198,9 +199,11 @@ async function companyCandidates(service: SupabaseClient): Promise<NonNullable<C
   const { data, error } = await service.from('team_members').select('id, name, status').eq('role', 'agent').is('delegate_of', null).order('name');
   if (error) return [];
   const rows = ((data ?? []) as Row[]).filter((row) => row.status !== 'suspended');
+  // Its keys count too: an agent whose key cannot answer would leave the chat silent.
+  const ready = await keysAnswerChat(service, rows.map((row) => row.id as string));
   return Promise.all(rows.map(async (row) => {
     const access = await resolveMemberAccess(service, row.id).catch(() => null);
-    return { id: row.id as string, name: row.name as string, can_act_for: !!access && accessAllows(access, 'agents.act_for', 'api') };
+    return { id: row.id as string, name: row.name as string, can_act_for: !!access && accessAllows(access, 'agents.act_for', 'api') && ready.has(row.id) };
   }));
 }
 
@@ -587,6 +590,11 @@ export async function setConnectionAgents(
   const row = await requireCompany(service, access, id);
   const ids = [...new Set(input.agent_ids)];
   if (ids.length) {
+    // One already on it stays, even while its chat is off: only an agent being added must be able to act for people.
+    // Its key is not judged: an agent may be here only to send (chat.notify).
+    const { data: linked, error: linkedError } = await service.from('chat_connection_agents').select('agent_id').eq('connection_id', id);
+    if (linkedError) fail(linkedError);
+    const already = new Set(((linked ?? []) as Row[]).map((entry) => entry.agent_id as string));
     const { data, error } = await service.from('team_members').select('id, name, role, delegate_of, status').in('id', ids);
     if (error) fail(error);
     const found = new Map(((data ?? []) as Row[]).map((member) => [member.id as string, member]));
@@ -596,9 +604,9 @@ export async function setConnectionAgents(
       if (agent.delegate_of) {
         throw new ApiError(422, 'VALIDATION_ERROR', `${agent.name} is a personal assistant: it answers its person on the personal connection, not here`, { reason: 'personal_agent', agent_id: agentId });
       }
-      const agentAccess = await resolveMemberAccess(service, agentId);
-      if (!agentAccess || !accessAllows(agentAccess, 'agents.act_for', 'api')) {
-        throw new ApiError(422, 'VALIDATION_ERROR', `${agent.name} may not act for people yet. Open ${agent.name} in Team, then Permissions, and grant Act for a person: it answers for whoever wrote, within what they may do.`, {
+      const agentAccess = already.has(agentId) ? null : await resolveMemberAccess(service, agentId);
+      if (!already.has(agentId) && (!agentAccess || !accessAllows(agentAccess, 'agents.act_for', 'api'))) {
+        throw new ApiError(422, 'VALIDATION_ERROR', `Chat is off for ${agent.name}. Turn on "People can chat with this agent" on its page first: it then answers for whoever wrote, within what they may do.`, {
           reason: 'agent_cannot_act_for', agent_id: agentId, needs: 'agents.act_for',
         });
       }

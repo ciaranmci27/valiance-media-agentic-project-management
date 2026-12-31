@@ -118,7 +118,7 @@ export const ASSISTANTS_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'PUT', path: '/api/v1/chat/connections/:id/agents', group: 'Chat', scopes: OWNER,
-    description: `Which company agents a company connection reaches, and the one a DM goes to. Each must be a shared agent that may act for people (422 agent_cannot_act_for, personal_agent, not_an_agent). Agents left out lose their channel mappings. 409 not_a_company_connection. ${CONNECTION_ANSWER} An Owner's key only. MCP: set_chat_connection_agents.`,
+    description: `Which company agents a company connection reaches, and the one a DM goes to. Each must be a shared agent people can chat with (its chat switch, PATCH /api/v1/agents/:id chat: true; 422 agent_cannot_act_for, personal_agent, not_an_agent). Agents left out lose their channel mappings. 409 not_a_company_connection. ${CONNECTION_ANSWER} An Owner's key only. MCP: set_chat_connection_agents.`,
     params: [CONNECTION_ID],
     body: [
       { name: 'agent_ids', type: 'uuid[]', required: true, description: 'The whole list (at most 100; empty clears it)' },

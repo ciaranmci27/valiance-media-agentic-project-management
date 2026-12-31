@@ -206,7 +206,7 @@ export function aiSetupGuide(personName: string, expiresAt: string | null): stri
 - You may not change people, settings, other keys or webhooks, and you never get more than ${personName} has. Anything outside agent setup is refused (403 ai_setup_only); a key or webhook for anyone but an agent is refused (403 ai_setup_agents_only).
 - First ask ${personName} what you need to know: names, which projects, who owns each agent, who it asks, what it may do on its own. agent_templates below lists the starting points; pick the closest, or none.
 - Create the orchestrator first (template orchestrator) when there will be more than one company agent, then the specialists with it as their orchestrator (set_agent_access).
-- Then hire_agent once per agent. To let an agent act for ${personName} (company chat), put agents.act_for in its scopes. To have it hand work to other agents (delegate_task), give it tasks.manage_all and name those agents in its description or project instructions.
+- Then hire_agent once per agent. Send chat: true, with runtime_hosted or create_key, for each agent people should be able to talk to (it then works on behalf of whoever asks; ${personName} allows it in the app), and leave it out for one that only works in the background. To have it hand work to other agents (delegate_task), give it tasks.manage_all and name those agents in its description or project instructions.
 - A key's secret is in the answer once: show it to ${personName} straight away, never in a task, comment or reminder.
 - Finish with get_agent_setup for each agent and read it back. They see each agent appear on the New agent page as you go.`;
 }

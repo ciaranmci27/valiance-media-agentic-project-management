@@ -1,3 +1,4 @@
+import type { AgentChatState } from '@/lib/agent-chat';
 import type { ApiKey } from '@/lib/types';
 import type { AgentCopiesState } from '@/lib/api/agent-copies';
 import type { AgentLimits, AgentUsage } from '@/lib/agent-limits';
@@ -140,6 +141,8 @@ export interface AgentDetail {
   /** Only for who may manage every key; never a secret. */
   keys?: AgentKeyView[];
   webhooks?: unknown[];
+  /** Whether people can chat with it, and why not; null for an assistant. */
+  chat?: AgentChatState | null;
   template_key: string | null;
   owners: AgentOwner[];
   /** Groups that own it beside its people (any member manages it). */
@@ -190,6 +193,7 @@ export interface HireResponse {
   assignments: ProjectAgentAssignment[];
   /** Set to run on the AI server: it collects the key, none comes here. */
   runtime_hosted?: boolean;
+  chat?: AgentChatState | null;
   key?: NewKey;
   connect: ConnectInfo;
 }

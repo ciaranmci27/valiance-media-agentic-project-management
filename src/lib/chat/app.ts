@@ -37,6 +37,7 @@ import { isTopicDivider, readContextResetAt, startTopic, APP_TOPIC_MARK } from '
 import { openForAgent, resolveInboxContext, resolveInboxQuote } from './inbox-context';
 import { receiptsForChatMessages } from '@/lib/communications/plan-changes';
 import { chatPlainText, excerptInMessageWords, previewWords, quoteExcerpt, readStoredQuotes, refIdsIn, type StoredChatQuote } from './plain-text';
+import { keysAnswerChat, openToChat } from './chat-ready';
 
 /**
  * In-app chat, the server side (vocabulary in app-chat.ts). The app is one
@@ -205,12 +206,6 @@ export function assertAppPerson(person: AppChatPerson): void {
   if (person.access.status !== 'active') throw forbidden('This account is not active', { reason: 'inactive' });
 }
 
-/** May this company agent act for people (it answers for the person who wrote)? */
-async function canActFor(service: SupabaseClient, agentId: string): Promise<boolean> {
-  const access = await resolveMemberAccess(service, agentId).catch(() => null);
-  return !!access && accessAllows(access, 'agents.act_for', 'api');
-}
-
 /** Whether this person may use this company agent at all (its audience, its orchestrator); ask-first agents count as reachable. */
 async function personMayReach(service: SupabaseClient, agentId: string, personId: string): Promise<boolean> {
   try {
@@ -253,10 +248,12 @@ async function actForAgents(service: SupabaseClient, ids: string[]): Promise<Set
 async function reachableCompany(service: SupabaseClient, personId: string, rows: Row[]): Promise<Row[]> {
   const ids = rows.map((row) => row.id as string);
   if (ids.length === 0) return [];
-  const [actFor, access, mayUse] = await Promise.all([actForAgents(service, ids), loadAgentAccess(service, ids), mayUseAgents(service, personId, ids)]);
+  const [actFor, ready, access, mayUse] = await Promise.all([
+    actForAgents(service, ids), keysAnswerChat(service, ids), loadAgentAccess(service, ids), mayUseAgents(service, personId, ids),
+  ]);
   return rows.filter((row) => {
     const at = access.get(row.id);
-    return actFor.has(row.id) && mayUse.has(row.id) && !(at?.orchestrator_id && !at.reachable_directly);
+    return actFor.has(row.id) && ready.has(row.id) && mayUse.has(row.id) && !(at?.orchestrator_id && !at.reachable_directly);
   });
 }
 
@@ -394,8 +391,8 @@ async function agentFor(service: SupabaseClient, personId: string, agentId: stri
 
 /** A company agent answers for the person who wrote: it must be able to act for people. */
 async function assertCanActFor(service: SupabaseClient, row: Row): Promise<void> {
-  if (!(await canActFor(service, row.id))) {
-    throw forbidden(`${row.name} can't answer people yet: an Owner grants it Act for a person first`, { reason: 'agent_cannot_act_for', needs: 'agents.act_for' });
+  if (!(await openToChat(service, row.id))) {
+    throw forbidden(`Chat is off for ${row.name}. An Owner can turn on "People can chat with this agent" on its page.`, { reason: 'agent_cannot_act_for', needs: 'agents.act_for' });
   }
 }
 

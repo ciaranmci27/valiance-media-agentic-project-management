@@ -27,14 +27,15 @@ export async function GET(request: Request, { params }: Params) {
  * rules (self_assign, close_policy, create_policy, escalate_to) for an Owner,
  * team.manage or one of its owners; owner_ids for an Owner or one of its
  * owners, and owner_group_ids likewise; limits for a workspace Owner; paused
- * for whoever may manage it. Answers { agent, rules, owners, owner_groups }
- * (and limits when they changed).
+ * for whoever may manage it; chat (people can chat with it) for a workspace
+ * Owner. Answers { agent, rules, owners, owner_groups } (and limits or chat
+ * when they changed).
  */
 export async function PATCH(request: Request, { params }: Params) {
   return workspaceRoute(request, async ({ service, caller }) => {
     const body = await readWorkspaceBody(request, patchAgentSchema);
-    const { agent, rules, owners, owner_groups, limits } = await patchAgent(service, caller, (await params).id, body);
-    return { agent, rules, owners, owner_groups, ...(limits !== undefined ? { limits } : {}) };
+    const { agent, rules, owners, owner_groups, limits, chat } = await patchAgent(service, caller, (await params).id, body);
+    return { agent, rules, owners, owner_groups, ...(limits !== undefined ? { limits } : {}), ...(chat !== undefined ? { chat } : {}) };
   });
 }
 

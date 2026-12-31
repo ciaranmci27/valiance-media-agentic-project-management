@@ -237,10 +237,12 @@ async function seed(db: PGlite) {
     return value;
   };
   const WORK = ['tasks.read', 'tasks.create', 'tasks.manage_assigned', 'tasks.manage_all', 'projects.read', 'agent_activity.write', 'team.read', 'questions.ask', 'suggestions.manage', 'suggestions.create'];
+  // Reading and answering a person's message needs both on the agent's own key.
+  const CHATS = [...WORK, 'agents.act_for', 'notifications.manage_own'];
   const keys = {
     owner: await key(owner, [...WORK, 'team.manage', 'agents.manage', 'api_keys.manage_all']),
     ana: await key(ana, WORK), ben: await key(ben, WORK), cara: await key(cara, WORK),
-    alexa: await key(alexa, [...WORK, 'agents.manage']), dev: await key(dev, WORK), junior: await key(junior, WORK), free: await key(free, WORK), pip: await key(pip, WORK),
+    alexa: await key(alexa, [...WORK, 'agents.manage']), dev: await key(dev, CHATS), junior: await key(junior, CHATS), free: await key(free, CHATS), pip: await key(pip, WORK),
   };
   await q(`INSERT INTO pm.member_identities (member_id, provider, external_id, workspace_id, verified_at, verified_method) VALUES
     ($1, 'slack', 'U_ANA', 'T1', now(), 'admin'), ($2, 'slack', 'U_BEN', 'T1', now(), 'admin')`, [ana, ben]);

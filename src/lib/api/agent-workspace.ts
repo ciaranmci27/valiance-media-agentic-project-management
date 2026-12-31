@@ -1,10 +1,11 @@
 import { agentLimitsRow, applyNewAgentLimits, loadLimitState, setAgentLimits } from './agent-limits';
 import { insertAuditRows } from './audit';
 import { endedCompanyMoveIssue, fitAiServerKeysTo, planAiServerMove } from './ai-server';
-import { currentAuditVia } from './request-context';
+import { currentAiSetup, currentAuditVia } from './request-context';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { randomBytes } from 'node:crypto';
 import { API_ENDPOINT_PERMISSION_SET, apiScopesFor, type AccessContext, type PermissionKey } from '@/lib/access-control';
+import { CHAT_POWERS, withChatPowers, type AgentChatState } from '@/lib/agent-chat';
 import { agentRulesOf, type AgentRules } from '@/lib/agent-rules';
 import { buildConnectInfo, type ConnectInfo } from '@/lib/agent-connect';
 import type { AgentOwner, ProjectAgentAssignment } from '@/lib/project-agents';
@@ -28,11 +29,12 @@ import {
   type AgentCaller,
 } from './agent-owners';
 import { agentRulesColumns } from './agent-rules';
+import { agentChatState, assertChatCanOpen, assertMaySetChat, setAgentChat } from './agent-chat';
 import { presentStoredRuns } from './agent-runs';
 import { checkKeyGrant, createAgentMember, grantableScopes, insertApiKey, memberApiKeys, type Granter } from './agent-setup';
 import { AGENT_HIRE_ENDPOINT, appliedTemplateKey, appliedTemplateKeys, recordTemplateKey } from './agent-context';
 import { agentTemplateRegistry, assertKnownAgentProfile } from './agent-registries';
-import { addAgentScopeGrants, agentScopesBeyondRole, assertMayGiveAgentScopes, removeAgentScopeGrants } from './agent-scope-grants';
+import { addAgentScopeGrants, agentScopesBeyondRole, assertMayGiveAgentScopes, mayGiveAgentScopes, removeAgentScopeGrants } from './agent-scope-grants';
 import { liveInstances } from './agent-instances';
 import { revokeKeyTree } from './key-revoke';
 import { listWebhookEndpoints, type PublicWebhookEndpoint } from './webhook-endpoints';
@@ -455,7 +457,7 @@ export async function agentDetail(service: SupabaseClient, viewer: AgentCaller, 
   const keyRead = canKeys ? memberApiKeys(service, agentId) : Promise.resolve(null);
   const [
     health, run, assignments, owners, keys, webhooks, templateKey, access, { canManage, isOwner, ownerGroups },
-    limitState, person, heldScopes, audiences, colors, pool, copies, history, origins, moveIssue,
+    limitState, person, heldScopes, audiences, colors, pool, copies, history, origins, moveIssue, chat,
   ] = await Promise.all([
     service.from('agent_health').select('*').eq('member_id', agentId).maybeSingle().then(({ data }) => (data as Row | null) ?? null),
     service.from('agent_runs').select('*').eq('agent_id', agentId).eq('status', 'running').order('started_at', { ascending: false }).limit(1)
@@ -496,6 +498,7 @@ export async function agentDetail(service: SupabaseClient, viewer: AgentCaller, 
     keyRead.then(keys => companyOwner && row.runtime_hosted === false && keys
       && !keys.some(key => !key.expires_at || Date.parse(key.expires_at) > Date.now())
       ? endedCompanyMoveIssue(service, row) : undefined),
+    agentChatState(service, viewer.access, row),
   ]);
   return {
     agent: { ...agentView(row), avatar_tone: colors.get(agentId) ?? null, delegate_of: delegateId },
@@ -540,6 +543,8 @@ export async function agentDetail(service: SupabaseClient, viewer: AgentCaller, 
     host_move_blocked: moveIssue,
     webhooks: (webhooks as PublicWebhookEndpoint[] | null) ?? undefined,
     template_key: templateKey,
+    // Whether people can chat with it, and why not (null for an assistant, which chats with its person).
+    chat,
     can_manage: canManage,
     is_owner: isOwner,
     // Its place in the chart and who can use it (get_agent_access has the whole picture).
@@ -597,6 +602,18 @@ export async function patchAgent(service: SupabaseClient, caller: AgentCaller, a
       throw new ApiError(422, 'VALIDATION_ERROR', 'Only an agent the AI server runs has a model of its own: run it on the AI server first', { reason: 'runtime_model_runtime_only' });
     }
   }
+  if (body.chat !== undefined) assertMaySetChat(caller, before);
+  // An agent people may already chat with stays open to chat when it moves onto the AI server.
+  let chat = body.chat ?? (body.runtime_hosted === true && caller.scopes === null && (await agentChatState(service, caller.access, before))?.on ? true : undefined);
+  if (chat) {
+    try {
+      await assertChatCanOpen(service, caller.access, before, body.runtime_hosted ?? before.runtime_hosted === true);
+    } catch (refusal) {
+      // Asked for: refused before anything is saved. Only carried along: the move goes ahead without it.
+      if (body.chat !== undefined || !(refusal instanceof ApiError)) throw refusal;
+      chat = undefined;
+    }
+  }
   // Limits spend money and set how hard it may run: a workspace Owner's to set.
   if (body.limits !== undefined && caller.access.role !== 'owner') {
     throw forbidden("Only a workspace Owner sets an agent's limits", { reason: 'owner_only' });
@@ -635,6 +652,13 @@ export async function patchAgent(service: SupabaseClient, caller: AgentCaller, a
   let revokedKeyIds: string[] | undefined;
   if (body.runtime_hosted === false && before.runtime_hosted === true) revokedKeyIds = await revokeAiServerCollected(service, agentId);
   if (move?.runtime_key_scopes) await fitAiServerKeysTo(service, caller.access, caller.memberId, agentId, move.runtime_key_scopes);
+  if (chat !== undefined) {
+    await setAgentChat(service, caller, row, chat);
+    // The switch changes the agent's stored scopes too: how it stands is answered from the row as it is now.
+    const { data, error } = await service.from('team_members').select('*').eq('id', agentId).single();
+    if (error) throw error;
+    row = data as Row;
+  }
   const limitsBefore = body.limits !== undefined ? await agentLimitsRow(service, agentId) : undefined;
   const limits = body.limits !== undefined ? await setAgentLimits(service, agentId, body.limits, caller.memberId) : undefined;
   return {
@@ -647,6 +671,7 @@ export async function patchAgent(service: SupabaseClient, caller: AgentCaller, a
     owner_groups: (await ownerGroupsOf(service, [agentId])).get(agentId) ?? [],
     ...(ownerGroupChanges ? { owner_groups_changed: ownerGroupChanges } : {}),
     ...(revokedKeyIds ? { revoked_key_ids: revokedKeyIds } : {}),
+    ...(body.chat !== undefined ? { chat: await agentChatState(service, caller.access, row) } : {}),
   };
 }
 
@@ -778,6 +803,8 @@ export interface HireResult {
   scopes_beyond_role: string[];
   /** Set to run on the AI server: it collects the agent's key (no key in this answer). */
   runtime_hosted: boolean;
+  /** Whether people can chat with it, and why not. */
+  chat: AgentChatState | null;
   key?: NewAgentKey;
   /** Hired in an AI setup session: key powers that wait for the Owner's Allow on the setup screen. */
   needs_owner_confirm?: NeedsOwnerConfirm;
@@ -831,6 +858,8 @@ export async function hireAgent(
   const ownerGroupIds = input.owner_group_ids?.length ? await checkOwnerGroupIds(service, input.owner_group_ids) : [];
   const rulesInput = { ...(template?.rules ?? {}), ...rulesColumnsFrom(input.rules) };
   await agentRulesColumns(service, { id: '00000000-0000-4000-8000-000000000000', role: 'agent' }, rulesInput);
+  // Chat adds its two powers beside the scopes; never when they were left out by choice (chat: false).
+  if (input.chat !== undefined && !mayGiveAgentScopes(caller.access)) throw forbidden('Only an Owner chooses whether people can chat with an agent', { reason: 'owner_only' });
   let keyScopes: string[] | null = null;
   let setupConfirm: string[] = [];
   let beyondRole: string[] = [];
@@ -844,7 +873,7 @@ export async function hireAgent(
   }
   // On the AI server, the scopes sent (else the template's) go through the same checks as a key's, an AI
   // setup session's cap included, and are stored for the key the AI server collects.
-  if (input.create_key || (runtimeHosted && (input.scopes?.length || template?.scopes?.length))) {
+  if (input.create_key || (runtimeHosted && (input.scopes?.length || template?.scopes?.length || input.chat))) {
     if (input.create_key && !callerHolds(caller, 'api_keys.manage_all')) {
       throw forbidden('Making a key needs api_keys.manage_all', { reason: 'missing_key_scope', needs: 'api_keys.manage_all' });
     }
@@ -852,7 +881,7 @@ export async function hireAgent(
     keyScopes = runtimeHosted && !input.scopes
       ? [...new Set(template?.scopes ?? [])].filter((scope) => grantableScopes(granter).has(scope))
       : [...new Set(input.scopes ?? template?.scopes ?? [])];
-    if (keyScopes.length === 0) throw new ApiError(422, 'VALIDATION_ERROR', 'A key needs at least one scope: send scopes, or a template', { reason: 'scopes_required' });
+    if (keyScopes.length === 0 && !input.chat) throw new ApiError(422, 'VALIDATION_ERROR', 'A key needs at least one scope: send scopes, or a template', { reason: 'scopes_required' });
     const unknown = keyScopes.filter((scope) => !API_ENDPOINT_PERMISSION_SET.has(scope as PermissionKey));
     if (unknown.length) throw new ApiError(422, 'VALIDATION_ERROR', `Not API scopes: ${unknown.join(', ')}`, { reason: 'unknown_scope' });
     const grantable = grantableScopes(granter);
@@ -864,11 +893,29 @@ export async function hireAgent(
     const cap = await capSetupScopes(service, keyScopes, { templateKey: template?.key ?? null });
     keyScopes = cap.granted;
     setupConfirm = cap.confirm;
+    if (input.chat !== undefined) {
+      const beyondChat = input.chat ? CHAT_POWERS.filter((scope) => !grantable.has(scope)) : [];
+      if (beyondChat.length) {
+        throw forbidden(`A key can only carry scopes you hold yourself: ${beyondChat.join(', ')}`, { reason: 'scope_escalation', beyond_caller: beyondChat });
+      }
+      // Acting for people always waits on the Owner in an AI setup session, whatever the template gives.
+      const waits = input.chat && !!currentAiSetup();
+      keyScopes = withChatPowers(keyScopes, input.chat);
+      if (waits) keyScopes = withChatPowers(keyScopes, false);
+      setupConfirm = [...withChatPowers(setupConfirm, false), ...(waits ? ['agents.act_for'] : [])];
+    }
     if (keyScopes.length === 0) {
       throw new ApiError(422, 'VALIDATION_ERROR', 'Every power asked for waits on the Owner, so no key can be made. Ask for the template\'s powers.', { reason: 'ai_setup_nothing_granted', waits_on_owner: setupConfirm });
     }
     // Powers the agent role lacks are given to this agent alone (who manages access only), so the key can carry them.
     beyondRole = await agentScopesBeyondRole(service, granter, null, keyScopes);
+    assertMayGiveAgentScopes(caller.access, beyondRole);
+  } else if (input.chat && currentAiSetup()) {
+    throw new ApiError(422, 'VALIDATION_ERROR', 'chat: true needs something that answers: send runtime_hosted: true (the AI server runs it) or create_key: true (its own host) with it', { reason: 'chat_needs_connection' });
+  } else if (input.chat) {
+    // No key yet: the agent holds them, and the key it gets later is made with them.
+    assertMaySetChat(caller, {});
+    beyondRole = await agentScopesBeyondRole(service, granter, null, CHAT_POWERS);
     assertMayGiveAgentScopes(caller.access, beyondRole);
   }
 
@@ -942,6 +989,9 @@ export async function hireAgent(
       const { error } = await service.from('team_members').update({ runtime_hosted: true, runtime_key_scopes: keyScopes }).eq('id', agentId);
       if (error) throw error;
       state.done.push('set to run on the AI server');
+      // The AI server hands on only what its own key carries: without this, a power chosen here would be left out of the agent's key.
+      if (keyScopes && mayGiveAgentScopes(caller.access) && !currentAiSetup()) await fitAiServerKeysTo(service, caller.access, caller.memberId, agentId, keyScopes);
+      row = { ...row, runtime_hosted: true, runtime_key_scopes: keyScopes };
     }
 
     // With the workspace's key lifetime, the key says when it ends (null: until revoked).
@@ -981,6 +1031,7 @@ export async function hireAgent(
       access_added: state.accessAdded,
       scopes_beyond_role: beyondRole,
       runtime_hosted: runtimeHosted,
+      chat: await agentChatState(service, caller.access, row),
       ...(key ? { key } : {}),
       ...(waits ? { needs_owner_confirm: waits } : {}),
       connect: buildConnectInfo(appUrl),

@@ -43,18 +43,28 @@ Manage Webhooks lets each reply carry the agent's own name and avatar: the app m
 
 ## In the app
 
-The app is one more chat channel, with nothing to connect: people press **Ask** in the sidebar (or Cmd+J on a Mac, Alt+J elsewhere), or choose **Open full screen** in the chat panel, and write to their assistant or any company agent they may reach. A company agent is reachable when it holds **Act for a person** and its audience, orchestrator and ask-first rules let that person use it (the same check as every other door; an ask-first agent asks its managers once and says so in the conversation).
+The app is one more chat channel, with nothing to connect: people press **Ask** in the sidebar (or Cmd+J on a Mac, Alt+J elsewhere), or choose **Open full screen** in the chat panel, and write to their assistant or any company agent they may reach. A company agent is reachable when chat is on for it and its audience, orchestrator and ask-first rules let that person use it (the same check as every other door; an ask-first agent asks its managers once and says so in the conversation).
 
 For the harness nothing changes: the message is `chat.message` with `provider: "app"` (`connection_kind` personal for an assistant, company otherwise, `channel.direct: true`). Read it, claim it, show typing and reply exactly as for Slack or Telegram. A company request's `act_for` is `{ "provider": "app", "external_id": "<the person's member id>", "workspace_id": null }`: mint the pass with it as usual (the same 30-minute rule). Sent from a task or project, the message carries `context` (`kind`, `id`, `name`, `path`), also said at the end of its `text`. In the app, a claim or a typing call (`repeat_after_seconds` 8) shows "<Agent> is working" until the reply lands.
 
 A person's timeline with an agent merges their DMs with it on every channel (the app, Telegram, Slack and Discord DMs; never channel talk), each message marked with its channel. Replies go back where the question was asked. Optionally (the settings button in full-screen chat), an answer to a message sent from the app also goes to the person's linked chat app when they have not had that conversation on screen for a minute: only the answer, under the agent's name, with a link back; never what they typed. People's routes: `/api/v1/chat/app/*` (MCP `send_app_chat_message`, `list_app_chats`, `get_app_chat` and the rest), people only.
+
+### Let people chat with an agent
+
+One switch decides it: **People can chat with this agent**, on the agent's page (Overview, and Connections under Chat) and in the New agent wizard. An Owner turns it on and off. While it is on, the agent works on behalf of whoever asks, within what both of them may do.
+
+- A new agent the AI server runs has it on, unless you turn it off while creating it.
+- An agent nothing answers for has no switch, only what to do first: run it on the AI server, or connect its own host.
+- Over the API: `chat: true` on `POST /api/v1/agents/hire` or `PATCH /api/v1/agents/{id}` (MCP `hire_agent`, `update_agent`). `GET /api/v1/agents/{id}` answers `chat` as `{ on, answers, issue, can_change }`.
+
+Under it sit two permissions, each on the agent and on the key it works with: `agents.act_for` and `notifications.manage_own`. The switch sets them together. Off takes `agents.act_for` away. A host that only polls its messages, with no webhook, is not seen until it first answers: turn chat on over the API once.
 
 ## Choose the agents
 
 On the connection, **Choose agents**:
 
 - Only company agents (not personal assistants).
-- Each must hold **Act for a person** (`agents.act_for`: Team, the agent, Permissions). Without it the app refuses it (`422 agent_cannot_act_for`). The picker marks agents without it, with **Grant it** beside each.
+- Chat must be on for each ([Let people chat with an agent](#let-people-chat-with-an-agent)). Without it the app refuses it (`422 agent_cannot_act_for`). The picker marks those agents, with **Turn it on** beside each.
 - One is the **default**: DMs to the bot go there.
 
 ## Map channels

@@ -7,6 +7,7 @@ import { createLinkRequest, findIdentity } from '@/lib/api/identities';
 import { afterResponse } from '@/lib/api/after-response';
 import { gateAgentWork } from '@/lib/api/agent-access';
 import { aiBudgetStopOf, type AiBudgetStop } from '@/lib/api/ai-budgets';
+import { hearsChatApps } from './chat-ready';
 import { conversationHolder, threadKeyOf } from './claims';
 import { ApiError } from '@/lib/api/errors';
 import { readStoredBrand } from '@/lib/brand/server';
@@ -748,6 +749,8 @@ async function handleCompany(service: SupabaseClient, ctx: Ctx, parsed: Message,
   const known = { member_id: sender.person.id, identity_id: sender.identity.id };
   const agent = decision.agent;
   if (!agent) return unrouted(known, CHAT_WORDS.noAgentHere);
+  // Chat turned off for it, or no key of its own hears messages: it is not asked. Suspended keeps its own words below.
+  if (agent.row.status !== 'suspended' && (await hearsChatApps(service, agent.id)) === false) return unrouted(known, CHAT_WORDS.agentChatOff(agent.name));
 
   // Who can use it, only through its orchestrator, ask first: the same rule as every other door.
   // An approval covers this person and agent in this conversation.

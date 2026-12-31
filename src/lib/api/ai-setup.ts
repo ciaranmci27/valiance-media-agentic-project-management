@@ -6,6 +6,7 @@ import {
   AI_SETUP_KEY_NAME, AI_SETUP_KEY_PREFIX, AI_SETUP_MINUTES, aiSetupKeyScopes, aiSetupRoute, mayStartAiSetup,
   type AiSetupAgentView, type AiSetupConfirmView, type AiSetupKeyView, type AiSetupKind, type AiSetupSessionView, type AiSetupView,
 } from '@/lib/ai-setup';
+import { setAgentChat } from './agent-chat';
 import { editApiKey } from './key-edit';
 import { resolveMemberAccess } from './access';
 import { buildConnectInfo, type ConnectInfo } from '@/lib/agent-connect';
@@ -423,6 +424,12 @@ export async function decideSetupConfirm(
       const { error: scopesError } = await service.from('team_members')
         .update({ runtime_key_scopes: [...new Set([...(((agent as Row).runtime_key_scopes ?? []) as string[]), ...(row.scopes ?? [])])] }).eq('id', row.agent_id);
       if (scopesError) throw scopesError;
+      // Acting for people is what opens chat: the agent, its key and the AI server's key all get it, as the switch on its page does.
+      if ((row.scopes ?? []).includes('agents.act_for')) {
+        const { data: whole, error: wholeError } = await service.from('team_members').select('*').eq('id', row.agent_id).single();
+        if (wholeError) throw wholeError;
+        await setAgentChat(service, { memberId: person.memberId, access: person.access, scopes: null }, whole as Row, true);
+      }
       // A key the AI server already collected gets them too, as far as the agent holds them and the AI server key carries them.
       const { data: servers, error: serversError } = await service.from('api_keys').select('id, scopes').eq('ai_server', true).is('revoked_at', null);
       if (serversError) throw serversError;

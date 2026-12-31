@@ -27,14 +27,15 @@ export const GET = withApi<unknown, { id: string }>(async ({ supabase, params, a
  * the setup API's (create_api_key). limits (max_concurrent_runs,
  * rate_per_minute, budget_usd, budget_tokens, budget_period; null clears one)
  * for a workspace Owner's key; paused (true or false) for whoever may manage
- * it. Answers { agent, rules, owners, owner_groups } (and limits when sent;
+ * it; chat (true or false: people can chat with it, on the agent and its key
+ * together) for a workspace Owner's key. Answers { agent, rules, owners, owner_groups } (and limits when sent;
  * revoked_key_ids when moving it off the AI server revoked the keys it collected).
  *
  * Permission: team.read (or team.manage), with the AI agents module on.
  */
 export const PATCH = withApi<PatchAgent, { id: string }>(async ({ supabase, params, body, access, scopes, apiKeyId, teamMemberId }) => {
-  const { before, agent, rules, owners, owner_groups, limits, revoked_key_ids } = await patchAgent(supabase, { memberId: teamMemberId, access, scopes }, params.id, body);
-  const changedLimits = { ...(limits !== undefined ? { limits } : {}), ...(revoked_key_ids ? { revoked_key_ids } : {}) };
+  const { before, agent, rules, owners, owner_groups, limits, revoked_key_ids, chat } = await patchAgent(supabase, { memberId: teamMemberId, access, scopes }, params.id, body);
+  const changedLimits = { ...(limits !== undefined ? { limits } : {}), ...(revoked_key_ids ? { revoked_key_ids } : {}), ...(chat !== undefined ? { chat } : {}) };
   logAudit(supabase, { method: 'PATCH', endpoint: `/api/v1/agents/${params.id}`, entityType: 'team_member', entityId: params.id, apiKeyId, teamMemberId, requestBody: body, beforeSnapshot: before, afterSnapshot: { agent, rules, owners, owner_groups, ...changedLimits }, statusCode: 200 });
   return success({ agent, rules, owners, owner_groups, ...changedLimits });
 }, { schema: patchAgentSchema, permission: 'team.read' });

@@ -9,13 +9,14 @@
  *   npm run -s test:agents-ui
  */
 import {
-  applyTemplate, avatarTone, controlFor, defaultNeedsYouGrouping, defaultOwnerFilter, emptyHireDraft, facetCounts, filterRoster,
+  applyTemplate, draftChats, draftPowers, setDraftChat, setDraftPowers, avatarTone, controlFor, defaultNeedsYouGrouping, defaultOwnerFilter, emptyHireDraft, facetCounts, filterRoster,
   firstInvalidHireStep, freshnessLabel, groupNeedsYou, groupRoster, hireRequestFrom, initialsOf, isStale, normalizeRole,
   orderBriefEntries, presenceOf, roleError, roleLabel, roleSuggestions, scopeGroups, setDraftProjects, settingsDefaults,
   settingsSummary, sortRoster, validateHireStep, validateSettings, windowOf, AVATAR_TONE_COUNT, NEEDS_YOU_GROUP_BY_AGENT_AFTER,
   NO_ROSTER_FILTERS, SELECT_SEARCH_AFTER, type NeedsYouEntry, type RosterFacts,
 } from '@/lib/agents-ui';
 import type { AccessContext } from '@/lib/access-control';
+import { CHAT_POWERS } from '../src/lib/agent-chat';
 import { accessMatches, companyHireAllowed, hireAudienceError, initialAudience, prepareHire, switchHireAudience } from '@/components/agent/hire/hire-access';
 import { audienceFromLists } from '@/lib/agent-access-ui';
 import { changedFields, emptyProjectBasics, mergeDraft, projectPayload, projectUpdatePayload, validateProjectBasics } from '@/lib/project-form';
@@ -68,7 +69,7 @@ const MATE = 'person-mate';
     switchHireAudience(switchHireAudience(custom, true, false), false, true).include?.join() === 'member:other');
   const direct = prepareHire(draft, true, { ...team, include: [...owners].reverse() }, owners, 'attempt');
   check('equivalent manager defaults preserve hosted powers and limits', !direct.write && 'runtime_hosted' in direct.body && direct.body.runtime_hosted === true
-    && direct.body.scopes?.join() === 'tasks.read' && !!direct.body.limits);
+    && direct.body.scopes?.join() === ['tasks.read', ...CHAT_POWERS].join() && !!direct.body.limits);
   const noKey = prepareHire({ ...draft, createKey: false }, true, team, [], 'attempt');
   check('no key also prevents fallback to hosted template powers', !noKey.body.create_key && !('runtime_hosted' in noKey.body) && !noKey.body.scopes);
   for (const runtimeHosted of [true, false]) {
@@ -79,6 +80,19 @@ const MATE = 'person-mate';
     }
   }
   check('removing the manager default needs an explicit empty audience', prepareHire(draft, true, { ...team, include: [] }, owners, 'attempt').write?.audience?.length === 0);
+  // The chat switch: on by default where something answers, and always one with the powers.
+  const chats = prepareHire(draft, true, team, [], 'attempt');
+  check('an Owner hire on the AI server lets people chat by default, on the agent and its key', chats.chat && 'chat' in chats.body && chats.body.chat === true
+    && ['tasks.read', ...CHAT_POWERS].every((scope) => chats.effective.scopes.includes(scope)), chats);
+  check('no other hire sends chat: not an Owner, no key, or its own host', [prepareHire(draft, false, team, [], 'attempt'), noKey, prepareHire({ ...draft, runtimeHosted: false }, true, team, [], 'attempt')]
+    .every((plan) => !plan.chat && !('chat' in plan.body) && !plan.effective.scopes.includes('agents.act_for')));
+  const waits = prepareHire(draft, true, { ...team, orchestratorId: 'lead' }, [], 'attempt');
+  check('a hire whose connection waits keeps the choice', !waits.effective.createKey && waits.chat && 'chat' in waits.body, waits.body);
+  const quiet = setDraftChat({ ...draft, scopes: ['tasks.read', ...CHAT_POWERS] }, false);
+  check('turning chat off takes acting for people out of the powers', !draftChats(quiet) && !draftPowers(quiet).includes('agents.act_for') && !prepareHire(quiet, true, team, [], 'attempt').chat);
+  check('unticking a chat power turns the switch off, ticking both turns it on', !setDraftPowers(draft, ['tasks.read', 'notifications.manage_own']).chat && setDraftPowers(quiet, ['tasks.read', ...CHAT_POWERS]).chat);
+  const actsFor = { scopes: ['tasks.read', 'agents.act_for'], settings: [], rules: {} } as unknown as Parameters<typeof applyTemplate>[2];
+  check('a new template never turns chat back on', !draftPowers(applyTemplate(quiet, null, actsFor, ['tasks.read', 'agents.act_for'])).includes('agents.act_for'));
   check('deferring does not change the draft powers', draft.scopes.join() === 'tasks.read' && draft.createKey && draft.runtimeHosted);
   check('ordinary templates keep their default', initialAudience(draft, ME, false).length === 0);
   check('an exclusion cannot turn a restricted audience into everyone', !!hireAudienceError(['member:one'], ['member:one']));

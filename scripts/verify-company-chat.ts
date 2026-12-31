@@ -365,12 +365,21 @@ async function main() {
     check('agents: a personal assistant is refused', withPersonal.status === 422 && reason(withPersonal) === 'personal_agent', withPersonal.body);
     const withJeff = await session(agentsRoute.PUT, 'PUT', agentsPath, { id: companyId }, { agent_ids: [s.jeff], default_agent_id: s.jeff });
     check('agents: an agent that may not act for people is refused, and told where to grant it', withJeff.status === 422 && reason(withJeff) === 'agent_cannot_act_for'
-      && /Permissions/.test(withJeff.body?.error?.message ?? '') && !/Team > Access/.test(withJeff.body?.error?.message ?? ''), withJeff.body);
+      && /People can chat with this agent/.test(withJeff.body?.error?.message ?? ''), withJeff.body);
     const badDefault = await session(agentsRoute.PUT, 'PUT', agentsPath, { id: companyId }, { agent_ids: [s.ops], default_agent_id: s.finance });
     check('agents: the default must be one of them', badDefault.status === 422, badDefault.body);
     const set = await session(agentsRoute.PUT, 'PUT', agentsPath, { id: companyId }, { agent_ids: [s.finance, s.ops], default_agent_id: s.ops });
     check('agents: the Owner picks Ops AI (default) and Finance Bot', set.status === 200 && set.body.data.agents.length === 2 && set.body.data.agents[0].id === s.ops
       && set.body.data.agents[0].is_default === true && set.body.data.agents[1].name === 'Finance Bot', set.body);
+    await s.q("INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect) VALUES ($1, 'agents.act_for', 'api', 'allow')", [s.jeff]);
+    const halfJeff = await session(agentsRoute.PUT, 'PUT', agentsPath, { id: companyId }, { agent_ids: [s.finance, s.ops, s.jeff], default_agent_id: s.ops });
+    check('agents: one whose key only sends may be on it, and the picker still says its chat is off', halfJeff.status === 200 && halfJeff.body.data.agents.length === 3
+      && halfJeff.body.data.candidates?.find((c: { id: string }) => c.id === s.jeff)?.can_act_for !== true, halfJeff.body);
+    await s.q("DELETE FROM pm.team_member_permissions WHERE member_id = $1 AND permission_key = 'agents.act_for'", [s.jeff]);
+    await s.q("DELETE FROM pm.team_member_permissions WHERE member_id = $1 AND permission_key = 'agents.act_for'", [s.finance]);
+    const kept = await session(agentsRoute.PUT, 'PUT', agentsPath, { id: companyId }, { agent_ids: [s.finance, s.ops], default_agent_id: s.ops });
+    check('agents: one already on it stays while its chat is off, so the rest can still be changed', kept.status === 200 && kept.body.data.agents.length === 2, kept.body);
+    await s.q("INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect) VALUES ($1, 'agents.act_for', 'api', 'allow')", [s.finance]);
     const onPersonal = await session(agentsRoute.PUT, 'PUT', `/api/workspace/chat-connections/${personalId}/agents`, { id: personalId }, { agent_ids: [s.ops], default_agent_id: s.ops });
     check('agents: a personal connection has none to pick', onPersonal.status === 409 && reason(onPersonal) === 'not_a_company_connection', onPersonal.body);
 
@@ -589,6 +598,25 @@ async function main() {
     check('suspended: recorded, never sent, and the line once with its name', toSuspended.answer.body?.status === 'unrouted' && toSuspended.record?.agent_id === s.finance
       && JSON.stringify(posts().map((call) => call.body.text)) === JSON.stringify(["Finance Bot can't answer right now. Try again later."]), providerCalls);
     await s.q("UPDATE pm.team_members SET status = 'active', suspended_by = NULL, suspended_at = NULL WHERE id = $1", [s.finance]);
+
+    // Chat turned off (the switch takes acting for people off the agent), and keys that hear or do not.
+    // Ana has written a lot in this minute: her message limit starts over here.
+    await s.q('DELETE FROM pm.chat_rate_limits');
+    const chatOff = JSON.stringify(['Finance Bot is not taking chat right now. Ask your admin.']);
+    const financeKey = (scopes: string[]) => s.q('UPDATE pm.api_keys SET scopes = $1 WHERE team_member_id = $2', [scopes, s.finance]);
+    await financeKey(CHAT_SCOPES.filter((scope) => scope !== 'agents.act_for'));
+    const hearsOnly = await toCompany('U_ANA', '<@UBOTC01> still there?', 'CFIN0001', 'channel');
+    check('chat off: an agent whose key hears messages keeps getting them, as before', hearsOnly.answer.body?.status === 'notified' && hearsOnly.record?.agent_id === s.finance, hearsOnly.answer.body);
+    await financeKey(['projects.read', 'agents.act_for']);
+    providerCalls.length = 0;
+    const deaf = await toCompany('U_ANA', '<@UBOTC01> hello?', 'CFIN0001', 'channel');
+    check('chat off: a key that cannot hear is said plainly, not met with silence', deaf.answer.body?.status === 'unrouted' && JSON.stringify(posts().map((call) => call.body.text)) === chatOff, providerCalls);
+    await financeKey(CHAT_SCOPES);
+    await s.q("DELETE FROM pm.team_member_permissions WHERE member_id = $1 AND permission_key = 'agents.act_for'", [s.finance]);
+    const switchedOff = await toCompany('U_ANA', '<@UBOTC01> and now?', 'CFIN0001', 'channel');
+    check('chat off: turned off for the agent, it is not asked even with a key that could', switchedOff.answer.body?.status === 'unrouted', switchedOff.answer.body);
+    await s.q("INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect) VALUES ($1, 'agents.act_for', 'api', 'allow')", [s.finance]);
+    check('chat on again: it is asked', (await toCompany('U_ANA', '<@UBOTC01> back?', 'CFIN0001', 'channel')).answer.body?.status === 'notified');
 
     // ── MCP ────────────────────────────────────────────────────────────
     const financeTools = toolsFor({ access: (await resolveMemberAccess(service, s.finance))!, scopes: CHAT_SCOPES, readOnly: false, profile: 'generic' }).map((t) => t.name);

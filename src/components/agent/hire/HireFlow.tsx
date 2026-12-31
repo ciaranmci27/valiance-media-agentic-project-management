@@ -18,12 +18,13 @@ import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { apiScopesFor, hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { buildConnectInfo } from '@/lib/agent-connect';
+import { CHAT_SWITCH_HELP, CHAT_SWITCH_LABEL, withChatPowers } from '@/lib/agent-chat';
 import { clientUuid } from '@/lib/client-uuid';
 import { invalidateTables, loadRead, useRead, warmRead, type ReadState } from '@/lib/query-cache';
 import { useIntent, aiSetupRead, aiServerReadFor, agentContextRead, agentKeyLifetimeRead, agentNewScopesRead, agentRolesRead, agentTemplatesRead, allGroupsRead, assistantSettingsReadFor } from '@/lib/reads';
 import {
   applyTemplate, emptyHireDraft, firstInvalidHireStep, hireLimitsRequest, hireRefusal, hireTemplates, keyExpiryLine, limitsLine, listOf, normalizeRole,
-  ownerPickerValue, projectFromLink, roleLabel, roleSuggestions, freeAgentName, sameNameMember, scopeLabel, scopesBeyondRole, setDraftProjects,
+  ownerPickerValue, projectFromLink, roleLabel, roleSuggestions, freeAgentName, sameNameMember, scopeLabel, scopesBeyondRole, draftChats, draftPowers, setDraftChat, setDraftPowers, setDraftProjects,
   settingsSummary, showMoreLabel, splitOwnerPicker, validateHireStep, windowOf, worksOutsideProjects, HIRE_OWNERS_MAX,
   type HireDraft, type HireRefusal, type HireStep,
 } from '@/lib/agents-ui';
@@ -89,6 +90,9 @@ const TEMPLATE_ICONS: Record<string, typeof Bot> = {
   'weekly-reporter': FileText,
   'external-agent': Plug,
 };
+
+/** No switch where it would lead to silence: only the AI server is known to answer before an agent is connected. */
+const CHAT_LATER = 'Off for now: nothing answers for it until it is connected. Its page says when you can turn chat on.';
 
 const PROJECTS_PAGE = 10;
 const AGENTS_HREF = aiHomeHref('agents');
@@ -404,7 +408,10 @@ export function HireFlow() {
     setDraft({ ...draft, limits: { ...draft.limits, [key]: value } });
   const firstOwner = draft.ownerIds[0] ? memberName(draft.ownerIds[0]) : null;
   const escalateLabel = `Its owners (first: ${draft.ownerIds[0] === teamMemberId || !firstOwner ? 'you' : firstOwner})`;
-  const beyondRole = scopesBeyondRole(plan.effective.scopes, agentScopes.data);
+  // The grid and the chat switch show one draft: chat's powers are ticked while it is on.
+  const powers = draftPowers(draft);
+  // Chat has its own line in the review, so what it needs is not warned about again.
+  const beyondRole = scopesBeyondRole(draftChats(draft) ? withChatPowers(plan.effective.scopes, false) : plan.effective.scopes, agentScopes.data);
   const duplicate = sameNameMember(draft.name, team);
   const namePlaceholder = freeAgentName(team);
   const expiry = keyExpiryLine(secret?.expires_at, secret?.expires_at === undefined ? lifetime.data?.agent_key_lifetime_days : null);
@@ -422,8 +429,8 @@ export function HireFlow() {
         <div className="space-y-2">
           {errors.scopes && <p role="alert" className="text-xs text-input-error">{errors.scopes}</p>}
           <PermissionGrid
-            value={draft.scopes}
-            onChange={(scopes) => setDraft({ ...draft, scopes })}
+            value={powers}
+            onChange={(scopes) => setDraft(setDraftPowers(draft, scopes))}
             limits={gridLimits}
             label={`What ${name} may do`}
             isAreaVisible={(area) => area.module === 'core' || isDemoMode || isModuleEnabled(access, area.module)}
@@ -619,6 +626,11 @@ export function HireFlow() {
               />
             </div>
             {orchestratorName && <p className="text-xs text-zinc-400">Only people who can use {orchestratorName} can use it too.</p>}
+            {isOwner && <div className="rounded-xl bg-white/[0.04] px-4 py-3">
+              {draft.createKey && draft.runtimeHosted
+                ? <Toggle size="sm" checked={draft.chat} onChange={(chat) => setDraft(setDraftChat(draft, chat))} label={CHAT_SWITCH_LABEL} description={CHAT_SWITCH_HELP} />
+                : <p className="text-sm text-zinc-300">{CHAT_LATER}</p>}
+            </div>}
           </div>
           <StepFooter onBack={() => go(stepIndex - 1)} onNext={next} nextDisabled={!!audienceError} error={audienceError ?? serverError} />
         </StepPanel>
@@ -647,10 +659,10 @@ export function HireFlow() {
                 <Toggle checked={draft.createKey} onChange={(createKey) => setDraft({ ...draft, createKey })} label="Give it access now (a key)" size="sm" />
               </div>
               <p className="mt-1 text-xs text-zinc-500">
-                {draft.createKey ? `${draft.scopes.length} ${draft.scopes.length === 1 ? 'power' : 'powers'} on. ${draft.runtimeHosted ? 'Your AI server gets the key, unless you choose to connect it yourself on the last step.' : 'You’ll see the key once, after you create the agent.'}` : 'No key or hosting. Connect it later from Access on its profile.'}
+                {draft.createKey ? `${powers.length} ${powers.length === 1 ? 'power' : 'powers'} on. ${draft.runtimeHosted ? 'Your AI server gets the key, unless you choose to connect it yourself on the last step.' : 'You’ll see the key once, after you create the agent.'}` : 'No key or hosting. Connect it later from Access on its profile.'}
               </p>
               {draft.createKey && <div className="mt-3">{scopePicker}</div>}
-              {draft.createKey && <InboxPowersNote scopes={draft.scopes} className="mt-3" />}
+              {draft.createKey && <InboxPowersNote scopes={powers} className="mt-3" />}
             </section>}
             {isOwner && <section aria-labelledby="powers-limits">
               <h3 id="powers-limits" className="text-sm font-semibold text-white">Its limits</h3>
@@ -721,6 +733,8 @@ export function HireFlow() {
               limits={draftLimits}
               outside={outside}
               onEdit={(s) => go(STEP_INDEX[s])}
+              chatWords={!isOwner ? null : !plan.chat ? (draft.createKey && draft.runtimeHosted ? 'Off' : CHAT_LATER)
+                : plan.write ? 'On, once it is connected' : 'On. It works on behalf of whoever asks.'}
               teamWords={orchestratorName ? `${orchestratorName} (orchestrator)` : 'No one: it is at the top'}
               audienceWordsText={audienceWordsText}
             />
@@ -767,7 +781,7 @@ export function HireFlow() {
             <div className="flex flex-col items-start gap-4 rounded-2xl bg-white/[0.025] p-5 ring-1 ring-inset ring-white/[0.06] sm:flex-row sm:items-center">
               <Server size={18} className="flex-shrink-0 text-zinc-400" aria-hidden="true" />
               <p className="min-w-0 flex-1 text-sm text-zinc-300">
-                {serverStatus === 'connected' ? 'It shows as Idle once the AI server has it. People answer its questions in My Tasks.'
+                {serverStatus === 'connected' ? `It shows as Idle once the AI server has it. ${plan.chat ? 'People can then chat with it in the app.' : 'People answer its questions in My Tasks.'}`
                   : serverStatus === 'missing' ? 'The AI server setup takes about ten minutes.'
                   : 'Your AI server is not ready yet. Check its connection before assigning work.'}
               </p>
@@ -776,7 +790,7 @@ export function HireFlow() {
               </Button>}
             </div>
           ))}
-          <InboxPowersNote scopes={draft.scopes} className="mt-4" saved />
+          <InboxPowersNote scopes={powers} className="mt-4" saved />
           <StepFooter onNext={() => go(STEP_INDEX.done)} nextLabel="Next" />
         </StepPanel>
       )}
@@ -788,11 +802,11 @@ export function HireFlow() {
             : 'No key or hosting was set up. An Owner can review who can use this agent and connect it from its Settings.'}>
           <div className="space-y-3">
             {savedAccess}
-            {isOwner && !hired.key && draft.scopes.length > 0 && (
+            {isOwner && !hired.key && powers.length > 0 && (
               <div className="space-y-2">
                 <p className="text-sm text-zinc-400">Draft powers for reference only. They were not granted or saved.</p>
-                <p className="text-sm text-zinc-300">{listOf(draft.scopes.map(scopeLabel))}</p>
-                <CopyButton label="Copy powers" text={draft.scopes.join('\n')} what="Powers" />
+                <p className="text-sm text-zinc-300">{listOf(powers.map(scopeLabel))}</p>
+                <CopyButton label="Copy powers" text={powers.join('\n')} what="Powers" />
               </div>
             )}
             {isDemoMode ? <Button href={AGENTS_HREF}>Back to agents</Button> : (
@@ -817,7 +831,7 @@ export function HireFlow() {
             {template?.webhook_events?.length ? (
               <WebhookField agentId={hired.agent.id} events={template.webhook_events} mayAdd={mayAddWebhook} isDemo={isDemoMode} />
             ) : null}
-            <InboxPowersNote scopes={draft.scopes} saved />
+            <InboxPowersNote scopes={powers} saved />
           </div>
           <StepFooter onNext={() => { setSecretSaved(true); go(STEP_INDEX.done); }} nextLabel="I saved the key" />
         </StepPanel>
@@ -834,7 +848,7 @@ export function HireFlow() {
               </p>
             </div>
           </div>
-          <InboxPowersNote scopes={draft.scopes} className="mt-4" saved />
+          <InboxPowersNote scopes={powers} className="mt-4" saved />
           <div className="mt-8 flex flex-wrap gap-3">
             <Button variant="ghost" icon={<Plus size={15} aria-hidden="true" />} onClick={() => window.location.assign(HIRE_HREF)}>Create another</Button>
             {!isDemoMode && <Button variant={draft.projectIds[0] ? 'secondary' : 'primary'} href={`/ai/agents/${hired.agent.id}`}>Open agent</Button>}
@@ -1143,7 +1157,8 @@ function ProjectsStep({ draft, setDraft, template, projects, errors, outside }: 
 }
 
 /** Everything the hire will make, in one place, each part with a way back to change it. */
-function ReviewStep({ draft, template, pictureUrl, ownerNames, groupNames, projectNames, escalateTo, beyondRole, limits, outside, onEdit, teamWords, audienceWordsText }: {
+function ReviewStep({ draft, template, pictureUrl, ownerNames, groupNames, projectNames, escalateTo, beyondRole, limits, outside, onEdit, teamWords, audienceWordsText, chatWords }: {
+  chatWords: string | null;
   teamWords?: string | null;
   audienceWordsText?: string | null;
   draft: HireDraft;
@@ -1184,6 +1199,7 @@ function ReviewStep({ draft, template, pictureUrl, ownerNames, groupNames, proje
         <ReviewRow label="Owners" onEdit={() => onEdit('identity')}>{owners.length ? listOf(owners) : 'You (only you can manage it)'}</ReviewRow>
         {teamWords && <ReviewRow label="Works for" onEdit={() => onEdit('team')}>{teamWords}</ReviewRow>}
         {audienceWordsText && <ReviewRow label="Who can use it" onEdit={() => onEdit('audience')}>{audienceWordsText}</ReviewRow>}
+        {chatWords && <ReviewRow label="Chat" onEdit={() => onEdit('audience')}>{chatWords}</ReviewRow>}
         <ReviewRow label="Projects" onEdit={() => onEdit('projects')}>{projectNames.length ? listOf(projectNames) : outside ? 'None: it works in another system' : 'None yet'}</ReviewRow>
         <ReviewRow label="Access" onEdit={() => onEdit('powers')}>
           {draft.createKey ? (

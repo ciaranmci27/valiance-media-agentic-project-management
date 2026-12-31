@@ -6,6 +6,7 @@ import { profileTabOf, type ProfileTab } from '@/lib/agent-profile';
 import { splitOwnerPicker } from '@/lib/agents-ui';
 import { unavailableWords } from '@/components/chat/chat-ui';
 import type { AppChatAgent } from '@/lib/chat/app-chat';
+import type { AgentChatIssue, AgentChatState } from '@/lib/agent-chat';
 
 export const TAB_SUBTITLES: Record<ProfileTab, string> = {
   overview: 'See what this agent does and how its work is going.',
@@ -42,12 +43,29 @@ export function draftAfterSave<T>(current: T | null, submitted: T | null): T | n
 
 type Chat = { agent: Pick<AppChatAgent, 'id' | 'name' | 'kind' | 'state_words' | 'unavailable'> };
 
-export function profileChat(demo: boolean, failed: boolean, chats: Chat[] | undefined, id: string) {
+/** Why chat cannot be turned on yet, and what fixes it. */
+export function chatBlockedWords(issue: AgentChatIssue, canChange: boolean) {
+  if (issue === 'no_listener') {
+    return canChange ? 'Nothing answers chat for it yet. Run it on your AI server, or connect a host that listens for chat.' : 'Nothing answers chat for it yet. An Owner connects it.';
+  }
+  if (issue === 'connecting') return canChange ? 'Your AI server is still connecting it. Turn chat on once it shows as Online.' : 'Chat is off. An Owner can turn it on.';
+  return canChange ? 'Its keys need a look first: one working key has to answer its chat.' : 'Chat is off. An Owner can turn it on.';
+}
+
+export function profileChat(demo: boolean, failed: boolean, chats: Chat[] | undefined, id: string, chat?: AgentChatState | null, catchingUp = false) {
+  // Off is said from the agent itself: it is never in the chat list then.
+  if (chat && !chat.on) {
+    if (chat.issue) return { status: 'off', words: chatBlockedWords(chat.issue, chat.can_change), fix: chat.can_change ? 'settings' : null } as const;
+    return chat.can_change
+      ? { status: 'off', words: 'Chat is off. Once on, it works on behalf of whoever asks.', fix: 'switch' } as const
+      : { status: 'off', words: 'Chat is off. An Owner can turn it on.', fix: null } as const;
+  }
   if (demo) return { status: 'demo', words: 'Chat is unavailable in the demo.' } as const;
   if (failed) return { status: 'failed', words: 'Could not check chat access.' } as const;
   if (!chats) return { status: 'loading', words: 'Checking chat access' } as const;
   const agent = chats.find(chat => chat.agent.id === id)?.agent;
-  if (!agent) return { status: 'missing', words: 'Ask an agent manager for chat access.' } as const;
+  if (!agent && catchingUp) return { status: 'loading', words: 'Turning chat on' } as const;
+  if (!agent) return { status: 'missing', words: 'You are not one of the people who can use it.' } as const;
   const down = unavailableWords(agent);
   if (down) return { status: 'unavailable', words: `${down.title}. ${down.description}`, repair: !!down.action } as const;
   return { status: 'ready', words: agent.state_words || 'Available' } as const;

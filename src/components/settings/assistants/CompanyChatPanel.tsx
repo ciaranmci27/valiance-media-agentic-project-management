@@ -238,10 +238,10 @@ function ChooseAgents({ connection, candidates, onClose }: { connection: ChatCon
                   disabled={blocked}
                   onChange={(checked) => setPicked((prev) => (checked ? [...prev, agent.id] : prev.filter((id) => id !== agent.id)))}
                   label={agent.name}
-                  description={agent.can_act_for ? undefined : 'Needs "Act for a person" in its Settings'}
+                  description={agent.can_act_for ? undefined : 'Chat is off for this agent'}
                 />
                 {!agent.can_act_for && (
-                  <Button size="sm" variant="ghost" href={`/ai/agents/${agent.id}?tab=access`}>Open Settings</Button>
+                  <Button size="sm" variant="ghost" href={`/ai/agents/${agent.id}?tab=people`}>Turn it on</Button>
                 )}
               </li>
             );

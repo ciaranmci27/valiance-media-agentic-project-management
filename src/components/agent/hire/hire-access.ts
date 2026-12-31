@@ -1,7 +1,7 @@
 import { hasPermission, isModuleEnabled, type AccessContext } from '@/lib/access-control';
 import { canHireCompanyAgent } from '@/lib/ai-home';
 import { audienceFromLists, audienceValue, type AudienceEntry } from '@/lib/agent-access-ui';
-import { hireRequestFrom, type HireDraft } from '@/lib/agents-ui';
+import { draftChats, draftPowers, hireRequestFrom, type HireDraft } from '@/lib/agents-ui';
 
 export function companyHireAllowed(access: AccessContext | null | undefined, isDemo: boolean) {
   return hasPermission(access, 'agents.manage') && canHireCompanyAgent({
@@ -12,7 +12,7 @@ export function companyHireAllowed(access: AccessContext | null | undefined, isD
 
 /** A delegated hire prepares the agent for an Owner to connect. */
 export function hireDefaults(draft: HireDraft, owner: boolean): HireDraft {
-  return owner ? draft : { ...draft, createKey: false, runtimeHosted: false, scopes: [] };
+  return owner ? draft : { ...draft, createKey: false, runtimeHosted: false, chat: false, scopes: [] };
 }
 
 export interface TeamDraft {
@@ -36,9 +36,12 @@ export function prepareHire(draft: HireDraft, owner: boolean, team: TeamDraft, d
     ...(team.orchestratorId ? { orchestrator_id: team.orchestratorId } : {}),
     ...(replace ? { audience } : {}),
   } : null;
-  const effective = hireDefaults(draft, owner && draft.createKey && !write);
+  const connects = owner && draft.createKey && !write;
+  // Chat is kept on the agent even when its connection waits, so connecting it later does not turn it off.
+  const chat = owner && draftChats(draft);
+  const effective = hireDefaults(connects ? { ...draft, scopes: draftPowers(draft) } : draft, connects);
   const { limits, ...request } = hireRequestFrom(effective, requestId);
-  return { effective, audience, write, body: { ...request, ...(owner ? { limits } : {}) } };
+  return { effective, audience, write, chat, body: { ...request, ...(chat ? { chat } : {}), ...(owner ? { limits } : {}) } };
 }
 
 /** Match hireAgent: the hirer is an owner if no person was picked, even with owner groups. */

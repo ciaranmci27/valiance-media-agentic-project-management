@@ -188,6 +188,8 @@ export function AccessTab({ part, detail, keyPowers, suspended, managedBy, statu
         {personal
           ? <AssistantRunsOnCard onDirtyChange={onModelDirty} agentId={agentId} name={name} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'} />
           : <WhereItRunsCard onDirtyChange={onModelDirty} agentId={agentId} name={name} runtimeHosted={detail.agent.runtime_hosted === true} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'}
+            // Its first connection opens chat too, as hiring it there does.
+            opensChat={detail.chat?.on === false && detail.chat.can_change && detail.keys?.length === 0}
             {...hostMove} blocked={detail.host_move_blocked || hostMove.blocked} />}
         {connect && <ToolProfileCard agentId={agentId} name={name} />}
       </CardRow>
@@ -473,9 +475,11 @@ function WhoCanUseCard({ access, onDirtyChange }: { access: AgentAccessView; onD
  * the app's PATCH /api/v1/agents/{id}); it saves at once with Undo. Moving it
  * onto the AI server asks first when it would replace a hand-made key.
  */
-function WhereItRunsCard({ onDirtyChange, agentId, name, runtimeHosted, model, canChange, blocked, takesOver, serverKeys }: ReturnType<typeof agentHostMove> & {
+function WhereItRunsCard({ onDirtyChange, agentId, name, runtimeHosted, model, canChange, opensChat, blocked, takesOver, serverKeys }: ReturnType<typeof agentHostMove> & {
   onDirtyChange?: ReportDirty;
   agentId: string; name: string; runtimeHosted: boolean; canChange: boolean;
+  /** Moving it onto the AI server turns chat on with it. */
+  opensChat: boolean;
   /** Its own model on the AI server (runtime_model); null: it follows the AI server's. */
   model: string | null;
 }) {
@@ -488,6 +492,8 @@ function WhereItRunsCard({ onDirtyChange, agentId, name, runtimeHosted, model, c
     setBusy(true);
     try {
       await workspaceApi(`/api/workspace/agents/${encodeURIComponent(agentId)}`, { method: 'PATCH', body: { runtime_hosted: next } });
+      // On its own: an agent that had a key before gets chat once its new one exists, and that must not hold up the move.
+      if (next && !undo && opensChat) await workspaceApi(`/api/workspace/agents/${encodeURIComponent(agentId)}`, { method: 'PATCH', body: { chat: true } }).catch(() => undefined);
       invalidateTables(['team_members', 'api_keys']);
       setChanged(undo ? null : next);
     } catch (error) {

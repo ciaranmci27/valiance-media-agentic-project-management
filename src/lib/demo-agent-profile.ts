@@ -1,3 +1,4 @@
+import { CHAT_POWERS } from '@/lib/agent-chat';
 import type { AgentDetail, ProjectAgentAssignment, SettingsField } from '@/lib/agent-workspace';
 import { DEFAULT_AGENT_RULES } from '@/lib/agent-rules';
 import { demoAgentActivity, demoProjects, demoTeam } from '@/lib/demo-data';
@@ -12,7 +13,7 @@ import { AUTONOMY_LEVELS, DEFAULT_AUTONOMY_LEVEL, type AutonomyView } from '@/li
  *
  * On a development server, ?sample= on the profile shows the states demo
  * data does not reach: paused, suspended, over-budget, workspace-paused,
- * personal (applyAgentSample).
+ * personal, no-listener (applyAgentSample).
  */
 
 const SARAH = 'a1a1a1a1-0001-4000-8000-000000000001';
@@ -50,6 +51,8 @@ interface DemoAgent {
   budget: { usd: number; spent: number; tokens: number };
   keys: { name: string; prefix: string; scopes: string[]; used: number | null; created: number; ends: number | null }[];
   escalateTo: string | null;
+  /** People can chat with it; one demo agent has it off, so the switch is seen both ways. */
+  chat: boolean;
 }
 
 const AGENTS: Record<string, DemoAgent> = {
@@ -65,10 +68,11 @@ const AGENTS: Record<string, DemoAgent> = {
     ],
     budget: { usd: 150, spent: 61.4, tokens: 4_820_000 },
     keys: [
-      { name: 'Atlas on the build server', prefix: 'pk_live_3fa9c1', scopes: ['tasks.read', 'tasks.manage_assigned', 'tasks.create', 'projects.read', 'project_context.read', 'agent_activity.write'], used: 0.02, created: 40, ends: 50 },
+      { name: 'Atlas on the build server', prefix: 'pk_live_3fa9c1', scopes: ['tasks.read', 'tasks.manage_assigned', 'tasks.create', 'projects.read', 'project_context.read', 'agent_activity.write', ...CHAT_POWERS], used: 0.02, created: 40, ends: 50 },
       { name: 'Atlas laptop (old)', prefix: 'pk_live_81bd02', scopes: ['tasks.read'], used: 70, created: 120, ends: -5 },
     ],
     escalateTo: null,
+    chat: true,
   },
   [SCOUT]: {
     title: 'Reviewer',
@@ -84,6 +88,7 @@ const AGENTS: Record<string, DemoAgent> = {
       { name: 'Scout on the review host', prefix: 'pk_live_c27e44', scopes: ['tasks.read', 'suggestions.create', 'projects.read', 'questions.ask'], used: 0.1, created: 21, ends: 69 },
     ],
     escalateTo: null,
+    chat: false,
   },
 };
 
@@ -146,6 +151,7 @@ export function demoAgentDetail(agentId: string): AgentDetail | null {
     key_scopes_available: SCOPES_AN_AGENT_HOLDS,
     webhooks: [],
     template_key: null,
+    chat: { on: spec.chat, answers: true, issue: null, can_change: true },
     owners: spec.owners.map((id) => ({ id, name: member(id)?.name ?? '', avatar_url: member(id)?.avatar || null })),
     owner_groups: [],
     can_manage: true,
@@ -171,7 +177,7 @@ export function demoAgentAutonomy(agentId: string): AutonomyView {
   };
 }
 
-export const AGENT_SAMPLES = ['paused', 'suspended', 'over-budget', 'workspace-paused', 'personal', 'pool'] as const;
+export const AGENT_SAMPLES = ['paused', 'suspended', 'over-budget', 'workspace-paused', 'personal', 'pool', 'no-listener'] as const;
 export type AgentSample = (typeof AGENT_SAMPLES)[number];
 
 export function agentSampleOf(value: string | null | undefined): AgentSample | null {
@@ -186,6 +192,8 @@ export function applyAgentSample(detail: AgentDetail, sample: AgentSample | null
       return { ...detail, agent: { ...detail.agent, status: 'suspended' } };
     case 'pool':
       return { ...detail, live_instances: { count: 3, working: 3 } };
+    case 'no-listener':
+      return { ...detail, chat: { on: false, answers: false, issue: 'no_listener', can_change: true } };
     case 'over-budget':
       return detail.usage && detail.limits?.budget_usd
         ? { ...detail, usage: { ...detail.usage, spent_usd: detail.limits.budget_usd + 2.4 } }
@@ -198,6 +206,7 @@ export function applyAgentSample(detail: AgentDetail, sample: AgentSample | null
         person: { id: EMILY, name: person?.name ?? 'Emily', status: 'active', paused_at: iso(0, 1) },
         owners: [{ id: EMILY, name: person?.name ?? 'Emily', avatar_url: null }],
         keys: [],
+        chat: null,
         key_scopes_available: undefined,
       };
     }

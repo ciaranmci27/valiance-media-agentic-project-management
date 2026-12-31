@@ -9,6 +9,19 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.154 (2026-12-31)
+
+### Added
+
+- **People can chat with this agent.** One switch on a company agent's page and in the New agent steps decides whether people can write to it in the app and in chat apps. It works on behalf of whoever asks, and never does more than that person may. Only an Owner changes it. API: `chat` on `POST /agents/hire` and `PATCH /agents/{id}`, answered by `GET /agents/{id}`; the same on MCP `hire_agent` and `update_agent`.
+
+### Changed
+
+- **New agents on the AI server can be chatted with right away**, unless you turn it off while creating them. Agents you already have are not switched on for you: turn chat on from their page. Hiring over the API leaves chat off unless you send `chat: true`.
+- **An agent nothing answers for says so**, on its page and while creating it, and says what to connect first.
+- **An agent whose key cannot answer chat is no longer offered in chat**, so nobody writes to an agent that stays silent. That includes agents you gave Act for a person but not their key. Turning the switch on fixes its key too. In a chat app, an agent with chat off says so.
+- An agent created on the AI server gets every power you chose for it. Powers the AI server's own key lacked were left out before.
+
 ## 2.0.153 (2026-12-30)
 
 ### Added
