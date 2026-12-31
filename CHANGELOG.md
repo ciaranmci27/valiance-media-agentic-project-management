@@ -9,6 +9,28 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.155 (2026-12-31)
+
+### Added
+
+- **Replace a key without stopping anything.** The old key keeps working until the new one is first used, then while something still uses it, for 30 days at most. The key's row shows where that stands, with a way to cancel or to stop the old one now. Choose Stop the old key now when it may have leaked. API: `POST /api-keys/{id}/replace` and `/api-keys/{id}/replace/finish`, MCP `replace_api_key` and `finish_api_key_replacement`.
+- **Settings > Connect.** One page for using Claude, ChatGPT, Cursor, Claude Code, Codex or any other MCP tool with your own work: the address, the steps for each tool, and what is connected now. Everyone whose tool could do something has it, whether or not AI agents are on. It was under AI Agents, in your assistant's Connections; old links go to the new page.
+- **A connected AI tool can do what you can.** It had projects, tasks, sections and reminders only. Now it also has time, files, contacts, leads, the Inbox, client emails, invoices and the rest of your everyday work, each only if your role has it on the API (Team > Roles & permissions). Never people, agents, settings, keys, saved passwords, pay or approvals. Tools connected before keep what they had: disconnect and connect again to give one more. MCP: a connection lists the everyday tools and finds the rest with `find_tools`, `use_read_tool` and `use_write_tool`.
+- **You hear about it when an agent's key stops working or its jobs fail.** The people who answer for the agent are told once, and its page says what to do. An agent that runs daily or weekly counts from its first failed job, one that runs often from the third in a row.
+
+### Changed
+
+- **Where it runs, explained.** An agent's Settings show what changes when your AI server runs it instead of a program on another computer. Move to AI server replaces the switch.
+- Everyone who can make API keys sees the API and MCP addresses in Settings > Developers.
+- Your own API keys are listed in Settings > Developers only. Your assistant's Connections is for its chat accounts.
+- On an agent's Settings, Connect a host and What it reads sit side by side.
+- Replace key takes the place of Rotate in the app. `POST /api-keys/{id}/rotate` works as before.
+- An agent may say it reports up to 31 days apart (`expected_interval_seconds`, one day before). It reads as offline at most 6 hours after a report it missed.
+
+### Database
+
+- `20261231204031_safe_key_replace.sql`
+
 ## 2.0.154 (2026-12-31)
 
 ### Added

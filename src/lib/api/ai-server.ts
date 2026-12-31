@@ -209,7 +209,7 @@ export async function makeAiServerKey(service: SupabaseClient, access: AccessCon
 }
 
 const multipleKeys = () => new ApiError(409, 'CONFLICT', 'This agent has more than one current key. Review the connections on its Settings tab.', { reason: 'multiple_live_keys' });
-const recoverCompanyKey = 'On the Settings tab, an Owner can turn hosting off if needed, keep or create one active scoped key directly in the app, then turn hosting back on.';
+const recoverCompanyKey = 'On the Settings tab, an Owner can move it off the AI server if needed, keep or create one active scoped key in the app, then move it back on.';
 const manualConnection = () => new ApiError(409, 'CONFLICT', `This server cannot take over that connection. ${recoverCompanyKey}`, { reason: 'manual_connection' });
 
 /** Bind an Owner's move to a specific key before changing any settings. */

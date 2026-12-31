@@ -71,9 +71,6 @@ export function powersCountWords(count: number): string {
 
 // ── Keys ────────────────────────────────────────────────────────────────
 
-/** Replace key keeps the old secret working this long, so the host swaps it in without dropping off. */
-export const REPLACE_OVERLAP_HOURS = 1;
-
 /** A key nobody used for this many days counts as unused. */
 export const UNUSED_KEY_DAYS = 90;
 
@@ -93,7 +90,7 @@ export interface HygieneKey {
  * Why a key counts as unused, or null: never used at all (and made over a
  * day ago, so a key just handed to a host is never caught), or not used for
  * UNUSED_KEY_DAYS. Only keys that still work or are paused; never a connected
- * AI tool's key (Settings > Account disconnects those) or a one-hour AI setup key.
+ * AI tool's key (Settings > Connect disconnects those) or a one-hour AI setup key.
  */
 export function unusedReason(key: HygieneKey, now: number, days: number = UNUSED_KEY_DAYS): 'never_used' | 'stale' | null {
   if (key.revoked_at || key.disabled_at) return null;

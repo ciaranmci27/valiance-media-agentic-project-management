@@ -9,9 +9,9 @@
  *   npm run -s test:developers-settings
  */
 import {
-  agentKeyLifetimeSettingOptions, agentKeyRow, canEditOwnAssistantKey, browseKeys, ownKeysInSettings, keysInScope, seesDevelopers, deliveryDetailLine, endpointHealth, eventSummary, firstWebhookProblem, groupApiKeys, groupEventsFor, keyEnded, keyExpiry, keyPauseAction, keyScopeGroups,
-  parseAgentEventTypes, replacedKeyIds, rotateOverlapOptions, rotatedKeyExpiryLine, rotationLifetimeNote, webhookEventGroups, webhookFields,
-  webhookSaveError, webhooksSectionState, webhookStepProblem, ENDPOINT_HEALTH_DELIVERIES, ROTATE_OVERLAP_DEFAULT_HOURS,
+  agentKeyLifetimeSettingOptions, agentKeyRow, canEditOwnAssistantKey, browseKeys, ownKeysInSettings, seesDevelopers, deliveryDetailLine, endpointHealth, eventSummary, firstWebhookProblem, groupApiKeys, groupEventsFor, keyEnded, keyExpiry, keyPauseAction, keyScopeGroups,
+  parseAgentEventTypes, replacedKeyIds, webhookEventGroups, webhookFields,
+  webhookSaveError, webhooksSectionState, webhookStepProblem, ENDPOINT_HEALTH_DELIVERIES,
   WEBHOOK_EVENT_GROUPS, WEBHOOK_EVENT_LABELS, type WebhookDraft,
 } from '@/lib/developers-settings';
 import {
@@ -99,12 +99,6 @@ function key(id: string, fields: Partial<ApiKey> = {}): ApiKey {
   check('one hour is singular', keyExpiry(hoursFromNow(1.2), NOW).label === 'Ends in 1 hour');
   check('under an hour counts minutes', keyExpiry(hoursFromNow(0.5), NOW).label === 'Ends in 30 minutes');
   check('far off shows the date', keyExpiry('2027-03-03T00:00:00Z', NOW, () => 'Mar 3, 2027').label === 'Expires Mar 3, 2027');
-}
-{
-  const options = rotateOverlapOptions();
-  check('rotation offers stop now up to the API\'s 7 days', options.map((o) => o.value).join() === '0,1,24,72,168', options);
-  check('the default is marked and is 24 hours', options.find((o) => o.value === String(ROTATE_OVERLAP_DEFAULT_HOURS))?.label === '24 hours (default)');
-  check('days read as days', options.find((o) => o.value === '168')?.label === '7 days' && options.find((o) => o.value === '0')?.label === 'Stop it now');
 }
 {
   const owner: AccessContext = { member_id: 'owner', role: 'owner', status: 'active', app_permissions: ['api_keys.manage_all'], api_permissions: ['*'], project_ids: [], modules: ['agents', 'billing'] };
@@ -277,8 +271,6 @@ const draft = (fields: Partial<WebhookDraft> = {}): WebhookDraft => ({
   check('rotation: an agent\'s key gets the agent lifetime, whatever it had', rotatedKeyLifetimeDays({ agent: true, old: made(null), agentLifetimeDays: 7, personalLifetimeDays: 30, granterRole: 'owner' }) === 7);
   check('rotation: a key that lasted minutes gets at least an hour', (person({ created_at: NOW.toISOString(), expires_at: new Date(NOW.getTime() + 60_000).toISOString() }, null) ?? 0) >= 1 / 24);
   check('capKeyLifetime: as at creation', capKeyLifetime(null, 30, 'member') === 30 && capKeyLifetime(400, 30, 'admin') === 30 && capKeyLifetime(10, 30, 'member') === 10 && capKeyLifetime(null, 30, 'owner') === null);
-  check('rotation dialog: says when the new key ends', rotatedKeyExpiryLine('2026-12-24T12:00:00Z', () => 'Dec 24') === 'The new key expires Dec 24.' && rotatedKeyExpiryLine(null) === 'The new key has no expiry.');
-  check('rotation dialog: before, says how long the new key lasts', /30 days/.test(rotationLifetimeNote({ created_at: hoursFromNow(-24), expires_at: hoursFromNow(24 * 29) })));
 }
 
 // ── Keys: replaced, disabled, and what a revoke takes down ───────────────
@@ -369,11 +361,8 @@ const draft = (fields: Partial<WebhookDraft> = {}): WebhookDraft => ({
 }
 
 {
-  // Your own keys in AI > Your assistant; every key you may see in Developers.
+  // Every key you may see, grouped, in Developers.
   const keys = [key('mine'), key('mate', { team_member_id: 'mate' }), key('nova-key', { team_member_id: 'nova' }), key('old', { revoked_at: hoursFromNow(-2) })];
-  check('your own area lists only your keys, ended ones too', keysInScope(keys, 'mine', 'me').map((k) => k.id).join() === 'mine,old', keysInScope(keys, 'mine', 'me').map((k) => k.id));
-  check('Developers lists every key you may see, yours, people\'s and agents\'', keysInScope(keys, 'workspace', 'me').map((k) => k.id).join() === 'mine,mate,nova-key,old');
-  check('signed out, nothing is yours', keysInScope(keys, 'mine', null).length === 0);
   const member = { isOwner: false, isGuest: false, canManageAllKeys: false, holdsWebhooks: false };
   check('a member without key or webhook management does not see Developers', !seesDevelopers(member));
   check('an Owner, a key manager and a webhook manager see Developers', seesDevelopers({ ...member, isOwner: true })

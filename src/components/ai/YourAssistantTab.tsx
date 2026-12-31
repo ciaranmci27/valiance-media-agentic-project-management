@@ -1,25 +1,25 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import Link from 'next/link';
 import { useFormSnapshot } from '@/lib/use-form-snapshot';
 import { AgentAvatar, AgentStatePill } from '@/components/agent/AgentAvatar';
 import { ASSISTANT_STATE } from '@/lib/agent-state';
 import { stateWithTrouble } from '@/lib/agent-trouble';
 import { useAgentTroubles } from '@/lib/use-agent-troubles';
-import { Card, CardActions, CardRow } from '@/components/ui/Card';
+import { Card, CardActions } from '@/components/ui/Card';
 import { AGENT_TAB_LABELS, agentTabOf, assistantPanel, managementView } from '@/lib/agent-sections';
 import { ManagementSkeleton } from '@/components/agent/profile/ManagementSkeleton';
-import { connectionBlock } from './assistant/assistant-view';
 import { sortingFor } from './assistant/inbox-status';
 import { openAsk } from '@/lib/chat/app-chat-client';
 import { useApp } from '@/lib/store';
-import type { AssistantView } from '@/lib/ai-home';
+import { CONNECT_HREF, type AssistantView } from '@/lib/ai-home';
 import { ProfileSkeleton } from './AgentProfilePanel';
 import { ActivitySkeleton } from '@/components/assistant/AssistantActivityBand';
 import { AssistantAbilitiesSkeleton } from '@/components/assistant/AssistantSettingsCard';
 import { MemorySkeleton } from './assistant/AssistantMemoryCard';
 import { AssistantChatCard, ChatAccountsSkeleton } from '@/components/assistant/AssistantChatCard';
-import { AssistantHome, AssistantOverviewCard, AssistantSections, type AssistantNavigation } from './assistant/AssistantHome';
+import { AssistantHome, AssistantOverviewCard, type AssistantNavigation } from './assistant/AssistantHome';
 import { AssistantRequestCard } from './assistant/AssistantRequestCard';
 import { assistantRequestRead } from './assistant/assistant-setup-client';
 import { assistantRequestHint } from '@/lib/assistant-setup';
@@ -27,14 +27,11 @@ import { Bone, Skeleton } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ICONS } from '@/lib/icons';
-import { ApiKeysSection, PersonalKeysSkeleton } from '@/components/settings/ApiKeysSection';
-import { ConnectAiSection, ConnectAiSkeleton } from '@/components/settings/ConnectAiSection';
-import { SectionsAsCards } from '@/components/settings/SettingsSectionHeader';
-import { connectScopesFor } from '@/lib/connect-ai';
+import { canConnectTools } from '@/lib/connect-ai';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { useRead, warmRead } from '@/lib/query-cache';
-import { myAiBudgetRead, myAssistantRead, myConnectionsRead, useIntent } from '@/lib/reads';
+import { myAiBudgetRead, myAssistantRead, useIntent } from '@/lib/reads';
 import type { AiHub } from '@/lib/use-ai-hub';
 
 type AssistantProps = {
@@ -42,32 +39,17 @@ type AssistantProps = {
   onOpenSetup?: () => void;
 };
 
-function useGuestTools(check: boolean, demo: boolean) {
+/** Chat accounts, and the way to the page where people connect their own AI tools. */
+function Connections({ chat }: { chat: ReactNode }) {
   const { access } = useAuth();
-  const eligible = check && connectScopesFor(access).length > 0;
-  const read = useRead(eligible ? myConnectionsRead(demo) : null);
-  const usable = eligible && !!read.data && !connectionBlock(read.data);
-  const notice = read.loading ? (
-    <Skeleton label="Checking AI connections"><Bone className="h-4 w-48 max-w-full" /></Skeleton>
-  ) : read.failed ? (
-    <EmptyState compact variant="error" title="Could not check AI connections" onRetry={read.reload} />
-  ) : null;
-  return { usable, notice };
-}
-
-/** When only two columns fit, keep the personal list beside both connection cards. */
-function Connections({ chat, apps, keys }: { chat?: ReactNode; apps?: ReactNode; keys?: ReactNode }) {
-  const count = [chat, apps, keys].filter(Boolean).length;
-  const columns = count === 3 ? '@[44rem]:grid-cols-2 @[68rem]:grid-cols-3' : count === 2 ? '@[44rem]:grid-cols-2' : '';
   return (
-    <div className="@container">
-      <SectionsAsCards>
-        <CardRow className={columns}>
-          {chat}
-          {apps}
-          {keys && <div className={count === 3 ? '@[44rem]:col-start-2 @[44rem]:row-start-1 @[44rem]:row-span-2 @[68rem]:col-start-3 @[68rem]:row-span-1' : ''}>{keys}</div>}
-        </CardRow>
-      </SectionsAsCards>
+    <div className="space-y-4">
+      {chat}
+      {canConnectTools(access) && (
+        <p className="px-1 text-sm text-zinc-400">
+          Want to use Claude or ChatGPT with your own work? <Link href={CONNECT_HREF} className="rounded font-medium text-brand-300 underline underline-offset-2 hover:decoration-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Open Connect</Link> in Settings.
+        </p>
+      )}
     </div>
   );
 }
@@ -86,11 +68,7 @@ function AssistantDetailSkeleton({ section, isDemo, management }: { section: Ass
       {managed && panel !== 'overview' && <ManagementSkeleton view={managed} />}
       {panel === 'profile' && !guest && <ProfileSkeleton personal isDemo={isDemo} />}
       {section === 'memory' && <MemorySkeleton isDemo={isDemo} />}
-      {panel === 'connections' && (
-        <Connections chat={<ChatAccountsSkeleton />}
-          apps={(!guest || connectScopesFor(access).length > 0) && <ConnectAiSkeleton />}
-          keys={!guest && !isDemo && <PersonalKeysSkeleton />} />
-      )}
+      {panel === 'connections' && <Connections chat={<ChatAccountsSkeleton />} />}
       {panel === 'settings' && <AssistantAbilitiesSkeleton />}
       {management && section === 'settings' && <ManagementSkeleton view="rules" />}
       {panel === 'overview' && <>
@@ -149,7 +127,6 @@ export function AssistantCard({ hub, guide, onManage, onOpenSetup }: AssistantPr
   const assistant = hub.access.assistantContent ? hub.assistant?.assistant : null;
   const troubleOf = useAgentTroubles();
   const isGuest = access?.role === 'guest';
-  const guestTools = useGuestTools(isGuest && !!hub.assistant && !assistant, isDemoMode);
   const canRequest = hub.access.assistantContent && !isGuest;
   const checkRequest = canRequest && !assistant && access?.role !== 'owner';
   const request = useRead(checkRequest ? assistantRequestRead(isDemoMode) : null);
@@ -163,12 +140,7 @@ export function AssistantCard({ hub, guide, onManage, onOpenSetup }: AssistantPr
     const hint = assistantRequestHint(request.data);
     const canEnable = !hub.access.assistantContent && hub.access.setup && onOpenSetup;
     return (
-      <Card title="Your assistant" icon={<AiIcon />} mobileActionRow action={(!isGuest || guestTools.usable) && (
-        <CardActions>
-          {guide}
-          <Button size="sm" variant="secondary" onClick={() => onManage('connections')}>Connections</Button>
-        </CardActions>
-      )}>
+      <Card title="Your assistant" icon={<AiIcon />} mobileActionRow action={guide}>
         {checkRequest && request.failed ? (
           <EmptyState compact variant="error" title="Could not check your request" onRetry={request.reload} />
         ) : checkRequest && !request.data ? (
@@ -183,7 +155,6 @@ export function AssistantCard({ hub, guide, onManage, onOpenSetup }: AssistantPr
             {canEnable && <Button size="sm" onClick={onOpenSetup}>Open Setup</Button>}
           </div>
         )}
-        {guestTools.notice}
       </Card>
     );
   }
@@ -223,9 +194,7 @@ export function AssistantCard({ hub, guide, onManage, onOpenSetup }: AssistantPr
   );
 }
 
-export function YourAssistantTab({ hub, anchor, onOpenSetup, ...navigation }: AssistantNavigation & AssistantProps & {
-  anchor: string;
-}) {
+export function YourAssistantTab({ hub, onOpenSetup, ...navigation }: AssistantNavigation & AssistantProps) {
   const { access, teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
   const read = useRead(myAssistantRead(isDemoMode));
@@ -239,19 +208,11 @@ export function YourAssistantTab({ hub, anchor, onOpenSetup, ...navigation }: As
   const offForOwner = !hub.access.assistantContent && access?.role === 'owner' && !!hub.assistant?.agents_on && !!onOpenSetup;
   const isGuest = access?.role === 'guest';
   const management = hub.access.companyAgents && !isGuest && !isDemoMode;
-  const canMakeKeys = !!teamMemberId && access?.status === 'active' && !isDemoMode && !isGuest;
-  const guestTools = useGuestTools(navigation.visible !== false && isGuest && !!hub.assistant && (!view?.assistant || navigation.section === 'connections'), isDemoMode);
-  const tools = (
-    <Connections key={identity}
-      chat={view?.assistant && <AssistantChatCard connections={view.connections} assistantName={view.assistant.name} isDemo={isDemoMode} />}
-      apps={guestTools.notice ? <Card title="Connect AI" icon={<AiIcon />}>{guestTools.notice}</Card> : (!isGuest || guestTools.usable) && (
-        <ConnectAiSection canMakeKeys={canMakeKeys} onlyWhenUsable={isGuest} anchor={anchor} />
-      )}
-      keys={canMakeKeys && <ApiKeysSection scope="mine" />}
-    />
-  );
 
   if (session?.assistant) {
+    const tools = (
+      <Connections key={identity} chat={<AssistantChatCard connections={session.connections} assistantName={session.assistant.name} isDemo={isDemoMode} />} />
+    );
     return <>
       <AssistantHome key={identity + '/' + session.assistant.id} {...navigation} view={session} assistant={session.assistant}
         management={management} checking={checking} tools={tools} />
@@ -262,8 +223,7 @@ export function YourAssistantTab({ hub, anchor, onOpenSetup, ...navigation }: As
   }
   if (!hub.assistant && !read.failed) return <AssistantDetailSkeleton section={navigation.section} isDemo={isDemoMode} management={management} />;
 
-  // Even while assistants are off, people can manage their own tools.
-  const overview = (
+  return (
     <div className="space-y-6">
       {!hub.assistant && read.failed ? (
         <EmptyState framed variant="error" title="Could not load your assistant" description="Check your connection and try again." onRetry={read.reload} />
@@ -280,11 +240,8 @@ export function YourAssistantTab({ hub, anchor, onOpenSetup, ...navigation }: As
       )}
       {!offForOwner && !read.failed && (!view || isGuest) && (
         <EmptyState framed icon={<AiIcon />} title={view ? 'No assistant assigned' : 'Assistants are off'}
-          description={!isGuest || guestTools.usable ? 'You can still manage your own AI connections.' : 'Ask an owner about getting an assistant.'} />
+          description="Ask an owner about getting an assistant." />
       )}
-      {isGuest && tools}
     </div>
   );
-  // Guest tools can be unavailable. Never send a guest to an empty Connections view.
-  return isGuest ? overview : <AssistantSections {...navigation} overview={overview} connections={tools} />;
 }

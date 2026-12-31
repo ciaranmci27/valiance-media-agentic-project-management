@@ -31,7 +31,7 @@ import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { ConnectSnippets, CopyButton, SecretOnce } from '@/components/agent/ConnectPanel';
 import { toast } from '@/components/ui/Toast';
 import { formatDay, formatTime } from '@/lib/time-format';
-import { AI_SECTION_HREFS } from '@/lib/ai-home';
+import { CONNECT_HREF } from '@/lib/ai-home';
 
 /**
  * Hire an agent > Set it up with AI. Three parts on one page:
@@ -50,8 +50,6 @@ const STEPS = [
   { key: 'ask', label: 'Ask it' },
   { key: 'review', label: 'Review' },
 ] as const;
-/** Connect AI lives on AI > Your assistant now (AI_SECTION_HREFS). */
-const CONNECT_AI_HREF = AI_SECTION_HREFS['connect-ai'];
 const POLL_MS = 5000;
 
 const timeOf = (iso: string) => formatTime(iso);
@@ -332,7 +330,7 @@ function Consent({ name, now }: { name: string; now: number }) {
       <p className="mt-4 rounded-lg bg-white/[0.04] px-3.5 py-3 text-sm leading-relaxed text-zinc-300">{aiSetupNever(name)}</p>
       <p className="mt-3 flex items-center gap-2 text-xs text-zinc-400">
         <Clock size={13} aria-hidden="true" />
-        It ends on its own at {ends}. End it sooner here or in Settings &gt; Account &gt; Connect AI.
+        It ends on its own at {ends}. End it sooner here or in Settings &gt; Connect.
       </p>
     </div>
   );
@@ -401,7 +399,7 @@ function KeyPath({ busy, onMake, connectEnabled, back }: { busy: boolean; onMake
         </p>
       ) : connectEnabled ? (
         <Link
-          href={CONNECT_AI_HREF}
+          href={CONNECT_HREF}
           className="group flex items-center gap-3 rounded-xl px-4 py-3 ring-1 ring-inset ring-white/[0.06] transition-colors hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
         >
           <Plug size={16} className="flex-shrink-0 text-brand-300" aria-hidden="true" />

@@ -201,18 +201,22 @@ export type AgentHealth = {
   statusNote?: string | null;
 };
 
+/** The longest wait for a second beat (pm.heartbeat_stale_after_seconds has the same rule). */
+const STALE_GRACE_MAX_SECONDS = 6 * 3600;
+
 /**
  * How long a row may go unrefreshed before it is itself evidence of an
  * outage (host down, reporter dead, network gone): two missed beats plus a
- * minute of jitter. For the publisher's one-minute beat that is the three
- * minutes it always was; an agent that beats hourly from cron reads as
- * offline only after about two hours, never between runs.
+ * minute of jitter, but never more than 6 hours past the beat it missed. For
+ * the publisher's one-minute beat that is the three minutes it always was; an
+ * agent that beats hourly from cron reads as offline after about two hours,
+ * and a weekly one the same day, never between runs.
  */
 export function heartbeatStaleAfterSeconds(expectedIntervalSeconds: number | null | undefined): number {
   const interval = typeof expectedIntervalSeconds === 'number' && expectedIntervalSeconds > 0
     ? expectedIntervalSeconds
     : DEFAULT_HEARTBEAT_INTERVAL_SECONDS;
-  return 2 * interval + 60;
+  return interval + Math.min(interval, STALE_GRACE_MAX_SECONDS) + 60;
 }
 
 /** The same threshold for one health row, in ms. */

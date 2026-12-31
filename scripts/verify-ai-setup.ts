@@ -349,7 +349,7 @@ async function main() {
     check('session: the setup tools appear, and the connection keeps its own tools', ['hire_agent', 'create_agent', 'create_api_key', 'list_agent_templates', 'create_webhook_endpoint', 'set_project_agent', 'list_team'].every((n) => during.includes(n))
       && during.includes('create_task'), during);
     check('session: but no other admin tool', !during.some((n) => ['list_api_keys', 'revoke_api_key', 'rotate_api_key', 'set_agent_rules', 'create_group', 'update_webhook_endpoint', 'delete_webhook_endpoint',
-      'setup_project', 'create_agent_template', 'list_notifications', 'timer', 'list_agent_activity'].includes(n)), during.filter((n) => !before.includes(n)));
+      'setup_project', 'create_agent_template', 'list_agent_activity'].includes(n)), during.filter((n) => !before.includes(n)));
     const guide = await callTool(claude, 'pm_guide', {});
     check('session: pm_guide explains the session and lists the templates', /Setting up agents with AI/.test(guide?.guide ?? '') && /Olivia let you set up agents/.test(guide?.guide ?? '')
       && Array.isArray(guide?.agent_templates) && guide.agent_templates.some((t: Loose) => t.key === 'builder'), [String(guide?.guide ?? '').slice(-400), guide?.agent_templates?.length]);

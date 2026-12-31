@@ -95,9 +95,9 @@ const PAST: Readonly<Record<string, string>> = {
   Labelling: 'Labelled', Linking: 'Linked', Logging: 'Logged', Making: 'Made', Mapping: 'Mapped', Marking: 'Marked', Moving: 'Moved',
   Notifying: 'Notified', Pausing: 'Paused', Posting: 'Posted', Previewing: 'Previewed', Provisioning: 'Provisioned', Recording: 'Recorded',
   Reflowing: 'Reflowed', Reopening: 'Reopened', Rejecting: 'Rejected', Releasing: 'Released', Removing: 'Removed', Renaming: 'Renamed', Reordering: 'Reordered', Replying: 'Replied',
-  Reporting: 'Reported', Requesting: 'Requested', Requeueing: 'Requeued', Resending: 'Resent', Resolving: 'Resolved', Restoring: 'Restored',
+  Replacing: 'Replaced', Reporting: 'Reported', Requesting: 'Requested', Requeueing: 'Requeued', Resending: 'Resent', Resolving: 'Resolved', Restoring: 'Restored',
   Resuming: 'Resumed', Retiring: 'Retired', Reviewing: 'Reviewed', Revoking: 'Revoked', Rotating: 'Rotated', Running: 'Ran', Saving: 'Saved', Saying: 'Said',
-  Scheduling: 'Scheduled', Sending: 'Sent', Setting: 'Set', Sharing: 'Shared', Showing: 'Showed', Snoozing: 'Snoozed', Starting: 'Started',
+  Scheduling: 'Scheduled', Sending: 'Sent', Setting: 'Set', Settling: 'Settled', Sharing: 'Shared', Showing: 'Showed', Snoozing: 'Snoozed', Starting: 'Started',
   Stopping: 'Stopped', Submitting: 'Submitted', Unarchiving: 'Unarchived', Undoing: 'Undid', Unlinking: 'Unlinked', Unmapping: 'Unmapped',
   Unsnoozing: 'Unsnoozed', Updating: 'Updated', Withdrawing: 'Withdrew', Writing: 'Wrote',
 };

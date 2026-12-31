@@ -87,6 +87,8 @@ import * as projectContextSearch from '@/app/api/v1/projects/[id]/context/search
 import * as projectSetup from '@/app/api/v1/projects/setup/route';
 import * as apiKeys from '@/app/api/v1/api-keys/route';
 import * as apiKeyRevoke from '@/app/api/v1/api-keys/[id]/revoke/route';
+import * as apiKeyReplace from '@/app/api/v1/api-keys/[id]/replace/route';
+import * as apiKeyReplaceFinish from '@/app/api/v1/api-keys/[id]/replace/finish/route';
 import * as apiKeyRotate from '@/app/api/v1/api-keys/[id]/rotate/route';
 import * as apiKeyOne from '@/app/api/v1/api-keys/[id]/route';
 import * as apiKeyPause from '@/app/api/v1/api-keys/[id]/pause/route';
@@ -270,6 +272,8 @@ export const ROUTE_MODULES: Record<string, RouteModule> = {
   '/api/v1/agent-registries/import': agentRegistriesImport,
   '/api/v1/api-keys': apiKeys,
   '/api/v1/api-keys/{id}/revoke': apiKeyRevoke,
+  '/api/v1/api-keys/{id}/replace': apiKeyReplace,
+  '/api/v1/api-keys/{id}/replace/finish': apiKeyReplaceFinish,
   '/api/v1/api-keys/{id}/rotate': apiKeyRotate,
   '/api/v1/api-keys/{id}': apiKeyOne,
   '/api/v1/api-keys/{id}/pause': apiKeyPause,

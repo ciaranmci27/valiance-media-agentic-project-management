@@ -20,7 +20,7 @@ import { readPage } from './pagination';
  * - Who may: in Settings, the people who may revoke it (mayManageKey: its
  *   member, its creator, a holder of api_keys.manage_all); over the API, a
  *   key with api_keys.manage_all, as revoke. A connected AI tool's key is
- *   never managed here (its person disconnects it in Settings > Account).
+ *   never managed here (its person disconnects it in Settings > Connect).
  * - A one-hour AI setup key is never paused, resumed, edited or rotated
  *   (409 setup_key_fixed, setupKeyFixed); it is only revoked.
  * - A replaced key still in its rotation overlap is refused while its

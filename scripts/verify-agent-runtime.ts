@@ -53,7 +53,9 @@ async function migrationChecks() {
   const at = SCHEMA_SQL.indexOf(BANNER);
   // Its section runs to the next section's banner (later releases append theirs after it) or the end.
   const next = SCHEMA_SQL.indexOf('\n-- ============================================================\n-- ', at + BANNER.length);
-  check('schema.sql: its section is the migration, word for word', at > 0 && SCHEMA_SQL.slice(at + BANNER.length, next < 0 ? undefined : next) === MIGRATION_SQL);
+  // A later migration (safe_key_replace) lets an agent promise a beat up to 31 days apart; schema.sql holds that in place.
+  const now = MIGRATION_SQL.replace('AND expected_interval_seconds BETWEEN 30 AND 86400', 'AND expected_interval_seconds BETWEEN 30 AND 2678400');
+  check('schema.sql: its section is the migration, word for word', at > 0 && SCHEMA_SQL.slice(at + BANNER.length, next < 0 ? undefined : next) === now);
   check('migration: no em or en dash', !MIGRATION_SQL.includes(String.fromCharCode(0x2013)) && !MIGRATION_SQL.includes(String.fromCharCode(0x2014)));
   const old = await createFullSchemaDatabase({ schemaSql: SCHEMA_SQL.slice(0, at) });
   await old.exec('RESET ROLE');

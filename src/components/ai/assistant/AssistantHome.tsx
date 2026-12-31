@@ -20,7 +20,7 @@ import { tabId, tabPanelId } from '@/components/ui/Tabs';
 import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
 import { AgentProfilePanel } from '@/components/ai/AgentProfilePanel';
 import { profileDraftOf, type ProfileView } from '@/lib/agent-personalization';
-import { isAccountTrouble } from '@/lib/agent-trouble';
+import { stopsAgent } from '@/lib/agent-trouble';
 import { ICONS } from '@/lib/icons';
 import { useAgentTroubles } from '@/lib/use-agent-troubles';
 import { useApp } from '@/lib/store';
@@ -191,13 +191,13 @@ export function AssistantHome({ view, assistant, tools, checking, management, ..
       )}
       <AssistantOverviewCard
         status={<>
-          {working && !isAccountTrouble(trouble) && <p className="text-base font-medium text-white wrap-anywhere">{assistant.name} is ready. Message it any time.</p>}
+          {working && !stopsAgent(trouble) && <p className="text-base font-medium text-white wrap-anywhere">{assistant.name} is ready. Message it any time.</p>}
           {working && trouble && <AgentTroubleNotice trouble={trouble} name={assistant.name} canFix={isOwner} />}
           {working && <ChatBotNotices agentId={assistant.id} owner={isOwner} />}
           {working && sorting && <p className="text-sm text-zinc-300">{sortingFor(assistant).summary}</p>}
           <StatusLines assistant={assistant} isOwner={isOwner} manageBudgets={manageBudgets} />
         </>}
-        prompts={working && !isAccountTrouble(trouble) && examples.length > 0 && (
+        prompts={working && !stopsAgent(trouble) && examples.length > 0 && (
           <ExamplePrompts agentId={assistant.id} examples={examples} chatWorks={!isDemoMode} />
         )}
       />

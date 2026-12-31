@@ -548,7 +548,8 @@ interface AppContextType extends TimeTracking {
   /** Renames a key and/or replaces its scopes on the server; the secret stays the same. Throws the server's message on failure. */
   updateApiKey: (id: string, changes: { name?: string; scopes?: string[] }) => Promise<ApiKey | undefined>;
   /** Replaces a key: the successor's secret comes back once, and the old key ends after overlapHours. Throws the server's words. */
-  rotateApiKey: (id: string, overlapHours: number) => Promise<{ key: ApiKey; secret: string }>;
+  replaceApiKey: (id: string, stopOldNow: boolean) => Promise<{ secret: string; expires_at: string | null; old_stopped: boolean }>;
+  finishKeyReplace: (id: string, keep: 'new' | 'old') => Promise<void>;
   /** Pauses or resumes a key: it keeps its secret and is refused while paused. Shown at once; throws the server's words (and rolls back) on failure. */
   setApiKeyPaused: (id: string, paused: boolean) => Promise<ApiKey>;
 
@@ -4134,18 +4135,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return updated;
   };
 
-  const rotateApiKeyAction = async (id: string, overlapHours: number): Promise<{ key: ApiKey; secret: string }> => {
-    const response = await fetch(`/api/workspace/api-keys/${encodeURIComponent(id)}/rotate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ overlap_hours: overlapHours }),
-    });
+  const keyWrite = async <T,>(path: string, body: Record<string, unknown>, failure: string): Promise<T> => {
+    if (skipSupabase) throw new Error('This is a demo: no real key is changed.');
+    const response = await fetch(`/api/workspace/api-keys/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.error?.message || 'Could not rotate the key.');
-    const { key, secret, previous } = payload.data as { key: ApiKey; secret: string; previous: { id: string; expires_at: string } };
-    setApiKeys(keys => [key, ...keys.map(k => k.id === previous.id ? { ...k, expires_at: previous.expires_at } : k)]);
-    notify(adminMemberIds(), `API key rotated: "${key.name}"`, `${actorName()} replaced an API key.`, '/settings/developers#api-keys', 'member', null, 'api_keys');
-    return { key, secret };
+    if (!response.ok) throw new Error(payload.error?.message || failure);
+    return payload.data as T;
+  };
+
+  const replaceApiKeyAction = async (id: string, stopOldNow: boolean) => {
+    const made = await keyWrite<{ secret: string; prefix: string; expires_at: string | null; old_stopped: boolean }>(
+      `${encodeURIComponent(id)}/replace`, { stop_old_now: stopOldNow }, 'Could not replace the key.');
+    // Stopped at once: the key carries its new secret already.
+    if (made.old_stopped) setApiKeys(keys => keys.map(k => k.id === id ? { ...k, key_prefix: made.prefix, expires_at: made.expires_at } : k));
+    invalidateTables(['api_keys']);
+    const name = apiKeys.find(k => k.id === id)?.name;
+    notify(adminMemberIds(), name ? `API key replaced: "${name}"` : 'API key replaced', `${actorName()} replaced an API key.`, '/settings/developers#api-keys', 'member', null, 'api_keys');
+    return made;
+  };
+
+  const finishKeyReplaceAction = async (id: string, keep: 'new' | 'old') => {
+    await keyWrite(`${encodeURIComponent(id)}/replace/finish`, { keep }, 'Could not change the key.');
   };
 
   const setApiKeyPausedAction = async (id: string, paused: boolean): Promise<ApiKey> => {
@@ -5144,7 +5154,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       createApiKey: createApiKeyAction,
       revokeApiKey: revokeApiKeyAction,
       updateApiKey: updateApiKeyAction,
-      rotateApiKey: rotateApiKeyAction,
+      replaceApiKey: replaceApiKeyAction,
+      finishKeyReplace: finishKeyReplaceAction,
       setApiKeyPaused: setApiKeyPausedAction,
       projectGoals,
       taskSuggestions: shownSuggestions,

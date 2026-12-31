@@ -1,5 +1,6 @@
-import { Bell, CircleArrowUp, Code2, Database, Globe, LayoutGrid, Mail, Receipt, ShieldCheck, SlidersHorizontal, User, type LucideIcon } from 'lucide-react';
-import { AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, PROVIDER_PLANS_HREF } from '@/lib/ai-home';
+import { Bell, CircleArrowUp, Code2, Database, Globe, LayoutGrid, Mail, Plug, Receipt, ShieldCheck, SlidersHorizontal, User, type LucideIcon } from 'lucide-react';
+import { AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, CONNECT_HREF, PROVIDER_PLANS_HREF } from '@/lib/ai-home';
+import { canConnectTools } from '@/lib/connect-ai';
 import { hourApprovalsExist } from '@/lib/finance/finance-views';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -15,7 +16,7 @@ import { ownKeysInSettings, seesDevelopers, webhooksSectionState } from '@/lib/d
  */
 
 /** Core groups, then the install's own Settings sections (src/custom), keyed `custom:<key>`. */
-export type SettingsGroupKey = 'workspace' | 'updates' | 'account' | 'preferences' | 'notifications' | 'billing' | 'portal' | 'email' | 'developers' | 'security' | 'data' | `custom:${string}`;
+export type SettingsGroupKey = 'workspace' | 'updates' | 'account' | 'preferences' | 'notifications' | 'connect' | 'billing' | 'portal' | 'email' | 'developers' | 'security' | 'data' | `custom:${string}`;
 
 export interface SettingsGroup {
   key: SettingsGroupKey;
@@ -69,6 +70,9 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     subtitle: 'Choose how projects, times and colors work for you.', sectionIds: ['project-view', 'timezone', 'appearance'] },
   { key: 'notifications', href: '/settings/notifications', label: 'Notifications', icon: Bell,
     subtitle: 'Choose which updates you receive and how they reach you.', sectionIds: ['notifications'] },
+  // Your own Claude, ChatGPT or other AI tool, over MCP: one page for everyone, whether or not AI agents are on.
+  { key: 'connect', href: CONNECT_HREF, label: 'Connect', icon: Plug,
+    subtitle: 'Use Claude, ChatGPT or another AI tool with your work here, through MCP.', sectionIds: ['connect-ai'] },
   // Invoice details (Client invoicing) and hour approvals (either money
   // module). Was Business, at /settings/business, which still redirects here;
   // 'business' keeps old /settings#business links landing on this page.
@@ -94,7 +98,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       receiving: EMAIL_PAGES.receiving,
     },
   },
-  // Assistants, chat apps and the AI server moved to AI > Setup; Connect AI and chat accounts to AI > Your assistant (AI_SECTION_HREFS).
+  // Assistants, chat apps and the AI server moved to AI > Setup; chat accounts to AI > Your assistant (AI_SECTION_HREFS).
   // Developers: one API keys section for every member but a guest (their own keys; Owners and whoever manages every key also get People and Agents),
   // then key lifetimes, webhooks and the addresses for Owners, key managers and webhook managers.
   { key: 'developers', href: '/settings/developers', label: 'Developers', icon: Code2,
@@ -149,7 +153,7 @@ const NONE_MOVED: Readonly<Record<string, string>> = {};
  * /settings/<group>#<id> link on the wrong page goes on to the page that holds
  * it now. Only these ids, so an anchor inside a page never sends anyone away.
  */
-export const MOVED_WITHIN_SETTINGS: readonly string[] = ['sign-in-methods', 'encryption', 'timezone', 'appearance'];
+export const MOVED_WITHIN_SETTINGS: readonly string[] = ['sign-in-methods', 'encryption', 'timezone', 'appearance', 'connect-ai', 'my-keys'];
 
 /**
  * Where an old #<id> link on this Settings page goes instead, or null to stay:
@@ -244,13 +248,15 @@ export function useSettingsAccess() {
     apiKeys: !isDemoMode && (isOwner || canManageAllKeys),
     // Your own keys: every member but a guest, AI agents on or off.
     myKeys: ownKeysInSettings({ isGuest, isDemoMode }),
+    // Connecting your own AI tools: every person with something a tool could use.
+    connect: canConnectTools(access),
     // How long new keys last, for people and agents: Owners only.
     keyLifetimes: isOwner && !isDemoMode,
     webhooks: webhooksState !== 'hidden',
     // Turning on retries writes a secret and Supabase Vault: Owners only, with webhooks on.
     webhookRetries: isOwner && !isDemoMode && isModuleEnabled(access, 'webhooks'),
-    // The MCP and API addresses and docs: whoever sees Developers.
-    developerDocs: developers,
+    // The MCP and API addresses and docs: whoever has keys of their own to use them with, and whoever else sees Developers.
+    developerDocs: developers || ownKeysInSettings({ isGuest, isDemoMode }),
     // SMTP is hidden in demo mode; inboxes show there too, on sample data whose changes last until a reload.
     // Settings > Email by role (20261205200000_email_groups.sql). Sending (outbound): smtp.manage, Owners by default.
     smtp: canManageSmtp && !isDemoMode,
@@ -295,6 +301,7 @@ export function useSettingsAccess() {
     account: true,
     preferences: true,
     notifications: true,
+    connect: show.connect,
     billing: show.invoiceDetails || show.hourApprovals,
     portal: show.analyticsExclusions,
     email: show.smtp || show.emailInboxes || show.myInbox || show.receiving || show.sharedYoureIn || show.mailRules,

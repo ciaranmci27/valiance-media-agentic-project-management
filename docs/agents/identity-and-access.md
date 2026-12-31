@@ -20,7 +20,7 @@ Who an agent is, what it may do, and how every action is traced back to a key an
 
 Make a key:
 
-- In the app: find your keys in Settings > Developers (API keys, Mine) or AI Agents > Your assistant > Connections > Your keys. An agent’s keys live on its profile under Advanced. Owners and whoever manages every key also see other people's and agents' keys in Settings > Developers, grouped by person and by agent.
+- In the app: find your keys in Settings > Developers (API keys, Mine). An agent’s keys live on its page, under Settings. Owners and whoever manages every key also see other people's and agents' keys in Settings > Developers, grouped by person and by agent.
 - From a chat: `create_api_key` (MCP).
 - Over REST: `POST /api/v1/api-keys`.
 
@@ -82,13 +82,19 @@ So an Owner's setup key that made ten agent keys can retire all of them in one c
 ## Rotation and expiry
 
 - **Expiry**: `expires_in_days` (1 to 3650, or `null` for none) on a new key. Left out, the workspace's lifetime applies: one for agent keys (`agent_key_lifetime_days`), one for people's keys (`personal_key_lifetime_days`). For anyone but an Owner, a lifetime that is set is also the longest a new key may last: a longer one, or no expiry, gets the lifetime instead. An Owner sets both in Settings > Developers > Key lifetimes, or with `PATCH /api/workspace/key-settings` and `PATCH /api/workspace/key-settings/personal`. None by default. Keys made earlier keep their own expiry.
+- **Replace**: `replace_api_key` (`POST /api/v1/api-keys/{id}/replace`) gives a key a new secret without breaking what runs on it. Use it whenever something depends on the key. It stays the same key: same id, name and access. The new secret is in this answer only.
+  - The secret in use keeps working until the new one is first used, however long that takes (never past the key's own expiry).
+  - After that the old one still works while something uses it: it ends after 8 days unused, and after 30 days at most.
+  - It leaked? `{ "stop_old_now": true }` ends the old secret at once. Whatever still uses it stops.
+  - `finish_api_key_replacement` (`POST /api/v1/api-keys/{id}/replace/finish`) settles it early: `{ "keep": "new" }` stops the old secret now, `{ "keep": "old" }` drops the new one before anyone uses it.
+  - A key never replaces itself (`409 own_key`): an agent rotates its own. A key the AI server keeps is renewed by the server (`409 ai_server_renews`).
 - **Rotation**: `rotate_api_key` (`POST /api/v1/api-keys/{id}/rotate`) makes a successor with the same member, scopes and name. Its secret is in this answer only.
   - The old key keeps working for `overlap_hours` (0 to 168, default 24), then answers `401 api_key_expired`. An agent replacing its own key gets 1 hour at most (and by default): a longer ask is held to 1, so a key it swaps out because it may have leaked stops soon.
   - A key is rotated once: rotate its newest key next time (`409 not_rotatable`).
   - A revoked or expired key cannot be rotated (`409 key_revoked`, `409 key_expired`).
   - The successor keeps the old key's place in the lineage.
 
-To rotate without a gap: rotate, put the new secret in the host, restart, and let the old key run out.
+To change an agent's key without a gap: replace it, put the new secret in the host and restart. The old one ends by itself.
 
 ## Pause, edit and list by state
 

@@ -151,11 +151,11 @@ A `409 key_exists` means a connection already exists. A server can renew its own
 
 For `409 manual_connection`, the server lacks approval for that connection. For `409 key_not_transferable`, the last connection was paused, switched off or used an unsupported permission label. A move with only a revoked or expired manual key stops before hosting changes. An Owner can recover it in PM.
 
-1. Open the agent’s **Advanced** tab.
-2. Under **Where it runs**, turn AI server hosting off if it is on. This ends all keys the server collected.
-3. Under **Agent keys**, review the remaining connections. If another host still needs its key, leave hosting off.
+1. Open the agent’s **Settings** tab, then **Advanced**.
+2. Under **Where it runs**, choose **Run it somewhere else** if the AI server runs it. This ends all keys the server collected.
+3. Under **Agent keys**, review the remaining connections. If another host still needs its key, leave it there.
 4. For an ended key, choose **New key** and create one scoped key in the app with the permissions the agent needs.
-5. With only that active key in place, turn hosting back on and confirm the handover.
+5. With only that active key in place, choose **Move to AI server** and confirm the handover.
 
 The server takes over only that key. A key issued by another API connection stays separate. If the history is ambiguous (`409 multiple_key_histories`), follow the same steps to establish a new connection. A personal assistant uses its own setup flow.
 

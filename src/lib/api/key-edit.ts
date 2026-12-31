@@ -101,7 +101,7 @@ async function editableKey(service: SupabaseClient, editor: KeyEditor, id: strin
   if (!UUID.test(id)) return { ok: false, failure: NOT_FOUND };
   const { key, error } = await readKey(service, id);
   if (error) return { ok: false, failure: { status: 500, body: { error: 'Failed to load API key' } } };
-  // A connected app's key is not a key anyone edits: it is disconnected from Settings > Account.
+  // A connected app's key is not a key anyone edits: it is disconnected from Settings > Connect.
   if (!key || key.permissions === 'connection') return { ok: false, failure: NOT_FOUND };
 
   const visible = key.team_member_id === editor.memberId

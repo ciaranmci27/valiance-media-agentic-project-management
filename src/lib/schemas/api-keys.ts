@@ -68,3 +68,15 @@ export const rotateApiKeySchema = z.object({
   overlap_hours: z.number().min(0).max(168).optional(),
 }).strict();
 export type RotateApiKey = z.infer<typeof rotateApiKeySchema>;
+
+/** Body of POST .../api-keys/{id}/replace: stop_old_now ends the secret in use at once (it leaked); else it works until the new one is used. */
+export const replaceApiKeySchema = z.object({
+  stop_old_now: z.boolean().optional(),
+}).strict();
+export type ReplaceApiKey = z.infer<typeof replaceApiKeySchema>;
+
+/** Body of POST .../api-keys/{id}/replace/finish: which secret stays. */
+export const finishKeyReplaceSchema = z.object({
+  keep: z.enum(['new', 'old']),
+}).strict();
+export type FinishKeyReplace = z.infer<typeof finishKeyReplaceSchema>;

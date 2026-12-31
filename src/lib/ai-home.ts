@@ -348,7 +348,7 @@ export type AssistantView = AssistantSection;
 
 /** Existing Inbox, Settings and guide links name the destination control by its anchor. */
 export function assistantViewFrom(view: string | null, anchor = ''): AssistantView {
-  if (['connect-ai', 'chat-accounts', 'linked-accounts', 'my-keys'].includes(anchor)) return 'connections';
+  if (['chat-accounts', 'linked-accounts'].includes(anchor)) return 'connections';
   if (anchor === 'assistant-memory' || (view === 'memory' && !anchor)) return 'memory';
   if (anchor === 'assistant-profile') return 'profile';
   if (['sort-inbox', 'draft-replies', 'assistant-routines', 'my-inbox'].includes(anchor) || anchor.startsWith('assistant-switch-')) return 'settings';
@@ -434,12 +434,17 @@ export const AI_SECTION_HREFS: Readonly<Record<string, string>> = {
   'assistant-setups': aiHomeHref('setup', {}, 'assistant-setups'),
   'assistant-status': aiHomeHref('setup', {}, 'assistant-status'),
   'chat-connections': aiHomeHref('setup', {}, 'chat-connections'),
-  'connect-ai': aiHomeHref('assistant', {}, 'connect-ai'),
   'chat-accounts': aiHomeHref('assistant', {}, 'chat-accounts'),
   'linked-accounts': aiHomeHref('assistant', {}, 'chat-accounts'),
-  // Your own API keys, beside Connect AI (also under Mine in Settings > Developers).
-  'my-keys': aiHomeHref('assistant', {}, 'my-keys'),
 };
+
+/** Settings > Connect: where people connect Claude, ChatGPT and other AI tools to their own work. */
+export const CONNECT_HREF = '/settings/connect';
+
+/** Parts of the AI home that moved to Settings, by anchor: an old link to one goes on to its page. Null for any other. */
+export function movedToSettingsHref(anchor: string): string | null {
+  return anchor === 'connect-ai' ? CONNECT_HREF : anchor === 'my-keys' ? '/settings/developers#my-keys' : null;
+}
 
 // ── Needs you: what agents are waiting on a person for ──────────────────
 

@@ -288,8 +288,8 @@ An Owner sets these on the agent's profile, with `set_agent_rules`, or with `PAT
 { "working": true, "expected_interval_seconds": 3600, "status_note": "Reviewing open pull requests" }
 ```
 
-- Set `expected_interval_seconds` to how often you beat (30 to 86400). An hourly cron agent sends 3600.
-- The agent shows offline after two missed beats plus a minute.
+- Set `expected_interval_seconds` to how often you beat (30 to 2678400, which is 31 days). An hourly cron agent sends 3600, a weekly one 604800.
+- The agent shows offline after two missed beats plus a minute, and never more than 6 hours after the beat it missed. A weekly agent that misses its run reads offline the same day.
 - Send `working: true` when a turn starts, `false` when it ends.
 - A fleet publisher watching several agents uses `POST /api/v1/agents/health` (`agents.manage`) instead. Where one reports the agent, the agent's own beat only updates its note.
 - An agent the AI server runs is the exception (a company agent set to `runtime_hosted`, or one whose key a live AI server key made, as for a personal assistant it serves): the AI server beats for it every minute with its own key, and that beat owns its row. It clears any container a publisher left, and the publisher's reports for it are skipped (listed in the answer's `skipped`).

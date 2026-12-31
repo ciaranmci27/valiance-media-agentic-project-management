@@ -7,6 +7,7 @@ import type { PmTool } from './core';
 import { AGENT_PROFILES, profileSeesTool, type AgentProfile } from './profiles';
 import { GUIDE_TOOL, PM_TOOLS } from './tools';
 import { AI_SETUP_TOOLS } from '@/lib/ai-setup';
+import { connectOpens, connectRefusesRoute } from '@/lib/connect-ai';
 
 // A profile that names a tool that does not exist stops here, on first load.
 checkAgentProfileTools(AGENT_PROFILES, PM_TOOLS.map((tool) => tool.name));
@@ -35,6 +36,8 @@ export interface ToolViewer {
    * with its powers added; with only (a setup key) no other tool is seen.
    */
   aiSetup?: { scopes: readonly string[]; only: boolean } | null;
+  /** A person's connected AI tool: what it may only look at opens no changing tool (connectOpens). */
+  connection?: boolean;
 }
 
 /**
@@ -46,7 +49,7 @@ export function toolVisible(tool: PmTool, caller: ToolViewer): boolean {
   if (caller.aiSetup) {
     const { aiSetup, ...rest } = caller;
     if (AI_SETUP_TOOLS.includes(tool.name)) {
-      return toolVisible(tool, { ...rest, scopes: [...new Set([...caller.scopes, ...aiSetup.scopes])] }) || (!aiSetup.only && toolVisible(tool, rest));
+      return toolVisible(tool, { ...rest, connection: false, scopes: [...new Set([...caller.scopes, ...aiSetup.scopes])] }) || (!aiSetup.only && toolVisible(tool, rest));
     }
     return !aiSetup.only && toolVisible(tool, rest);
   }
@@ -61,11 +64,12 @@ export function toolVisible(tool: PmTool, caller: ToolViewer): boolean {
   if (tool.peopleOnly && caller.access.role === 'agent') return false;
   if (tool.module && !isModuleEnabled(caller.access, tool.module)) return false;
   if (tool.write && caller.readOnly) return false;
+  if (caller.connection && tool.routes.some((route) => connectRefusesRoute(route.method, route.path))) return false;
   if (tool.name === GUIDE_TOOL) return true;
   if (caller.assistantActions && !assistantRoutesAllow(tool, caller.assistantActions)) return false;
   // The email a person asked this agent about: their access together rarely holds the Inbox, the agent's own does. Each call is checked (lib/api/act-for-inbox.ts).
   const asked = ASKED_MAIL_TOOLS.has(tool.name) ? caller.access.asked_mail ?? [] : [];
-  const held = (permission: PermissionKey) => caller.scopes.includes(permission) && (accessAllows(caller.access, permission, 'api') || asked.includes(permission));
+  const held = (permission: PermissionKey) => (!caller.connection || connectOpens(permission, tool.write)) && caller.scopes.includes(permission) && (accessAllows(caller.access, permission, 'api') || asked.includes(permission));
   if (tool.chatAgentsOnly && !(caller.access.role === 'agent' && (caller.access.principal_id || held('agents.act_for')))) return false;
   const wanted = (Array.isArray(tool.permission) ? tool.permission : [tool.permission])
     .flatMap((permission: PermissionKey) => permissionAlternatives(permission));

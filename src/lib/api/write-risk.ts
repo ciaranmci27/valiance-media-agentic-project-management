@@ -179,7 +179,7 @@ tag(4, "change an agent's billing or spend", 'PUT /agents/{id}/billing', 'PUT /w
 
 // ── 5. Deleting, access and keys ──────────────────────────────────────────
 tag(5, 'change API keys', 'POST /api-keys', 'PATCH /api-keys/{id}', 'PUT /api-keys/{id}/agents', 'POST /api-keys/{id}/pause', 'POST /api-keys/{id}/resume',
-  'POST /api-keys/{id}/revoke', 'POST /api-keys/{id}/rotate', 'POST /api-keys/revoke-unused', 'POST /assistants/{id}/key', 'POST /assistants/bind',
+  'POST /api-keys/{id}/revoke', 'POST /api-keys/{id}/rotate', 'POST /api-keys/{id}/replace', 'POST /api-keys/{id}/replace/finish', 'POST /api-keys/revoke-unused', 'POST /assistants/{id}/key', 'POST /assistants/bind',
   'POST /assistants/for-person', 'POST /assistants/provision', 'PATCH /assistants/settings', 'POST /assistant-setups', 'PATCH /assistant-setups/{id}',
   'POST /ai-server/agents/{id}/key', 'POST /ai-server/agents/{id}/key/rotate', 'POST /ai-server/keys/{id}/move-runtime', 'PUT /imports/asana/token');
 tag(5, 'change webhooks', 'POST /webhook-endpoints', 'PATCH /webhook-endpoints/{id}', 'POST /webhook-endpoints/{id}/secret', 'POST /webhook-endpoints/{id}/deliveries/{deliveryId}/requeue');

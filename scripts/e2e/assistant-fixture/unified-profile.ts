@@ -127,35 +127,23 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
   const heading = (name: string) => page.getByRole('heading', { name, exact: true });
   const home = '/ai?directory&manager&mail&tab=assistant';
   await page.route('**/api/workspace/**', respond);
-  await page.goto(home + '&view=connections&many-keys');
-  await heading('Chat accounts').waitFor();
-  await heading('Your keys').waitFor();
-  await heading('Connect AI').waitFor();
-  await page.getByText('My automation', { exact: true }).waitFor();
-  assert(!reads.includes('api-keys/fixture-key/agents'), 'Server keys belong to workspace setup');
-  assert.equal(await page.getByRole('button', { name: /^(Show|Hide) keys$/ }).count(), 0);
+  await page.goto('/settings/connect?directory&manager');
   await page.getByText('Could not load AI tools', { exact: true }).waitFor();
   await page.locator('#connect-ai').getByRole('button', { name: 'Try again' }).click();
-  await page.getByRole('button', { name: 'Connect a tool' }).waitFor();
+  // The steps are open from the start: this page exists to show them.
+  await page.getByText('Add custom connector', { exact: false }).waitFor();
+  await page.getByRole('button', { name: 'Copy address' }).waitFor();
+  await page.getByText('No tools connected yet', { exact: true }).waitFor();
+  await screenshot('connect');
+  await page.getByRole('tab', { name: 'Claude Code', exact: true }).click();
+  await page.getByText('claude mcp add', { exact: false }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Copy address' }).count(), 0, 'A command already carries the address');
+  // An assistant's Connections holds its chat accounts, with the way to Connect.
+  await page.goto(home + '&view=connections');
+  await heading('Chat accounts').waitFor();
+  assert.equal(await page.getByRole('link', { name: 'Open Connect' }).getAttribute('href'), '/settings/connect');
+  assert.equal(await heading('Your keys').count(), 0);
   await screenshot('unified-connections');
-  const viewport = page.viewportSize()!;
-  const chat = (await page.locator('section[aria-labelledby="chat-accounts"]').boundingBox())!;
-  const apps = (await page.locator('#connect-ai').boundingBox())!;
-  const keys = (await page.locator('#my-keys').boundingBox())!;
-  if (viewport.width >= 1440) {
-    for (const card of [chat, apps, keys]) {
-      assert(Math.abs(card.y + card.height - (chat.y + chat.height)) <= 1, 'Connection cards share one height');
-    }
-    const list = (await page.locator('#my-keys .card-scroll').boundingBox())!;
-    assert(keys.y + keys.height - (list.y + list.height) <= 24, 'Personal keys use the full card body');
-    const scrolls = await page.locator('#my-keys .card-scroll').evaluate(node => node.scrollHeight > node.clientHeight);
-    assert(scrolls, 'A long personal key list scrolls inside its own card');
-    const empty = (await page.getByText('No AI tools connected yet', { exact: true }).boundingBox())!;
-    assert(Math.abs(empty.y - (apps.y + apps.height / 2)) < 80, 'The empty message sits near the center of Connect AI');
-  } else if (viewport.width < 640) {
-    assert(chat.y + chat.height <= apps.y && apps.y + apps.height <= keys.y, 'Connection cards stack on phones');
-    assert(apps.height < viewport.height / 2, 'An empty card stays compact on phones');
-  }
   // Every tab is in the row at every width: a phone swipes to the rest.
   const strip = page.getByRole('tablist', { name: / sections$/ });
   const five = ['Overview', 'Abilities', 'Profile', 'Connections', 'Settings'];
@@ -183,7 +171,7 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
   assert.equal(new URL(page.url()).searchParams.get('tab'), 'assistant');
   assert.deepEqual(await tabs(), five);
   await openTab('Connections');
-  await heading('Your keys').waitFor();
+  await heading('Chat accounts').waitFor();
   await page.goto(home + '&view=activity');
   await heading('Recent activity').waitFor();
   await heading('Reply drafts').waitFor();
@@ -355,7 +343,7 @@ export async function exerciseUnifiedProfile(page: Page, screenshot: (name: stri
   assert.equal(await heading('Limits').count(), 0);
   assert(!reads.includes(path), 'Personal settings alone must not load management data');
   await page.goto('/ai?directory&member&mail&tab=assistant&view=connections');
-  await heading('Your keys').waitFor();
+  await heading('Chat accounts').waitFor();
   assert.equal(await heading('Project access').count(), 0);
   assert(!reads.includes(path), 'Everyday connections should not load administration');
   reads.length = 0;

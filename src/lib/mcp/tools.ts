@@ -26,6 +26,7 @@ import { FEED_PERMISSIONS, FEED_RETENTION_DAYS, FEED_TYPES, LONG_POLL } from '@/
 import { idempotencyKeyInput, routeTool, type PmTool } from './core';
 import { avatarUrlSchema } from '@/lib/schemas/profile';
 import { runtimeModelSchema } from '@/lib/schemas/agent-workspaces';
+import { HEARTBEAT_INTERVAL_MAX_SECONDS, HEARTBEAT_INTERVAL_MIN_SECONDS } from '@/lib/schemas/agent-health';
 import { PARITY_TOOLS } from './parity';
 import { AGENT_WORK_TOOLS } from './agent-work';
 import { entryActionIssues, runEntryAction, workedUntilInput } from './agent-work/builder';
@@ -1999,11 +2000,11 @@ export const PM_TOOLS: PmTool[] = [
     lead: 'Tell the app you are up, and whether you are working.',
     progressLabel: 'Reporting in',
     detail:
-      "Agents only. Call it at least every expected_interval_seconds (default 60, 30 to 86400; it is remembered once set), and when a turn starts and ends with working true or false. Status views show you offline after two missed beats plus a minute, so an agent that runs hourly sets 3600. status_note is a line on what you are doing (each beat replaces it). turn_started_at defaults to when the turn's first beat said working. If a fleet publisher already reports you, its facts stand and a beat only writes status_note; it does not count as a beat (publisher_reports: true). Answers with stale_after_seconds.",
+      "Agents only. Call it at least every expected_interval_seconds (default 60, 30 to 2678400, 31 days; it is remembered once set), and when a turn starts and ends with working true or false. Status views show you offline after two missed beats plus a minute, at most 6 hours after a missed one, so an agent that runs hourly sets 3600 and a weekly one 604800. status_note is a line on what you are doing (each beat replaces it). turn_started_at defaults to when the turn's first beat said working. If a fleet publisher already reports you, its facts stand and a beat only writes status_note; it does not count as a beat (publisher_reports: true). Answers with stale_after_seconds.",
     input: z.object({
       working: z.boolean().optional().describe('A turn is running right now. Left out: not working'),
       turn_started_at: z.iso.datetime({ offset: true }).optional().describe('When the running turn began'),
-      expected_interval_seconds: z.number().int().min(30).max(86_400).optional(),
+      expected_interval_seconds: z.number().int().min(HEARTBEAT_INTERVAL_MIN_SECONDS).max(HEARTBEAT_INTERVAL_MAX_SECONDS).optional(),
       status_note: z.string().min(1).max(280).optional(),
       instance_id: z.string().min(1).max(100).optional().describe('Which of your workers beats, when you run several on one key: you read working while any live worker is'),
     }).strict(),
@@ -2539,7 +2540,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'set_agent_billing',
     lead: "Set whether an agent bills, its rate and its projects.",
     progressLabel: 'Setting agent billing',
-    detail: "Send only what changes: may_bill, hourly_rate (null: each project's rate), billing_multiplier (0.1 to 10), projects ('all' or 'selected') and project_ids (replaces the list). New time follows it; stored entries keep their rate and kind. Needs billing.manage with Client invoicing on, and a person's own key or connected AI tool: never an agent (403 people_only). Answers as get_agent_billing.",
+    detail: "Send only what changes: may_bill, hourly_rate (null: each project's rate), billing_multiplier (0.1 to 10), projects ('all' or 'selected') and project_ids (replaces the list). New time follows it; stored entries keep their rate and kind. Needs billing.manage with Client invoicing on, and a person's own key: never an agent (403 people_only) or a connected AI tool. Answers as get_agent_billing.",
     input: z.object({
       agent_id: id('agent_id'),
       may_bill: z.boolean().optional(),
@@ -2822,6 +2823,28 @@ export const PM_TOOLS: PmTool[] = [
     path: '/api/v1/api-keys/{id}/resume',
     idempotent: true,
     request: (args) => ({ params: { id: args.key_id } }),
+  }),
+  routeTool({
+    name: 'replace_api_key',
+    lead: 'Replace a key without breaking what uses it now.',
+    progressLabel: 'Replacing an API key',
+    detail: "The way to change a key that something runs on. Needs api_keys.manage_all (an Owner's key for an agent's key), or assistants.provision for a personal agent's key. It stays the same key (id, name, access). The secret in use keeps working until the new one is first used, however long that takes, then while something still uses it (30 days at most). stop_old_now true ends it at once: only when it leaked, since whatever still uses it stops. The answer's secret is the only copy: hand it to the host. Replacing again drops a new secret nobody used yet. Never your own key (409 own_key: rotate_api_key), nor one the AI server keeps (409 ai_server_renews). No idempotency_key.",
+    input: z.object({ key_id: id('key_id'), stop_old_now: z.boolean().optional() }).strict(),
+    permission: ['api_keys.manage_all', 'assistants.provision'],
+    method: 'POST',
+    path: '/api/v1/api-keys/{id}/replace',
+    request: ({ key_id, ...body }) => ({ params: { id: key_id }, body }),
+  }),
+  routeTool({
+    name: 'finish_api_key_replacement',
+    lead: "Finish or cancel a key's replacement.",
+    progressLabel: 'Settling a key replacement',
+    detail: 'After replace_api_key, as whoever may replace it. keep new stops the old secret at once (whatever still uses it stops). keep old drops the new secret while nobody has used it. 409 nothing_to_finish when there is nothing to stop or drop.',
+    input: z.object({ key_id: id('key_id'), keep: z.enum(['new', 'old']) }).strict(),
+    permission: ['api_keys.manage_all', 'assistants.provision'],
+    method: 'POST',
+    path: '/api/v1/api-keys/{id}/replace/finish',
+    request: ({ key_id, ...body }) => ({ params: { id: key_id }, body }),
   }),
   routeTool({
     name: 'rotate_api_key',

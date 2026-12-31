@@ -167,7 +167,7 @@ export function aiSetupNever(tool: string): string {
 
 export type AiSetupKind = 'connection' | 'key';
 
-/** One session, as the hire page and Settings > Account show it. Never a secret. */
+/** One session, as the hire page and Settings > Connect show it. Never a secret. */
 export interface AiSetupSessionView {
   id: string;
   kind: AiSetupKind;

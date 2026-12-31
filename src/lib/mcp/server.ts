@@ -14,6 +14,7 @@ import type { AgentProfile } from './profiles';
 import type { AgentProfileDefinition } from '@/lib/extensions/agent-profiles';
 import { GUIDE_CONTEXT_PATH, GUIDE_TOOL } from './tools';
 import { callableToolsFor, toolsFor } from './visibility';
+import { FIND_TOOLS, foundTools, MORE_TOOL_DEFINITIONS, splitTools, USE_READ_TOOL, USE_WRITE_TOOL } from './more-tools';
 
 export { callableToolsFor, toolsFor, toolVisible } from './visibility';
 
@@ -179,34 +180,52 @@ async function guideTemplates(call: CallRoute): Promise<unknown[] | null> {
 
 /**
  * One server per HTTP request (the endpoint is stateless). The tool list is
- * the caller's, tools/call accepts only tools on it, and arguments are
- * checked against the tool's schema before any route runs.
+ * the caller's, tools/call accepts only tools the caller may use, and
+ * arguments are checked against the tool's schema before any route runs. A
+ * connection with more than the everyday tools finds the rest (more-tools.ts).
  */
 export function createPmServer(caller: McpCaller): Server {
   const tools = toolsFor(caller);
   // Deprecated tools are not listed, but a caller that still names one gets it.
   const byName = new Map(callableToolsFor(caller).map((tool) => [tool.name, tool]));
+  const { listed, more } = caller.connection ? splitTools(tools, caller) : { listed: tools, more: [] };
   const call = routeCaller(caller);
   const server = new Server(
     { name: 'project-management', version: '1.0.0' },
     {
       capabilities: { tools: {} },
       instructions: caller.assistantActions ? 'Read pm_guide and check your current actions before working.'
-        : 'Project management for this workspace: projects, tasks, time, suggestions, leads. Call pm_guide first.',
+        : 'Project management for this workspace: projects, tasks, time, suggestions, leads. Call pm_guide first.'
+          + (more.length > 0 ? ' Not every tool is listed: find_tools finds the rest.' : ''),
     },
   );
 
-  server.setRequestHandler('tools/list', async () => ({ tools: tools.map(toolDefinition) }));
+  server.setRequestHandler('tools/list', async () => ({ tools: [...listed.map(toolDefinition), ...(more.length > 0 ? MORE_TOOL_DEFINITIONS : [])] }));
 
   server.setRequestHandler('tools/call', async (request) => {
-    const name = request.params.name;
-    const tool = byName.get(name);
-    const raw = request.params.arguments;
+    let name = request.params.name;
+    let raw: unknown = request.params.arguments;
     let result: CallToolResult;
-    if (!tool) {
+    let via: string | null = null;
+    if (more.length > 0 && name === FIND_TOOLS) {
+      const query = (raw as { query?: unknown } | undefined)?.query;
+      return server.projectCallToolResult(payloadResult(foundTools(more, typeof query === 'string' ? query : '')), undefined);
+    }
+    if (more.length > 0 && (name === USE_READ_TOOL || name === USE_WRITE_TOOL)) {
+      const wanted = (raw ?? {}) as { tool?: unknown; arguments?: unknown };
+      via = name;
+      name = typeof wanted.tool === 'string' ? wanted.tool : '';
+      raw = wanted.arguments;
+    }
+    const tool = byName.get(name);
+    if (tool?.write && via === USE_READ_TOOL) {
+      // The person may have let it look without asking, never change.
+      result = refusal(422, 'VALIDATION_ERROR', `${name} changes something.`, { reason: 'changes_something', hint: `Run it with ${USE_WRITE_TOOL}.` });
+    } else if (!tool) {
       result = refusal(404, 'NOT_FOUND', `No tool named ${name} for this key.`, {
         reason: 'unknown_tool',
-        hint: "List the tools again; your key's scopes and your agent profile decide which you can use.",
+        hint: more.length > 0 ? `Find it with ${FIND_TOOLS}. What the person who connected you may do decides which you can use.`
+          : "List the tools again; your key's scopes and your agent profile decide which you can use.",
       });
     } else if (tool.name === GUIDE_TOOL) {
       result = payloadResult({
@@ -224,7 +243,8 @@ export function createPmServer(caller: McpCaller): Server {
           name: caller.member.name, role: caller.member.role, profile: caller.profile, read_only_key: caller.readOnly,
           ...(caller.principalId ? { acting_for: caller.principalId } : {}),
         },
-        tools: tools.filter((t) => t.name !== GUIDE_TOOL).map((t) => t.name),
+        tools: listed.filter((t) => t.name !== GUIDE_TOOL).map((t) => t.name),
+        ...(more.length > 0 ? { more_tools: { how: `Not listed: ${FIND_TOOLS} says how to call one.`, names: more.map((t) => t.name) } } : {}),
         context: await guideContext(call),
         // In an AI setup session the templates come with the guide, so one call gives the AI all it needs to start.
         ...(caller.aiSetup ? { agent_templates: await guideTemplates(call) } : {}),

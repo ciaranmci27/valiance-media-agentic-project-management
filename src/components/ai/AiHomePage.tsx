@@ -18,7 +18,7 @@ import { useCompanyServerConnected, useAiHub } from '@/lib/use-ai-hub';
 import { profileTimeZone } from '@/lib/time-zone';
 import {
   HIRE_HREF, RUN_PARAMS, activityViewFrom, activityViewsFor, aiHomeHref, aiTabFrom, aiTabsFor, assistantTabLabel,
-  assistantViewFrom, companyRunByLine, legacyNeedsHref, type AiTab, type ActivityView, type AssistantView,
+  assistantViewFrom, companyRunByLine, legacyNeedsHref, movedToSettingsHref, type AiTab, type ActivityView, type AssistantView,
 } from '@/lib/ai-home';
 import { NO_RUN_FILTERS, RUNS_PAGE_SIZE, runFilterParams, runFiltersFrom, type RunFeedFilters } from '@/lib/agents-tab';
 import { AgentPageActionsSkeleton, AgentPageTitleSkeleton } from '@/components/agent/AgentPage';
@@ -66,7 +66,7 @@ const SUBTITLES: Record<Exclude<AiTab, 'assistant'>, string> = {
 const ASSISTANT_SUBTITLES: Record<ReturnType<typeof assistantPanel>, string> = {
   overview: 'See how your assistant is doing and what it has done for you.',
   profile: 'Choose how your assistant works with you and see what it remembers.',
-  connections: 'Link a chat account or connect an AI tool to your work.',
+  connections: 'Link a chat account so you can message your assistant there.',
   limits: 'Set how much your assistant may run and spend, and where it runs.',
   settings: 'Choose what your assistant may do and when it asks first.',
 };
@@ -100,7 +100,7 @@ export function AiHomePage() {
   const anchor = useSyncExternalStore(watchAnchor, readAnchor, () => '');
   const tab = searchParams.get('tab');
   const requestedView = searchParams.get('view');
-  const redirect = legacyNeedsHref(tab, requestedView, anchor, searchParams.get('task'));
+  const redirect = movedToSettingsHref(anchor) ?? legacyNeedsHref(tab, requestedView, anchor, searchParams.get('task'));
   useEffect(() => {
     if (redirect) router.replace(redirect);
   }, [redirect, router]);
@@ -158,7 +158,7 @@ export function AiHomePage() {
   );
   const setRunFeed = (filters: RunFeedFilters) => setPlace('activity', view, runFilterParams(filters));
 
-  // A link to a section (#connect-ai, #chat-connections, #ai-server) scrolls
+  // A link to a section (#chat-accounts, #chat-connections, #ai-server) scrolls
   // there as soon as its part has drawn, then follows it while the cards above
   // load and push it down: each time the section moves, it scrolls again. Up
   // to 6 seconds, and never after the person scrolls on their own.
@@ -324,7 +324,7 @@ export function AiHomePage() {
         {panel('budgets', <BudgetsTab />)}
         {panel('setup', <SetupTab active={active === 'setup'} />)}
         {panel('assistant', (
-          <YourAssistantTab hub={hub} anchor={anchor} section={section} visible={active === 'assistant'} onChange={openAssistant} onOpenSetup={onOpenSetup} />
+          <YourAssistantTab hub={hub} section={section} visible={active === 'assistant'} onChange={openAssistant} onOpenSetup={onOpenSetup} />
         ))}
       </div>
     </div>

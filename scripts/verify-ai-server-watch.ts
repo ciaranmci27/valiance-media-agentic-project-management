@@ -44,7 +44,14 @@ async function migrationChecks() {
   const at = SCHEMA_SQL.indexOf(BANNER);
   const next = SCHEMA_SQL.indexOf('\n-- ============================================================\n-- ', at + BANNER.length);
   // Found by its banner: later migrations add their own sections after it.
-  check('schema.sql: its section is the migration, word for word', at > 0 && SCHEMA_SQL.slice(at + BANNER.length, next < 0 ? undefined : next).trim() === MIGRATION_SQL.trim());
+  // A later migration (safe_key_replace) adds two kinds of mark; schema.sql holds them in place.
+  const now = ([
+    ["'webhook_failing', 'ai_server_down'));", "'webhook_failing', 'ai_server_down', 'key_refused', 'run_failed'));"],
+    ['What pm.run_watchdog and pm.ai_server_watch already did', 'What the checks already did'],
+    ['AI server keys whose runtime stopped responding (ai_server_down, subject_id the key). Server only.',
+      'AI server keys whose runtime stopped responding (ai_server_down, subject_id the key), agents turned away with a key that ended (key_refused) and agents whose jobs fail (run_failed). Server only.'],
+  ] as const).reduce((sql, [was, is]) => sql.replace(was, () => is), MIGRATION_SQL).trim();
+  check('schema.sql: its section is the migration, word for word', at > 0 && SCHEMA_SQL.slice(at + BANNER.length, next < 0 ? undefined : next).trim() === now);
   check('migration: no em or en dash', !MIGRATION_SQL.includes(String.fromCharCode(0x2013)) && !MIGRATION_SQL.includes(String.fromCharCode(0x2014)));
 
   const old = await createFullSchemaDatabase({ schemaSql: SCHEMA_SQL.slice(0, at) });

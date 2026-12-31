@@ -20,7 +20,7 @@ export const GET = withApi<unknown, { id: string }>(async ({ supabase, params })
   if (!UUID.test(params.id)) throw notFound('API key');
   const { data: found, error } = await supabase.from('api_keys').select('id, permissions').eq('id', params.id).maybeSingle();
   if (error) throw error;
-  // A connected app's key is not a key here (Settings > Account disconnects it).
+  // A connected app's key is not a key here (Settings > Connect disconnects it).
   if (!found || found.permissions === 'connection') throw notFound('API key');
   return success({ also: await previewKeyTree(supabase, params.id) });
 }, { permission: 'api_keys.manage_all' });
@@ -43,7 +43,7 @@ export const POST = withApi<unknown, { id: string }>(async ({ supabase, params, 
   if (!UUID.test(params.id)) throw notFound('API key');
   const { data: found, error: readError } = await supabase.from('api_keys').select('id, permissions').eq('id', params.id).maybeSingle();
   if (readError) throw readError;
-  // A connected app's key is not a key here: its person disconnects it in Settings > Account.
+  // A connected app's key is not a key here: its person disconnects it in Settings > Connect.
   if (!found || found.permissions === 'connection') throw notFound('API key');
   // An Owner's key, or an Owner's agent's key, is revoked only with an Owner's key (403 owner_key_protected).
   await assertNotOwnerProtected(supabase, { memberId: teamMemberId, access, apiKeyId }, params.id);

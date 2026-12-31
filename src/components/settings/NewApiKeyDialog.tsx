@@ -212,7 +212,7 @@ function NewKeyFlow({ onClose, onHoldOpen, preset, agent }: { onClose: () => voi
             ? 'The workspace sets how long agent keys last, in Settings > Developers.'
             : !owner && typeof workspaceDays === 'number'
               ? `A key that ends on its own is safer if it leaks. Your workspace lets keys last up to ${workspaceDays === 365 ? '1 year' : `${workspaceDays} days`}; rotate one before then to keep going.`
-              : 'A key that ends on its own is safer if it leaks. You can rotate it before then to keep going.'}
+              : 'A key that ends on its own is safer if it leaks. You can replace it before then to keep going.'}
         >
           {agent ? (
             <p className="rounded-lg bg-white/[0.03] px-3.5 py-3 text-sm text-zinc-300">
@@ -253,7 +253,7 @@ function NewKeyFlow({ onClose, onHoldOpen, preset, agent }: { onClose: () => voi
           <SecretOnce
             secret={{ secret }}
             heading="Copy the key now. You won't see this again."
-            hint={agent ? undefined : 'Only its first few characters are kept. Lost it? Rotate the key from the list to get a new one.'}
+            hint={agent ? undefined : 'Only its first few characters are kept. Lost it? Replace the key from the list to get a new one.'}
           />
           <div className="mt-6 flex justify-end">
             <Button onClick={onClose}>Done</Button>

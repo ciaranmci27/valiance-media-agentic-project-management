@@ -1,6 +1,7 @@
 /** Welcome choices never imply consent, an assignment or a successful test. */
 import assert from 'node:assert/strict';
-import { availableAssistantView, connectionBlock } from '../src/components/ai/assistant/assistant-view';
+import { availableAssistantView } from '../src/components/ai/assistant/assistant-view';
+import { connectionBlock } from '../src/lib/connect-ai';
 import type { AccessContext } from '../src/lib/access-control';
 import { DEFAULT_PREFERENCES, DEFAULT_SWITCHES, type AssistantCapabilities, type AssistantState, type MyAssistantView } from '../src/lib/assistant';
 import type { FeatureOption, PersonalOptions } from '../src/lib/assistant-management';
@@ -102,7 +103,7 @@ const noAssignment = { access: { assistantContent: true }, assistant: { assistan
 const assigned = { ...noAssignment, assistant: { assistant: { id: 'mine' } } };
 assert.equal(availableAssistantView('profile', noAssignment, false), 'overview');
 assert.equal(availableAssistantView('connections', noAssignment, true), 'overview');
-assert.equal(availableAssistantView('connections', noAssignment, false), 'connections');
+assert.equal(availableAssistantView('connections', noAssignment, false), 'overview');
 assert.equal(availableAssistantView('profile', assigned, false), 'profile');
 assert.equal(availableAssistantView('profile', assigned, true), 'overview');
 assert.equal(availableAssistantView('profile', { ...noAssignment, assistant: null }, true, { pending: true }), 'overview');

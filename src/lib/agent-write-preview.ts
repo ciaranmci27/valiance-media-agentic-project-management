@@ -65,14 +65,14 @@ create_keys create_policy create_webhooks currency daily_usd date days_of_month 
 description display_name dry_run due_date effect effective_at effective_date
 email_notifications_enabled enabled end_date ends_on events every_weeks expires_in_days
 filter_auto_mail format give_beyond_role hourly_rate hours hours_trigger invoice_number invoice_type
-is_active item_type key_expires_in_days key_name kind label lead_days listen locale max_attachment_mb
+is_active item_type keep key_expires_in_days key_name kind label lead_days listen locale max_attachment_mb
 max_concurrent_runs max_copies max_run_spend_cents method min_amount module modules monthly_cost_usd
 monthly_usd name on only_new paid_date paused payment_date payment_instructions payment_method
 payment_terms payment_terms_days period_start permission permissions personal_key_lifetime_days
 position profile provider rate rate_per_minute reachable_directly read_only recurrence_frequency
 retention_days revision role rotate runtime_hosted runtime_model scope scopes seats self_assign
 send_rate_per_minute service_end_date service_start_date start_date start_offset_hours starts_on
-status stream_replies summary_interval_minutes timezone title tools triage_mode trigger_amount
+status stop_old_now stream_replies summary_interval_minutes timezone title tools triage_mode trigger_amount
 webhook_retention_days weekStart weeks_anchor write_rate_per_minute
 `.trim().split(/\s+/));
 
@@ -153,7 +153,7 @@ const wording = new Map(Object.entries({
   add: 'Add to projects', remove: 'Remove from projects', project_ids: 'Projects', owner_group_ids: 'Owner groups',
   ref: 'Applies to', url: 'Destination URL', email: 'Email', new_email: 'New email', domain: 'Domain',
   handler_member_id: 'Handler', orchestrator_id: 'Reports to', person_id: 'Person', lead_ids: 'Group leads',
-  overlap_hours: 'Hours the old key will still work', match_role: 'Role to include',
+  overlap_hours: 'Hours the old key will still work', stop_old_now: 'Stop the old key now', keep: 'Key to keep', match_role: 'Role to include',
   key_ids: 'API keys', identities: 'Identity', handlers: 'Handler',
 }));
 

@@ -8,6 +8,7 @@ import { readEnabledModules } from '@/lib/modules/server';
 import { moduleOfPermission, type ModuleId } from '@/lib/modules/registry';
 import { ApiError, MODULE_OFF, moduleOffMessage } from '@/lib/api/errors';
 import { accessMemoKey, memoized } from '@/lib/api/request-memo';
+import { currentConnection } from '@/lib/api/request-context';
 
 export interface SessionAccessResult {
   user: SessionUser;
@@ -509,9 +510,10 @@ export function sanitizeTimeEntryForAccess<T extends Record<string, unknown>>(
     sanitized.billing_multiplier = undefined;
   }
   const isOwnEntry = entry.member_id === access.member_id;
-  const canSeeCompensation = accessAllows(access, 'compensation.manage', channel)
+  // Pay is never a connected AI tool's, whatever its person holds (lib/connect-ai.ts).
+  const canSeeCompensation = !currentConnection() && (accessAllows(access, 'compensation.manage', channel)
     || accessAllows(access, 'payouts.manage', channel)
-    || (isOwnEntry && accessAllows(access, 'earnings.own.read', channel));
+    || (isOwnEntry && accessAllows(access, 'earnings.own.read', channel)));
   if (!canSeeCompensation) sanitized.compensation_rate = undefined;
   return sanitized as T;
 }

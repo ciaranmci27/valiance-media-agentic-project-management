@@ -2,13 +2,13 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Bot, KeyRound, Unplug } from 'lucide-react';
-import { connectionBlock } from '@/components/ai/assistant/assistant-view';
+import { Bot, KeyRound, ListChecks, Plug, Unplug } from 'lucide-react';
 import { ICONS } from '@/lib/icons';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { NewApiKeyDialog } from '@/components/settings/NewApiKeyDialog';
 import { CopyButton } from '@/components/agent/ConnectPanel';
-import { Bone, SkeletonRows } from '@/components/ui/Skeleton';
+import { Bone, Skeleton, SkeletonRows } from '@/components/ui/Skeleton';
+import { CardRow } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { Button } from '@/components/ui/Button';
@@ -22,21 +22,34 @@ import { workspaceApi } from '@/lib/agent-workspace';
 import { invalidateTables, useRead } from '@/lib/query-cache';
 import { myConnectionsRead } from '@/lib/reads';
 import { appLocale } from '@/lib/region';
-import { CONNECT_MEMORY_SCOPE, connectAbilities, connectKeyPreset, connectToolGuides, type ConnectionView, type ConnectToolGuide } from '@/lib/connect-ai';
+import { CONNECT_MEMORY_SCOPE, connectKeyPreset, connectSummary, connectToolGuides, connectionBlock, connectionHasLess, type ConnectionView, type ConnectToolGuide } from '@/lib/connect-ai';
 import type { AiSetupSessionView } from '@/lib/ai-setup';
 import { formatAgo, formatTime } from '@/lib/time-format';
 
-const toolDescription = (
-  <>Let <ProviderLogo provider="claude" size="xs" className="align-middle" decorative /> Claude, <ProviderLogo provider="chatgpt" size="xs" className="align-middle" decorative /> ChatGPT or another MCP tool work on your behalf.</>
-);
+const CARD = 'glass-card card-fill scroll-mt-6 rounded-xl p-4 wrap-anywhere lg:p-5';
+/** The steps and what is connected, side by side where both have room. */
+const COLUMNS = '@[52rem]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]';
 
-export function ConnectAiSkeleton() {
+const toolDescription = 'It signs in as you, so it sees and does only what you can. No key needed.';
+
+function ConnectAiSkeleton() {
   return (
-    <section id="connect-ai" className="glass-card card-fill scroll-mt-6 rounded-xl p-4 lg:p-5">
-      <SettingsSectionHeader icon={ICONS.ai} title="Connect AI" description={toolDescription}
-        action={<Bone className="h-8 w-28 rounded-lg" />} />
-      <SkeletonRows label="Loading AI tools" rows={2} leading="icon" />
-    </section>
+    <div className="@container">
+      <CardRow className={COLUMNS}>
+        <section id="connect-ai" className={CARD}>
+          <SettingsSectionHeader icon={Plug} title="Connect an AI tool" description={toolDescription} />
+          <Skeleton label="Loading the steps">
+            <Bone className="h-10 w-full rounded-lg" />
+            <Bone className="mt-4 h-16 w-full rounded-lg" />
+            <div className="mt-4 space-y-3">{[0, 1, 2].map((n) => <Bone key={n} className="h-6 w-full rounded-lg" />)}</div>
+          </Skeleton>
+        </section>
+        <section className={CARD}>
+          <SettingsSectionHeader icon={ListChecks} title="Your connected tools" description="Disconnect one at any time." />
+          <SkeletonRows label="Loading connected tools" rows={2} leading="icon" />
+        </section>
+      </CardRow>
+    </div>
   );
 }
 
@@ -47,30 +60,21 @@ const timeOf = (iso: string) => formatTime(iso);
 const connectedOn = (iso: string) => new Date(iso).toLocaleDateString(appLocale(), { month: 'short', day: 'numeric', year: 'numeric' });
 
 /**
- * AI > Your assistant > Connections > Connect AI: use Claude, ChatGPT, Cursor, Claude Code
- * or Codex with your own work. One address to paste, two or three steps per
- * tool, the tool signs in as you (OAuth) and you choose Allow. Below, the
- * apps connected now, each with Disconnect. A tool that cannot sign in gets
- * a personal key instead, with the same access ticked. Plain words only:
- * no scopes, headers or tokens unless the person opens the key fallback.
+ * Settings > Connect: use Claude, ChatGPT, Cursor, Claude Code, Codex or any
+ * other MCP tool with your own work. The steps are always open: one address
+ * to paste, two or three steps per tool, the tool signs in as you (OAuth)
+ * and you choose Allow. Beside them, the tools connected now, each with
+ * Disconnect, and what a tool may do. One that cannot sign in gets a
+ * personal key instead, with the same access ticked. Plain words only: no
+ * scopes, headers or tokens unless the person opens the key fallback.
+ * (An AI agent of the workspace is not connected here: it has its own
+ * Settings in AI Agents.)
  */
-export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false, anchor }: {
-  anchor: string;
-  canMakeKeys: boolean;
-  /** Show nothing unless this person can connect a tool now (a guest never sees a path they cannot use). */
-  onlyWhenUsable?: boolean;
-}) {
+export function ConnectAiSection({ canMakeKeys }: { canMakeKeys: boolean }) {
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
   const read = useRead(myConnectionsRead(isDemoMode));
   const view = read.data;
-  // A link from another view should reopen instructions even after a previous visit.
-  const [previousAnchor, setPreviousAnchor] = useState(anchor);
-  const [showGuide, setShowGuide] = useState(anchor === 'connect-ai');
-  if (previousAnchor !== anchor) {
-    setPreviousAnchor(anchor);
-    if (anchor === 'connect-ai' || anchor === 'my-keys') setShowGuide(anchor === 'connect-ai');
-  }
   const [tool, setTool] = useState<ConnectToolGuide['id']>('claude');
   const [removing, setRemoving] = useState<ConnectionView | null>(null);
   const [busy, setBusy] = useState(false);
@@ -118,28 +122,23 @@ export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false, anchor }
 
   const blocked = view ? connectionBlock(view) : null;
 
-  if (onlyWhenUsable && (!view || blocked)) return null;
   if (read.loading && !view) return <ConnectAiSkeleton />;
+  if (!view) {
+    return (
+      <section id="connect-ai" className={CARD} aria-labelledby="connect-ai-heading">
+        <SettingsSectionHeader icon={Plug} headingId="connect-ai-heading" title="Connect an AI tool" description={toolDescription} />
+        <EmptyState compact variant="error" title="Could not load AI tools" onRetry={read.reload} />
+      </section>
+    );
+  }
 
+  const connected = view.connections.length > 0 || keySessions.length > 0;
   return (
-    <section id="connect-ai" className="glass-card card-fill scroll-mt-6 rounded-xl p-4 wrap-anywhere lg:p-5" aria-labelledby="connect-ai-heading">
-      <SettingsSectionHeader
-        icon={ICONS.ai}
-        headingId="connect-ai-heading"
-        title="Connect AI"
-        description={toolDescription}
-        action={view && !blocked && (
-          <Button variant="secondary" size="sm" aria-expanded={showGuide} aria-controls={showGuide ? 'connect-ai-steps' : undefined} onClick={() => setShowGuide(!showGuide)}>
-            {showGuide ? 'Hide instructions' : 'Connect a tool'}
-          </Button>
-        )}
-      />
-
-      {read.failed && !view ? (
-        <EmptyState compact className="grow" variant="error" title="Could not load AI tools" onRetry={read.reload} />
-      ) : view ? (
-        <div className="card-fill-grow flex flex-col gap-4">
-          {blocked && (
+    <div className="@container">
+      <CardRow className={!blocked || connected ? COLUMNS : ''}>
+        <section id="connect-ai" className={CARD} aria-labelledby="connect-ai-heading">
+          <SettingsSectionHeader icon={Plug} headingId="connect-ai-heading" title="Connect an AI tool" description={toolDescription} />
+          {blocked ? (
             <p role="status" className="rounded-lg bg-amber-500/[0.14] px-3.5 py-3 text-sm text-zinc-200">
               {blocked === 'not_ready' && (isOwner
                 ? <>Connect AI needs this workspace&apos;s latest database update. <Link href="/settings/updates" className={LINK}>Open Updates</Link></>
@@ -152,136 +151,137 @@ export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false, anchor }
                 : 'Keys, agents and AI tools are turned off for this workspace, so AI tools cannot connect. Ask an Owner to turn them on in Settings > Security.')}
               {blocked === 'no_access' && 'You have no access to share with an AI tool yet. Ask an Owner to give you some in Team > Roles & permissions, on the API tab.'}
             </p>
-          )}
-
-          {!blocked && showGuide && (
-            <div id="connect-ai-steps" className="space-y-4">
-              {isDemoMode ? (
-                <p className="text-sm text-zinc-400">This is a preview. Use the address in your own workspace to connect a tool.</p>
-              ) : <div>
-                <p className="mb-2 text-xs font-medium text-zinc-400">Your workspace address (MCP)</p>
-                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-white/[0.08] px-4 py-3">
-                  <code className="min-w-0 grow basis-36 break-all font-mono text-xs text-zinc-200">{view.mcp_url}</code>
-                  <div className="flex-shrink-0">
-                    <CopyButton text={view.mcp_url} what="Address" label="Copy address" />
+          ) : isDemoMode ? (
+            <p className="text-sm text-zinc-400">This is a preview. The steps and your address show in your own workspace.</p>
+          ) : guide && (
+            <div className="card-fill-grow flex flex-col gap-4">
+              <Tabs
+                inset
+                label="Your AI tool"
+                idPrefix="connect"
+                tabs={guides.map((g) => ({ key: g.id, label: g.label }))}
+                active={guide.id}
+                onChange={setTool}
+              />
+              <div id={tabPanelId('connect', guide.id)} role="tabpanel" aria-labelledby={tabId('connect', guide.id)} className="space-y-4">
+                {/* A command or a config file already carries the address. */}
+                {!guide.snippet && (
+                  <div>
+                    <p className="mb-2 text-xs font-medium text-zinc-400">MCP address</p>
+                    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-white/[0.08] px-4 py-3">
+                      <code className="min-w-0 grow basis-36 break-all font-mono text-xs text-zinc-200">{view.mcp_url}</code>
+                      <div className="flex-shrink-0">
+                        <CopyButton text={view.mcp_url} what="Address" label="Copy address" />
+                      </div>
+                    </div>
                   </div>
+                )}
+                <ol className="space-y-3">
+                  {guide.steps.map((step, index) => (
+                    <li key={step} className="flex gap-3 text-sm text-zinc-200">
+                      <StepNumber n={index + 1} size="sm" />
+                      <span className="min-w-0 flex-1">
+                        {step}
+                        {guide.snippet?.step === index && <Snippet snippet={guide.snippet} />}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+              {canMakeKeys && (
+                <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
+                  <p className="min-w-0 grow basis-60 text-sm text-zinc-400">Tool cannot sign in? Give it a key with the same access.</p>
+                  <Button variant="secondary" size="sm" icon={<KeyRound size={13} aria-hidden="true" />} onClick={() => setKeyOpen(true)}>
+                    Use a key instead
+                  </Button>
                 </div>
-              </div>}
+              )}
+            </div>
+          )}
+        </section>
 
-              {guide && !isDemoMode && (
+        {(!blocked || connected) && (
+          <section className={CARD} aria-labelledby="connected-tools-heading">
+            <SettingsSectionHeader icon={ListChecks} headingId="connected-tools-heading" title="Your connected tools" description="Disconnect one at any time." />
+            <div className="card-fill-grow flex flex-col gap-4">
+              {view.connections.length > 0 ? (
+                <ul className="divide-y divide-white/[0.06] overflow-hidden rounded-lg border border-white/[0.08]" aria-label="Connected tools">
+                  {view.connections.map((connection) => (
+                    <li key={connection.id} className="flex flex-wrap items-center justify-between gap-3 bg-surface-raised px-3 py-2.5">
+                      <ProviderLogo provider={connection.client_name} size="sm" tile badge="done" decorative />
+                      <div className="min-w-0 grow basis-40">
+                        <p className="truncate text-sm font-medium text-zinc-100">{connection.client_name}</p>
+                        <p className="mt-0.5 text-xs text-zinc-400">
+                          Connected {connectedOn(connection.connected_at)}
+                          <span aria-hidden="true"> · </span>
+                          {connection.last_used_at ? `Last used ${formatAgo(connection.last_used_at, { midSentence: true })}` : 'Not used yet'}
+                          <span aria-hidden="true"> · </span>
+                          Signs in from {connection.redirect_host}
+                        </p>
+                        {setupFor(connection.id) && (
+                          <SetupLine session={setupFor(connection.id)!} busy={ending === setupFor(connection.id)!.id} onEnd={endSetup} />
+                        )}
+                        <p className="mt-0.5 text-xs text-zinc-400">
+                          {connection.scopes.includes(CONNECT_MEMORY_SCOPE)
+                            ? 'Can read and add to your memory. To stop that, disconnect it and connect again without it.'
+                            : 'Cannot read your memory.'}
+                        </p>
+                        {!blocked && connectionHasLess(connection, view.scopes) && (
+                          <p className="mt-0.5 text-xs text-zinc-300">You can give it more now. Disconnect it and connect again.</p>
+                        )}
+                      </div>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon={<Unplug size={13} aria-hidden="true" />}
+                        onClick={() => setRemoving(connection)}
+                        disabled={isDemoMode || busy}
+                        aria-label={`Disconnect ${connection.client_name}`}
+                      >
+                        Disconnect
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              ) : !connected && (
+                <EmptyState compact className="grow" icon={<ICONS.ai />} title="No tools connected yet" description="One shows here after you choose Allow." />
+              )}
+
+              {keySessions.length > 0 && (
                 <div>
-                  <Tabs
-                    inset
-                    label="Your AI tool"
-                    idPrefix="connect"
-                    tabs={guides.map((g) => ({ key: g.id, label: g.label }))}
-                    active={guide.id}
-                    onChange={setTool}
-                  />
-                  <div id={tabPanelId('connect', guide.id)} role="tabpanel" aria-labelledby={tabId('connect', guide.id)} className="pt-4">
-                    <ol className="space-y-3">
-                      {guide.steps.map((step, index) => (
-                        <li key={step} className="flex gap-3 text-sm text-zinc-200">
-                          <StepNumber n={index + 1} size="sm" />
-                          <span className="min-w-0 flex-1">
-                            {step}
-                            {guide.snippet?.step === index && <Snippet snippet={guide.snippet} />}
-                          </span>
-                        </li>
-                      ))}
-                    </ol>
-                  </div>
+                  <p className="mb-2 text-xs font-medium text-zinc-400">Setting up agents</p>
+                  <ul className="divide-y divide-white/[0.06] overflow-hidden rounded-lg border border-white/[0.08]" aria-label="Setup keys">
+                    {keySessions.map((session) => (
+                      <li key={session.id} className="bg-surface-raised px-3 py-2.5">
+                        <p className="truncate text-sm font-medium text-zinc-100">{session.client_name}</p>
+                        <SetupLine session={session} busy={ending === session.id} onEnd={endSetup} />
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
 
-              <div>
-                <p className="text-xs font-medium text-zinc-400">What a connected tool can do</p>
-                <p className="mt-1 text-sm text-zinc-300">{connectAbilities(view.scopes).join('. ')}. Never settings, people, agents or keys.</p>
-              </div>
+              {!blocked && (
+                <div className="mt-auto border-t border-white/[0.06] pt-4">
+                  <p className="text-xs font-medium text-zinc-400">What a connected tool can do</p>
+                  <p className="mt-1 text-sm text-zinc-300">{connectSummary(view.scopes)}</p>
+                </div>
+              )}
             </div>
-          )}
-
-          {view.connections.length === 0 ? (
-            !showGuide && !blocked && (
-              <EmptyState compact className="grow" icon={<ICONS.ai />} title="No AI tools connected yet"
-                description="Connect a tool to use it with your projects and tasks." />
-            )
-          ) : (
-            <div className={view.connections.length > 3 ? 'card-scroll' : 'grow'}>
-              <p className="mb-2 text-xs font-medium text-zinc-400">Connected apps</p>
-              <ul className="divide-y divide-white/[0.06] overflow-hidden rounded-lg border border-white/[0.08]" aria-label="Connected apps">
-                {view.connections.map((connection) => (
-                  <li key={connection.id} className="flex flex-wrap items-center justify-between gap-3 bg-surface-raised px-3 py-2.5">
-                    <ProviderLogo provider={connection.client_name} size="sm" badge="done" decorative />
-                    <div className="min-w-0 grow basis-40">
-                      <p className="truncate text-sm font-medium text-zinc-100">{connection.client_name}</p>
-                      <p className="mt-0.5 text-xs text-zinc-400">
-                        Connected {connectedOn(connection.connected_at)}
-                        <span aria-hidden="true"> · </span>
-                        {connection.last_used_at ? `Last used ${formatAgo(connection.last_used_at, { midSentence: true })}` : 'Not used yet'}
-                        <span aria-hidden="true"> · </span>
-                        Signs in from {connection.redirect_host}
-                      </p>
-                      {setupFor(connection.id) && (
-                        <SetupLine session={setupFor(connection.id)!} busy={ending === setupFor(connection.id)!.id} onEnd={endSetup} />
-                      )}
-                      <p className="mt-0.5 text-xs text-zinc-400">
-                        {connection.scopes.includes(CONNECT_MEMORY_SCOPE)
-                          ? 'Can read and add to your memory. To stop that, disconnect it and connect again without it.'
-                          : 'Cannot read your memory.'}
-                      </p>
-                    </div>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      icon={<Unplug size={13} aria-hidden="true" />}
-                      onClick={() => setRemoving(connection)}
-                      disabled={isDemoMode || busy}
-                      aria-label={`Disconnect ${connection.client_name}`}
-                    >
-                      Disconnect
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {keySessions.length > 0 && (
-            <div>
-              <p className="mb-2 text-xs font-medium text-zinc-400">Setting up agents</p>
-              <ul className="divide-y divide-white/[0.06] overflow-hidden rounded-lg border border-white/[0.08]" aria-label="Setup keys">
-                {keySessions.map((session) => (
-                  <li key={session.id} className="bg-surface-raised px-3 py-2.5">
-                    <p className="truncate text-sm font-medium text-zinc-100">{session.client_name}</p>
-                    <SetupLine session={session} busy={ending === session.id} onEnd={endSetup} />
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {showGuide && canMakeKeys && !blocked && (
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
-              <p className="text-sm text-zinc-400">Tool cannot sign in? Give it a personal key with the same access.</p>
-              <Button variant="secondary" size="sm" icon={<KeyRound size={13} aria-hidden="true" />} onClick={() => setKeyOpen(true)} disabled={isDemoMode}>
-                Use a personal key instead
-              </Button>
-            </div>
-          )}
-        </div>
-      ) : null}
+          </section>
+        )}
+      </CardRow>
 
       <ConfirmDialog
         isOpen={!!removing}
         onClose={() => setRemoving(null)}
         onConfirm={disconnect}
         title={`Disconnect ${removing?.client_name ?? 'this app'}?`}
-        message={removing ? `${removing.client_name} stops working with your projects and tasks right away. To use it again, connect it again from the tool.` : ''}
+        message={removing ? `${removing.client_name} stops working here right away. To use it again, connect it again from the tool.` : ''}
         confirmLabel="Disconnect"
       />
       {canMakeKeys && <NewApiKeyDialog isOpen={keyOpen} onClose={() => setKeyOpen(false)} preset={preset} />}
-    </section>
+    </div>
   );
 }
 
@@ -289,7 +289,7 @@ function Snippet({ snippet }: { snippet: NonNullable<ConnectToolGuide['snippet']
   return (
     <span className="mt-2 block">
       <span className="flex items-start gap-2">
-        <pre className="min-w-0 flex-1 overflow-x-auto whitespace-pre rounded-lg bg-black/25 p-3 font-mono text-xs leading-relaxed text-zinc-100">{snippet.text}</pre>
+        <pre className="min-w-0 flex-1 overflow-x-auto whitespace-pre rounded-lg border border-white/[0.08] bg-white/[0.03] p-3 font-mono text-xs leading-relaxed text-zinc-100">{snippet.text}</pre>
         <span className="flex-shrink-0"><CopyButton text={snippet.text} what={snippet.label} /></span>
       </span>
     </span>

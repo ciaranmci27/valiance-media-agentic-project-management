@@ -77,7 +77,13 @@ function schemaWithoutSection(): string {
 async function migrationChecks() {
   const at = SCHEMA_SQL.indexOf(SECTION);
   check('schema.sql: the watchdog and retention section is there', at > 0);
-  const body = MIGRATION_SQL.slice(MIGRATION_SQL.indexOf('ALTER TABLE pm.business_settings')).trim();
+  // A later migration (safe_key_replace) caps how long a slow agent may be overdue; schema.sql holds that in place.
+  const body = ([
+    ['two missed\n-- beats plus a minute, a minute when it never said (heartbeatStaleAfterSeconds).',
+      'two missed beats\n-- plus a minute, but never more than 6 hours past the beat it missed\n-- (heartbeatStaleAfterSeconds). An agent that never said beats every minute.'],
+    ['SELECT 2 * CASE WHEN p_interval_seconds > 0 THEN p_interval_seconds ELSE 60 END + 60',
+      'SELECT CASE WHEN p_interval_seconds > 0 THEN p_interval_seconds + least(p_interval_seconds, 21600) ELSE 120 END + 60'],
+  ] as const).reduce((sql, [was, is]) => sql.replace(was, () => is), MIGRATION_SQL.slice(MIGRATION_SQL.indexOf('ALTER TABLE pm.business_settings')).trim());
   check('schema.sql: the section mirrors the migration body', body.length > 5000 && SCHEMA_SQL.slice(at).includes(body));
 
   const old = await createFullSchemaDatabase({ schemaSql: schemaWithoutSection() });

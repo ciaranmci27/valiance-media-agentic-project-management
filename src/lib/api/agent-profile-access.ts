@@ -5,6 +5,7 @@ import { requireAgentsEnabled } from './agents';
 import { forbidden, notFound } from './errors';
 import { permissionAlternatives } from './middleware';
 import { assertPersonCaller } from './people-only';
+import { currentConnection } from './request-context';
 
 export async function profileTarget(service: SupabaseClient, caller: AgentCaller, agentId: string, write: boolean) {
   assertPersonCaller(caller.access);
@@ -23,7 +24,8 @@ export async function profileTarget(service: SupabaseClient, caller: AgentCaller
   const personalEdit = self && (caller.scopes === null || scoped('tasks.manage_assigned'));
   const personalAccess = personalEdit || (self && !write && scoped('tasks.read'));
   const teamAccess = caller.scopes === null || scoped('team.read');
-  const manager = !personalAccess && teamAccess && await canManageAgent(service, caller, member.id);
+  // A connected AI tool opens its person's own assistant, never manages a company agent.
+  const manager = !personalAccess && teamAccess && !currentConnection() && await canManageAgent(service, caller, member.id);
   const canEdit = personalEdit || manager;
   if (!personalAccess && !canEdit && (write || !teamAccess || !callerHolds(caller, 'agents.manage'))) {
     throw forbidden('Only the person this assistant works for or an agent manager can open this profile.');

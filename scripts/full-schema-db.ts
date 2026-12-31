@@ -217,6 +217,11 @@ export async function createFullSchemaDatabase(options: { schemaSql?: string; ag
   // The file as it ships installs on a fresh database with no error; an older copy may not.
   await applySchema(db, sql, { strict: options.schemaSql === undefined });
   if (options.agentSchemaSql) await applySchema(db, options.agentSchemaSql);
+  // The guard on pm.api_keys reads this table (safe_key_replace), which a copy
+  // cut off before that migration's section does not have yet.
+  if (options.schemaSql !== undefined && sql.includes('FROM pm.api_key_secrets s')) {
+    await db.exec(/CREATE TABLE IF NOT EXISTS pm\.api_key_secrets \([\s\S]*?\n\);/.exec(readFileSync(SCHEMA_PATH, 'utf8'))![0]);
+  }
   // Seeding: tests insert a login and get a member, as installs before 2.0
   // did. Installs have no trigger on auth.users since 2.0 (the server adds
   // members); test:pm-schema checks a real install without it.

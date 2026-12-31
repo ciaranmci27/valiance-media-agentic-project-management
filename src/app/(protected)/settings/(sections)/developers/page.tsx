@@ -23,7 +23,7 @@ export default function DeveloperSettingsPage() {
   return (
     <>
       {/* One section for every key this person may see: Mine, plus People and Agents for key managers. */}
-      {(show.myKeys || show.apiKeys) && <ApiKeysSection scope="workspace" />}
+      {(show.myKeys || show.apiKeys) && <ApiKeysSection />}
 
       {show.keyLifetimes && <KeyLifetimeSection agentsOn={isModuleEnabled(access, 'agents')} />}
 

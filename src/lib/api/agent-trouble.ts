@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { hasPermission, type AccessContext } from '@/lib/access-control';
-import { classifyFailure, FAILING_AFTER, troubleFix, troubleHolds, troubleLine, type AgentTrouble } from '@/lib/agent-trouble';
+import { classifyFailure, FAILING_AFTER, failingStreak, troubleFix, troubleHolds, troubleLine, type AgentTrouble } from '@/lib/agent-trouble';
 import { notifyAgentManagers } from './agent-access';
 import { accountSchema, keyServes, runtimeAgentRows, servesAgent } from './ai-server';
 
@@ -11,7 +11,10 @@ import { accountSchema, keyServes, runtimeAgentRows, servesAgent } from './ai-se
  * - The AI account: what the AI server said on its last heartbeat. A runtime
  *   too old to say it is read from its agents' own jobs instead: the newest
  *   one failed on the account, and none has worked since.
- * - Failing: an agent whose last FAILING_AFTER jobs all failed.
+ * - A key that ended: the agent was turned away and nothing else of it gets
+ *   in since (pm.note_refused_api_key's mark).
+ * - Failing: its last jobs failed (failingStreak), as turns on the AI server
+ *   or as runs anywhere else (pm.tell_of_failed_runs' mark).
  *
  * Server only.
  */
@@ -23,6 +26,8 @@ const DAY_MS = 86_400_000;
 /** How far back a failed job still says how an agent is. */
 const LOOK_BACK_MS = 7 * DAY_MS;
 const DETAIL_MAX = 200;
+/** Jobs read to count a streak: more in a row are shown as this many. */
+const STREAK_READ = 20;
 
 /** A heartbeat row's own word on its account: undefined when that runtime never said. */
 export function reportedAccount(row: Row | null | undefined): AgentTrouble | null | undefined {
@@ -104,11 +109,49 @@ export async function accountTroubleByAgent(service: SupabaseClient, ids: string
 async function failingOf(service: SupabaseClient, agentId: string): Promise<AgentTrouble | null> {
   const { data, error } = await service.from('agent_activities').select('activity_type, created_at, metadata').eq('agent_id', agentId)
     .in('activity_type', ['turn.completed', 'turn.failed']).gte('created_at', new Date(Date.now() - LOOK_BACK_MS).toISOString())
-    .order('created_at', { ascending: false }).limit(FAILING_AFTER);
+    .order('created_at', { ascending: false }).limit(STREAK_READ);
   if (error) throw error;
   const rows = (data ?? []) as Row[];
-  if (rows.length < FAILING_AFTER || rows.some((row) => row.activity_type !== 'turn.failed')) return null;
-  return { kind: 'failing', since: rows[rows.length - 1].created_at, resets_at: null, detail: detailOf(rows[0]) };
+  const { count } = failingStreak(jobsOf(rows));
+  if (count === 0) return null;
+  return { kind: 'failing', since: rows[count - 1].created_at, resets_at: null, detail: detailOf(rows[0]), jobs: count };
+}
+
+const jobsOf = (rows: Row[]) => rows.map((row) => ({ ok: row.activity_type !== 'turn.failed', at: row.created_at as string }));
+
+/**
+ * What the database checks already told about these agents: a key that ended
+ * (until any key of theirs is used again) and failed runs (until one works).
+ * Empty on a database before them.
+ */
+async function markedTroubles(service: SupabaseClient, ids: string[]): Promise<Map<string, AgentTrouble>> {
+  const out = new Map<string, AgentTrouble>();
+  if (ids.length === 0) return out;
+  const { data, error } = await service.from('watchdog_marks').select('kind, subject_id, since, failures, detail').in('kind', ['key_refused', 'run_failed']).in('subject_id', ids);
+  if (error) throw error;
+  const marks = (data ?? []) as Row[];
+  const refused = marks.filter((mark) => mark.kind === 'key_refused');
+  if (refused.length) {
+    const { data: keys, error: keyError } = await service.from('api_keys').select('team_member_id, last_used_at').in('team_member_id', refused.map((mark) => mark.subject_id)).not('last_used_at', 'is', null);
+    if (keyError) throw keyError;
+    for (const mark of refused) {
+      const back = ((keys ?? []) as Row[]).some((key) => key.team_member_id === mark.subject_id && Date.parse(key.last_used_at) > Date.parse(mark.since));
+      if (!back) out.set(mark.subject_id, { kind: 'key_refused', since: mark.since, resets_at: null, detail: null, key_reason: mark.detail?.reason });
+    }
+  }
+  const failed = marks.filter((mark) => mark.kind === 'run_failed' && !out.has(mark.subject_id));
+  if (failed.length) {
+    // The mark goes with the next check; one that worked since clears it here at once.
+    const { data: worked, error: workedError } = await service.from('agent_runs').select('agent_id, finished_at').in('agent_id', failed.map((mark) => mark.subject_id)).eq('status', 'succeeded')
+      .gte('finished_at', failed.map((mark) => mark.since as string).sort()[0]).order('finished_at', { ascending: false }).limit(500);
+    if (workedError) throw workedError;
+    for (const mark of failed) {
+      if (((worked ?? []) as Row[]).some((run) => run.agent_id === mark.subject_id && Date.parse(run.finished_at) > Date.parse(mark.since))) continue;
+      const summary = mark.detail?.status === 'timed_out' ? 'It stopped without finishing.' : mark.detail?.summary;
+      out.set(mark.subject_id, { kind: 'failing', since: mark.since, resets_at: null, detail: summary ? String(summary).slice(0, DETAIL_MAX) : null, jobs: mark.failures });
+    }
+  }
+  return out;
 }
 
 /**
@@ -129,12 +172,11 @@ export async function agentTroublesView(service: SupabaseClient, access: AccessC
     const hit = accounts.find((entry) => entry.serves(agent));
     if (hit) out[agent.id] = hit.trouble;
   }
-  // Only agents with enough recent failures are looked at one by one.
-  const failures = new Map<string, number>();
-  for (const row of await failedJobs(service, agents.filter((agent) => !out[agent.id]).map((agent) => agent.id as string))) {
-    failures.set(row.agent_id, (failures.get(row.agent_id) ?? 0) + 1);
-  }
-  await Promise.all([...failures].filter(([, count]) => count >= FAILING_AFTER).map(async ([id]) => {
+  const rest = agents.filter((agent) => !out[agent.id]).map((agent) => agent.id as string);
+  const [marked, failures] = await Promise.all([markedTroubles(service, rest), failedJobs(service, rest)]);
+  for (const [id, trouble] of marked) out[id] = trouble;
+  // Only agents with a recent failure are looked at one by one.
+  await Promise.all([...new Set(failures.map((row) => row.agent_id as string))].filter((id) => !out[id]).map(async (id) => {
     const trouble = await failingOf(service, id);
     if (trouble) out[id] = trouble;
   }));
@@ -144,22 +186,22 @@ export async function agentTroublesView(service: SupabaseClient, access: AccessC
 }
 
 /**
- * After a failed job is recorded: its managers hear once, when the third in
- * a row lands. The fourth and later say nothing, and neither does a failure
+ * After a failed job is recorded: its managers hear once, when it starts to
+ * count (failingStreak: the third in a row, or the first when the next try is
+ * far off). Later ones say nothing, and neither does a failure
  * the AI account explains (the Owners hear about that once, for every agent).
  */
 export async function tellOfFailingAgent(service: SupabaseClient, agentId: string): Promise<boolean> {
-  const { data, error } = await service.from('agent_activities').select('activity_type, metadata').eq('agent_id', agentId)
+  const { data, error } = await service.from('agent_activities').select('activity_type, created_at, metadata').eq('agent_id', agentId)
     .in('activity_type', ['turn.completed', 'turn.failed']).order('created_at', { ascending: false }).limit(FAILING_AFTER + 1);
   if (error) throw error;
   const rows = (data ?? []) as Row[];
-  const failed = rows.findIndex((row) => row.activity_type !== 'turn.failed');
-  const streak = failed < 0 ? rows.length : failed;
-  if (streak !== FAILING_AFTER || classifyFailure(rows[0].metadata?.error)) return false;
+  const { count, first } = failingStreak(jobsOf(rows));
+  if (!first || classifyFailure(rows[0].metadata?.error)) return false;
   if ((await accountTroubleByAgent(service, [agentId])).size > 0) return false;
   const { data: agent } = await service.from('team_members').select('name').eq('id', agentId).maybeSingle();
   await notifyAgentManagers(service, agentId, {
-    title: `${(agent as Row | null)?.name ?? 'An agent'}'s last ${FAILING_AFTER} jobs failed`,
+    title: `${(agent as Row | null)?.name ?? 'An agent'}'s last ${count === 1 ? 'job' : `${count} jobs`} failed`,
     message: `Latest: ${detailOf(rows[0]) ?? 'no reason given'}`,
     link: `/ai/agents/${agentId}`, entityType: 'member', entityId: agentId,
   });

@@ -1,18 +1,18 @@
 'use client';
 
 import { useState } from 'react';
-import { Ban, KeyRound, Loader2, Pencil, PauseCircle, PlayCircle, RefreshCw } from 'lucide-react';
+import { Ban, KeyRound, Pencil, PauseCircle, PlayCircle, RefreshCw } from 'lucide-react';
 import { EditApiKeyModal } from '@/components/settings/EditApiKeyModal';
 import { useAuth } from '@/lib/auth-context';
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
 import { invalidateTables } from '@/lib/query-cache';
 import { activeKeys, endedKeys, keyState } from '@/lib/agent-profile';
-import { REPLACE_OVERLAP_HOURS, liveKeyOf } from '@/lib/agent-access-ui';
+import { liveKeyOf } from '@/lib/agent-access-ui';
 import { AGENT_KEYS_WHO, canEditOwnAssistantKey, keyExpiry, keyPauseAction } from '@/lib/developers-settings';
 import { workspaceApi, type AgentDetail, type AgentKeyView } from '@/lib/agent-workspace';
 import { appLocale } from '@/lib/region';
-import { formatAgo, formatInZone } from '@/lib/time-format';
+import { formatAgo } from '@/lib/time-format';
 import type { ApiKey } from '@/lib/types';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -24,16 +24,15 @@ import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { toast } from '@/components/ui/Toast';
 import { UndoLine } from '@/components/ui/UndoLine';
-import { SecretOnce } from '@/components/agent/ConnectPanel';
 import { NewApiKeyDialog } from '@/components/settings/NewApiKeyDialog';
+import { KeyReplacementLine, ReplaceKeyDialog } from '@/components/settings/ReplaceKeyDialog';
 import { DEMO_NOTICE } from '@/components/agent/profile/LimitsPanel';
 
 /**
  * An agent's keys on its Settings tab: each with when it was last used (or a
  * Never used flag), and one menu: Edit name, Pause or Resume (with Undo in
- * place), Replace key (one click: a new secret with the same name and
- * powers, shown once; the old one keeps working for an hour so the host
- * swaps it in), Revoke (one confirm). Each key has its own access.
+ * place), Replace key (a new secret for the same key, shown once; the old one
+ * works until the new one is in use, and the row says where that stands), Revoke (one confirm). Each key has its own access.
  * An Owner edits their own
  * assistant's key individually. New key asks
  * "This agent already has a key. Replace it instead?" when a live key exists.
@@ -42,8 +41,6 @@ import { DEMO_NOTICE } from '@/components/agent/profile/LimitsPanel';
 
 /** mint: make and replace keys; edit: rename; revoke; pause: pause and resume (the server's rules). */
 export interface KeyPowers { mint: boolean; edit: boolean; revoke: boolean; pause: boolean }
-
-const formatEnd = (iso: string) => formatInZone(iso, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 export function asApiKey(key: AgentKeyView, agentId: string): ApiKey {
   return {
@@ -62,15 +59,14 @@ export function AgentKeysCard({ detail, powers, suspended, onEditAccess }: {
   const { isDemoMode } = useDemo();
   const { access } = useAuth();
   const editAccess = !isDemoMode && powers.edit && canEditOwnAssistantKey(access, detail.agent.delegate_of);
-  const { rotateApiKey, updateApiKey } = useApp();
+  const { updateApiKey } = useApp();
   const [now] = useState(() => Date.now());
   const [making, setMaking] = useState(false);
-  const [askReplace, setAskReplace] = useState<AgentKeyView | null>(null);
+  // The key being replaced; asked: the person pressed New key, so a second key stays possible.
+  const [replacing, setReplacing] = useState<{ key: AgentKeyView; asked: boolean } | null>(null);
   const [revoking, setRevoking] = useState<AgentKeyView | null>(null);
   const [renaming, setRenaming] = useState<AgentKeyView | null>(null);
   const [editing, setEditing] = useState<ApiKey | null>(null);
-  const [replaced, setReplaced] = useState<{ name: string; secret: string; oldEnds: string } | null>(null);
-  const [replacing, setReplacing] = useState<string | null>(null);
   const [pausedHere, setPausedHere] = useState<{ id: string; name: string } | null>(null);
   const [pausing, setPausing] = useState(false);
   const agentId = detail.agent.id;
@@ -81,20 +77,6 @@ export function AgentKeysCard({ detail, powers, suspended, onEditAccess }: {
   const listed = [...working, ...endedKeys(all, now)];
   const demoStops = () => { if (isDemoMode) toast('info', DEMO_NOTICE); return isDemoMode; };
   const formatDate = (iso: string) => new Date(iso).toLocaleDateString(appLocale(), { month: 'short', day: 'numeric', year: 'numeric' });
-
-  const replace = async (key: AgentKeyView) => {
-    if (demoStops()) return;
-    setReplacing(key.id);
-    try {
-      const { secret } = await rotateApiKey(key.id, REPLACE_OVERLAP_HOURS);
-      setReplaced({ name: key.name, secret, oldEnds: formatEnd(new Date(Date.now() + REPLACE_OVERLAP_HOURS * 3_600_000).toISOString()) });
-      invalidateTables(['api_keys']);
-    } catch (error) {
-      toast('error', error instanceof Error ? error.message : 'Could not replace the key');
-    } finally {
-      setReplacing(null);
-    }
-  };
 
   const revoke = async (key: AgentKeyView) => {
     if (demoStops()) return;
@@ -129,7 +111,7 @@ export function AgentKeysCard({ detail, powers, suspended, onEditAccess }: {
     if (demoStops()) return;
     // A live key already: replacing it keeps one secret per host (keys are hashed, never shown again).
     const existing = liveKeyOf(working, now);
-    if (existing) setAskReplace(existing);
+    if (existing) setReplacing({ key: existing, asked: true });
     else setMaking(true);
   };
 
@@ -151,8 +133,8 @@ export function AgentKeysCard({ detail, powers, suspended, onEditAccess }: {
       ...(onEditAccess && state === 'active' ? [{ label: 'Edit access', icon: <Pencil size={14} aria-hidden="true" />, onClick: () => onEditAccess(key.id) }] : []),
       ...(powers.pause && pauseAction === 'pause' ? [{ label: 'Pause', icon: <PauseCircle size={14} aria-hidden="true" />, onClick: () => void setPaused(key, true) }] : []),
       ...(powers.pause && pauseAction === 'resume' ? [{ label: 'Resume', icon: <PlayCircle size={14} aria-hidden="true" />, onClick: () => void setPaused(key, false) }] : []),
-      ...(powers.mint && liveKeyOf([key], now)
-        ? [{ label: 'Replace key', icon: <RefreshCw size={14} aria-hidden="true" />, onClick: () => void replace(key) }]
+      ...(powers.mint && !key.collected_by_ai_server && liveKeyOf([key], now)
+        ? [{ label: 'Replace key', icon: <RefreshCw size={14} aria-hidden="true" />, onClick: () => { if (!demoStops()) setReplacing({ key, asked: false }); } }]
         : []),
       ...(powers.revoke && state !== 'revoked' ? [{ label: 'Revoke', icon: <Ban size={14} aria-hidden="true" />, onClick: () => setRevoking(key), variant: 'danger' as const, divider: true }] : []),
     ];
@@ -205,7 +187,7 @@ export function AgentKeysCard({ detail, powers, suspended, onEditAccess }: {
                     {key.last_used_at && <span>Last used {formatAgo(key.last_used_at, { midSentence: true })}</span>}
                     {live && <span>{expiry.label === 'No expiry' ? 'No end date' : expiry.label}</span>}
                   </p>
-                  {replacing === key.id && <p role="status" className="mt-2 flex items-center gap-1.5 text-xs text-zinc-400"><Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />Replacing</p>}
+                  {(live || key.replacement?.waiting) && <KeyReplacementLine keyId={key.id} replacement={key.replacement} ended={!live} canFinish={powers.mint} />}
                   {pausedHere?.id === key.id && key.paused_at && (
                     <UndoLine className="mt-2" busy={pausing} onUndo={() => void setPaused(key, false, true)}>Paused {pausedHere.name}.</UndoLine>
                   )}
@@ -221,31 +203,12 @@ export function AgentKeysCard({ detail, powers, suspended, onEditAccess }: {
         <NewApiKeyDialog isOpen={making} onClose={() => { setMaking(false); invalidateTables(['api_keys']); }} agent={{ id: agentId, name, scopes: detail.key_scopes_available }} preset={{ name: `${name} key`, scopes: [] }} />
       )}
 
-      {/* Already has a key: replacing keeps one secret per host. A short decision, so a small dialog. */}
-      <Modal
-        isOpen={!!askReplace}
-        onClose={() => setAskReplace(null)}
-        title="Replace its key?"
-        size="sm"
-        primaryAction={{ label: 'Replace key', onClick: () => { setAskReplace(null); if (askReplace) void replace(askReplace); } }}
-      >
-        <p className="text-sm text-zinc-300">Replace {askReplace?.name} for {name}? The new key keeps its name and access. The old one works for another hour.</p>
-        <Button className="mt-3" size="sm" variant="ghost" onClick={() => { setAskReplace(null); setMaking(true); }}>Make another key instead</Button>
-      </Modal>
-
-      {/* The copy-once moment: only Done closes it. */}
-      <Modal isOpen={!!replaced} onClose={() => undefined} title="Key replaced" size="md">
-        {replaced && (
-          <div className="space-y-4">
-            <SecretOnce
-              secret={{ secret: replaced.secret }}
-              heading="Copy the new key now. You won't see it again."
-              hint={`Put it where ${name}'s host keeps its key. The old one keeps working until ${replaced.oldEnds}, then stops.`}
-            />
-            <div className="flex justify-end"><Button onClick={() => setReplaced(null)}>Done</Button></div>
-          </div>
-        )}
-      </Modal>
+      <ReplaceKeyDialog
+        apiKey={replacing?.key ?? null}
+        agentName={name}
+        onClose={() => setReplacing(null)}
+        onMakeAnother={replacing?.asked ? () => { setReplacing(null); setMaking(true); } : undefined}
+      />
 
       {editAccess && editing && (
         <EditApiKeyModal apiKey={editing} memberName={name} onClose={() => setEditing(null)} />

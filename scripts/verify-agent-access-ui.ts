@@ -27,7 +27,7 @@ import { createFullSchemaDatabase } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import {
   agentHostMove, audienceFromLists, audienceLists, COMPANY_HIRE_STEPS, isLivePowerKey, liveKeyOf, mergedPowers, orchestratorChoices, orchestratorSuggestion,
-  keyEditMode, keyTabOf, pickIncludes, powersCountWords, powersOutOfStep, powersPlan, REPLACE_OVERLAP_HOURS, unusedKeys, unusedReason, worksForWords,
+  keyEditMode, keyTabOf, pickIncludes, powersCountWords, powersOutOfStep, powersPlan, unusedKeys, unusedReason, worksForWords,
 } from '../src/lib/agent-access-ui';
 import { CORE_AGENT_TEMPLATES } from '../src/lib/agent-templates';
 
@@ -90,7 +90,6 @@ function pureChecks() {
     [{ ...scoped, paused_at: iso(NOW) }, { ...scoped, disabled_at: iso(NOW) }, legacy, readOnly, { ...scoped, issued_by_other_key: true }]
       .every(key => !!agentHostMove([key], NOW).blocked));
   check('host: leaving counts every server key during rotation', agentHostMove([scoped, successor].map(key => ({ ...key, collected_by_ai_server: true })), NOW).serverKeys === 2);
-  check('replace: a short overlap', REPLACE_OVERLAP_HOURS >= 1 && REPLACE_OVERLAP_HOURS <= 2);
 
   // Unused keys.
   const k = (fields: Loose) => ({ id: randomUUID(), created_at: iso(NOW - 200 * DAY), ...fields });

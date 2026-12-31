@@ -14,7 +14,7 @@ import {
 /**
  * Settings > Developers, its rules on their own: who sees which section, a
  * person's keys sorted into what they manage here and what lives elsewhere,
- * the dates a key row shows, rotation choices, and the webhook endpoint
+ * the dates a key row shows, and the webhook endpoint
  * form's groups and checks. Pure: no React, no network.
  */
 
@@ -93,17 +93,6 @@ export function groupApiKeys(keys: readonly ApiKey[], me: string | null, agentId
   const endedAt = (key: ApiKey) => new Date(key.revoked_at ?? key.disabled_at ?? key.expires_at ?? key.updated_at).getTime();
   groups.ended.sort((a, b) => endedAt(b) - endedAt(a));
   return groups;
-}
-
-/**
- * Where a key is listed: `mine` is your own keys only (AI > Your assistant,
- * beside Connect AI); `workspace` is every key you may see (Settings >
- * Developers, where browseKeys sorts them into Mine, People and Agents).
- */
-export type KeyListScope = 'mine' | 'workspace';
-
-export function keysInScope<K extends Pick<ApiKey, 'team_member_id'>>(keys: readonly K[], scope: KeyListScope, me: string | null): K[] {
-  return scope === 'mine' ? keys.filter((key) => !!me && key.team_member_id === me) : [...keys];
 }
 
 /** The groups of Settings > Developers' API keys: yours, other people's, agents'. */
@@ -221,7 +210,7 @@ export function canEditOwnAssistantKey(viewer: AccessContext | null | undefined,
 }
 
 /** Who makes and rotates an agent's keys, for someone who cannot. */
-export const AGENT_KEYS_WHO = "An Owner, or someone who manages every API key, makes and rotates agent keys on each agent's profile.";
+export const AGENT_KEYS_WHO = "An Owner, or someone who manages every API key, makes and replaces agent keys on each agent's profile.";
 
 export interface KeyExpiry {
   label: string;
@@ -257,41 +246,6 @@ export function keyExpiry(expiresAt: string | null | undefined, now: Date = new 
   return { label: `Expires ${formatDate(expiresAt)}`, tone: 'muted' };
 }
 
-/** After a rotation: when the new key ends, in one line. */
-export function rotatedKeyExpiryLine(expiresAt: string | null, formatEnd: (iso: string) => string = (iso) => iso.slice(0, 10)): string {
-  return expiresAt ? `The new key expires ${formatEnd(expiresAt)}.` : 'The new key has no expiry.';
-}
-
-/**
- * Before a rotation: how long the new key will last. A person's lasts as
- * long as this one was made to last, within the workspace's key lifetime (the
- * server's rule, rotatedKeyLifetimeDays); an agent's gets the agent key lifetime.
- */
-export function rotationLifetimeNote(key: Pick<ApiKey, 'created_at' | 'expires_at'>, agent = false): string {
-  if (agent) return "The new key lasts as long as your workspace's agent key lifetime. You see its end date before you copy it.";
-  if (!key.expires_at) return "This key has no expiry. The new one has none either, unless your workspace limits how long keys last. You see its end date before you copy it.";
-  const days = Math.max(1, Math.round((Date.parse(key.expires_at) - Date.parse(key.created_at)) / 86_400_000));
-  return `The new key lasts ${lifetimeLabel(days)}, as long as this one was made to, within your workspace's key lifetime. You see its end date before you copy it.`;
-}
-
-/** How long the old key keeps working after a rotation (the API takes 0 to 168 hours). */
-export const ROTATE_OVERLAP_DEFAULT_HOURS = 24;
-const ROTATE_OVERLAP_HOURS = [0, 1, 24, 72, 168] as const;
-
-export function rotateOverlapOptions(): { value: string; label: string; detail: string }[] {
-  const label = (hours: number) => {
-    if (hours === 0) return 'Stop it now';
-    if (hours < 24) return `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
-    const days = hours / 24;
-    return days === 1 ? '24 hours' : `${days} days`;
-  };
-  return ROTATE_OVERLAP_HOURS.map((hours) => ({
-    value: String(hours),
-    label: hours === ROTATE_OVERLAP_DEFAULT_HOURS ? `${label(hours)} (default)` : label(hours),
-    detail: hours === 0 ? 'Anything still using the old key stops at once' : 'Time to swap the new key into your tools',
-  }));
-}
-
 /** How long a new personal key lasts: 30 days, 90 days, a year, or until revoked ('none'). */
 const KEY_LIFETIME_DAYS = [30, 90, 365] as const;
 export const NO_KEY_EXPIRY = 'none';
@@ -323,7 +277,7 @@ export function keyLifetimeChoices(
   return {
     options: [
       ...days.map((d) => ({ value: String(d), label: label(d), description: note(String(d), `It stops working ${endsOn(d)}.`) })),
-      ...(capped ? [] : [{ value: NO_KEY_EXPIRY, label: 'No expiry', description: note(NO_KEY_EXPIRY, 'It works until you rotate or revoke it.') }]),
+      ...(capped ? [] : [{ value: NO_KEY_EXPIRY, label: 'No expiry', description: note(NO_KEY_EXPIRY, 'It works until you replace or revoke it.') }]),
     ],
     initial,
   };

@@ -565,7 +565,7 @@ export async function resolveConnection(service: SupabaseClient, token: string):
   };
 }
 
-// ── Connected apps (Settings > Account) ─────────────────────────────────
+// ── Connected apps (Settings > Connect) ─────────────────────────────────
 
 /** The person's live connections, newest first. */
 export async function listConnections(service: SupabaseClient, memberId: string): Promise<ConnectionView[]> {

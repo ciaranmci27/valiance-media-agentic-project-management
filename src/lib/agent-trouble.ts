@@ -6,8 +6,10 @@
  *
  * - usage_limit, no_credit, signed_out: the AI account cannot be used. No
  *   agent on it can answer, so an Online agent reads Offline.
- * - failing: the agent runs, but its last few jobs all failed. Its status
+ * - failing: the agent runs, but its last job or jobs failed. Its status
  *   stays; the reason is a sentence on its Overview.
+ * - key_refused: it was turned away with a key that ended, and nothing else of
+ *   it gets in. It cannot connect, so an Online agent reads Offline.
  *
  * The first three are the runtime's (runtime/agent_runtime/trouble.py).
  */
@@ -18,7 +20,7 @@ import { formatDateTime } from './time-format';
 
 export const ACCOUNT_TROUBLES = ['usage_limit', 'no_credit', 'signed_out'] as const;
 export type AccountTroubleKind = (typeof ACCOUNT_TROUBLES)[number];
-export type AgentTroubleKind = AccountTroubleKind | 'failing';
+export type AgentTroubleKind = AccountTroubleKind | 'failing' | 'key_refused';
 
 export interface AgentTrouble {
   kind: AgentTroubleKind;
@@ -29,12 +31,39 @@ export interface AgentTrouble {
   detail: string | null;
   /** The AI provider the server signs in to (codex, openai, anthropic), for where to fix it. */
   provider?: string | null;
+  /** failing: how many jobs in a row. */
+  jobs?: number;
+  /** key_refused: why its key stopped. replaced: a newer one is already there to use. */
+  key_reason?: 'expired' | 'revoked' | 'replaced';
 }
 
-/** This many jobs in a row before an agent counts as failing. */
+/** This many jobs in a row before an agent counts as failing, when it tries again soon. */
 export const FAILING_AFTER = 3;
+/** A job this long after the one before it: the next try is far off, so its first failure counts. */
+export const FAR_APART_MS = 6 * 3_600_000;
+
+/**
+ * How many jobs failed in a row, newest first, or 0 while they do not count
+ * yet: the third in a row, or the first when the job before it was long ago
+ * (pm.tell_of_failed_runs has the same rule for runs). first: the newest is
+ * the one that made it count, so it is the one to tell about.
+ */
+export function failingStreak(jobs: readonly { ok: boolean; at: string }[]): { count: number; first: boolean } {
+  const worked = jobs.findIndex((job) => job.ok);
+  const count = worked < 0 ? jobs.length : worked;
+  if (count === 0) return { count: 0, first: false };
+  const before = jobs[count];
+  const farApart = !before || Date.parse(jobs[count - 1].at) - Date.parse(before.at) >= FAR_APART_MS;
+  if (!farApart && count < FAILING_AFTER) return { count: 0, first: false };
+  return { count, first: count === (farApart ? 1 : FAILING_AFTER) };
+}
 
 export function isAccountTrouble(trouble: Pick<AgentTrouble, 'kind'> | null | undefined): boolean {
+  return !!trouble && (ACCOUNT_TROUBLES as readonly string[]).includes(trouble.kind);
+}
+
+/** Whether it keeps the agent from answering at all; a failing agent still runs. */
+export function stopsAgent(trouble: Pick<AgentTrouble, 'kind'> | null | undefined): boolean {
   return !!trouble && trouble.kind !== 'failing';
 }
 
@@ -48,25 +77,27 @@ const SHORT: Record<AgentTroubleKind, string> = {
   no_credit: 'Out of AI credit',
   signed_out: 'AI account signed out',
   failing: 'Jobs are failing',
+  key_refused: 'Its key stopped working',
 };
 
 /** A few words beside a status. */
 export const troubleShort = (trouble: Pick<AgentTrouble, 'kind'>): string => SHORT[trouble.kind];
 
 /** What is wrong, in one sentence. */
-export function troubleLine(trouble: Pick<AgentTrouble, 'kind' | 'resets_at'>, now?: Date, timeZone?: string): string {
+export function troubleLine(trouble: Pick<AgentTrouble, 'kind' | 'resets_at' | 'jobs' | 'key_reason'>, now?: Date, timeZone?: string): string {
   switch (trouble.kind) {
     case 'usage_limit': return trouble.resets_at
       ? `The AI account is out of usage until ${formatDateTime(trouble.resets_at as TimeInput, now, timeZone)}.`
       : 'The AI account is out of usage.';
     case 'no_credit': return 'The AI account is out of credit.';
     case 'signed_out': return 'The AI account needs to be signed in again.';
-    case 'failing': return `Its last ${FAILING_AFTER} jobs failed.`;
+    case 'failing': return trouble.jobs === 1 ? 'Its last job failed.' : `Its last ${trouble.jobs ?? FAILING_AFTER} jobs failed.`;
+    case 'key_refused': return trouble.key_reason === 'replaced' ? 'It still uses its old key.' : `Its key ${trouble.key_reason === 'expired' ? 'expired' : 'was revoked'}.`;
   }
 }
 
 /** What to do about it, for an Owner (who can) or anyone else (who asks one). */
-export function troubleFix(trouble: Pick<AgentTrouble, 'kind' | 'resets_at'>, owner: boolean): string {
+export function troubleFix(trouble: Pick<AgentTrouble, 'kind' | 'resets_at' | 'key_reason'>, owner: boolean): string {
   switch (trouble.kind) {
     case 'usage_limit':
       if (!owner) return trouble.resets_at ? 'It can answer again after that.' : 'It can answer again once the usage resets.';
@@ -74,6 +105,9 @@ export function troubleFix(trouble: Pick<AgentTrouble, 'kind' | 'resets_at'>, ow
     case 'no_credit': return owner ? 'Add credit with your AI provider.' : 'Ask an Owner to add credit.';
     case 'signed_out': return owner ? 'Sign in again on the AI server.' : 'Ask an Owner to sign it in again.';
     case 'failing': return owner ? 'Check its latest runs below.' : 'Ask its manager to check it.';
+    case 'key_refused':
+      if (!owner) return 'Ask its manager to check it.';
+      return trouble.key_reason === 'replaced' ? 'Put the new key where it runs.' : 'Make a new key and put it where it runs.';
   }
 }
 
@@ -86,15 +120,15 @@ const TOP_UP: Record<string, string> = {
 
 /** An Owner's one button for the AI account's trouble: straight to where it is fixed. Null when there is none to press. */
 export function troubleAction(trouble: Pick<AgentTrouble, 'kind' | 'provider'>): { label: string; href: string; external: boolean } | null {
-  if (trouble.kind === 'failing') return null;
+  if (!isAccountTrouble(trouble)) return null;
   if (trouble.kind === 'signed_out') return { label: 'Sign in again', href: COMPANY_AI_SETUP_PATH, external: false };
   const href = Object.hasOwn(TOP_UP, trouble.provider ?? '') ? TOP_UP[trouble.provider!] : null;
   return href ? { label: trouble.kind === 'no_credit' ? 'Add credit' : 'Add usage', href, external: true } : null;
 }
 
-/** The status every screen shows: nothing answers on an account that cannot be used. A held or stopped agent keeps its own reason. */
+/** The status every screen shows: nothing answers on an account that cannot be used, or with a key that stopped. A held or stopped agent keeps its own reason. */
 export function stateWithTrouble(state: AgentState, trouble: Pick<AgentTrouble, 'kind' | 'resets_at'> | null | undefined): AgentState {
-  return trouble && isAccountTrouble(trouble) && troubleHolds(trouble) && (state === 'online' || state === 'working') ? 'offline' : state;
+  return trouble && stopsAgent(trouble) && troubleHolds(trouble) && (state === 'online' || state === 'working') ? 'offline' : state;
 }
 
 const WORDS: readonly (readonly [AccountTroubleKind, RegExp])[] = [

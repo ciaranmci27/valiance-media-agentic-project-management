@@ -26,7 +26,7 @@ The rules:
 - **Setup tools only**: `pm_guide`, `list_agent_templates`, `list_agent_profiles`, `list_projects`, `list_team`, `list_groups`, `list_agents`, `get_agent_setup`, `get_agent_context`, `hire_agent`, `create_agent`, `apply_agent_template`, `update_agent`, `set_agent_projects`, `set_project_agent`, `remove_project_agent`, `create_api_key`, `list_webhook_endpoints`, `create_webhook_endpoint` (the list is `AI_SETUP_TOOLS` in `src/lib/ai-setup.ts`).
 - **Agents only**: a key or a webhook it makes names an agent (`member_id`), never a person or the Owner; every agent a call names must be an agent (`403 ai_setup_agents_only`).
 - **Never more than the Owner**: every call goes through the same routes and checks as the screens (`hireAgent`, the scope grants, the key rules), against the Owner's live access. Only an Owner starts one; someone who stops being one loses it at once.
-- **It ends on its own** after an hour. **End now** on the same page or in AI Agents > Your assistant > Connections stops it at once (a setup key is disabled). The agents and keys it made stay.
+- **It ends on its own** after an hour. **End now** on the same page or in Settings > Connect stops it at once (a setup key is disabled). The agents and keys it made stay.
 - **Audited**: starting and ending are recorded as the Owner (`entity_type: ai_setup_session`); each change it makes is recorded with the tool's key (`api_key_id`), the Owner as `team_member_id` and `principal_id`, and `via` `mcp_oauth` (a connected tool) or `mcp` / `rest` (a setup key).
 
 Session routes (signed in): `GET /api/workspace/ai-setup` (connected tools, live and recent sessions, the agents each made), `POST /api/workspace/ai-setup` (`{ kind: "connection", grant_id }` or `{ kind: "key" }`), `DELETE /api/workspace/ai-setup/{id}`.
@@ -143,15 +143,18 @@ Use these to copy a setup from a staging install to production.
 
 Anyone can connect Claude, ChatGPT, Cursor, Claude Code or Codex to their own work. No key changes hands.
 
-1. In **AI Agents**, open **Connections** under **Your assistant**. If you have an assistant, choose **Manage** first.
-2. Choose **Connect a tool**.
-3. Copy the MCP address into your AI tool.
-4. Sign in to the app when the tool asks.
-5. Choose **Allow**.
+1. Open **Settings > Connect** (`/settings/connect`) and pick your tool.
+2. Copy the MCP address into it, or run the command shown.
+3. Sign in to the app when the tool asks.
+4. Choose **Allow**.
+
+The tool works as you. It is not one of the workspace's agents: those are set up in **AI Agents**, each with its own key.
 
 A personal key is offered for tools that cannot sign in.
 
-What a connected tool may do: the person's own projects, tasks, comments, questions and reminders, never more than they can. Never admin powers, keys, people, settings or agents, even for an Owner, unless an Owner lets it set up agents for an hour ([above](#set-up-agents-with-ai-one-hour)). With the person's tick on the consent screen, it also reads and adds to their personal memory.
+What a connected tool may do: everything the person's API permissions allow in everyday work, such as projects, tasks, time, files, contacts, leads, the Inbox and invoices, and never more than they can. An Owner decides what each role has on the API in Team > Roles & permissions. Never people, agents, settings, keys, saved passwords, pay or answering approvals, even for an Owner, unless an Owner lets it set up agents for an hour ([above](#set-up-agents-with-ai-one-hour)). It can look at the team and its agents, not change them (`403 connection_looks_only`). It writes to the person's own assistant, not to company agents (`403 own_assistant_only`), and never sees what anyone is paid. Approving an Inbox plan or a suggested task is everyday work, so it can do that when the person may. A connection keeps the permissions it was made with: to give it more, disconnect it and connect again. With the person's tick on the consent screen, it also reads and adds to their personal memory.
+
+Its `tools/list` has the everyday tools. When the person may do more, `find_tools` finds the rest, and `use_read_tool` and `use_write_tool` run them. Any tool it may use also answers to its own name. An API key's list is always whole.
 
 Each person sees their connected apps and can disconnect any of them. An Owner turns connections off for everyone in Settings > Security (`403 connect_ai_off`). Suspending a person disconnects their tools for good.
 

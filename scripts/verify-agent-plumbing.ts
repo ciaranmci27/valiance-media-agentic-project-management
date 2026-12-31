@@ -135,7 +135,12 @@ async function migrationChecks() {
   const banner = SCHEMA_SQL.lastIndexOf('\n-- ====', at);
   check('schema.sql: the agent plumbing section is there, once', at > 0 && banner > 0 && !SCHEMA_SQL.includes(SECTION, at + 1));
   const before = SCHEMA_SQL.slice(0, banner);
-  check('schema.sql: the section mirrors the migration body', SCHEMA_SQL.slice(at).includes(MIGRATION_SQL.slice(MIGRATION_SQL.indexOf('ALTER TABLE pm.agent_health ALTER COLUMN')).replace(/\r\n/g, '\n').trim()));
+  // A later migration (safe_key_replace) lets an agent promise a beat up to 31 days apart; schema.sql holds that in place.
+  const now = ([
+    ['expected_interval_seconds BETWEEN 30 AND 86400);', 'expected_interval_seconds BETWEEN 30 AND 2678400);'],
+    ["(30 to 86400 seconds). Readers call the row stale after two missed beats plus a minute.'", "(30 seconds to 31 days). Readers call the row stale by pm.heartbeat_stale_after_seconds.'"],
+  ] as const).reduce((sql, [was, is]) => sql.replace(was, () => is), MIGRATION_SQL.slice(MIGRATION_SQL.indexOf('ALTER TABLE pm.agent_health ALTER COLUMN')).replace(/\r\n/g, '\n').trim());
+  check('schema.sql: the section mirrors the migration body', SCHEMA_SQL.slice(at).includes(now));
   const old = await createFullSchemaDatabase({ schemaSql: before });
   await old.query("INSERT INTO pm.team_members (name, email, role) VALUES ('Fleet', 'fleet@example.com', 'agent')");
   await old.query("INSERT INTO pm.agent_health (member_id, container, container_running) SELECT id, 'fleet', true FROM pm.team_members WHERE name = 'Fleet'");
@@ -281,9 +286,9 @@ async function main() {
     const person = await beat(s.keys.morgan, {});
     check('self: a person cannot report a heartbeat', person.status === 403 && person.body.error?.details?.reason === 'agents_only', person);
     const tooOften = await beat(s.keys.builder, { expected_interval_seconds: 10 });
-    const tooRare = await beat(s.keys.builder, { expected_interval_seconds: 86_401 });
+    const tooRare = await beat(s.keys.builder, { expected_interval_seconds: 31 * 86_400 + 1 });
     const longNote = await beat(s.keys.builder, { status_note: 'x'.repeat(281) });
-    check('self: an interval outside 30 to 86400 or a note over 280 is refused', [tooOften, tooRare, longNote].every((r) => r.status === 422), [tooOften.status, tooRare.status, longNote.status]);
+    check('self: an interval outside 30 seconds to 31 days or a note over 280 is refused', [tooOften, tooRare, longNote].every((r) => r.status === 422), [tooOften.status, tooRare.status, longNote.status]);
     const badPublisherInterval = await publish(s.keys.publisher, { reports: [{ member_id: s.planner, container_running: true, turn_running: false, expected_interval_seconds: 5 }] });
     check('publisher: container is optional, an interval out of range is not', badPublisherInterval.status === 422, badPublisherInterval.status);
     const noContainer = await publish(s.keys.publisher, { reports: [{ member_id: s.cron, container_running: true, turn_running: false }] });

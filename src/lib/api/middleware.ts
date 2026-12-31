@@ -26,7 +26,7 @@ import { apiRequestContext } from './request-context';
 import { lookupActFor, verifyActFor } from './delegation';
 import { openAskedConversation } from './act-for-inbox';
 import { resolveConnection, type ConnectionContext } from './connect-ai';
-import { isConnectAccessToken } from '@/lib/connect-ai';
+import { connectOpens, connectRefusesRoute, isConnectAccessToken } from '@/lib/connect-ai';
 import { aiSetupRoute, isAiSetupKey } from '@/lib/ai-setup';
 import { assertAiSetupCall, connectionSetupGrant, keySetupGrant, type AiSetupGrant } from './ai-setup';
 import { ACT_FOR_HEADER } from '@/lib/delegation';
@@ -37,6 +37,7 @@ import { kickWebhooks } from '@/lib/webhooks/kick';
 import { API_VERSION, API_VERSION_HEADER } from './version';
 import { BODY_DEPTH_MAX, bodyProblem } from '@/lib/schemas/shared';
 import { missingPauseColumns, successorPaused } from './key-manage';
+import { noteRefusedKey, resolveKeySecret } from './key-replace';
 import {
   claimIdempotencyKey,
   finishIdempotencyKey,
@@ -249,16 +250,31 @@ export async function resolveApiKey(apiKey: string | null, actFor: string | null
 
   const keyHash = await hashApiKey(apiKey);
   const supabase = getServiceClient();
-  const { keyRow, keyError } = await findLiveKey(supabase, 'key_hash', keyHash);
+  let { keyRow, keyError } = await findLiveKey(supabase, 'key_hash', keyHash);
+  // Not a key's own secret: the new one of a key being replaced, on its first
+  // use, or the old one while it still works (lib/api/key-replace.ts).
+  if (!keyError && !keyRow) {
+    const secret = await resolveKeySecret(supabase, keyHash);
+    if (secret) {
+      ({ keyRow, keyError } = await findLiveKey(supabase, 'id', secret.keyId));
+      if (keyRow) keyRow = { ...keyRow, expires_at: secret.endsAt };
+    }
+  }
 
   if (keyError || !keyRow) {
-    if (!keyError) noteBadKey(clientIp, apiKey);
+    if (!keyError) {
+      noteBadKey(clientIp, apiKey);
+      noteRefusedKey(supabase, keyHash);
+    }
     throw unauthorized('Invalid or revoked API key', { reason: 'invalid_api_key' });
   }
   // An X-Act-For token is read beside the key's checks (verifyActFor still decides, in order below).
   const actForLookup = actFor !== null && !isAiSetupKey(apiKey) ? lookupActFor(supabase, actFor) : null;
   actForLookup?.catch(() => undefined);
-  const access = await checkLiveKey(supabase, keyRow);
+  const access = await checkLiveKey(supabase, keyRow).catch((error: unknown) => {
+    if (error instanceof ApiError && (error.details as { reason?: string } | undefined)?.reason === 'api_key_expired') noteRefusedKey(supabase, keyHash);
+    throw error;
+  });
   // A setup key works for its person alone, on the setup routes alone.
   if (isAiSetupKey(apiKey)) {
     if (actFor !== null) throw forbidden('This is not available while acting for someone', { reason: 'act_for_not_allowed', hint: 'A setup key acts as its person. Send the request without X-Act-For.' });
@@ -496,6 +512,16 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
           hint: 'Use the agent\'s own key for anything else: replying, reading messages, changing tasks.',
         });
       }
+      // What a connected AI tool may only look at (the team and its agents)
+      // never opens a change, whoever's it is.
+      if (connection && !setupGrant && isWrite
+        && (connectRefusesRoute(method, request.nextUrl.pathname) || !requiredPermissions.some((permission) => connectOpens(permission, true)))) {
+        throw forbidden('A connected AI tool can look at people and agents, not change them', {
+          reason: 'connection_looks_only',
+          hint: 'The person does this in the app, or starts an hour of agent setup for this tool in AI Agents > New agent.',
+        });
+      }
+      if (connection && isWrite) scopes = scopes.filter((scope) => setupGrant?.scopes.includes(scope) || connectOpens(scope, true));
       const grantedPermission = hostKey
         ? (hostRoute
           ? (accessAllows(access, 'agents.host', 'api') ? 'agents.host' as PermissionKey : undefined)

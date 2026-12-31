@@ -3,11 +3,11 @@ import { instanceIdSchema } from '@/lib/agent-runs';
 
 /**
  * How often an agent may promise a heartbeat, in seconds: from every 30
- * seconds (a fleet publisher) to once a day (an agent run by a daily cron).
+ * seconds (a fleet publisher) to every 31 days (an agent run by a monthly cron).
  * The database checks the same range.
  */
 export const HEARTBEAT_INTERVAL_MIN_SECONDS = 30;
-export const HEARTBEAT_INTERVAL_MAX_SECONDS = 86_400;
+export const HEARTBEAT_INTERVAL_MAX_SECONDS = 31 * 86_400;
 /** The publisher's beat, and what a row that never declared one promises. */
 export const DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 60;
 export const STATUS_NOTE_MAX = 280;

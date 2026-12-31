@@ -15,24 +15,60 @@ import type { AiSetupSessionView } from '@/lib/ai-setup';
 export const CONNECT_OAUTH_SCOPE = 'connect';
 
 /**
- * What a connection may do, as API scopes: the person's projects, tasks
- * (comments and questions ride on tasks.read), sections and reminders. Never admin
- * powers, keys, people, settings or agents, whatever the person's role. A
- * connection holds the ones the person holds when they allow it, and every
- * call is checked against their access again.
+ * What a connection may do, as API scopes: the everyday work of the whole
+ * app. A connection holds the ones its person holds when they allow it, so it
+ * does what they may do, and every call is checked against their access
+ * again. What it never does is CONNECT_NEVER_SCOPES; every API permission is
+ * in one of the two (scripts/verify-connect-ai.ts).
  */
 export const CONNECT_SCOPES: readonly PermissionKey[] = [
-  'projects.read',
-  'projects.read_all',
-  'tasks.read',
-  'tasks.create',
-  'tasks.manage_assigned',
-  'initiatives.read',
-  'initiatives.manage',
-  'reminders.manage_own',
-  // A person's own inbox (/api/v1/me/inboxes), which a connection reached with tasks.read before 20261204700000.
-  'inbound_email.personal',
+  'projects.read', 'projects.read_all', 'projects.manage',
+  'tasks.read', 'tasks.create', 'tasks.manage_assigned', 'tasks.manage_all',
+  'initiatives.read', 'initiatives.manage', 'goals.read', 'goals.manage',
+  'project_context.read', 'project_context.manage',
+  'templates.manage', 'delays.view', 'questions.ask', 'suggestions.create', 'suggestions.manage',
+  'time.manage_own', 'time.read_all', 'time.manage_all',
+  'reminders.manage_own', 'notifications.manage_own',
+  'files.read', 'files.upload', 'files.manage',
+  'contacts.read', 'contacts.read_all', 'contacts.manage', 'leads.read', 'leads.read_all', 'leads.manage',
+  'portal.read', 'portal.manage', 'communications.read', 'communications.manage',
+  'inbound_email.personal', 'inbound_email.read', 'inbound_email.triage',
+  'invoices.read', 'invoices.draft', 'invoices.manage', 'invoices.record_payments', 'billing.manage',
+  'team.read',
 ];
+
+/**
+ * Never a connection's, whoever's it is: running the workspace (people,
+ * agents, settings, keys), saved passwords, pay, deciding what waits for a
+ * person's yes, and what only an agent or a machine does.
+ */
+export const CONNECT_NEVER_SCOPES: readonly PermissionKey[] = [
+  'team.manage', 'project_members.manage', 'groups.manage', 'identities.link', 'identities.read',
+  'agents.manage', 'agents.hire', 'agents.budgets', 'agents.autonomy', 'agents.host', 'agents.act_for', 'assistants.provision',
+  'settings.manage', 'api_keys.manage_all', 'webhooks.manage', 'data.import', 'audit.read', 'audit.export',
+  'inbound_email.manage', 'inbound_email.setup',
+  'credentials.reveal_shared', 'credentials.manage', 'compensation.manage', 'payouts.manage',
+  'approvals.decide', 'time.approve',
+  'notifications.send', 'chat.notify', 'agent_activity.write', 'agent_events.export', 'fleet_alerts.write', 'meetings.write', 'inbound_email.signal',
+];
+
+/**
+ * team.read also opens changing an agent (its owner's own page, and an
+ * Owner's), so on a connection it opens looking only.
+ */
+export function connectOpens(permission: string, write: boolean): boolean {
+  return !write || (permission !== 'team.read' && permission !== 'team.manage');
+}
+
+/**
+ * Changes to an agent that a work permission opens (its billing, with
+ * billing.manage): never a connection's, whatever it holds. The profile
+ * routes stay: they open the person's own assistant only. Takes a route's
+ * pattern or a request's path.
+ */
+export function connectRefusesRoute(method: string, path: string): boolean {
+  return method !== 'GET' && method !== 'HEAD' && /^\/api\/v1\/agents(\/|$)/.test(path) && !/^\/api\/v1\/agents\/[^/]+\/profile(\/|$)/.test(path);
+}
 
 /**
  * Asked for on the consent screen as an extra, never given by default: a
@@ -52,29 +88,86 @@ export function connectScopesFor(access: AccessContext | null | undefined, optio
   return options.withMemory && held.has(CONNECT_MEMORY_SCOPE) ? [...scopes, CONNECT_MEMORY_SCOPE] : scopes;
 }
 
+/** Who is offered Settings > Connect: a person whose AI tool could do something here. Never an agent's session. */
+export function canConnectTools(access: AccessContext | null | undefined): boolean {
+  return access?.role !== 'agent' && connectScopesFor(access).length > 0;
+}
+
 /** Whether the consent screen offers the memory extra: the person holds context.memory on the API. */
 export function canOfferMemory(access: AccessContext | null | undefined): boolean {
   return new Set(apiScopesFor(access)).has(CONNECT_MEMORY_SCOPE);
 }
 
+const listed = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+
 /** What a connection can do, in plain words, for the consent screen and the key fallback. */
 export function connectAbilities(scopes: readonly string[]): string[] {
-  const has = (scope: string) => scopes.includes(scope);
+  const has = (...any: PermissionKey[]) => any.some((scope) => scopes.includes(scope));
   const lines: string[] = [];
-  if (has('projects.read') || has('projects.read_all')) lines.push('See the projects you can open here');
+  if (has('projects.manage')) lines.push('See and change the projects you can open here');
+  else if (has('projects.read', 'projects.read_all')) lines.push('See the projects you can open here');
   if (has('tasks.read')) lines.push('Read tasks, comments and questions', 'Comment, and ask or answer questions');
+  else if (has('questions.ask')) lines.push('Ask questions');
   if (has('tasks.create')) lines.push('Create tasks');
-  if (has('tasks.manage_assigned')) lines.push('Update tasks assigned to you');
-  if (has('initiatives.read')) lines.push('Read and write section logs');
-  if (has('initiatives.manage')) lines.push('Create and change sections');
-  if (has('inbound_email.personal')) lines.push('Set up your own inbox');
+  if (has('tasks.manage_all')) lines.push('Update any task you can open');
+  else if (has('tasks.manage_assigned')) lines.push('Update tasks assigned to you');
+  if (has('initiatives.manage')) lines.push('Create and change sections and their logs');
+  else if (has('initiatives.read')) lines.push('Read and write section logs');
+  if (has('time.manage_all')) lines.push("Track time, and change everyone's");
+  else if (has('time.read_all')) lines.push("Track your time, and see everyone's");
+  else if (has('time.manage_own')) lines.push('Track your time');
+  if (has('files.upload', 'files.manage')) lines.push('Open and add files');
+  else if (has('files.read')) lines.push('Open files');
   if (has('reminders.manage_own')) lines.push('Add and change your reminders');
+  if (has('notifications.manage_own')) lines.push('Read and clear your notifications');
+  if (has('inbound_email.triage')) lines.push('Read and sort the inboxes you can open');
+  else if (has('inbound_email.read')) lines.push('Read the inboxes you can open');
+  else if (has('inbound_email.personal')) lines.push('Set up your own inbox');
+  if (has('communications.manage')) lines.push('Send emails to clients');
+  // The rest by area: what it may change in one line, what it may only see in the next.
+  const areas: [string, PermissionKey[], PermissionKey[]][] = [
+    ['contacts', ['contacts.manage'], ['contacts.read', 'contacts.read_all']],
+    ['leads', ['leads.manage'], ['leads.read', 'leads.read_all']],
+    ['client portals', ['portal.manage'], ['portal.read']],
+    ['invoices and payments', ['invoices.manage', 'invoices.record_payments'], ['invoices.read']],
+    ['invoice drafts', has('invoices.manage') ? [] : ['invoices.draft'], []],
+    ['rates and retainers', ['billing.manage'], []],
+    ['goals', ['goals.manage'], ['goals.read']],
+    ['project notes', ['project_context.manage'], ['project_context.read']],
+    ['task templates', ['templates.manage'], []],
+    ['suggested tasks', ['suggestions.manage'], []],
+    ['client emails', [], has('communications.manage') ? [] : ['communications.read']],
+    ['delays', [], ['delays.view']],
+    ['the team and its agents', [], ['team.read']],
+  ];
+  const change = areas.filter(([, manage]) => has(...manage)).map(([name]) => name);
+  const see = areas.filter(([, manage, read]) => !has(...manage) && has(...read)).map(([name]) => name);
+  if (change.length > 0) lines.push(`See and change ${listed(change)}`);
+  if (see.length > 0) lines.push(`See ${listed(see)}`);
   if (has(CONNECT_MEMORY_SCOPE)) lines.push('Read and add to what your assistant remembers about you');
   return lines;
 }
 
+const AREA_WORDS: [prefix: string, name: string][] = [
+  ['projects.', 'projects'], ['tasks.', 'tasks'], ['initiatives.', 'sections'], ['time.', 'time'], ['files.', 'files'], ['reminders.', 'reminders'],
+  ['notifications.', 'notifications'], ['inbound_email.', 'email'], ['contacts.', 'contacts'], ['leads.', 'leads'], ['communications.', 'client emails'],
+  ['portal.', 'client portals'], ['invoices.', 'invoices'], ['billing.', 'billing'], ['goals.', 'goals'], ['project_context.', 'project notes'], ['templates.', 'task templates'],
+  ['questions.', 'questions'], ['suggestions.', 'suggested tasks'], ['delays.', 'delays'], ['team.', 'the team list'],
+];
+
+/** The same in one sentence, for Settings > Connect; the consent screen has the list. */
+export function connectSummary(scopes: readonly string[]): string {
+  const areas = AREA_WORDS.filter(([prefix]) => scopes.some((scope) => scope.startsWith(prefix))).map(([, name]) => name);
+  return `It works with ${listed(areas)}, as far as your role allows. Never settings, people, agents, keys, saved passwords, pay or approvals.`;
+}
+
 /** What a connection never does, said once under the list. */
-export const CONNECT_NEVER = 'It cannot change settings, manage people or agents, or make keys. It acts as you, so it never sees more than you do. An Owner can choose New in AI Agents to allow one hour of agent setup.';
+export const CONNECT_NEVER = 'It acts as you, so it never sees or does more than you can. It never changes settings, people or agents, makes keys, opens saved passwords, handles pay or answers approvals. An Owner can choose New in AI Agents to allow one hour of agent setup.';
+
+/** A connection keeps what it was given when it was made: true when connecting again would give it more. */
+export function connectionHasLess(connection: Pick<ConnectionView, 'scopes'>, now: readonly string[]): boolean {
+  return now.some((scope) => !connection.scopes.includes(scope));
+}
 
 /** How long things last. */
 export const CONNECT_ACCESS_TOKEN_SECONDS = 60 * 60;
@@ -162,7 +255,7 @@ export function consentWords(name: string, redirectUri: string): { title: string
   const host = redirectHost(redirectUri);
   return {
     title: `${name}, returning to ${host}`,
-    subtitle: 'wants to work with your projects and tasks as you',
+    subtitle: 'wants to work here as you',
     caution: `Any app can call itself ${name}. Only choose Allow if you started connecting it yourself and you recognise ${host} as where it returns.`,
   };
 }
@@ -170,7 +263,7 @@ export function consentWords(name: string, redirectUri: string): { title: string
 // ── Per-tool steps ──────────────────────────────────────────────────────
 
 export interface ConnectToolGuide {
-  id: 'claude' | 'chatgpt' | 'cursor' | 'claude-code' | 'codex';
+  id: 'claude' | 'chatgpt' | 'cursor' | 'claude-code' | 'codex' | 'other';
   label: string;
   steps: string[];
   /** Text to copy under one of the steps (`step`, from 0): a command or a config file. */
@@ -180,7 +273,7 @@ export interface ConnectToolGuide {
 /** The MCP server's name in tools that ask for one. */
 const SERVER_NAME = 'pm';
 
-/** Copy-paste steps per tool, two or three each, in plain words. */
+/** Copy-paste steps per tool, two or three each, in plain words. One without a snippet asks for the address itself. */
 export function connectToolGuides(mcpUrl: string, workspaceName: string): ConnectToolGuide[] {
   const name = workspaceName.trim() || 'Projects';
   return [
@@ -231,17 +324,27 @@ export function connectToolGuides(mcpUrl: string, workspaceName: string): Connec
       ],
       snippet: { label: 'Commands', text: `codex mcp add ${SERVER_NAME} --url ${mcpUrl}\ncodex mcp login ${SERVER_NAME}`, step: 0 },
     },
+    {
+      id: 'other',
+      label: 'Other',
+      steps: [
+        'In your tool, add an MCP server. Some tools call it a connector.',
+        'Paste the address above.',
+        'Sign in here when the tool asks, and select Allow.',
+      ],
+    },
   ];
 }
 
 /** The name and scopes the "Use a personal key instead" fallback starts the New key dialog with. */
 export function connectKeyPreset(access: AccessContext | null | undefined): { name: string; scopes: string[] } {
-  return { name: 'AI tool', scopes: connectScopesFor(access) };
+  // A key has no look-only half, so it starts without what a connection only looks at.
+  return { name: 'AI tool', scopes: connectScopesFor(access).filter((scope) => connectOpens(scope, true)) };
 }
 
 // ── Connected apps ──────────────────────────────────────────────────────
 
-/** A connected app, as Settings > Account lists it. Never a token. */
+/** A connected app, as Settings > Connect lists it. Never a token. */
 export interface ConnectionView {
   id: string;
   client_name: string;
@@ -268,3 +371,10 @@ export interface MyConnectionsView {
   setup_sessions?: AiSetupSessionView[];
 }
 
+/** Why this person cannot connect a tool now, or null when they can. */
+export function connectionBlock(view: Pick<MyConnectionsView, 'ready' | 'enabled' | 'api_enabled' | 'scopes'>) {
+  return !view.ready ? 'not_ready'
+    : !view.enabled ? 'off'
+      : !view.api_enabled ? 'api_off'
+        : view.scopes.length === 0 ? 'no_access' : null;
+}

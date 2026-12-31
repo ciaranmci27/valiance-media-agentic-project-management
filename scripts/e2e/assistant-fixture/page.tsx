@@ -11,6 +11,7 @@ import { createPortal } from 'react-dom';
 import { AiEntryReads } from '@/lib/ai-entry';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import ConnectSettingsPage from '@/app/(protected)/settings/(sections)/connect/page';
 import YourInboxPage from '@/app/(protected)/settings/(sections)/email/inbox/page';
 import { MyInboxSetup } from '@/components/settings/email/MyInboxSetup';
 import { WelcomeWizard } from '@/components/welcome/WelcomeWizard';
@@ -125,6 +126,7 @@ const page = () => {
     return <><a href="/dashboard">Leave the profile</a><AgentLayout><AgentProfile agentId="test" /></AgentLayout></>;
   }
   if (url.pathname.startsWith('/guides/')) return <GuideRoute />;
+  if (url.pathname === '/settings/connect') return <ConnectSettingsPage />;
   if (url.searchParams.has('directory')) {
     if (url.searchParams.has('manager') && url.searchParams.get('tab') === 'assistant') {
       const agentId = DEMO_MY_ASSISTANT.assistant!.id;

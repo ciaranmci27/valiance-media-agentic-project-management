@@ -29,7 +29,7 @@ import { buildAgentNeedsYou } from '@/lib/agents-tab';
 import { agentBounds, canPlaceAgent, fitAgents, isArrangement, positionAgents, zoomAgents } from '@/lib/agent-canvas-view';
 import { AGENT_HEIGHT, AGENT_WIDTH, layoutAgents } from '@/lib/agent-canvas';
 import {
-  ASSISTANT_VIEWS, AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, PROVIDER_PLANS_HREF, agentPageHref, agentPageOpens, aiHomeAccess, memberPageHref, aiTabFrom, assistantViewFrom, assistantTabLabel, blockedCommentSignals, activityViewFrom, activityViewsFor, aiTabsFor, legacyNeedsHref,
+  ASSISTANT_VIEWS, AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, CONNECT_HREF, movedToSettingsHref, PROVIDER_PLANS_HREF, agentPageHref, agentPageOpens, aiHomeAccess, memberPageHref, aiTabFrom, assistantViewFrom, assistantTabLabel, blockedCommentSignals, activityViewFrom, activityViewsFor, aiTabsFor, legacyNeedsHref,
   legacyAgentProfileRedirect, legacyAgentsRedirect, legacyAssistantRedirect, legacyAssistantSettingsRedirect, legacyHireRedirect,
   orgChartRows, orgChartSplit, orgChartView, orgPresence, aiHomeState, namesInWords, companyRunByLine, companyAgentHowTo, personalHireRedirect, NO_AI_SERVER_LABEL, AGENT_NO_MANAGE_TITLE, runsOnItsOwn, knownHostKeys, companyServerConnected, type AiHomeStateInput, type AiHomeViewer,
 } from '@/lib/ai-home';
@@ -144,7 +144,14 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   check('/agent/new keeps the project and mode', legacyHireRedirect(p('project=p1&mode=ai')) === '/ai/agents/new?project=p1&mode=ai');
   check('/assistant opens Your assistant', legacyAssistantRedirect(p('')) === '/ai?tab=assistant');
   check('Settings > Assistants opens Setup', legacyAssistantSettingsRedirect() === '/ai?tab=setup');
-  check('Connect AI moved to Your assistant', AI_SECTION_HREFS['connect-ai'] === '/ai?tab=assistant#connect-ai');
+  check('connecting an AI tool has its own Settings page, and old links to it on the AI home go there',
+    settingsHrefForSection('connect-ai') === CONNECT_HREF && CONNECT_HREF === '/settings/connect'
+    && movedToSettingsHref('connect-ai') === CONNECT_HREF && movedToSettingsHref('my-keys') === '/settings/developers#my-keys'
+    && movedToSettingsHref('chat-accounts') === null && movedToSettingsHref('') === null);
+  check('an old /settings/account#connect-ai link goes on to Connect, and stays there',
+    movedSectionHref('/settings/account', 'connect-ai', {}) === '/settings/connect#connect-ai'
+    && movedSectionHref('/settings/connect', 'connect-ai', {}) === null
+    && movedSectionHref('/settings/account', 'my-keys', {}) === '/settings/developers#my-keys');
   check('chat accounts (and the old linked-accounts anchor) moved to Your assistant',
     AI_SECTION_HREFS['chat-accounts'] === '/ai?tab=assistant#chat-accounts' && AI_SECTION_HREFS['linked-accounts'] === '/ai?tab=assistant#chat-accounts');
   check('chat apps moved to Setup', AI_SECTION_HREFS['chat-connections'] === '/ai?tab=setup#chat-connections');
@@ -279,7 +286,7 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
     ASSISTANT_VIEWS.every(key => availableAssistantView(key, pending, false, { pending: true }) === key)
     && availableAssistantView('profile', pending, false) === 'overview'
     && availableAssistantView('connections', pending, true) === 'overview'
-    && availableAssistantView('connections', pending, false) === 'connections');
+    && availableAssistantView('connections', pending, false) === 'overview');
   const assigned = { access: member, assistant: { assistant: { id: 'personal' } } };
   check('a settled assistant without memory never opens a memory bookmark',
     availableAssistantView('memory', assigned, false) === 'profile' && availableAssistantView('profile', assigned, true) === 'overview');
@@ -297,9 +304,9 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   check('profile and memory open from links', assistantViewFrom('profile') === 'profile' && assistantViewFrom('memory') === 'memory'
     && assistantViewFrom('settings', 'assistant-memory') === 'memory' && assistantViewFrom('activity', 'assistant-profile') === 'profile');
   check('old assistant links open the control they point to', ['sort-inbox', 'draft-replies'].every((id) => assistantViewFrom(null, id) === 'settings')
-    && ['chat-accounts', 'linked-accounts', 'my-keys', 'connect-ai'].every((id) => assistantViewFrom(null, id) === 'connections'));
+    && ['chat-accounts', 'linked-accounts'].every((id) => assistantViewFrom(null, id) === 'connections'));
   check('personal views do not inherit company filters', assistantViewFrom('runs') === 'overview'
-    && assistantViewFrom('activity') === 'overview' && assistantViewFrom('settings', 'my-keys') === 'connections');
+    && assistantViewFrom('activity') === 'overview' && assistantViewFrom('settings', 'chat-accounts') === 'connections');
   check('an agent sees nothing', !aiHomeAccess({ ...base, role: 'agent', manageAgents: true }).entry);
   check('with AI agents off nobody sees the AI home', !aiHomeAccess({ ...base, role: 'owner', manageAgents: true, agentsOn: false }).entry);
   check('a part someone cannot see falls back to their first', aiTabFrom('setup', member) === 'agents' && aiTabFrom(null, member) === 'agents' && aiTabFrom('company', manager) === 'agents' && aiTabFrom(null, owner) === 'agents');
@@ -573,7 +580,7 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   check('org: a working agent is Working even with no server read', orgPresence('idle', 1, { agentServerConnected: false }).label === 'Working');
 
   const aiSetup = readFileSync(join(process.cwd(), 'src', 'components', 'agent', 'hire', 'AiSetupFlow.tsx'), 'utf8');
-  check('Set it up with AI links Connect AI where it lives now, never Settings > Account', !aiSetup.includes('/settings/account') && aiSetup.includes("AI_SECTION_HREFS['connect-ai']"));
+  check('Set it up with AI links Connect AI where it lives now, never Settings > Account', !aiSetup.includes('/settings/account') && aiSetup.includes('href={CONNECT_HREF}'));
   const layout = readFileSync(join(process.cwd(), 'src', 'app', '(protected)', 'ai', 'agents', 'layout.tsx'), 'utf8');
   check('an agent page tells someone who cannot manage it who can', layout.includes('AGENT_NO_MANAGE_TITLE') && AGENT_NO_MANAGE_TITLE === 'Only people who manage agents can change this agent.');
   // Hire is company agents only: the old personal path goes to Your assistant.

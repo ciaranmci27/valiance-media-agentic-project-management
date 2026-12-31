@@ -78,7 +78,7 @@ import { ContextBrief } from '@/components/projects/BriefTab';
 import { useProfileHash, GuideSkeleton, SettingsSkeleton, PeopleSkeleton, RulesSkeleton } from './ProfileLoading';
 import { AccessTab } from '@/components/agent/profile/AccessTab';
 import { agentBillingRead, BillingTab } from '@/components/agent/profile/BillingTab';
-import { isAccountTrouble } from '@/lib/agent-trouble';
+import { isAccountTrouble, stopsAgent } from '@/lib/agent-trouble';
 import { formatAgo } from '@/lib/time-format';
 import { useAgentTroubles } from '@/lib/use-agent-troubles';
 import { agentAccessRead, agentPowersRead, agentTreeRead } from '@/lib/agent-access-reads';
@@ -579,7 +579,7 @@ function useAgentStatus(agentId: string, data: AgentDetail | null, sampleWorkspa
   const presence = suspended ? presenceOf(null, true) : held ? presenceOf(null, false, true) : live?.presence ?? null;
   const trouble = held || suspended || retiredAt ? null : troubleOf(agentId);
   // Known to be unable to answer, even before its own reports load.
-  const base = presence ?? (isAccountTrouble(trouble) ? 'idle' : null);
+  const base = presence ?? (stopsAgent(trouble) ? 'idle' : null);
   const shown = base && orgPresence(base, currentRun ? Math.max(1, data?.live_instances?.working ?? 1) : 0, !data || !live || data.agent.delegate_of ? { trouble } : {
     trouble,
     agentServerConnected: companyServer,
@@ -638,7 +638,7 @@ function OverviewStatus({ agentId, data, name, sampleWorkspacePause, templateLab
       <section aria-label={`${name} now`} className="glass-card rounded-xl p-4 lg:p-5">
         <div className="wrap-anywhere">
             {/* The notice below says it instead. */}
-            {!isAccountTrouble(trouble) && <p className="mb-2 text-base font-medium text-white">
+            {!stopsAgent(trouble) && <p className="mb-2 text-base font-medium text-white">
               {detail.loading && !live ? <Bone className="h-6 w-2/3" /> : sentence}
               {workers && <span className="font-normal text-zinc-400"> · {workers}</span>}
             </p>}
@@ -660,12 +660,12 @@ function OverviewStatus({ agentId, data, name, sampleWorkspacePause, templateLab
                 ) : 'They control their assistant settings in AI.'}
               </p>
             )}
-            {trouble && !missingServer && <div className="mt-3"><AgentTroubleNotice trouble={trouble} name={name} canFix={isAccountTrouble(trouble) ? isWorkspaceOwner : canManage} /></div>}
+            {trouble && !missingServer && <div className="mt-3"><AgentTroubleNotice trouble={trouble} name={name} canFix={isAccountTrouble(trouble) ? isWorkspaceOwner : canManage} onKeys={onAccess} /></div>}
             {!suspended && !retiredAt && <ChatBotNotices agentId={agentId} owner={isWorkspaceOwner} className="mt-3" />}
             {missingServer && isWorkspaceOwner && !isDemoMode && (
               <Button size="sm" variant="secondary" className="mt-2" href={COMPANY_AI_SETUP_PATH}>Connect AI server</Button>
             )}
-            {presence === 'offline' && data && !data.agent.delegate_of && (
+            {presence === 'offline' && data && !data.agent.delegate_of && !stopsAgent(trouble) && (
               <p className="mt-2 text-sm text-zinc-300">
                 {canManage ? (
                   <>Check where this agent runs and whether its key is active.{' '}

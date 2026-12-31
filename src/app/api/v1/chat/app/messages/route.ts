@@ -3,6 +3,8 @@ import { created } from '@/lib/api/response';
 import { logAudit } from '@/lib/api/audit';
 import { requireAgentsEnabled } from '@/lib/api/agents';
 import { assertPersonCaller } from '@/lib/api/people-only';
+import { forbidden } from '@/lib/api/errors';
+import { currentConnection } from '@/lib/api/request-context';
 import { sendAppMessage } from '@/lib/chat/app';
 import { appChatSendSchema, type AppChatSendInput } from '@/lib/chat/app-chat';
 
@@ -24,13 +26,20 @@ export const dynamic = 'force-dynamic';
  * same message. Answers 201 { message, delivery (sent, held, awaiting_approval,
  * not_sent), notice }. 404 for an agent that is not yours to write to; 403
  * agent_cannot_act_for, agent_suspended; an agent's key is refused (403
- * people_only): an agent never writes as a person.
+ * people_only): an agent never writes as a person. A connected AI tool writes
+ * to its person's own assistant only (403 own_assistant_only): what a person
+ * writes to a company agent is their say-so for it to act for them.
  *
  * Permission: notifications.manage_own, on a person's own key, with the AI agents module on.
  */
 export const POST = withApi<AppChatSendInput>(async ({ supabase, body, access, teamMemberId, apiKeyId, scopes }) => {
   assertPersonCaller(access);
   requireAgentsEnabled(access);
+  if (currentConnection()) {
+    const { data: own, error } = await supabase.from('team_members').select('id').eq('id', body.agent_id).eq('delegate_of', teamMemberId).maybeSingle();
+    if (error) throw error;
+    if (!own) throw forbidden('A connected AI tool can write to your own assistant only', { reason: 'own_assistant_only', hint: 'Write to a company agent in the app.' });
+  }
   const sent = await sendAppMessage(supabase, { id: teamMemberId, access, channel: 'api', scopes }, body);
   // Never the text: the record says who wrote to which agent.
   logAudit(supabase, {

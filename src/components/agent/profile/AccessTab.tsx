@@ -11,12 +11,13 @@ import { FileText, KeyRound, Network, Plug, Server, ShieldCheck, SlidersHorizont
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
+import { useCompanyServerConnected } from '@/lib/use-ai-hub';
 import { hasPermission, permissionLabel } from '@/lib/access-control';
 import { invalidateTables, setReadData, useRead } from '@/lib/query-cache';
 import { allGroupsRead } from '@/lib/reads';
 import { agentAccessRead, agentPowersRead, agentTreeRead } from '@/lib/agent-access-reads';
 import {
-  agentHostMove, audienceFromLists, audienceLists, keyEditMode, orchestratorChoices, pickIncludes, powersCountWords, worksForWords,
+  agentHostMove, audienceFromLists, audienceLists, isLivePowerKey, keyEditMode, orchestratorChoices, pickIncludes, powersCountWords, worksForWords,
 } from '@/lib/agent-access-ui';
 import { groupTargetLabel } from '@/lib/groups';
 import { workspaceApi, type AgentDetail } from '@/lib/agent-workspace';
@@ -181,42 +182,55 @@ export function AccessTab({ part, detail, keyPowers, suspended, managedBy, statu
     />
   );
 
+  const canMove = !isDemoMode && viewer?.role === 'owner';
+  const keysCard = <AgentKeysCard detail={detail} powers={keyPowers} suspended={suspended} onEditAccess={!personal && editMode === 'each' ? setEditingKey : undefined} />;
+  // The comparison makes the first card tall, so its keys sit beside it and nothing is left empty.
+  const keysBeside = !!connect && !personal && canMove && detail.agent.runtime_hosted !== true;
+
   return (
     <div id={ADVANCED_ANCHOR} className="scroll-mt-6 space-y-6">
       {status}
       <CardRow className={connect ? 'lg:grid-cols-2' : ''}>
         {personal
-          ? <AssistantRunsOnCard onDirtyChange={onModelDirty} agentId={agentId} name={name} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'} />
-          : <WhereItRunsCard onDirtyChange={onModelDirty} agentId={agentId} name={name} runtimeHosted={detail.agent.runtime_hosted === true} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'}
+          ? <AssistantRunsOnCard onDirtyChange={onModelDirty} agentId={agentId} model={detail.agent.runtime_model ?? null} canChange={canMove} />
+          : <WhereItRunsCard onDirtyChange={onModelDirty} agentId={agentId} name={name} runtimeHosted={detail.agent.runtime_hosted === true} model={detail.agent.runtime_model ?? null} canChange={canMove}
             // Its first connection opens chat too, as hiring it there does.
             opensChat={detail.chat?.on === false && detail.chat.can_change && detail.keys?.length === 0}
+            connected={(detail.keys ?? []).some((key) => isLivePowerKey(key, now))}
             {...hostMove} blocked={detail.host_move_blocked || hostMove.blocked} />}
-        {connect && <ToolProfileCard agentId={agentId} name={name} />}
+        {connect && (
+          <div className="flex flex-col gap-6 [&>:last-child]:flex-1">
+            <ToolProfileCard agentId={agentId} name={name} />
+            {keysBeside && keysCard}
+          </div>
+        )}
       </CardRow>
-      <AgentKeysCard detail={detail} powers={keyPowers} suspended={suspended} onEditAccess={!personal && editMode === 'each' ? setEditingKey : undefined} />
+      {!keysBeside && keysCard}
       {connect && (
-        <AccessDetails
-          id="cn-host"
-          title="Connect a host"
-          icon={<Plug />}
-          description="Use an agent key to run this agent outside your AI server."
-          action="setup"
-          defaultOpen={advancedOpen || technicalAnchor === 'cn-host'}
-        >
-          {connect}
-        </AccessDetails>
-      )}
-      {connect && reads && (
-        <AccessDetails
-          id="cn-pack"
-          title="What it reads"
-          icon={<FileText />}
-          description="Preview the rules, settings and project context this agent receives in AGENTS.md."
-          action="instructions"
-          defaultOpen={technicalAnchor === 'cn-pack'}
-        >
-          {reads}
-        </AccessDetails>
+        <CardRow className={reads ? 'has-[[aria-expanded=true]]:items-start lg:grid-cols-2' : ''}>
+          <AccessDetails
+            id="cn-host"
+            title="Connect a host"
+            icon={<Plug />}
+            description="Use an agent key to run this agent outside your AI server."
+            action="setup"
+            defaultOpen={advancedOpen || technicalAnchor === 'cn-host'}
+          >
+            {connect}
+          </AccessDetails>
+          {reads && (
+            <AccessDetails
+              id="cn-pack"
+              title="What it reads"
+              icon={<FileText />}
+              description="Preview the rules, settings and project context this agent receives in AGENTS.md."
+              action="instructions"
+              defaultOpen={technicalAnchor === 'cn-pack'}
+            >
+              {reads}
+            </AccessDetails>
+          )}
+        </CardRow>
       )}
       {keyEditor}
     </div>
@@ -468,21 +482,35 @@ function WhoCanUseCard({ access, onDirtyChange }: { access: AgentAccessView; onD
   );
 }
 
+/** What changes for the person running it, side by side. Only what is true for every agent. */
+const HOST_COMPARISON: readonly { what: string; now: string; server: string }[] = [
+  { what: 'Chat', now: 'Needs extra setup', server: 'Built in' },
+  { what: 'Key', now: 'You replace it', server: 'Renews itself' },
+  { what: 'Keeping it running', now: 'Up to you', server: 'Handled for you' },
+  { what: 'Model', now: 'Set in its program', server: 'Chosen here' },
+  { what: 'Its own scripts', now: 'Runs any', server: 'Added as tools first' },
+];
+
 /**
- * Where a company agent runs, on the main path in plain words: on your AI
- * server (it collects the agent's key itself) or connected by hand. A
- * workspace Owner switches it (PATCH /api/workspace/agents/{id} runtime_hosted,
- * the app's PATCH /api/v1/agents/{id}); it saves at once with Undo. Moving it
- * onto the AI server asks first when it would replace a hand-made key.
+ * Where a company agent runs: on your AI server (it collects the agent's key
+ * itself), or in a program on another computer, with what each one means for
+ * the person running it. A workspace Owner moves it (PATCH
+ * /api/workspace/agents/{id} runtime_hosted, the app's PATCH
+ * /api/v1/agents/{id}); it saves at once with Undo. A move that ends a working
+ * key asks first.
  */
-function WhereItRunsCard({ onDirtyChange, agentId, name, runtimeHosted, model, canChange, opensChat, blocked, takesOver, serverKeys }: ReturnType<typeof agentHostMove> & {
+function WhereItRunsCard({ onDirtyChange, agentId, name, runtimeHosted, model, canChange, opensChat, connected, blocked, takesOver, serverKeys }: ReturnType<typeof agentHostMove> & {
   onDirtyChange?: ReportDirty;
   agentId: string; name: string; runtimeHosted: boolean; canChange: boolean;
+  /** It has a working key; without one, no program runs it. */
+  connected: boolean;
   /** Moving it onto the AI server turns chat on with it. */
   opensChat: boolean;
   /** Its own model on the AI server (runtime_model); null: it follows the AI server's. */
   model: string | null;
 }) {
+  // Null while unknown: only a known absence sends an Owner to set one up first.
+  const noServer = useCompanyServerConnected() === false;
   const [busy, setBusy] = useState(false);
   const [changed, setChanged] = useState<boolean | null>(null);
   const [pending, setPending] = useState<{ next: boolean; undo: boolean } | null>(null);
@@ -511,28 +539,47 @@ function WhereItRunsCard({ onDirtyChange, agentId, name, runtimeHosted, model, c
     setPending(null);
     if (pending && (!pending.next || !blocked)) void save(pending.next, pending.undo);
   };
-  const line = runtimeHosted
-    ? `Your AI server runs ${name} and gets its key itself.`
-    : blocked || `${name} uses a key you gave to the program that runs it.`;
+  const action = !canChange ? undefined
+    : runtimeHosted ? <Button size="sm" variant="secondary" onClick={() => requestMove(false)} disabled={busy}>Run it somewhere else</Button>
+      : noServer ? <Button size="sm" href="/ai?tab=setup#ai-server">Set up an AI server</Button>
+        : <Button size="sm" onClick={() => requestMove(true)} disabled={busy || !!blocked} aria-describedby={blocked ? 'access-move-blocked' : undefined}>Move to AI server</Button>;
   return (
-    <Card fill title="Where it runs" icon={<Server />} id="access-runs-on" bodyClassName="px-4 lg:px-5">
-      <div className="space-y-4 pb-4 lg:pb-5">
+    <Card fill title="Where it runs" icon={<Server />} id="access-runs-on" action={action}>
+      <div className="space-y-4">
         <div>
-          {canChange ? (
-            <Toggle checked={runtimeHosted} onChange={requestMove} disabled={busy || (!runtimeHosted && !!blocked)} size="sm"
-              label={runtimeHosted ? 'Runs on your AI server' : 'Connected by hand'} description={line} />
-          ) : (
-            <>
-              <p className="text-sm text-zinc-200">{runtimeHosted ? 'Runs on your AI server' : 'Connected by hand'}</p>
-              <p className="mt-0.5 text-xs text-zinc-400">{line}</p>
-            </>
-          )}
+          <p className="text-sm font-medium text-zinc-200">{runtimeHosted ? 'On your AI server' : 'Outside this app'}</p>
+          <p className="mt-0.5 text-xs text-zinc-400">
+            {runtimeHosted ? 'Chat, its key and restarts are handled for you.'
+              : `${connected ? `A program on another computer runs ${name} and connects with a key.` : `Nothing runs ${name} yet. A program on another computer can, with a key.`} ${canChange ? `Your AI server can run it for you${connected ? ' instead' : ''}.` : 'Only a workspace Owner can move it to your AI server.'}`}
+          </p>
           {canChange && changed === runtimeHosted && (runtimeHosted || !blocked) && (
             <UndoLine className="mt-3" busy={busy} onUndo={() => requestMove(!changed, true)}>
               {changed ? 'Moved to your AI server. It picks it up within a minute.' : 'Your AI server no longer runs it.'}
             </UndoLine>
           )}
         </div>
+        {canChange && !runtimeHosted && (
+          <table className="w-full table-fixed text-left text-xs">
+            <caption className="sr-only">Running it outside this app compared with your AI server</caption>
+            <thead>
+              <tr className="border-b border-white/[0.06] text-zinc-400">
+                <td className="w-[32%] py-2 pr-3" />
+                <th scope="col" className="py-2 pr-3 font-medium">Now</th>
+                <th scope="col" className="py-2 font-medium text-brand-300">AI server</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/[0.06]">
+              {HOST_COMPARISON.map((row) => (
+                <tr key={row.what}>
+                  <th scope="row" className="py-2 pr-3 font-normal text-zinc-400">{row.what}</th>
+                  <td className="py-2 pr-3 text-zinc-300">{row.now}</td>
+                  <td className="py-2 text-zinc-200">{row.server}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {canChange && !runtimeHosted && blocked && <p id="access-move-blocked" className="text-xs text-amber-300">{blocked}</p>}
         {runtimeHosted && modelForm.field}
       </div>
       {runtimeHosted && modelForm.bar}
@@ -540,16 +587,17 @@ function WhereItRunsCard({ onDirtyChange, agentId, name, runtimeHosted, model, c
         isOpen={pending?.next === true}
         onClose={() => setPending(null)}
         onConfirm={confirmMove}
-        title="Run it on your AI server?"
-        message={`Your AI server takes over ${name}. Its current key stops working when the server replaces it.`}
-        confirmLabel="Run it on your AI server"
+        title="Move it to your AI server?"
+        message={`Your AI server takes over ${name} within a minute. Its current key then stops working, so the program that runs it now stops too. That program's scripts do not move with it.`}
+        confirmLabel="Move to AI server"
+        variant="default"
       />
       <ConfirmDialog
         isOpen={pending?.next === false}
         onClose={() => setPending(null)}
         onConfirm={confirmMove}
-        title="Stop running it here?"
-        message={`Your AI server stops running ${name}, and the ${serverKeys === 1 ? 'key it collected stops' : `${serverKeys} keys it collected stop`} working at once. Connect it by hand with a new key afterwards.`}
+        title="Run it somewhere else?"
+        message={`Your AI server stops running ${name}, and the ${serverKeys === 1 ? 'key it collected stops' : `${serverKeys} keys it collected stop`} working at once. Then give a new key to the program that will run it.`}
         confirmLabel="Stop running it"
         variant="danger"
       />
@@ -561,14 +609,14 @@ function WhereItRunsCard({ onDirtyChange, agentId, name, runtimeHosted, model, c
  * Where an assistant runs: always on your AI server, with its own model
  * there for a workspace Owner to set.
  */
-function AssistantRunsOnCard({ agentId, name, model, canChange, onDirtyChange }: { onDirtyChange?: ReportDirty; agentId: string; name: string; model: string | null; canChange: boolean }) {
+function AssistantRunsOnCard({ agentId, model, canChange, onDirtyChange }: { onDirtyChange?: ReportDirty; agentId: string; model: string | null; canChange: boolean }) {
   const modelForm = useRuntimeModelForm(agentId, model, canChange, onDirtyChange);
   return (
     <Card fill title="Where it runs" icon={<Server />} id="access-runs-on" bodyClassName="px-4 lg:px-5">
       <div className="space-y-4 pb-4 lg:pb-5">
         <div>
-          <p className="text-sm text-zinc-200">Runs on your AI server</p>
-          <p className="mt-0.5 text-xs text-zinc-400">Your AI server runs {name} and gets its key itself.</p>
+          <p className="text-sm font-medium text-zinc-200">On your AI server</p>
+          <p className="mt-0.5 text-xs text-zinc-400">Chat, its key and restarts are handled for you.</p>
         </div>
         {modelForm.field}
       </div>

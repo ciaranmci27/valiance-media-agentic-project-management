@@ -107,7 +107,7 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
         <ConsentActions params={params} canAllow={!blocked} clientName={name} offerMemory={access.role !== 'agent' && canOfferMemory(access)} />
 
         <p className="mt-4 border-t border-white/[0.06] pt-3 text-xs text-zinc-400">
-          You can disconnect it any time in Settings, under Account.
+          You can disconnect it any time in Settings, under Connect.
         </p>
       </main>
     </div>

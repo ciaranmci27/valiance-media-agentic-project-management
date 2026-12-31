@@ -7,7 +7,7 @@ import { connectScopesFor, type MyConnectionsView } from '@/lib/connect-ai';
 export const dynamic = 'force-dynamic';
 
 /**
- * Connect AI in Settings > Account: the MCP address to paste, whether the
+ * Settings > Connect: the MCP address to paste, whether the
  * workspace lets people connect AI tools, what a connection of theirs may do,
  * and their connected apps (never a token). Answers MyConnectionsView.
  */

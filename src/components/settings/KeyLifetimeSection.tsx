@@ -80,7 +80,7 @@ export function KeyLifetimeSection({ agentsOn }: { agentsOn: boolean }) {
             value={personal!}
             onChange={setPersonal}
             options={keyLifetimeSettingOptions(personalDays ?? null)}
-            helperText="New keys start here, and a rotated key keeps its own length within it. Only an Owner can make one that lasts longer."
+            helperText="New keys start here, and a replaced key keeps its own length within it. Only an Owner can make one that lasts longer."
           />
           {agentsOn && (
             <Select
@@ -88,7 +88,7 @@ export function KeyLifetimeSection({ agentsOn }: { agentsOn: boolean }) {
               value={agent!}
               onChange={setAgent}
               options={agentKeyLifetimeSettingOptions(agentDays ?? null)}
-              helperText="Every new company agent key lasts this long, and so does each key a rotation makes. Replace it before it ends to keep the agent connected."
+              helperText="Every new company agent key lasts this long, and so does each key that replaces one. Replace it before it ends to keep the agent connected."
             />
           )}
         </div>

@@ -15,7 +15,7 @@ async function revocable(service: SupabaseClient, id: string, memberId: string, 
     .select('id, team_member_id, created_by, revoked_at, permissions')
     .eq('id', id)
     .maybeSingle();
-  // A connected app is disconnected from Settings > Account, never revoked as a key.
+  // A connected app is disconnected from Settings > Connect, never revoked as a key.
   return !!key && mayManageKey(key, memberId, access);
 }
 

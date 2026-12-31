@@ -17,7 +17,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { awayLine, chatPresence } from '../src/components/chat/chat-ui';
 import { AGENT_STATE, type AgentState } from '../src/lib/agent-state';
-import { ACCOUNT_TROUBLES, classifyFailure, stateWithTrouble, troubleFix, troubleHolds, troubleLine, troubleShort, type AgentTrouble, type AgentTroubleKind } from '../src/lib/agent-trouble';
+import { ACCOUNT_TROUBLES, classifyFailure, stateWithTrouble, troubleFix, troubleHolds, troubleLine, troubleShort, failingStreak, type AgentTrouble, type AgentTroubleKind } from '../src/lib/agent-trouble';
 import { orgPresence } from '../src/lib/ai-home';
 import { isFailedReply } from '../src/lib/chat/failed-reply';
 import { liveChecks, serverStage, type AiServerHeartbeat } from '../src/lib/ai-server';
@@ -35,7 +35,7 @@ function check(label: string, ok: boolean, detail?: unknown) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- rows are read field by field
 type Loose = any;
 
-const KINDS: AgentTroubleKind[] = [...ACCOUNT_TROUBLES, 'failing'];
+const KINDS: AgentTroubleKind[] = [...ACCOUNT_TROUBLES, 'failing', 'key_refused'];
 const LIMIT = 'HTTP 429: The usage limit has been reached';
 const trouble = (kind: AgentTroubleKind, extra: Partial<AgentTrouble> = {}): AgentTrouble => ({ kind, since: new Date().toISOString(), resets_at: null, detail: null, ...extra });
 
@@ -184,6 +184,7 @@ async function serverChecks() {
     // An agent of its own whose jobs keep failing.
     const alerts = async () => (await notices(elsewhere)).filter((n: Loose) => /last 3 jobs failed/.test(n.title)).length;
     const failJob = async () => { await job(elsewhere, false, 'Tool crashed'); return tellOfFailingAgent(service, elsewhere); };
+    await job(elsewhere, true);
     await failJob();
     await failJob();
     check('failing: two in a row say nothing', !(await seen())[elsewhere] && await alerts() === 0);
@@ -194,6 +195,27 @@ async function serverChecks() {
     check('failing: chat still reads it as able to answer', (await accountTroubleByAgent(service, [elsewhere])).size === 0);
     await job(elsewhere, true);
     check('failing: one that works clears it', !(await seen())[elsewhere]);
+    // A daily job: its first failure counts, once.
+    clock += 24 * 3600_000;
+    check('failing: a job a day apart is told the first time', await failJob() === true && (await seen())[elsewhere]?.jobs === 1
+      && (await notices(elsewhere)).some((n: Loose) => /last job failed/.test(n.title)), await notices(elsewhere));
+    clock += 24 * 3600_000;
+    check('failing: and not again the next day', await failJob() === false);
+    await job(elsewhere, true);
+    const at = (hours: number) => new Date(Date.now() - hours * 3600_000).toISOString();
+    check('streak: minutes apart waits for three; far apart, or the first job ever, counts at once',
+      failingStreak([{ ok: false, at: at(0) }, { ok: true, at: at(0.1) }]).count === 0
+      && failingStreak([{ ok: false, at: at(0) }, { ok: true, at: at(24) }]).first && failingStreak([{ ok: false, at: at(0) }]).first
+      && failingStreak([{ ok: true, at: at(0) }, { ok: false, at: at(1) }]).count === 0);
+    // What the database checks told about.
+    await q("INSERT INTO pm.watchdog_marks (kind, subject_id, since, failures, detail) VALUES ('run_failed', $1, now(), 1, '{\"summary\":\"Store down\",\"status\":\"failed\"}'), ('key_refused', $2, now(), 0, '{\"reason\":\"replaced\"}')", [elsewhere, hosted]);
+    const marked = await seen();
+    check('marks: failed runs and a refused key show on their agents', marked[elsewhere]?.kind === 'failing' && marked[elsewhere].jobs === 1 && marked[elsewhere].detail === 'Store down'
+      && marked[hosted]?.kind === 'key_refused' && marked[hosted].key_reason === 'replaced' && /old key/.test(troubleLine(marked[hosted])), marked);
+    await q("INSERT INTO pm.agent_runs (agent_id, status, started_at, finished_at) VALUES ($1, 'succeeded', now(), now() + interval '1 second')", [elsewhere]);
+    await q("INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions, last_used_at) VALUES ('Back', 'pk', 'back', $1, '{tasks.read}', 'scoped', now() + interval '1 second')", [hosted]);
+    const cleared = await seen();
+    check('marks: a run that works and a key that gets in clear them at once', !cleared[elsewhere] && cleared[hosted]?.kind !== 'key_refused', cleared);
     for (let i = 0; i < 3; i++) { await job(hosted, false, LIMIT); await tellOfFailingAgent(service, hosted); }
     check('failing: a failure the AI account explains is not told again per agent', (await notices(hosted)).length === 0, await notices(hosted));
   } finally {

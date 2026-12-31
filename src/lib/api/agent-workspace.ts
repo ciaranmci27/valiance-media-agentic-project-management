@@ -36,6 +36,7 @@ import { AGENT_HIRE_ENDPOINT, appliedTemplateKey, appliedTemplateKeys, recordTem
 import { agentTemplateRegistry, assertKnownAgentProfile } from './agent-registries';
 import { addAgentScopeGrants, agentScopesBeyondRole, assertMayGiveAgentScopes, mayGiveAgentScopes, removeAgentScopeGrants } from './agent-scope-grants';
 import { liveInstances } from './agent-instances';
+import { keyReplacements } from './key-replace';
 import { revokeKeyTree } from './key-revoke';
 import { listWebhookEndpoints, type PublicWebhookEndpoint } from './webhook-endpoints';
 import {
@@ -681,11 +682,13 @@ async function agentKeyOrigins(service: SupabaseClient, agentId: string) {
     service.from('api_keys').select('id').eq('ai_server', true),
     service.from('api_keys').select('id, rotated_from, created_by_key_id').eq('team_member_id', agentId).is('revoked_at', null),
   ]);
+  const replacements = await keyReplacements(service, (keys.data ?? []).map(row => row.id));
   const serverIds = new Set((servers.data ?? []).map(row => row.id));
   return new Map((keys.data ?? []).map(row => [row.id, {
     rotated_from: row.rotated_from ?? null,
     collected_by_ai_server: serverIds.has(row.created_by_key_id),
     issued_by_other_key: !!row.created_by_key_id && !serverIds.has(row.created_by_key_id),
+    replacement: replacements.get(row.id) ?? null,
   }]));
 }
 

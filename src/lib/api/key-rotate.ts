@@ -70,14 +70,20 @@ export async function revokeRotatedKeys(service: SupabaseClient): Promise<number
   return typeof data === 'number' ? data : 0;
 }
 
-export async function rotateApiKey(
+interface ReplaceableKey { id: string; team_member_id: string; scopes: string[] | null; expires_at: string | null; created_at: string }
+
+/**
+ * The key a caller may put a new secret on, by rotation or in place
+ * (key-replace.ts), or the refusal: whose key it is, minting's rules for the
+ * same member and scopes, and the keys that never get one. settle: only ending
+ * a replacement already made, so what the key may do is not looked at again.
+ */
+export async function requireReplaceableKey(
   service: SupabaseClient,
-  actor: RotateActor,
+  actor: Pick<RotateActor, 'caller' | 'granter'>,
   keyId: string,
-  input: { overlap_hours?: number },
-  /** aiServerAgent: the AI server key rotating the key of an agent it serves, company or assistant (lib/api/ai-server.ts checked both). */
-  options: { aiServerAgent?: boolean } = {},
-): Promise<RotatedKey> {
+  options: { aiServerAgent?: boolean; settle?: boolean } = {},
+): Promise<{ old: ReplaceableKey; selfAgent: boolean }> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(keyId)) throw notFound('API key');
   const { data, error } = await service.from('api_keys').select('id, key_prefix, team_member_id, scopes, revoked_at, expires_at, permissions, created_at').eq('id', keyId).maybeSingle();
   if (error) throw error;
@@ -92,12 +98,7 @@ export async function rotateApiKey(
 
   const { caller } = actor;
   const own = old.team_member_id === caller.memberId;
-  // An agent swapping its own key (often because it may have leaked) keeps
-  // the old one an hour at most; a longer ask is held to that, never refused.
   const selfAgent = own && caller.access.role === 'agent';
-  const overlapHours = selfAgent
-    ? Math.min(input.overlap_hours ?? SELF_ROTATION_OVERLAP_MAX_HOURS, SELF_ROTATION_OVERLAP_MAX_HOURS)
-    : input.overlap_hours ?? ROTATION_OVERLAP_DEFAULT_HOURS;
   const { data: target, error: targetError } = await service.from('team_members').select('role, delegate_of').eq('id', old.team_member_id).maybeSingle();
   const delegate = (target as { delegate_of?: string | null } | null)?.delegate_of ?? null;
   if (targetError) throw targetError;
@@ -112,7 +113,8 @@ export async function rotateApiKey(
     }
   }
   if (old.revoked_at) throw new ApiError(409, 'CONFLICT', 'This key is revoked: make a new one instead', { reason: 'key_revoked' });
-  if (old.expires_at && new Date(old.expires_at).getTime() <= Date.now()) {
+  // A replacement still waiting can be dropped after that: its first use would bring the key back.
+  if (!options.settle && old.expires_at && new Date(old.expires_at).getTime() <= Date.now()) {
     throw new ApiError(409, 'CONFLICT', 'This key has expired: make a new one instead', { reason: 'key_expired' });
   }
   // A setup key's limit rests on its secret's prefix: a successor would lose it.
@@ -123,8 +125,27 @@ export async function rotateApiKey(
   if (target?.role === 'agent' && old.permissions === 'full') {
     throw new ApiError(409, 'CONFLICT', 'This agent uses an older key. Ask an Owner to review its access and set up a scoped key before replacing it.', { reason: 'legacy_key' });
   }
+  if (options.settle) return { old: { ...old, team_member_id: old.team_member_id }, selfAgent };
   // Minting's rules, for the same member and scopes.
   await checkKeyGrant(service, actor.granter, { memberId: old.team_member_id, scopes: old.scopes ?? [], harness });
+  return { old: { ...old, team_member_id: old.team_member_id }, selfAgent };
+}
+
+export async function rotateApiKey(
+  service: SupabaseClient,
+  actor: RotateActor,
+  keyId: string,
+  input: { overlap_hours?: number },
+  /** aiServerAgent: the AI server key rotating the key of an agent it serves, company or assistant (lib/api/ai-server.ts checked both). */
+  options: { aiServerAgent?: boolean } = {},
+): Promise<RotatedKey> {
+  const { caller } = actor;
+  const { old, selfAgent } = await requireReplaceableKey(service, actor, keyId, options);
+  // An agent swapping its own key (often because it may have leaked) keeps
+  // the old one an hour at most; a longer ask is held to that, never refused.
+  const overlapHours = selfAgent
+    ? Math.min(input.overlap_hours ?? SELF_ROTATION_OVERLAP_MAX_HOURS, SELF_ROTATION_OVERLAP_MAX_HOURS)
+    : input.overlap_hours ?? ROTATION_OVERLAP_DEFAULT_HOURS;
 
   await revokeRotatedKeys(service);
   const secret = generateApiKey();

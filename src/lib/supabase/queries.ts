@@ -1563,7 +1563,7 @@ export async function fetchApiKeys(supabase: SupabaseClient) {
   const read = (columns: string) => supabase
     .from('api_keys')
     .select(columns)
-    // Connected AI tools' keys are connections (Settings > Account), never listed as keys.
+    // Connected AI tools' keys are connections (Settings > Connect), never listed as keys.
     .neq('permissions', 'connection')
     .order('created_at', { ascending: false });
   // paused_at says a key is paused (20261127000600); a database before it has none, so no key is paused there.

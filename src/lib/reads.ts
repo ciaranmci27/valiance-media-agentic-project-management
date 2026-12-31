@@ -74,6 +74,7 @@ import {
   demoAiServerView, DEMO_ASSISTANT_SERVICE, DEMO_ASSISTANT_SETTINGS, DEMO_ASSISTANT_SETUPS, DEMO_ASSISTANT_STATUS, DEMO_CHAT_CONNECTIONS, DEMO_MY_ASSISTANT, DEMO_MY_ASSISTANT_ACTIVITY,
 } from '@/lib/assistant-demo';
 import type { ChatConnectionView } from '@/lib/chat/types';
+import type { KeyReplacement } from '@/lib/key-replacement';
 import type { AppChatSettingsView, AppChatSummary, AppChatThread, AppChatThreadSince } from '@/lib/chat/app-chat';
 import { joinWhole, mergeSince, sinceCursor } from '@/lib/chat/chat-ui';
 import type { ScopedBrief, ScopeRef } from '@/lib/context-scopes';
@@ -2075,7 +2076,14 @@ export const aiSetupRead: Read<AiSetupView> = {
   load: () => workspaceApi<AiSetupView>('/api/workspace/ai-setup'),
 };
 
-/** Settings > Account: the person's Connect AI view (the address, the switch, their connected apps). */
+/** Your own keys that are being replaced, by key id. */
+export const keyReplacementsRead: Read<Record<string, KeyReplacement>> = {
+  key: 'key-replacements',
+  tables: ['api_keys'],
+  load: () => workspaceApi<Record<string, KeyReplacement>>('/api/workspace/api-keys/replacements'),
+};
+
+/** Settings > Connect: the person's Connect AI view (the address, the switch, their connected apps). */
 export function myConnectionsRead(isDemo: boolean): Read<MyConnectionsView> {
   return {
     key: `my-connections${isDemo ? ':demo' : ''}`,

@@ -130,6 +130,8 @@ const actions = {
   'POST /api-keys/:key/pause': 'pause an API key',
   'POST /api-keys/:key/resume': 'reactivate an API key',
   'POST /api-keys/:key/revoke': 'revoke an API key',
+  'POST /api-keys/:key/replace': 'replace an API key',
+  'POST /api-keys/:key/replace/finish': 'finish replacing an API key',
   'POST /api-keys/:key/rotate': 'replace an API key',
   'POST /assistant-setups': 'add an assistant setup',
   'POST /assistants/bind': 'change who an assistant works for',

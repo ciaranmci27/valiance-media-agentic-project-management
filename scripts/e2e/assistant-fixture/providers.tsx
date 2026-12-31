@@ -20,15 +20,12 @@ const access = { member_id: teamMemberId, project_ids: ['sample'], role: teamMem
 export const useAuth = () => ({ user: { id: 'fixture-' + teamMemberId }, teamMemberId, access, refreshAccess: async () => {} });
 export const useDemo = () => ({ isDemoMode: url.searchParams.has('demo') });
 const store = {
-  rotateApiKey: async () => ({ secret: 'example-only' }),
+  replaceApiKey: async () => ({ secret: 'example-only', expires_at: null, old_stopped: false }),
+  finishKeyReplace: async () => undefined,
   team: [{ id: 'owner', name: 'Casey', role: 'owner', status: 'active', ...(url.pathname === '/setup/assistant' ? { email: 'casey@example.test' } : {}) }],
   apiKeys: member || !url.searchParams.has('directory') ? [] : [
     ...url.searchParams.has('manager') ? [{ id: 'mine', name: 'My automation', key_prefix: 'example_personal', created_by: 'owner',
       created_at: '2026-01-01T00:00:00Z', team_member_id: 'owner', scopes: ['projects.read'] }] : [],
-    ...url.searchParams.has('many-keys') ? Array.from({ length: 15 }, (_, i) => ({
-      id: 'personal-' + i, name: 'Automation ' + (i + 2), key_prefix: 'example_' + i, created_by: 'owner',
-      team_member_id: 'owner', scopes: ['projects.read'], created_at: '2026-01-01T12:00:00Z',
-    })) : [],
     { id: 'fixture-key', name: 'Test server', key_prefix: 'example', created_by: 'owner', created_at: '2026-01-01T00:00:00Z', team_member_id: 'owner', scopes: ['agents.host'], last_used_at: new Date().toISOString() }],
   projects: [], visibleProjects: [], tasks: [], agentActivity: [], businessSettings: {}, loadErrors: [],
   projectGoals: [], taskSuggestions: [], timeEntries: [], allTasks: [],

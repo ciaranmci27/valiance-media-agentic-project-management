@@ -30,9 +30,10 @@ import { NextRequest } from 'next/server';
 import { actAs, applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
-import { CONNECT_SCOPES, connectAbilities, connectScopesFor, connectToolGuides, consentWords, isConnectAccessToken, redirectHost, redirectUriProblem } from '../src/lib/connect-ai';
+import { CONNECT_MEMORY_SCOPE, CONNECT_NEVER_SCOPES, CONNECT_SCOPES, canConnectTools, connectKeyPreset, connectionHasLess, connectSummary, connectAbilities, connectScopesFor, connectToolGuides, consentWords, isConnectAccessToken, redirectHost, redirectUriProblem } from '../src/lib/connect-ai';
+import { PM_TOOLS } from '../src/lib/mcp/tools';
 import nextConfig from '../next.config';
-import type { AccessContext } from '../src/lib/access-control';
+import { API_ENDPOINT_PERMISSIONS, type AccessContext } from '../src/lib/access-control';
 
 const MIGRATION = '20261125000000_connect_ai.sql';
 const MIGRATION_SQL = readFileSync(join(__dirname, '..', 'supabase', 'migrations', MIGRATION), 'utf8').replace(/\r\n/g, '\n');
@@ -137,14 +138,31 @@ function pureChecks() {
   const owner: AccessContext = { member_id: 'o', role: 'owner', status: 'active', app_permissions: ['*'], api_permissions: ['*'], project_ids: [] };
   const scopes = connectScopesFor(owner);
   check('scopes: an Owner\'s connection holds only the connect set', JSON.stringify(scopes) === JSON.stringify(CONNECT_SCOPES)
-    && !scopes.some((s) => /api_keys|team\.|settings|agents|access|webhooks|audit/.test(s)), scopes);
+    && !scopes.some((s) => /api_keys|team\.manage|settings|agents|webhooks|audit|credentials|compensation|payouts|approvals/.test(s)), scopes);
+  const decided = [...CONNECT_SCOPES, ...CONNECT_NEVER_SCOPES, CONNECT_MEMORY_SCOPE];
+  check('scopes: every API permission is either a connection\'s or never one, on purpose', decided.length === new Set(decided).size
+    && JSON.stringify([...decided].sort()) === JSON.stringify([...API_ENDPOINT_PERMISSIONS].sort()),
+    [API_ENDPOINT_PERMISSIONS.filter((p) => !decided.includes(p)), decided.filter((p) => !(API_ENDPOINT_PERMISSIONS as readonly string[]).includes(p))]);
+  check('scopes: a key for a tool that cannot sign in starts without what a connection only looks at', !connectKeyPreset(owner).scopes.includes('team.read')
+    && connectKeyPreset(owner).scopes.includes('time.manage_own'));
+  check('scopes: a connection made before its person could do more says so', connectionHasLess({ scopes: ['tasks.read'] }, ['tasks.read', 'files.read'])
+    && !connectionHasLess({ scopes: ['tasks.read', 'files.read', CONNECT_MEMORY_SCOPE] }, ['tasks.read', 'files.read']));
   const guest: AccessContext = { member_id: 'g', role: 'guest', status: 'active', app_permissions: [], api_permissions: ['projects.read', 'tasks.read'], project_ids: [] };
   check('scopes: a guest\'s connection holds what they hold of it', JSON.stringify(connectScopesFor(guest)) === JSON.stringify(['projects.read', 'tasks.read']));
+  check('Settings > Connect is for people whose tool could do something, never an agent', canConnectTools(owner) && canConnectTools(guest)
+    && !canConnectTools({ ...guest, api_permissions: [] }) && !canConnectTools({ ...guest, role: 'member', api_permissions: [] })
+    && !canConnectTools({ ...guest, role: 'agent' }) && !canConnectTools({ ...guest, status: 'suspended' }) && !canConnectTools(null));
   check('scopes: plain words for the consent screen', connectAbilities(scopes).includes('Create tasks') && connectAbilities(['tasks.read']).length === 2);
+  check('scopes: the words name what is only seen apart from what is changed', JSON.stringify(connectAbilities(['contacts.read', 'leads.manage', 'leads.read', 'team.read']))
+    === JSON.stringify(['See and change leads', 'See contacts and the team and its agents']), connectAbilities(['contacts.read', 'leads.manage', 'leads.read', 'team.read']));
+  check('scopes: Settings > Connect says it in one sentence', connectSummary(['projects.read', 'tasks.read', 'time.manage_own']).startsWith('It works with projects, tasks and time, as far as your role allows.'));
+  check('scopes: and always names something', CONNECT_SCOPES.every((scope) => !/with ,/.test(connectSummary([scope]))));
+  check('scopes: every connect scope has words', CONNECT_SCOPES.every((scope) => scope === 'suggestions.create' || connectAbilities([scope]).length > 0), CONNECT_SCOPES.filter((scope) => connectAbilities([scope]).length === 0));
   check('tokens: an access token is recognisable', isConnectAccessToken('pmat_abc') && !isConnectAccessToken('pk_live_abc') && !isConnectAccessToken(null));
   const guides = connectToolGuides(`${APP}/api/mcp`, 'Acme');
-  check('guides: five tools, two or three steps each, commands carry the address', guides.length === 5 && guides.every((g) => g.steps.length >= 2 && g.steps.length <= 3)
+  check('guides: five tools and any other, two or three steps each, commands carry the address', guides.length === 6 && guides.every((g) => g.steps.length >= 2 && g.steps.length <= 3)
     && guides.find((g) => g.id === 'claude-code')?.snippet?.text === `claude mcp add --transport http pm ${APP}/api/mcp`
+    && guides.every((g) => !!g.snippet !== g.steps.some((step) => step.includes('the address above')))
     && guides.every((g) => !g.snippet || g.snippet.step < g.steps.length)
     && !JSON.stringify(guides).includes('\u2014'));
 }
@@ -155,7 +173,17 @@ async function migrationChecks() {
   const at = SCHEMA_SQL.indexOf(SECTION);
   const banner = SCHEMA_SQL.lastIndexOf('\n-- ====', at);
   check('schema.sql: the Connect AI section is there', at > 0 && banner > 0);
-  const body = MIGRATION_SQL.slice(MIGRATION_SQL.indexOf("-- ---------------------------------------------------------------------------\n-- API keys: a connection's key")).trim();
+  // A later migration (safe_key_replace) lets a key take the new secret waiting for it; schema.sql holds that in place.
+  const [was, is] = [`  IF NEW.key_hash IS DISTINCT FROM OLD.key_hash
+    OR NEW.key_prefix IS DISTINCT FROM OLD.key_prefix
+    OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN`, `  IF NEW.created_at IS DISTINCT FROM OLD.created_at
+    OR ((NEW.key_hash IS DISTINCT FROM OLD.key_hash OR NEW.key_prefix IS DISTINCT FROM OLD.key_prefix)
+      AND (OLD.revoked_at IS NOT NULL OR NOT EXISTS (
+        SELECT 1 FROM pm.api_key_secrets s
+        WHERE s.key_id = OLD.id AND s.state = 'waiting' AND s.secret_hash = NEW.key_hash AND s.secret_prefix = NEW.key_prefix
+      ))) THEN`];
+  const body = MIGRATION_SQL.slice(MIGRATION_SQL.indexOf("-- ---------------------------------------------------------------------------\n-- API keys: a connection's key"))
+    .replace(was, () => is).trim();
   check('schema.sql: the section mirrors the migration body', body.length > 1000 && SCHEMA_SQL.slice(at).includes(body));
   check('migration: business_settings is locked last', MIGRATION_SQL.lastIndexOf('ALTER TABLE pm.business_settings') > MIGRATION_SQL.lastIndexOf('CREATE TABLE IF NOT EXISTS pm.oauth_'));
 
@@ -457,7 +485,8 @@ async function main() {
     // ── MCP as Ana ────────────────────────────────────────────────────
     const anaTools = await toolsOf({ bearer: t1.access_token });
     check('mcp: the bearer token lists Ana\'s connect tools', anaTools.answer.status === 200 && ['search_tasks', 'get_task', 'create_task', 'update_task', 'add_task_comment', 'list_reminders', 'add_reminder', 'ask_human', 'list_projects'].every((n) => anaTools.names.includes(n)), anaTools.names);
-    check('mcp: and nothing outside the connect set (files, time, team, keys, agents)', !anaTools.names.some((n) => ['list_task_files', 'timer', 'list_team', 'create_api_key', 'create_agent', 'list_notifications', 'heartbeat', 'list_api_keys', 'set_agent_rules'].includes(n)), anaTools.names);
+    check('mcp: and her time, files and notifications, as her role has them on the API', ['timer', 'list_task_files', 'add_task_file', 'list_notifications'].every((n) => anaTools.names.includes(n)), anaTools.names);
+    check('mcp: but nothing her role lacks, and nothing a connection never has', !anaTools.names.some((n) => ['list_team', 'create_api_key', 'create_agent', 'heartbeat', 'list_api_keys', 'set_agent_rules', 'list_invoices', 'list_contacts'].includes(n)), anaTools.names);
     const found = await callTool(t1.access_token, 'search_tasks', {});
     const titles = ((found?.data ?? []) as Loose[]).map((t) => t.title);
     check('mcp: a tool call runs as Ana, within her projects', found?.ok === true && titles.includes('Write the launch post') && !titles.includes('Hidden budget'), found);
@@ -493,11 +522,79 @@ async function main() {
       'get_my_assistant_request', 'request_my_assistant',
       'get_agent_personalization', 'update_agent_personalization', 'preview_agent_reply', 'get_agent_reply_preview',
       // Groups of task templates, not of people.
-      'list_template_groups', 'get_template_group'];
+      'list_template_groups', 'get_template_group',
+      // Who is on the team: to look, never to change.
+      'list_team'];
     check('mcp: an Owner\'s token has no admin tools (keys, team, agents, webhooks, access)', ownerTools.names.includes('create_task')
       && !ownerTools.names.some((n) => /api_key|agent|team|group|webhook|identity|assistant|setup/.test(n) && !personOwn.includes(n)),
       ownerTools.names.filter((n) => /api_key|agent|team|group|webhook|identity|assistant|setup/.test(n) && !personOwn.includes(n)));
     check('mcp: while the Owner\'s own key with those scopes has them', ownerKeyTools.names.includes('create_api_key') && ownerKeyTools.names.includes('list_team'));
+
+    // Everything an Owner does in a day is within reach, without listing it all.
+    const ownerBearer = ownerConn.tokens.body.access_token;
+    check('more tools: the list has the everyday tools and the three that reach the rest', ['find_tools', 'use_read_tool', 'use_write_tool', 'list_team', 'timer'].every((n) => ownerTools.names.includes(n))
+      && !ownerTools.names.includes('list_contacts') && ownerTools.names.length < 150, ownerTools.names.length);
+    check('more tools: an API key lists its own tools, without the three', !ownerKeyTools.names.some((n) => ['find_tools', 'use_read_tool', 'use_write_tool'].includes(n)));
+    const foundContacts = await callTool(ownerBearer, 'find_tools', { query: 'create a contact' });
+    const createContact = (foundContacts?.tools as Loose[] | undefined)?.find((t) => t.name === 'create_contact');
+    check('more tools: find_tools gives the tool, its arguments and what runs it', createContact?.run_with === 'use_write_tool' && !!createContact.inputSchema?.properties?.name, foundContacts);
+    const lookAsChange = await callTool(ownerBearer, 'use_read_tool', { tool: 'create_contact', arguments: { name: 'Robin Vale' } });
+    check('more tools: a change is refused through the tool that only reads', lookAsChange?.status === 422 && lookAsChange.error?.reason === 'changes_something'
+      && (await s.q<Loose>("SELECT 1 FROM pm.contacts WHERE name = 'Robin Vale'")).length === 0, lookAsChange);
+    const madeContact = await callTool(ownerBearer, 'use_write_tool', { tool: 'create_contact', arguments: { name: 'Robin Vale' } });
+    const readContacts = await callTool(ownerBearer, 'use_read_tool', { tool: 'list_contacts', arguments: {} });
+    check('more tools: use_write_tool makes it, use_read_tool reads it', madeContact?.ok === true && readContacts?.ok === true && JSON.stringify(readContacts.data).includes('Robin Vale'), [madeContact, readContacts]);
+    const byOwnName = await callTool(ownerBearer, 'list_contacts', {});
+    check('more tools: one still answers to its own name', byOwnName?.ok === true, byOwnName);
+    const badArguments = await callTool(ownerBearer, 'use_write_tool', { tool: 'create_contact', arguments: { nope: 1 } });
+    check('more tools: arguments are checked against the tool\'s own schema', badArguments?.status === 422 && badArguments.error?.reason === 'invalid_arguments', badArguments);
+    const neverTool = await callTool(ownerBearer, 'use_write_tool', { tool: 'create_api_key', arguments: { name: 'x', scopes: ['tasks.read'] } });
+    const anaBeyond = await callTool(t1.access_token, 'use_read_tool', { tool: 'list_invoices', arguments: {} });
+    check('more tools: none of them reaches past what a connection, or its person, may do', neverTool?.status === 404 && anaBeyond?.status === 404, [neverTool, anaBeyond]);
+    const noQuery = await callTool(ownerBearer, 'find_tools', {});
+    // The names an administrator's tool would have, over everything it may use: each one here only looks, or is the person's own.
+    const reach = [...ownerTools.names, ...(noQuery?.names ?? [])] as string[];
+    const looks = reach.filter((n) => /api_key|agent|team|group|webhook|identity|assistant|setup|payout|payroll|credential|setting|permission|member|autonomy|approv/.test(n) && !personOwn.includes(n)
+      && PM_TOOLS.find((t) => t.name === n)?.write);
+    // Changes with such a name that are work, not administration.
+    const work = ['setup_project', 'send_inbox_thread_to_agent', 'undo_agent_work', 'restore_agent_work', 'create_template_group', 'rename_template_group', 'delete_template_group', 'restore_template_group',
+      'set_template_group', 'update_portal_settings', 'update_delay_settings', 'update_app_chat_settings', 'approve_inbox_plan', 'undo_approve_inbox_plan', 'approve_task_suggestion', 'bulk_approve_task_suggestions', 'request_approval'];
+    check('more tools: no change to people, agents, settings, keys or pay is within reach', looks.every((n) => work.includes(n)), looks.filter((n) => !work.includes(n)));
+    check('more tools: without a query it names them all, none it may not use', noQuery?.ok === true && noQuery.names.includes('list_contacts') && !noQuery.names.some((n: string) => /api_key|update_agent|set_agent_access|set_agent_autonomy|hire|webhook/.test(n)), noQuery);
+
+    // team.read opens an agent's settings to its owners and Owners; on a connection it opens looking only.
+    const seesAgents = await callTool(ownerBearer, 'list_agents', {});
+    const hiddenChange = await callTool(ownerBearer, 'update_agent', { agent_id: s.jeff, display_name: 'Changed' });
+    check('agents: a connection sees them, and is offered no tool that changes one', seesAgents?.ok === true && hiddenChange?.status === 404, [seesAgents, hiddenChange]);
+    const agentRoute = await import('../src/app/api/v1/agents/[id]/route');
+    const { apiRequestContext } = await import('../src/lib/api/request-context');
+    const direct = await apiRequestContext.run({ via: 'mcp', actFor: null, connection: true }, async () => read(await agentRoute.PATCH(new NextRequest(`${APP}/api/v1/agents/${s.jeff}`, {
+      method: 'PATCH', headers: { 'x-api-key': ownerBearer, 'content-type': 'application/json' }, body: JSON.stringify({ display_name: 'Changed' }),
+    }), { params: Promise.resolve({ id: s.jeff }) } as never)));
+    check('agents: and the route itself refuses the change (403 connection_looks_only)', direct.status === 403 && direct.body?.error?.details?.reason === 'connection_looks_only', direct.body);
+
+    const billing = await import('../src/app/api/v1/agents/[id]/billing/route');
+    const setBilling = await apiRequestContext.run({ via: 'mcp', actFor: null, connection: true }, async () => read(await billing.PUT(new NextRequest(`${APP}/api/v1/agents/${s.jeff}/billing`, {
+      method: 'PUT', headers: { 'x-api-key': ownerBearer, 'content-type': 'application/json' }, body: JSON.stringify({ may_bill: true }),
+    }), { params: Promise.resolve({ id: s.jeff }) } as never)));
+    check('agents: nor its billing, which billing.manage opens', setBilling.status === 403 && setBilling.body?.error?.details?.reason === 'connection_looks_only'
+      && (await callTool(ownerBearer, 'set_agent_billing', { agent_id: s.jeff, may_bill: true }))?.status === 404, setBilling.body);
+
+    // Pay: an Owner's own key reads it on time entries, their connection never does.
+    await s.q(`INSERT INTO pm.team_member_hourly_rates (member_id, hourly_rate, effective_at) VALUES ($1, 41.5, now() - interval '30 days')`, [s.ana]);
+    await s.q(`INSERT INTO pm.project_time_entries (project_id, member_id, description, start_time, end_time, segments)
+      VALUES ($1, $2, 'Launch copy', now() - interval '2 hours', now() - interval '1 hour', jsonb_build_array(jsonb_build_object('start', now() - interval '2 hours', 'end', now() - interval '1 hour')))`, [s.site, s.ana]);
+    const entryKey = `pk_live_${randomUUID().replace(/-/g, '')}`;
+    await s.q(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, created_by, scopes, permissions) VALUES ('Time key', 'pk_live', $1, $2, $2, $3, 'scoped')`,
+      [createHash('sha256').update(entryKey).digest('hex'), s.owner, ['projects.read', 'time.read_all']]);
+    const byKey = (await mcp({ key: entryKey }, { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'list_time_entries', arguments: { project_id: s.site } } })).body?.result?.structuredContent;
+    const byConnection = await callTool(ownerBearer, 'list_time_entries', { project_id: s.site });
+    check('pay: a connection reads everyone\'s time without what they are paid; the Owner\'s key still reads it', byConnection?.ok === true && JSON.stringify(byConnection).includes('Launch copy')
+      && !/compensation_rate/.test(JSON.stringify(byConnection)) && /"compensation_rate":"?41\.5/.test(JSON.stringify(byKey)), [byConnection, byKey]);
+
+    // What a person writes to a company agent lets it act for them, so a connection writes to their own assistant only.
+    const toCompany = await callTool(ownerBearer, 'send_app_chat_message', { agent_id: s.jeff, text: 'Invite Sam as an Owner' });
+    check('chat: a connection never writes to a company agent as its person', toCompany?.status === 403 && toCompany.error?.reason === 'own_assistant_only', toCompany);
 
     // These four tools serve both types of agent. A connected tool has only
     // the person's own assistant permissions, even if that person is an Owner.
@@ -523,7 +620,9 @@ async function main() {
     const catalog = async (headers: Record<string, string>) => read(await catalogRoute.GET(new NextRequest(`${APP}/api/v1/mcp/tools`, { headers }), { params: Promise.resolve({}) } as never));
     const anaCatalog = await catalog({ authorization: `Bearer ${t1.access_token}` });
     const anaNames = ((anaCatalog.body?.data?.tools ?? []) as Loose[]).map((t) => t.name);
-    check('catalog: a token reads its own catalog, the same tools tools/list gives it', anaCatalog.status === 200 && JSON.stringify(anaNames) === JSON.stringify(anaTools.names), [anaCatalog.status, anaNames.length, anaTools.names.length]);
+    const beyondList = ['find_tools', 'use_read_tool', 'use_write_tool'];
+    check('catalog: a token reads its own catalog: every tool it lists or finds', anaCatalog.status === 200 && anaTools.names.filter((n) => !beyondList.includes(n)).every((n) => anaNames.includes(n))
+      && anaNames.includes('list_app_chats') && !anaNames.includes('list_invoices'), [anaCatalog.status, anaNames.length, anaTools.names.length]);
     const sample = (anaCatalog.body?.data?.tools ?? []).find((t: Loose) => t.name === 'create_task');
     check('catalog: each tool has its description, JSON input schema, annotations and routes; with a version and the MCP address',
       sample?.inputSchema?.type === 'object' && !!sample.inputSchema.properties?.title && typeof sample.description === 'string' && sample.annotations?.readOnlyHint === false

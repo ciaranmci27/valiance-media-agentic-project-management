@@ -1,4 +1,5 @@
 import type { AgentChatState } from '@/lib/agent-chat';
+import type { KeyReplacement } from '@/lib/key-replacement';
 import type { ApiKey } from '@/lib/types';
 import type { AgentCopiesState } from '@/lib/api/agent-copies';
 import type { AgentLimits, AgentUsage } from '@/lib/agent-limits';
@@ -90,6 +91,8 @@ export interface AgentKeyView {
   issued_by_other_key?: boolean;
   /** The AI server collected it (not made by hand). */
   collected_by_ai_server?: boolean;
+  /** It is being replaced: a new secret waits, or the old one still works. */
+  replacement?: KeyReplacement | null;
 }
 
 export interface AgentDetail {
