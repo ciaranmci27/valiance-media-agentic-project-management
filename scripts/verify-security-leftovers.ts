@@ -297,11 +297,14 @@ async function databaseChecks() {
       const miss = await call(`pk_live_${randomUUID().replace(/-/g, '')}`, '203.0.113.7');
       if (miss.status !== 401) { check(`door: wrong key ${i + 1} is 401 invalid_api_key`, false, miss); break; }
     }
+    // The last wrong keys' after-response notices finish first, however slow the machine.
+    for (let seen = -1; seen !== dbCalls;) { seen = dbCalls; await settle(); }
     dbCalls = 0;
     const closed = await call(`pk_live_${randomUUID().replace(/-/g, '')}`, '203.0.113.7');
     check(`door: after ${BAD_KEY_LIMIT} wrong keys the address is 429 too_many_bad_keys, with Retry-After`, closed.status === 429
       && closed.body?.error?.details?.reason === 'too_many_bad_keys' && Number(closed.retryAfter) > 200, closed);
-    check('door: the refusal makes no database call (before the key lookup)', dbCalls === 0, dbCalls);
+    await settle();
+    check('door: the refusal makes no database call (before the key lookup, or after the answer)', dbCalls === 0, dbCalls);
     check('door: the same flood leaves other addresses alone', (await call(owners.secret, '198.51.100.1')).status === 200);
     resetBadKeyLimit();
 
