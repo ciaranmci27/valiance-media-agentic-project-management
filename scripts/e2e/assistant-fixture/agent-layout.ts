@@ -130,6 +130,15 @@ function faults(even: boolean) {
         && Math.min(box.bottom, next.bottom) - Math.max(box.top, next.top) > 2) found.push(`"${title(card)}" and "${title(other)}" overlap`);
     }
   });
+  // Nor may a card cover a line that stands on its own between cards.
+  for (const line of [...document.querySelectorAll('main p')].filter(el => seen(el) && !el.closest('.glass-card'))) {
+    const words = line.getBoundingClientRect();
+    const over = cards.find(card => {
+      const box = card.getBoundingClientRect();
+      return Math.min(box.right, words.right) - Math.max(box.left, words.left) > 2 && Math.min(box.bottom, words.bottom) - Math.max(box.top, words.top) > 2;
+    });
+    if (over) found.push(`"${title(over)}" covers "${line.textContent?.trim().slice(0, 40)}"`);
+  }
   // Neither half of a wide page may sit empty beside a full one.
   if (even && innerWidth >= 1024 && cards.length) {
     const page = document.querySelector('main')!.getBoundingClientRect();

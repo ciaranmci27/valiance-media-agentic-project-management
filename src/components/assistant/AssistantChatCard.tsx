@@ -34,13 +34,13 @@ export function AssistantChatCard({ connections, assistantName, isDemo, setup = 
 
   if (!read.data && read.loading) return <ChatAccountsSkeleton id={heading} assistantName={assistantName} rows={connections.length} />;
   return (
-    <Card fill={!setup} id={heading} title="Chat accounts" icon={<MessagesSquare />} description={`Talk to ${assistantName} in a connected chat app.`}
+    <Card id={heading} title="Chat accounts" icon={<MessagesSquare />} description={`Talk to ${assistantName} in a connected chat app.`}
       className="scroll-mt-6 overflow-hidden wrap-anywhere" bodyClassName="">
       {!setup && linkedAccountsAnchor}
       {read.failed && !read.data ? (
-        <EmptyState compact className="grow" variant="error" title="Could not load chat accounts" description="Check your connection and try again." onRetry={read.reload} />
+        <EmptyState compact variant="error" title="Could not load chat accounts" description="Check your connection and try again." onRetry={read.reload} />
       ) : !available.length && !accounts.length ? (
-        <EmptyState compact className="grow" icon={<MessagesSquare />} title="No chat apps set up" description="You can chat in the app. An owner can connect a chat app in Setup." />
+        <EmptyState compact icon={<MessagesSquare />} title="No chat apps set up" description="You can chat in the app. An owner can connect a chat app in Setup." />
       ) : (
         <ul className={`${setup ? '' : 'card-scroll'} divide-y divide-white/[0.06] border-t border-white/[0.06]`}>
           {accounts.map(({ identity, connections: bots }) => (

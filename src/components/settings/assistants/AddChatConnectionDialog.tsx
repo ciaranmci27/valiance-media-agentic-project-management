@@ -65,7 +65,7 @@ export function AddChatConnectionDialog({ isOpen, initialProvider, free, onClose
 }) {
   const [busy, setBusy] = useState(false);
   return (
-    <Modal isOpen={isOpen} onClose={() => { if (!busy) onClose(); }} title="Add chat app" size="lg">
+    <Modal isOpen={isOpen} onClose={() => { if (!busy) onClose(); }} title="Add chat app" size="2xl">
       {isOpen && <AddFlow initialProvider={initialProvider ?? null} free={free} onBusy={setBusy} onAdded={onAdded} />}
     </Modal>
   );
