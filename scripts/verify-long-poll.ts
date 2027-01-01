@@ -256,9 +256,10 @@ async function main() {
 
     // --- From now, and an empty wait at its end ------------------------------------------------
     await s.chat(s.builder, 'before the harness started');
+    // The first request also loads the route's code, so its own count of the wait is read, not the clock.
     const start = await events(s.keys.builder);
     check('feed: with no since it starts from now (nothing older), answers at once with next_cursor', start.status === 200 && start.body.data.length === 0
-      && /^f1\.\d+\.\d+$/.test(start.body.meta.next_cursor) && start.body.meta.wait.ended === 'no_wait' && start.ms < 1000, start.body);
+      && /^f1\.\d+\.\d+$/.test(start.body.meta.next_cursor) && start.body.meta.wait.ended === 'no_wait' && start.body.meta.wait.waited_ms === 0, { ms: start.ms, body: start.body });
     check('feed: default types are what the key may read, agent events left out', JSON.stringify(start.body.meta.types) === JSON.stringify(['chat.message', 'question.answered', 'question.cancelled', 'question.expired', 'run.updated']), start.body.meta.types);
     let cursor = start.body.meta.next_cursor as string;
 
