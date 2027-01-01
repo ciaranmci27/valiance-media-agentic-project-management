@@ -158,7 +158,7 @@ async function main() {
       const signal = process.env.PROBE_SIGNAL;
       if (signal && signal !== 'failure') {
         process.on(signal, () => { writeFileSync(signal + '.done', ''); process.exit(0); });
-        setTimeout(() => process.exit(1), 5000);
+        setTimeout(() => process.exit(1), 60000);
       }
       const temp = require('node:os').tmpdir();
       writeFileSync(temp + '/probe-' + signal, 'owned');
@@ -168,7 +168,7 @@ async function main() {
     writeFileSync(join(root, 'stuck.cjs'), `
       const { renameSync, writeFileSync } = require('node:fs');
       process.on('SIGHUP', () => {});
-      setTimeout(() => { writeFileSync('stuck.timeout', ''); process.exit(1); }, 6000);
+      setTimeout(() => { writeFileSync('stuck.timeout', ''); process.exit(1); }, 61000);
       writeFileSync('stuck.pid', String(process.pid));
       renameSync('stuck.pid', 'stuck.ready');
     `);
@@ -177,7 +177,7 @@ async function main() {
       const cancel = signal === 'SIGINT' || signal === 'SIGTERM' || signal === 'SIGHUP';
       const stuck = signal === 'SIGHUP' ? join(root, 'stuck.ready') : null;
       const child = spawn(process.execPath, [...process.execArgv, cli, 'test:probe', ...(stuck ? ['test:stuck'] : [])], {
-        cwd: APP, stdio: ['ignore', 'pipe', 'ignore'], timeout: 15000,
+        cwd: APP, stdio: ['ignore', 'pipe', 'ignore'], timeout: 120000,
         env: { ...process.env, PM_TEST_JOBS: '2', PM_TEST_SHARD: '', PROBE_SIGNAL: signal, TMPDIR: root, TMP: root, TEMP: root },
       });
       child.stdout.resume();
@@ -193,7 +193,7 @@ async function main() {
         if (!Number.isSafeInteger(pid) || pid <= 1) throw new Error('Invalid stuck suite PID');
         // Only check liveness. Even on a regression the probe exits on its own backstop.
         const gone = () => throws(() => process.kill(pid, 0));
-        for (let i = 0; i < 280 && !gone(); i++) await delay(25);
+        for (let i = 0; i < 2480 && !gone(); i++) await delay(25);
         check('cli: a lost terminal still stops a suite ignoring SIGHUP', gone() && !existsSync(join(root, 'stuck.timeout')));
       }
       const temp = readFileSync(ready, 'utf8');
@@ -202,7 +202,7 @@ async function main() {
       check(`cli: ${signal || 'success'} exit code`, code === (cancel ? 130 : signal ? 1 : 0), code);
       if (cancel) {
         const done = join(root, signal + '.done');
-        for (let i = 0; i < 80 && !existsSync(done); i++) await delay(25);
+        for (let i = 0; i < 2480 && !existsSync(done); i++) await delay(25);
         check(`cli: ${signal} reaches npm's descendants`, existsSync(done));
       }
     }

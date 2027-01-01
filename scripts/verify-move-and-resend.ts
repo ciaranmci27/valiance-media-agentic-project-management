@@ -29,6 +29,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { createFullSchemaDatabase } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { FakeStorage } from './inbound-email-fixtures';
+import { settle } from './lib/after-work';
 import { BUCKETS } from '../src/lib/supabase/schema';
 
 let passed = 0;
@@ -384,7 +385,7 @@ async function main() {
     await moveToTrash(getActorClient(ids.owner, 'app'), 'tasks', wrongTask, ids.owner);
     await inbox.removeThreadProject(ctx, resend.conversation, ids.hi);
     await inbox.setThreadProject(ctx, resend.conversation, { project_id: ids.p4tf, remember_sender: null, remember_domain: null } as Loose);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await settle();
     check('resend: the question rang a bell before', (await q('SELECT 1 FROM pm.team_member_notifications WHERE entity_id = $1 AND is_read = false', [resend.message])).length > 0);
 
     const sent = await inbox.sendBackToAgent(ctx, resend.conversation, null);

@@ -10,6 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { startFakePostgrest } from './fake-postgrest';
 import { createFullSchemaDatabase } from './full-schema-db';
+import { settle } from './lib/after-work';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -19,7 +20,7 @@ type Line = { description: string; amount: number; item_type?: string };
 type Held = { approval_id: string; pending_write_id: string };
 
 const MIGRATION = '20261222230000_assistant_invoice_lines.sql';
-const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main() {
   const file = (path: string) => readFileSync(join(__dirname, '../supabase', path), 'utf8');
@@ -81,7 +82,12 @@ async function main() {
     const heard = () => q("SELECT id,status,text,attachments FROM pm.chat_messages WHERE direction='inbound' ORDER BY created_at,id");
     const refs = (row: Loose) => row.attachments.map((entry: Loose) => entry.ref);
 
-    albumTiming.waitMs = 400;
+    // The app's own wait for more photos ends when this test says so: on a busy
+    // machine a photo takes longer to come in than any short wait, and is then late.
+    albumTiming.waitMs = 3_600_000;
+    const timer = globalThis.setTimeout;
+    const waits: { over: () => void; at: number }[] = [];
+    globalThis.setTimeout = ((work: () => void, ms = 0, ...more: []) => (ms > albumTiming.waitMs ? waits.push({ over: work, at: Date.now() + ms }) : timer(work, ms, ...more))) as unknown as typeof setTimeout;
     // The second photo first: they are kept in the order they were sent.
     const late = ++update;
     const second = await say(photo('PARKING', 'album-1'), late + 1); update = late + 1;
@@ -92,7 +98,13 @@ async function main() {
     assert.equal(message.status, 'unrouted', 'held while more photos may come');
     assert.equal(await deliverHeldChat(service, agent), 0, 'a poll in between leaves it alone');
     assert.equal((await say(photo('LUNCH', 'album-1', 'Reimbursement invoice for these'), late)).status, 'duplicate', 'a retried photo is not added twice');
-    await settle(700);
+    globalThis.setTimeout = timer;
+    assert.equal(waits.length, 2, 'every photo waits its own turn');
+    const [{ album_until: heldUntil }] = await q('SELECT album_until FROM pm.chat_messages WHERE id=$1', [first.id]);
+    assert.ok(new Date(heldUntil).getTime() <= waits[1].at, 'the last photo\'s wait ends after the time the album is held');
+    await q("UPDATE pm.chat_messages SET album_until=now()-interval '1 second' WHERE id=$1", [first.id]);
+    for (const { over } of waits) over();
+    await settle();
     [message, ...others] = await heard();
     assert.deepEqual(others, []);
     assert.ok(['pending', 'notified'].includes(message.status), message.status);
@@ -123,7 +135,7 @@ async function main() {
     await q('UPDATE pm.team_members SET status=\'suspended\',suspended_by=$2,suspended_at=now() WHERE id=$1', [agent, person]);
     const { id: paused } = await say(photo('D', 'album-4')) as Loose;
     await say(photo('E', 'album-4'));
-    await settle(250);
+    await settle();
     assert.equal((await q('SELECT status FROM pm.chat_messages WHERE id=$1', [paused]))[0].status, 'unrouted');
     await q('UPDATE pm.team_members SET status=\'active\',suspended_by=NULL,suspended_at=NULL WHERE id=$1', [agent]);
     assert.equal(await deliverHeldChat(service, agent), 1);
@@ -277,7 +289,7 @@ async function main() {
     // Changed since she read it: refused when asked, when shown and when approved.
     assert.equal((await correct(fixed.id, change(await ask(), current.updated_at, better.slice(0, 1)))).json.error.details.reason, 'draft_changed');
     const stale = held(await correct(fixed.id, change(await ask(), edited.updated_at, better.slice(0, 1))));
-    await settle(5);
+    await sleep(5);
     await q("UPDATE pm.project_invoices SET description='A person was here' WHERE id=$1", [fixed.id]);
     const blocked = await review(stale);
     assert.equal(blocked.blocked, true);

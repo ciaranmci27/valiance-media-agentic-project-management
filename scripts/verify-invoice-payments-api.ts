@@ -16,6 +16,7 @@ import { NextRequest } from 'next/server';
 import type { PGlite } from '@electric-sql/pglite';
 import { startFakePostgrest } from './fake-postgrest';
 import { createPaymentsDatabase } from './invoice-payments-db';
+import { settle } from './lib/after-work';
 
 const EARNED_MIGRATION = '../supabase/migrations/20261018210624_billing_earned_work.sql';
 
@@ -185,7 +186,7 @@ async function main() {
     check('paying the rest is 201 and marks it paid on that date',
       res.status === 201 && res.json.data.invoice.status === 'paid' && res.json.data.invoice.paid_date === '2026-09-20' && res.json.data.invoice.outstanding === 0, res.json);
     const second = res.json.data.payment.id;
-    await new Promise((resolve) => setTimeout(resolve, 300)); // audit writes run after the response
+    await settle(); // audit writes run after the response
     const audit = await q<{ n: number }>("SELECT count(*)::int n FROM api_audit_log WHERE entity_type = 'invoice_payment' AND method = 'POST'");
     check('payments are audited', audit[0].n === 3, audit);
 

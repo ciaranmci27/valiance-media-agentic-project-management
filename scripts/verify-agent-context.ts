@@ -25,6 +25,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { NextRequest } from 'next/server';
 import { createFullSchemaDatabase } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
+import { settle } from './lib/after-work';
 import { ExtensionError } from '../src/lib/extensions/registry';
 import { defineAgentTemplates, mergeAgentTemplates, type AgentTemplate } from '../src/lib/extensions/agent-templates';
 import { AGENT_TEMPLATES, CORE_AGENT_TEMPLATES, listAgentTemplates } from '../src/lib/agent-templates';
@@ -205,7 +206,6 @@ async function main() {
       return { status: response.status, body: parsed, text, headers: response.headers };
     };
     const reason = (answer: Answer) => answer.body?.error?.details?.reason;
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 200));
     const myContext = (apiKey: string, query = '') => call(myContextRoute.GET, 'GET', `/api/v1/agents/me/context${query}`, {}, apiKey);
     const contextOf = (apiKey: string, id: string, query = '') => call(contextRoute.GET, 'GET', `/api/v1/agents/${id}/context${query}`, { id }, apiKey);
     const exportOf = (apiKey: string, id: string) => call(exportRoute.GET, 'GET', `/api/v1/agents/${id}/export`, { id }, apiKey);
@@ -438,6 +438,7 @@ async function main() {
       && !adaHooksExport.text.includes('Queue') && !adaHooksExport.text.includes(s.queue), adaHooksExport.body.data);
 
     // --- Import: dry run, then for real into a fresh agent -------------------------------------
+    await settle();
     const before = await counts();
     const dry = await importDoc(s.keys.owner, { document: doc, name: 'Scout Two', email: 'scout2@agents.example.com', dry_run: true, create_keys: true, create_webhooks: true });
     check('dry run: the plan, nothing written', dry.status === 200 && dry.body.data?.dry_run === true && dry.body.data?.agent?.action === 'create'
@@ -488,6 +489,7 @@ async function main() {
       && unmatched.some((u: Loose) => u.kind === 'webhook_project' && u.ref === 'Elsewhere'), unmatched);
     check('unmatched: a template this workspace does not have is not applied, and not recorded', report.body.data?.template === null
       && report.body.data?.not_applied?.some((n: Loose) => /not-a-template/.test(n.part)), report.body.data);
+    await settle();
     const auditBefore = (await counts()).audit;
     const unknownImportTemplate = await importDoc(s.keys.owner, { document: { ...doc, keys: [], webhooks: [], template: 'not-a-template' }, agent_id: copy });
     await settle();

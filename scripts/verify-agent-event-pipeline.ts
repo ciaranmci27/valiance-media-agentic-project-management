@@ -47,6 +47,7 @@ import { verifyAssistantAnalytics } from './verify-assistant-analytics';
 import { actAs, applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
+import { settle } from './lib/after-work';
 import { effectiveRunStatus } from '../src/lib/agent-runs';
 import {
   ESTIMATE_LABEL, NO_LABEL, SUBSCRIPTION_LABEL, SUM_KINDS, UNSPLIT_MODEL,
@@ -623,17 +624,16 @@ async function narrationChecks(s: Seed, db: PGlite, api: {
     return (JSON.parse(/^data: (.*)$/m.exec(text)?.[1] ?? text).result?.structuredContent ?? {}) as Loose;
   };
   const lines = (agentId: string) => s.q<Loose>("SELECT * FROM pm.agent_activities WHERE agent_id = $1 AND activity_type = 'agent.write' ORDER BY created_at", [agentId]);
-  // The line is written after the answer: wait for it, briefly.
-  const settle = async (agentId: string, count: number) => {
-    for (let i = 0; i < 40 && (await lines(agentId)).length < count; i++) await new Promise((resolve) => setTimeout(resolve, 50));
-    await new Promise((resolve) => setTimeout(resolve, 100));
+  // The line is written after the answer.
+  const settled = async (agentId: string) => {
+    await settle();
     return lines(agentId);
   };
   const task = (await s.q<{ id: string }>("INSERT INTO pm.tasks (project_id, title) VALUES ($1, 'Write the launch post') RETURNING id", [s.apex]))[0].id;
 
   const before = (await lines(s.builder.id)).length;
   const updated = await mcp(agentKey, 'update_task', { task_id: task, title: 'Write the launch post v2' });
-  const afterUpdate = await settle(s.builder.id, before + 1);
+  const afterUpdate = await settled(s.builder.id);
   const row = afterUpdate[afterUpdate.length - 1];
   check('narration mcp: an agent\'s update_task leaves one agent.write line on the project, naming no task reference', updated.ok === true && afterUpdate.length === before + 1
     && row?.title === 'Updated a task: Write the launch post v2' && row.project_id === s.apex && row.reference_type === null && row.reference_id === null
@@ -641,25 +641,25 @@ async function narrationChecks(s: Seed, db: PGlite, api: {
 
   const created = await mcp(agentKey, 'create_task', { project_id: s.apex, title: 'Draft the FAQ', idempotency_key: 'faq-1' });
   const replayed = await mcp(agentKey, 'create_task', { project_id: s.apex, title: 'Draft the FAQ', idempotency_key: 'faq-1' });
-  const afterCreate = await settle(s.builder.id, before + 2);
+  const afterCreate = await settled(s.builder.id);
   check('narration mcp: a create is narrated once; its replay (same idempotency_key) is not', created.ok === true && replayed.ok === true
     && afterCreate.length === before + 2 && afterCreate[afterCreate.length - 1].title === 'Created a task: Draft the FAQ', afterCreate.map((r: Loose) => r.title));
 
   const refused = await mcp(agentKey, 'update_task', { task_id: randomUUID(), title: 'Nope' });
   const heartbeat = await mcp(s.keys.builder, 'heartbeat', {});
   const rest = await api.call(taskRoute.PATCH, 'PATCH', `/api/v1/tasks/${task}`, { id: task }, agentKey, { title: 'Over REST' });
-  const quiet = await settle(s.builder.id, before + 3);
+  const quiet = await settled(s.builder.id);
   check('narration: a refused write, a silent tool and a REST write leave no line', refused.ok === false && rest.status === 200 && quiet.length === before + 2,
     { refused, heartbeat: heartbeat.ok, rest: rest.status, lines: quiet.map((r: Loose) => r.title) });
 
   const personBefore = await s.q<{ n: number }>('SELECT count(*)::int AS n FROM pm.agent_activities WHERE agent_id = $1', [s.morgan.id]);
   const byPerson = await mcp(personKey, 'update_task', { task_id: task, title: 'Edited by Morgan' });
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await settle();
   const personAfter = await s.q<{ n: number }>('SELECT count(*)::int AS n FROM pm.agent_activities WHERE agent_id = $1', [s.morgan.id]);
   check('narration: a person\'s write over MCP is never narrated', byPerson.ok === true && personAfter[0].n === personBefore[0].n, { byPerson, personBefore, personAfter });
 
   const byAssistant = await mcp(assistantKey, 'update_task', { task_id: task, title: 'Edited by the assistant' });
-  const assistantLines = await settle(personal, 1);
+  const assistantLines = await settled(personal);
   check('narration: a personal assistant\'s write is narrated as its own', byAssistant.ok === true && assistantLines.length === 1
     && assistantLines[0].title === 'Updated a task: Edited by the assistant' && assistantLines[0].project_id === s.apex, { byAssistant, assistantLines });
 
@@ -667,9 +667,9 @@ async function narrationChecks(s: Seed, db: PGlite, api: {
   const verdicts = () => s.q<Loose>("SELECT * FROM pm.agent_activities WHERE agent_id = $1 AND activity_type = 'review.verdict' AND reference_id = $2", [s.builder.id, task]);
   const review = { task_id: task, verdict: 'approved', summary: 'Looks right.', pr_url: 'https://github.com/acme/shop/pull/9', head_sha: 'c'.repeat(40) };
   const first = await mcp(agentKey, 'submit_task_review', review);
-  for (let i = 0; i < 40 && (await verdicts()).length < 1; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  await settle();
   const second = await mcp(agentKey, 'submit_task_review', review);
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await settle();
   const verdictLines = await verdicts();
   check('narration mcp: submit_task_review is one review.verdict line per commit, titled from the PR', first.ok === true && second.ok === true && verdictLines.length === 1
     && verdictLines[0].title === 'Approved PR #9 (round 1)' && verdictLines[0].metadata?.task_title === 'Edited by the assistant' && verdictLines[0].project_id === s.apex,
@@ -682,7 +682,7 @@ async function narrationChecks(s: Seed, db: PGlite, api: {
   const logged = console.error;
   console.error = () => undefined;
   const despite = await mcp(agentKey, 'update_task', { task_id: task, title: 'Still saved' });
-  const stillQuiet = await settle(s.builder.id, before + 3);
+  const stillQuiet = await settled(s.builder.id);
   console.error = logged;
   await s.q('DROP TRIGGER refuse_narration ON pm.agent_activities');
   await s.q('DROP FUNCTION pm.refuse_narration()');

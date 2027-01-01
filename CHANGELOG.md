@@ -9,6 +9,13 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.156 (2027-01-01)
+
+### Changed
+
+- **Security updates.** Next.js goes from 16.1.6 to 16.5.2 and the image library sharp from 0.34.5 to 0.35.6, which closes the critical and high security holes published for both. They matter most on an install that runs on its own server rather than on Vercel: update soon.
+- `next dev` no longer writes its own notes for AI tools into `AGENTS.md` and never stops to suggest an upgrade (`agentRules` and `experimental.agentUpgrade` in `next.config.ts`).
+
 ## 2.0.155 (2026-12-31)
 
 ### Added

@@ -24,6 +24,7 @@ import { lookalikeOf } from '../src/lib/communications/email/standing';
 import { PLAN_CHAT_RULE, PLAN_RULES } from '../src/lib/communications/plan-rules';
 import { createFullSchemaDatabase } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
+import { cpuMs } from './lib/steady';
 
 let passed = 0;
 const failures: string[] = [];
@@ -116,9 +117,10 @@ function words() {
   for (const [text, kind] of ASKS) check(`asks: ${text}`, riskyAsk(text)?.kind === kind, riskyAsk(text));
   for (const text of MENTIONS) check(`only mentions: ${text}`, riskyAsk(text) === null, riskyAsk(text));
   check('the riskiest of two asks is the one named', riskyAsk('Please pay the attached invoice. Our bank details have changed.')?.kind === 'new_bank_details');
-  const started = Date.now();
+  const started = cpuMs();
   riskyAsk('please send the '.repeat(20_000));
-  check('a very long email is read quickly', Date.now() - started < 1000, Date.now() - started);
+  const took = cpuMs() - started;
+  check('a very long email is read quickly', took < 1000, took);
   check('the stored check reads back, and nothing else does', riskyAskOf({ risky_ask: { kind: 'login' } })?.kind === 'login'
     && riskyAskOf({ risky_ask: { kind: 'other' } }) === null && riskyAskOf(null) === null);
 }

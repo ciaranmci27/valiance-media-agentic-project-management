@@ -30,6 +30,7 @@ import { NextRequest } from 'next/server';
 import { actAs, applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
+import { settle } from './lib/after-work';
 import { CONNECT_MEMORY_SCOPE, CONNECT_NEVER_SCOPES, CONNECT_SCOPES, canConnectTools, connectKeyPreset, connectionHasLess, connectSummary, connectAbilities, connectScopesFor, connectToolGuides, consentWords, isConnectAccessToken, redirectHost, redirectUriProblem } from '../src/lib/connect-ai';
 import { PM_TOOLS } from '../src/lib/mcp/tools';
 import nextConfig from '../next.config';
@@ -331,7 +332,6 @@ async function main() {
       return { status: response.status, body, text, headers: response.headers };
     };
     const as = (login: typeof signedIn) => { signedIn = login; };
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
     let ip = 1;
     const nextIp = () => `203.0.113.${ip++}`;
     const get = (handler: (request: NextRequest, context: never) => Promise<Response>, path: string, params: Record<string, unknown> = {}) =>

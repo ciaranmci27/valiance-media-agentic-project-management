@@ -317,13 +317,18 @@ async function streamEditChecks() {
     const signal = seen[seen.length - 1]?.signal;
     signal?.addEventListener('abort', () => reject(signal.reason));
   })]);
+  const limits: number[] = [];
+  const timeout = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => { limits.push(ms); return timeout.call(AbortSignal, ms); };
   const started = Date.now();
   // AbortSignal.timeout does not keep the process alive by itself: this does, while the edit waits.
   const alive = setTimeout(() => undefined, 10_000);
   const slow = await fails(tgEdit.edit(tg, tgDraft, { conversationId: '-100555', threadId: '7', text: 'Slow' }));
   clearTimeout(alive);
   const took = Date.now() - started;
-  check('stream: an edit gives up after 3 s', slow instanceof ChatProviderError && slow.code === 'network' && took >= 2900 && took < 4500, { code: slow?.code, took });
+  AbortSignal.timeout = timeout;
+  check('stream: an edit gives up after 3 s', slow instanceof ChatProviderError && slow.code === 'network' && took >= 2900
+    && JSON.stringify(limits) === '[3000]' && seen.length === 1, { code: slow?.code, took, limits, calls: seen.length });
 
   const slack = { bot_token: COMPANY_TOKEN };
   const slackDraft = { conversationId: 'C1', threadId: '1800000000.000001', messageId: '1800000000.000009', via: 'bot' as const };

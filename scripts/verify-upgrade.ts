@@ -632,7 +632,7 @@ function startGitServer(root: string, expected: string | null, log: string): { u
     server.listen(0, '127.0.0.1', () => fs.writeFileSync(portFile, String(server.address().port)));
   `;
   const child = spawn(process.execPath, ['-e', script, root, expected ?? 'public', log, portFile], { stdio: 'ignore' });
-  for (let i = 0; i < 200 && !existsSync(portFile); i++) pause(25);
+  for (let i = 0; i < 2400 && !existsSync(portFile); i++) pause(25);
   if (!existsSync(portFile)) {
     child.kill();
     throw new Error('the test git server did not start');

@@ -27,6 +27,7 @@ import { NextRequest } from 'next/server';
 import { applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
+import { settle } from './lib/after-work';
 import { API_ENDPOINT_PERMISSIONS, PERMISSIONS } from '../src/lib/access-control';
 import { PERMISSION_MODULE } from '../src/lib/modules/registry';
 import { CORE_AGENT_TEMPLATES, findAgentTemplate } from '../src/lib/agent-templates';
@@ -202,9 +203,6 @@ async function routeChecks() {
     const status = (apiKey = activityKey) => call(statusRoute.GET as Handler, 'GET', '/api/v1/agents/me/status', apiKey);
     const events = async (type: string, agentId = ledger) => (await run<Loose>('SELECT payload FROM pm.webhook_events WHERE event_type = $1 ORDER BY sequence', [type]))
       .filter((row) => row.payload.data?.agent?.id === agentId);
-    const waitFor = async (ok: () => Promise<boolean>) => {
-      for (let i = 0; i < 40 && !(await ok()); i++) await new Promise((resolve) => setTimeout(resolve, 50));
-    };
 
     // Status, with an activity-only key.
     const first = await status();
@@ -251,11 +249,11 @@ async function routeChecks() {
       payload: { source_usage_id: `u-${randomUUID()}`, model: 'claude-opus', input_tokens: 1000, output_tokens: 0, cost_usd: cost, recorded_at: new Date().toISOString() },
     });
     const under = await usage(4);
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await settle();
     check('budget: usage with no run counts ($4 of $10): may still start work', under.status === 201 && (await status()).body?.data?.budget?.spent_usd === 4
       && (await events('budget.exceeded')).length === 0, under.body);
     const over = await usage(8);
-    await waitFor(async () => (await events('budget.exceeded')).length > 0);
+    await settle();
     const exceeded = await events('budget.exceeded');
     check('budget: passing the budget sends budget.exceeded once, with the spend', over.status === 201 && exceeded.length === 1
       && exceeded[0].payload.data.budget.spent_usd === 12 && Number(exceeded[0].payload.data.budget.budget_usd) === 10 && exceeded[0].payload.data.budget.period === 'month', exceeded.map((e) => e.payload.data));
@@ -265,13 +263,12 @@ async function routeChecks() {
       && !!overStatus.body.data.budget.resets_at, overStatus.body?.data);
     await usage(1);
     await Promise.all([status(), status(), status()]);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await settle();
     check('budget: more usage and more reads in the same period send nothing more', (await events('budget.exceeded')).length === 1);
     // A new period: nobody told about it yet. Three reads at once claim it once.
     await run('UPDATE pm.agent_limits SET budget_alerted_period = NULL WHERE agent_id = $1', [ledger]);
     await Promise.all([status(), status(), status()]);
-    await waitFor(async () => (await events('budget.exceeded')).length > 1);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await settle();
     check('budget: in a period nobody was told about, reading the status sends it once (three reads at once)', (await events('budget.exceeded')).length === 2);
 
     // Over its budget, its other writes are held too (security review finding 3); then an Owner raises it.

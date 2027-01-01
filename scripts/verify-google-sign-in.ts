@@ -28,6 +28,7 @@ import { createRequire } from 'node:module';
 import type { PGlite } from '@electric-sql/pglite';
 import { actAs, createFullSchemaDatabase } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
+import { settle } from './lib/after-work';
 
 let passed = 0;
 const failures: string[] = [];
@@ -475,7 +476,6 @@ async function main() {
     const answers = await Promise.all(['nobody@example.com', stranger.email, olive.email, hiUser.email].map(askReset));
     check('reset: every email gets the same answer (status, words, no cookie)', answers.every((a) => a.status === 200 && a.body === answers[0].body && a.cookie === null), answers);
     check('reset: the answer says if that email can sign in, a link was sent', answers[0].body.includes('If that email can sign in here, we sent a link'), answers[0].body);
-    const settle = async () => { for (let i = 0; i < 40 && calls.recoveries.length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 50)); };
     await settle();
     const sentTo = calls.recoveries.map((r) => r.email).sort();
     check('reset: a link goes only to members (not to unknown emails or logins off the team)', JSON.stringify(sentTo) === JSON.stringify([hiUser.email, olive.email].sort()), calls.recoveries);
@@ -499,7 +499,7 @@ async function main() {
     calls.recoveries.length = 0;
     await q("UPDATE pm.business_settings SET sign_in_methods = 'google'");
     await askReset(olive.email);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await settle();
     await q("UPDATE pm.business_settings SET sign_in_methods = 'both'");
     check('reset: with Google only, no reset link is sent', calls.recoveries.length === 0, calls.recoveries);
 

@@ -26,6 +26,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { NextRequest } from 'next/server';
 import { createFullSchemaDatabase } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
+import { settle } from './lib/after-work';
 import { chatHttp } from '../src/lib/chat/providers/adapter';
 
 let passed = 0;
@@ -38,7 +39,6 @@ function check(label: string, ok: boolean, detail?: unknown) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- answers are untyped JSON read field by field
 type Loose = any;
 type Answer = { status: number; body: Loose };
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const APP_KEY = 'f'.repeat(64);
 
 async function seed(db: PGlite) {
@@ -153,7 +153,7 @@ async function main() {
         method, headers: { 'x-api-key': apiKey, 'content-type': 'application/json' },
         ...(method === 'GET' ? {} : { body: JSON.stringify(options.body ?? {}) }),
       }), { params: Promise.resolve({ id: options.id ?? '' }) } as never);
-      await sleep(120);
+      await settle();
       return { status: response.status, body: await response.json() };
     };
     const reason = (answer: Answer) => answer.body?.error?.details?.reason;
@@ -166,7 +166,7 @@ async function main() {
       const response = await inboundRoute.POST(new Request(`https://pm.example.com/api/chat/inbound/${connectionId}`, {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': secret }, body: JSON.stringify(body),
       }), { params: Promise.resolve({ id: connectionId }) });
-      await sleep(120);
+      await settle();
       return { status: response.status, body: await response.json() as Loose };
     };
     const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();

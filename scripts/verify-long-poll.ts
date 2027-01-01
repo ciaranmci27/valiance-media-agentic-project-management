@@ -39,6 +39,7 @@ import { NextRequest } from 'next/server';
 import { applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
+import { until } from './lib/steady';
 import { FEED_HOST_PERMISSION, FEED_PERMISSIONS, FEED_TYPE_PERMISSIONS, LONG_POLL } from '../src/lib/event-feed-contract';
 
 const MIGRATION = '20261127001100_event_feed.sql';
@@ -61,6 +62,8 @@ type Answer = { status: number; body: Loose; headers: Headers; ms: number };
 
 const AGENT_SCOPES = ['tasks.read', 'agent_activity.write', 'projects.read', 'audit.read', 'notifications.manage_own'];
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** A wait asked for LONG_POLL.maxWaitSeconds (25) that answers within this did not run to its end, even on a busy machine. */
+const AT_ONCE_MS = 15_000;
 
 // ── The migration ────────────────────────────────────────────────────────
 
@@ -233,6 +236,8 @@ async function main() {
       }), { params: Promise.resolve(options.params ?? {}) } as never);
       return { status: response.status, body: await response.json(), headers: response.headers, ms: Date.now() - started };
     };
+    /** Until this many waits are open and listening: only what comes after that is heard during them. */
+    const listening = (count: number) => until(() => longPoll.openWaitCount() === count, `${count} open waits`);
     const events = (apiKey: string, query = '', signal?: AbortSignal) => call(eventsRoute.GET, 'GET', `/api/v1/events${query}`, apiKey, { signal });
     const ids = (answer: Answer) => (answer.body?.data ?? []).map((e: Loose) => e.id as string);
     const reason = (answer: Answer) => answer.body?.error?.details?.reason;
@@ -264,17 +269,19 @@ async function main() {
     let cursor = start.body.meta.next_cursor as string;
 
     const idle = await events(s.keys.builder, `?since=${cursor}&wait=1`);
-    check('wait: nothing arrives, it answers empty at the end of the wait with a cursor', idle.status === 200 && idle.body.data.length === 0 && idle.ms >= 900 && idle.ms < 2500
+    check('wait: nothing arrives, it answers empty at the end of the wait with a cursor', idle.status === 200 && idle.body.data.length === 0 && idle.ms >= 900 && idle.ms < AT_ONCE_MS
       && idle.body.meta.wait.ended === 'timeout' && !!idle.body.meta.next_cursor, { ms: idle.ms, meta: idle.body.meta });
     cursor = idle.body.meta.next_cursor;
 
     // --- A wait answers as soon as something is written during it ------------------------------
-    const pending = events(s.keys.builder, `?since=${cursor}&wait=5`);
-    await sleep(300);
+    const wakesAtFirst = longPoll.probeStats.wakes;
+    const pending = events(s.keys.builder, `?since=${cursor}&wait=25`);
+    await listening(1);
     const message = await s.chat(s.builder, 'are you there?');
     const woke = await pending;
     check('wait: a chat message written during the wait answers it at once, not at the end', woke.status === 200 && woke.body.data.length === 1
-      && woke.body.data[0].type === 'chat.message' && woke.body.data[0].subject.id === message && woke.ms < 1500 && woke.body.meta.wait.ended === 'event', { ms: woke.ms, body: woke.body });
+      && woke.body.data[0].type === 'chat.message' && woke.body.data[0].subject.id === message && woke.ms < AT_ONCE_MS && woke.body.meta.wait.ended === 'event'
+      && longPoll.probeStats.wakes > wakesAtFirst, { ms: woke.ms, body: woke.body });
     const event = woke.body.data?.[0] ?? { data: {} };
     check('feed: an event has a stable id, its own cursor, ids and where to read, reply and mark it handled (no chat text)',
       /^fev_\d+$/.test(event.id) && /^f1\./.test(event.cursor) && event.read?.path === `/api/v1/chat/messages/${message}`
@@ -361,18 +368,24 @@ async function main() {
     // Agent events wake a wait only for projects it reads: Zenith's never wakes Builder (Apex only).
     const agentCursor = builderAgentEvents.body.meta.next_cursor;
     const wakesBefore = longPoll.probeStats.wakes;
-    const quiet = events(s.keys.builder, `?since=${agentCursor}&types=agent_event.created&wait=1`);
-    await sleep(200);
+    const enough = new AbortController();
+    const quiet = events(s.keys.builder, `?since=${agentCursor}&types=agent_event.created&wait=25`, enough.signal);
+    await listening(1);
     await s.activity(s.planner, s.zenith, 'zenith again');
+    // The second probe to start from here follows one that started and ended after the event was written.
+    const probesThen = longPoll.probeStats.probes;
+    await until(() => longPoll.probeStats.probes >= probesThen + 2, 'two more probes');
+    enough.abort();
     const quietDone = await quiet;
     const wakesAfter = longPoll.probeStats.wakes;
     check('db load: an agent event on a project the wait cannot read never wakes it', quietDone.status === 200 && quietDone.body.data.length === 0
-      && quietDone.body.meta.wait.ended === 'timeout' && wakesAfter === wakesBefore, { wakes: wakesAfter - wakesBefore, meta: quietDone.body.meta });
-    const loud = events(s.keys.builder, `?since=${quietDone.body.meta.next_cursor}&types=agent_event.created&wait=5`);
-    await sleep(200);
+      && quietDone.body.meta.wait.ended === 'aborted' && wakesAfter === wakesBefore, { wakes: wakesAfter - wakesBefore, meta: quietDone.body.meta });
+    const loud = events(s.keys.builder, `?since=${quietDone.body.meta.next_cursor}&types=agent_event.created&wait=25`);
+    await listening(1);
     const onApexAgain = await s.activity(s.planner, s.apex, 'apex again');
     const loudDone = await loud;
-    check('wait: an agent event on a project it reads wakes it at once', loudDone.ms < 1500 && loudDone.body.data.some((e: Loose) => e.subject.id === onApexAgain), { ms: loudDone.ms, data: loudDone.body.data });
+    check('wait: an agent event on a project it reads wakes it at once', loudDone.ms < AT_ONCE_MS && loudDone.body.meta.wait.ended === 'event'
+      && longPoll.probeStats.wakes > wakesAfter && loudDone.body.data.some((e: Loose) => e.subject.id === onApexAgain), { ms: loudDone.ms, data: loudDone.body.data });
     const runner = await events(s.keys.runner, `?since=${plannerStart}`);
     check('permissions: a key that may only work runs gets run.updated by default, nothing else', runner.status === 200
       && JSON.stringify(runner.body.meta.types) === JSON.stringify(['run.updated']) && runner.body.data.every((e: Loose) => e.type === 'run.updated'), runner.body);
@@ -422,8 +435,8 @@ async function main() {
       && JSON.stringify(mcpPage.data) === JSON.stringify(restPage.body.data) && /^f1\./.test(mcpPage.meta.next_cursor),
       { mcp: mcpPage.data?.map((e: Loose) => e.id), mcpCursor: mcpPage.meta?.next_cursor, rest: ids(restPage), restCursor: restPage.body.meta.next_cursor });
     const mcpWaitCursor = restPage.body.meta.next_cursor;
-    const mcpWaiting = runTool(s.keys.builder, s.builder, 'get_events', { since: mcpWaitCursor, wait: 5 });
-    await sleep(250);
+    const mcpWaiting = runTool(s.keys.builder, s.builder, 'get_events', { since: mcpWaitCursor, wait: 25 });
+    await listening(1);
     const mcpMessage = await s.chat(s.builder, 'over mcp');
     const mcpWoke = await mcpWaiting;
     check('mcp: get_events with wait answers when the event is written', mcpWoke.ok === true && (mcpWoke.data ?? []).some((e: Loose) => e.subject.id === mcpMessage) && mcpWoke.meta.wait.ended === 'event', mcpWoke);
@@ -432,11 +445,12 @@ async function main() {
 
     // --- Chat wait -----------------------------------------------------------------------------
     await s.q("UPDATE pm.chat_messages SET status = 'handled', handled_at = now() WHERE agent_id = $1", [s.builder]);
-    const chatWaiting = call(chatRoute.GET, 'GET', '/api/v1/chat/messages?wait=5', s.keys.builder);
-    await sleep(300);
+    const wakesBeforeChat = longPoll.probeStats.wakes;
+    const chatWaiting = call(chatRoute.GET, 'GET', '/api/v1/chat/messages?wait=25', s.keys.builder);
+    await listening(1);
     const chatMessage = await s.chat(s.builder, 'wake the poll');
     const chatWoke = await chatWaiting;
-    check('chat wait: GET /chat/messages?wait answers with the message as soon as it arrives', chatWoke.status === 200 && chatWoke.ms < 1500
+    check('chat wait: GET /chat/messages?wait answers with the message as soon as it arrives', chatWoke.status === 200 && chatWoke.ms < AT_ONCE_MS && longPoll.probeStats.wakes > wakesBeforeChat
       && chatWoke.body.data.messages.length === 1 && chatWoke.body.data.messages[0]?.id === chatMessage && chatWoke.body.data.messages[0]?.text === 'wake the poll'
       && chatWoke.body.meta.wait.ended === 'event', { ms: chatWoke.ms, body: chatWoke.body });
     const chatNoWait = await call(chatRoute.GET, 'GET', '/api/v1/chat/messages', s.keys.builder);
@@ -450,12 +464,12 @@ async function main() {
     const latest = (await events(s.keys.builder)).body.meta.next_cursor;
     const first = new AbortController();
     const secondWait = new AbortController();
-    const one = events(s.keys.builder, `?since=${latest}&wait=5`, first.signal);
-    const two = call(chatRoute.GET, 'GET', '/api/v1/chat/messages?wait=5&status=context', s.keys.builder, { signal: secondWait.signal });
-    await sleep(300);
-    const third = await events(s.keys.builder, `?since=${latest}&wait=5`);
+    const one = events(s.keys.builder, `?since=${latest}&wait=25`, first.signal);
+    const two = call(chatRoute.GET, 'GET', '/api/v1/chat/messages?wait=25&status=context', s.keys.builder, { signal: secondWait.signal });
+    await listening(2);
+    const third = await events(s.keys.builder, `?since=${latest}&wait=25`);
     check('limit: a third open wait on one key (events and chat count together) is 429 too_many_waits with Retry-After', third.status === 429
-      && reason(third) === 'too_many_waits' && Number(third.headers.get('retry-after')) >= 1 && third.ms < 1000, { status: third.status, body: third.body, retry: third.headers.get('retry-after') });
+      && reason(third) === 'too_many_waits' && Number(third.headers.get('retry-after')) >= 1 && third.ms < AT_ONCE_MS, { status: third.status, body: third.body, retry: third.headers.get('retry-after') });
     const noWaitStillFine = await events(s.keys.builder, `?since=${latest}`);
     check('limit: a read without wait is never refused', noWaitStillFine.status === 200);
     const otherKey = await events(s.keys.builder2, `?since=${latest}&wait=1`);
@@ -466,7 +480,7 @@ async function main() {
     secondWait.abort();
     const [aborted, abortedChat] = await Promise.all([one, two]);
     check('abort: a caller that goes away ends the wait at once, empty, ended aborted', aborted.status === 200 && aborted.body.data.length === 0
-      && aborted.body.meta.wait.waited_ms < 4000 && aborted.body.meta.wait.ended === 'aborted' && abortedChat.body.meta?.wait?.ended === 'aborted', { a: aborted.body.meta, c: abortedChat.body.meta, ms: aborted.ms });
+      && aborted.body.meta.wait.waited_ms < AT_ONCE_MS && aborted.body.meta.wait.ended === 'aborted' && abortedChat.body.meta?.wait?.ended === 'aborted', { a: aborted.body.meta, c: abortedChat.body.meta, ms: aborted.ms });
     const leases = Number((await s.q<{ n: number }>('SELECT count(*)::int AS n FROM pm.event_feed_waits'))[0].n);
     const freed = await events(s.keys.builder, `?since=${latest}&wait=1`);
     check('limit: an ended wait gives its slot back (no lease left behind)', freed.status === 200 && leases === 0, { leases, status: freed.status });
@@ -477,22 +491,24 @@ async function main() {
     check('limit: leases a dead server left behind expire on their own', afterCrash.status === 200, afterCrash.body);
 
     // --- Shutdown ends waits early ---------------------------------------------------------------
-    const stopping = events(s.keys.builder, `?since=${latest}&wait=5`);
-    await sleep(300);
+    const stopping = events(s.keys.builder, `?since=${latest}&wait=25`);
+    await listening(1);
     longPoll.endWaitsForShutdown();
     const stopped = await stopping;
-    const refusedWhileStopping = await events(s.keys.builder, `?since=${latest}&wait=5`);
+    const refusedWhileStopping = await events(s.keys.builder, `?since=${latest}&wait=25`);
     longPoll.resetLongPollForTests();
-    check('shutdown: SIGTERM ends open waits at once, empty, with next_cursor; new waits answer at once', stopped.status === 200 && stopped.ms < 1500
-      && stopped.body.meta.wait.ended === 'shutdown' && !!stopped.body.meta.next_cursor && refusedWhileStopping.ms < 1000 && refusedWhileStopping.body.meta.wait.ended === 'shutdown', { s: stopped.body.meta, r: refusedWhileStopping.body.meta });
+    check('shutdown: SIGTERM ends open waits at once, empty, with next_cursor; new waits answer at once', stopped.status === 200 && stopped.ms < AT_ONCE_MS
+      && stopped.body.meta.wait.ended === 'shutdown' && !!stopped.body.meta.next_cursor && refusedWhileStopping.ms < AT_ONCE_MS && refusedWhileStopping.body.meta.wait.ended === 'shutdown', { s: stopped.body.meta, r: refusedWhileStopping.body.meta });
 
     // --- One probe serves every open wait ----------------------------------------------------------
-    const before = longPoll.probeStats.probes;
     const plannerNow = (await events(s.keys.planner)).body.meta.next_cursor;
+    const before = longPoll.probeStats.probes;
+    const waitsFrom = performance.now();
     await Promise.all([events(s.keys.builder, `?since=${latest}&wait=1`), events(s.keys.planner, `?since=${plannerNow}&wait=1`), events(s.keys.builder2, `?since=${latest}&wait=1`)]);
     const probes = longPoll.probeStats.probes - before;
-    const perWait = 1000 / LONG_POLL.checkIntervalMs;
-    check('db load: three open waits share one probe per interval (not one each)', probes > 0 && probes <= perWait * 1.6, { probes, perWait });
+    // As many as fit, one after another, in the time the waits really took.
+    const perWait = (performance.now() - waitsFrom) / LONG_POLL.checkIntervalMs;
+    check('db load: three open waits share one probe per interval (not one each)', probes > 0 && probes <= perWait + 2, { probes, perWait });
 
     // --- Retention: a too-old cursor resyncs -------------------------------------------------------
     const oldCursor = 'f1.0.0';

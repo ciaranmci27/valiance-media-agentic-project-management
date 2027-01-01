@@ -29,6 +29,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { NextRequest } from 'next/server';
 import { createFullSchemaDatabase } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
+import { settle } from './lib/after-work';
 
 let passed = 0;
 const failures: string[] = [];
@@ -40,7 +41,6 @@ function check(label: string, ok: boolean, detail?: unknown) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- answers are untyped JSON read field by field
 type Loose = any;
 type Answer = { status: number; body: Loose };
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const APP_KEY = 'a'.repeat(64);
 const SCOPES = ['notifications.manage_own', 'projects.read', 'tasks.read'];
 const MIGRATION_FILE = '20261212600000_chat_transcripts.sql';
@@ -138,7 +138,7 @@ async function main() {
     /** Ana writes to Nova in the app, with files when given (stored as a provider's would be). */
     const send = async (text: string, files: unknown[] | null = VOICE) => {
       const sent = await call(sendRoute.POST, '/api/v1/chat/app/messages', s.keys.ana, { agent_id: s.nova, text });
-      await sleep(150);
+      await settle();
       const id = sent.body?.data?.message?.id as string;
       if (files) await s.q('UPDATE pm.chat_messages SET attachments = $2::jsonb WHERE id = $1', [id, JSON.stringify(files)]);
       return id;

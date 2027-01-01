@@ -35,6 +35,7 @@ import { NextRequest } from 'next/server';
 import { actAs, createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
+import { settle } from './lib/after-work';
 import { breakdown, buildAgentAnalytics, type AgentAnalyticsInput, type BreakdownLabels } from '../src/lib/agent-analytics-model';
 import { runStatsFromAnswer } from '../src/lib/agent-analytics-window';
 import { ANALYTICS_ROW_CAP } from '../src/lib/agent-analytics-reads';
@@ -418,7 +419,6 @@ async function budgetRouteChecks() {
       activity_type: 'usage.recorded',
       payload: { source_usage_id: `u-${randomUUID()}`, model: 'claude-opus', input_tokens: 1000, output_tokens: 0, cost_usd: cost, recorded_at: new Date().toISOString(), ...extra },
     });
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
     const stored = async (runId: string | null) => (await run<Loose>("SELECT metadata FROM pm.agent_activities WHERE agent_id = $1 AND activity_type = 'usage.recorded' ORDER BY created_at DESC LIMIT 1", [bolt]))[0]?.metadata?.run_id ?? runId;
 
     const first = await startRun(boltKey, { title: 'Reported run', cost_usd: 60 });

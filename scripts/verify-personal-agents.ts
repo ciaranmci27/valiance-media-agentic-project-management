@@ -41,6 +41,7 @@ import { NextRequest } from 'next/server';
 import { applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
+import { settle } from './lib/after-work';
 import type { AccessContext } from '../src/lib/access-control';
 import { assistantNameFor, personalAgentBrief } from '../src/lib/personal-agents';
 import { canHaveSignIn } from '../src/lib/team/invite-rules';
@@ -347,7 +348,6 @@ async function main() {
       }), { params: Promise.resolve(params) } as never));
     const reason = (answer: Answer) => answer.body?.error?.details?.reason;
     const count = async (sql: string, params: unknown[] = []) => (await s.q<{ n: number }>(sql, params))[0].n;
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 250));
     const runTool = async (apiKey: string, memberId: string, name: string, args: Record<string, unknown>) => {
       const t = PM_TOOLS.find((tool) => tool.name === name)!;
       return outcomeResult(await t.run(t.input.parse(args) as Record<string, unknown>, routeCaller({ key: apiKey, origin: 'http://localhost' }), { memberId }), t.write).structuredContent as Loose;

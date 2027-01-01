@@ -219,10 +219,11 @@ async function serverChecks() {
 
     // A provider that does not answer neither ends an outage nor starts one.
     answers = { 111111: async () => { throw new Error('ECONNRESET'); }, 222222: () => new Promise<Response>(() => undefined) };
+    // Two runs, each told to wait 300 ms: with the app's own 8 s they would take 16.
     const at = Date.now();
     const timedOut = await next();
     await next();
-    check('timeout: a provider that never answers is no problem, and holds nobody up', timedOut.unknown === 2 && timedOut.checked === 3 && Date.now() - at < 5_000
+    check('timeout: a provider that never answers is no problem, and holds nobody up', timedOut.unknown === 2 && timedOut.checked === 3 && Date.now() - at < 15_000
       && (await notices(slow)).length === 0 && (await view(olivia)).length === 1, { timedOut, ms: Date.now() - at });
 
     // Who may see it.

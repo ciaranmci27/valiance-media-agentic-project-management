@@ -37,6 +37,7 @@ import { withScriptNonce } from '../src/lib/security/preview-nonce';
 import { chatConnectionHealth, relaySilent, RELAY_SILENT_MINUTES } from '../src/lib/chat/types';
 import { discordAdapter } from '../src/lib/chat/providers/discord';
 import { fetchWhileCompiling, isCompileAnswer, isTransportError } from './e2e/retry';
+import { settle } from './lib/after-work';
 
 const MIGRATION = '20261127002600_chat_relay_heartbeat.sql';
 const MIGRATION_SQL = readFileSync(join(__dirname, '..', 'supabase', 'migrations', MIGRATION), 'utf8').replace(/\r\n/g, '\n');
@@ -280,7 +281,6 @@ async function databaseChecks() {
     const owners = await s.key(s.owner, ['tasks.read']);
     resetBadKeyLimit();
     // Measured after a warm-up call, each after the last one's after-response writes (last used) settle.
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
     const callsFor = async (ip: string | null) => {
       await settle();
       dbCalls = 0;
@@ -297,8 +297,8 @@ async function databaseChecks() {
       const miss = await call(`pk_live_${randomUUID().replace(/-/g, '')}`, '203.0.113.7');
       if (miss.status !== 401) { check(`door: wrong key ${i + 1} is 401 invalid_api_key`, false, miss); break; }
     }
-    // The last wrong keys' after-response notices finish first, however slow the machine.
-    for (let seen = -1; seen !== dbCalls;) { seen = dbCalls; await settle(); }
+    // The last wrong keys' after-response notices finish first.
+    await settle();
     dbCalls = 0;
     const closed = await call(`pk_live_${randomUUID().replace(/-/g, '')}`, '203.0.113.7');
     check(`door: after ${BAD_KEY_LIMIT} wrong keys the address is 429 too_many_bad_keys, with Retry-After`, closed.status === 429

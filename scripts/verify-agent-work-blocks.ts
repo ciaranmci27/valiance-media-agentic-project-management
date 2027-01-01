@@ -20,6 +20,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { NextRequest } from 'next/server';
 import { createFullSchemaDatabase } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
+import { settle } from './lib/after-work';
 
 let passed = 0;
 const failures: string[] = [];
@@ -128,7 +129,6 @@ async function main() {
       call(memberRoute.PATCH, 'PATCH', `/api/v1/team-members/${id}`, { id }, apiKey, body);
     const row = async (id: string) => (await s.q<Record<string, Loose>>('SELECT * FROM pm.tasks WHERE id = $1', [id]))[0];
     const minutesFromNow = (iso: unknown) => (new Date(String(iso)).getTime() - Date.now()) / 60_000;
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
 
     // --- Defaults ----------------------------------------------------------------------
     const defaults = (await s.q<Record<string, unknown>>(

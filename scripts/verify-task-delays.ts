@@ -10,6 +10,7 @@
  */
 import { dateReasons } from './lib/date-reasons';
 import { checker, day, LOGINS, reasonOf, templateWorld, type Answer, type Loose } from './lib/template-world';
+import { settle as workDone } from './lib/after-work';
 
 const { check, finish } = checker('task-delays');
 const templates = '/api/workspace/task-templates';
@@ -347,7 +348,7 @@ async function main() {
   // The audit log is read with another permission: it keeps that a delay was said, never what.
   const viaKey = await v1(v1TaskDelays.POST as never, 'POST', `/api/v1/tasks/${toolTask}/delays`, { id: toolTask }, seeing, { reason_id: supplier, waiting_on: { name: 'Crane and Sons' }, details: 'Their crane is stuck' });
   const viaChange = await v1(v1Change.POST as never, 'POST', `/api/v1/task-templates/runs/${party}/change`, { runId: party }, seeing, { steps: [{ step: 'photo', due_date: '2031-08-11' }], delay: { details: 'Fog on the pier' } });
-  await new Promise((resolve) => { setTimeout(resolve, 300); });
+  await workDone();
   const audited = await q<Loose>("SELECT endpoint, request_body, before_snapshot, after_snapshot FROM pm.api_audit_log WHERE method <> 'GET'");
   const words = JSON.stringify(audited);
   check('audit log: that it was said, never why', viaKey.status === 201 && viaChange.status === 200 && audited.some((row) => String(row.endpoint).includes(`/tasks/${toolTask}/delays`) && row.request_body?.details === '[redacted]' && row.request_body?.waiting_on === '[redacted]')

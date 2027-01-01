@@ -14,6 +14,7 @@ import { calendarSchema } from '../src/lib/schemas/projects';
 import { defaultCalendar, type ScheduleCalendar } from '../src/lib/project-scheduling';
 import { daysSummary, NO_WORKSPACE_DAYS, projectDays, workspaceDaysSchema, type WorkspaceDays } from '../src/lib/working-days';
 import { checker, LOGINS, reasonOf, templateWorld, type Loose } from './lib/template-world';
+import { settle } from './lib/after-work';
 
 const { check, finish } = checker('working-days');
 
@@ -74,11 +75,8 @@ async function routes() {
   check('an Owner sets them', saved.status === 200 && saved.body.data.calendar.holidays[0] === '2031-06-05' && (await stored())?.weekdays?.length === 4, saved.body);
   check('no task moves when they change', JSON.stringify(await dates(was.id)) === JSON.stringify(was.dates));
   // Written once the answer is sent.
-  let logged = 0;
-  for (let i = 0; i < 40 && !logged; i++) {
-    logged = (await q('SELECT 1 FROM pm.api_audit_log WHERE endpoint = $1', [path])).length;
-    if (!logged) await new Promise((resolve) => setTimeout(resolve, 25));
-  }
+  await settle();
+  const logged = (await q('SELECT 1 FROM pm.api_audit_log WHERE endpoint = $1', [path])).length;
   check('the change is in the audit log', logged === 1, logged);
 
   const now = await use(chain, launches, { create_initiative: true });

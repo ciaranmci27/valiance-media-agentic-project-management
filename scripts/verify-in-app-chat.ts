@@ -24,6 +24,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { NextRequest } from 'next/server';
 import { createFullSchemaDatabase } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
+import { until } from './lib/steady';
 import { chatHttp } from '../src/lib/chat/providers/adapter';
 
 let passed = 0;
@@ -792,17 +793,21 @@ async function main() {
       cursor = page.body?.meta?.next_cursor ?? cursor;
       if (!page.body?.meta?.has_more) break;
     }
-    const waiting = events(`&since=${encodeURIComponent(cursor)}&wait=10`);
-    await sleep(150);
+    // No regular probe comes within the wait, so only the send itself can wake it.
+    const { LONG_POLL, openWaitCount } = await import('../src/lib/api/long-poll');
+    const probeEvery = LONG_POLL.checkIntervalMs;
+    LONG_POLL.checkIntervalMs = 120_000;
+    const waiting = events(`&since=${encodeURIComponent(cursor)}&wait=25`);
+    await until(() => openWaitCount() === 1, 'the long-poll to open');
     const sentAt = Date.now();
     const quick = await sendRoute.POST(new NextRequest('http://localhost/api/v1/chat/app/messages', {
       method: 'POST', headers: { 'x-api-key': s.keys.ana, 'content-type': 'application/json' }, body: JSON.stringify({ agent_id: s.finance, text: 'How fast is this?' }),
     }), { params: Promise.resolve({}) } as never);
     const heard = await waiting;
+    LONG_POLL.checkIntervalMs = probeEvery;
     const latency = Date.now() - sentAt;
-    check('speed: a long-poll on Finance Bot\'s feed hears her message at once (well under the 2 s probe)', quick.status === 201 && heard.status === 200
-      // The wait registered just before the send: without the wake it hears nothing until the first probe, 2 s later.
-      && (heard.body?.data ?? []).length === 1 && heard.body?.meta?.wait?.waited_ms < 1800, { latency, heard: heard.body?.meta, count: heard.body?.data?.length });
+    check('speed: a long-poll on Finance Bot\'s feed hears her message at once (the send wakes it, not the regular probe)', quick.status === 201 && heard.status === 200
+      && (heard.body?.data ?? []).length === 1 && heard.body?.meta?.wait?.ended === 'event', { latency, heard: heard.body?.meta, count: heard.body?.data?.length });
     console.log(`in-app-chat: send to feed (long-poll) ${latency} ms`);
 
     // ── Can't connect: no message box, why and who fixes it (agent.unavailable) ──
@@ -942,7 +947,7 @@ async function main() {
     onRead = async (url) => {
       if (url.pathname.endsWith('/tasks') && url.searchParams.get('id')?.includes(s.task)) resolveTask();
       if (url.pathname.endsWith('/chat_messages') && url.searchParams.get('select')?.includes('missed')) {
-        overlapped = await Promise.race([taskRead.then(() => true), sleep(2000).then(() => false)]);
+        overlapped = await Promise.race([taskRead.then(() => true), sleep(20_000).then(() => false)]);
       }
     };
     const linked = await thread(s.keys.ana, s.finance);

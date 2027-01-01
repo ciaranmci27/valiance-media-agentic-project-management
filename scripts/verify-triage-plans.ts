@@ -22,6 +22,7 @@ import { NextRequest } from 'next/server';
 import type { PGlite } from '@electric-sql/pglite';
 import { createFullSchemaDatabase } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
+import { settle } from './lib/after-work';
 
 let passed = 0;
 const failures: string[] = [];
@@ -238,7 +239,6 @@ async function main() {
     return { status: response.status, body: await response.json() as Body };
   };
   const plan = (messageId: string, body: unknown) => call(planRoute.POST, 'POST', `/api/v1/inbox/messages/${messageId}/plan`, { id: messageId }, body);
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
 
   try {
     // ---- A live plan --------------------------------------------------------------

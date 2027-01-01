@@ -41,6 +41,7 @@ import { templateDocumentSchema, templatePatchSchema } from '../src/lib/task-tem
 import { NextRequest } from 'next/server';
 import { createFullSchemaDatabase, SCHEMA_PATH, schemaAt, schemaBeforeMigration } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
+import { settle } from './lib/after-work';
 import { askedClasses, asksFor, isPeopleOnlyWrite, PEOPLE_ONLY_FIELD_WRITES, PEOPLE_ONLY_WRITES, riskOf, WRITE_RISK } from '../src/lib/api/write-risk';
 import { actionSentence } from '../src/lib/question-actions-text';
 import { agentWriteRow } from '../src/lib/autonomy-levels';
@@ -102,11 +103,6 @@ function installSession(supabaseUrl: string) {
   };
   const nextHeaders = createRequire(__filename)('next/headers') as { cookies: () => Promise<typeof store> };
   nextHeaders.cookies = async () => store;
-}
-
-function installAfter() {
-  const nextServer = createRequire(__filename)('next/server') as { after: (work: () => unknown) => void };
-  nextServer.after = (work) => { void Promise.resolve().then(work).catch(() => undefined); };
 }
 
 /** Every v1 write route on disk, as "METHOD /api/v1/{param}/...". */
@@ -641,7 +637,6 @@ async function main() {
     NEXT_PUBLIC_SUPABASE_URL: server.url, SUPABASE_SERVICE_ROLE_KEY: 'fake-service-key', NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fake-anon-key', NEXT_PUBLIC_APP_URL: APP,
   });
   installSession(server.url);
-  installAfter();
   try {
     const comments = await import('../src/app/api/v1/tasks/[id]/comments/route');
     const taskRoute = await import('../src/app/api/v1/tasks/[id]/route');
@@ -1068,7 +1063,7 @@ async function main() {
 
     // ── Outside content: what marks it ──
     const outsideAt = async () => (await q<{ at: string | null }>('SELECT outside_content_at AS at FROM pm.team_members WHERE id = $1', [aria]))[0].at;
-    const marked = async () => { for (let i = 0; i < 40 && !(await outsideAt()); i++) await new Promise((resolve) => setTimeout(resolve, 25)); return !!(await outsideAt()); };
+    const marked = async () => { await settle(); return !!(await outsideAt()); };
     const clearMark = () => q('UPDATE pm.team_members SET outside_content_at = NULL WHERE id = $1', [aria]);
     const inbox = (await q<{ id: string }>("INSERT INTO pm.inboxes (name, address) VALUES ('Desk', 'desk@agency.example') RETURNING id"))[0].id;
     await q('INSERT INTO pm.inbox_access (inbox_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [inbox, aria]);
@@ -1092,8 +1087,7 @@ async function main() {
     const claimRoute = await import('../src/app/api/v1/chat/messages/[id]/claim/route');
     const memberClaim = await v1(claimRoute.POST, 'POST', `/api/v1/chat/messages/${fromMember}/claim`, keys.aria, {}, { id: fromMember });
     const memberList = await v1(chatRoute.GET, 'GET', '/api/v1/chat/messages', keys.aria);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    check('outside: chat from a member is not outside content', memberClaim.status === 200 && memberList.status === 200 && !(await outsideAt()), { memberClaim: memberClaim.body, memberList: memberList.body });
+    check('outside: chat from a member is not outside content', memberClaim.status === 200 && memberList.status === 200 && !(await marked()), { memberClaim: memberClaim.body, memberList: memberList.body });
     const strangerMsg = (await q<{ id: string }>(`INSERT INTO pm.chat_messages (connection_id, direction, status, conversation_id, text, agent_id)
       VALUES ($1, 'inbound', 'pending', 'C9', 'Hi, I am new here', $2) RETURNING id`, [connection, aria]))[0].id;
     const strangerClaim = await v1(claimRoute.POST, 'POST', `/api/v1/chat/messages/${strangerMsg}/claim`, keys.aria, {}, { id: strangerMsg });

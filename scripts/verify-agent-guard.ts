@@ -31,12 +31,15 @@ function check(label: string, ok: boolean, detail?: unknown) {
   else failures.push(detail === undefined ? label : `${label}: ${JSON.stringify(detail)}`);
 }
 
-interface HookRun { code: number | null; stderr: string; ms: number }
+interface HookRun { code: number | null; stderr: string }
+/** How long each run of the hook took. */
+const took: number[] = [];
 
 function runHook(hookPath: string, stdin: string, cwd: string): HookRun {
   const started = Date.now();
-  const result = spawnSync(process.execPath, [hookPath], { input: stdin, cwd, encoding: 'utf8', timeout: 10_000 });
-  return { code: result.status, stderr: result.stderr ?? '', ms: Date.now() - started };
+  const result = spawnSync(process.execPath, [hookPath], { input: stdin, cwd, encoding: 'utf8', timeout: 60_000 });
+  took.push(Date.now() - started);
+  return { code: result.status, stderr: result.stderr ?? '' };
 }
 
 function edit(hookPath: string, cwd: string, filePath: string, tool = 'Edit'): HookRun {
@@ -155,7 +158,6 @@ function layoutCases(tmp: string) {
   check('install: a core file is blocked (exit 2)', r.code === 2, r);
   check('install: the message names the file', r.stderr.includes('src/app/page.tsx'), r.stderr);
   check('install: the message says where to put it', r.stderr.includes('src/custom') && r.stderr.includes('pm-propose-core-change'), r.stderr);
-  check('install: the hook answers fast', r.ms < 2000, r.ms);
 
   r = edit(hook, install, 'src/lib/utils.ts');
   check('install: a relative core path is blocked', r.code === 2, r);
@@ -272,6 +274,8 @@ async function main() {
     await listCases();
     layoutCases(tmp);
     thisRepoCase();
+    // The quickest run is the hook's own time: a busy machine holds up some of them, a slow hook all of them.
+    check('the hook answers fast', took.length > 20 && Math.min(...took) < 2000, took);
   } catch (err) {
     failures.push(`crashed: ${err instanceof Error ? err.stack : String(err)}`);
   } finally {

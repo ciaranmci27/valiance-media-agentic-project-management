@@ -39,6 +39,7 @@ import { NextRequest } from 'next/server';
 import { actAs, applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
+import { settle } from './lib/after-work';
 import { isSensitiveKey, redactAuditRow, redactForAudit, REDACTED, urlOrigin } from '../src/lib/api/audit-redact';
 import { missingLimitsSchema } from '../src/lib/api/agent-limits';
 import { limitsInWords, agentLimitsOf } from '../src/lib/agent-limits';
@@ -384,7 +385,6 @@ async function main() {
       }), { params: Promise.resolve(params) } as never));
     const reason = (answer: Answer) => answer.body?.error?.details?.reason;
     const count = async (sql: string, params: unknown[] = []) => (await s.q<{ n: number }>(sql, params))[0].n;
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
     const createTask = (apiKey: string, projectId: string, title: string) => v1(v1Tasks.POST, 'POST', '/api/v1/tasks', {}, apiKey, { project_id: projectId, title });
     const startRun = (apiKey: string, body: Loose = {}) => v1(v1Runs.POST, 'POST', '/api/v1/agents/runs', {}, apiKey, body);
     const finishRun = (apiKey: string, id: string) => v1(v1Finish.POST, 'POST', `/api/v1/agents/runs/${id}/finish`, { id }, apiKey, {});
@@ -459,9 +459,6 @@ async function main() {
     await finishRun(s.keys.bolt.secret, under.body.data.id);
     const before = await count("SELECT count(*)::int AS n FROM pm.team_member_notifications WHERE entity_id = $1 AND title LIKE '%spent its budget%'", [s.bolt]);
     const over = await usage(s.keys.bolt.secret, 'u-over-1', 1.5);
-    // The notice is sent after the answer: on a busy machine it takes longer than one settle.
-    const spent = () => count("SELECT count(*)::int AS n FROM pm.team_member_notifications WHERE entity_id = $1 AND title LIKE '%spent its budget%'", [s.bolt]);
-    for (let i = 0; i < 40 && !(await spent()); i++) await settle();
     await settle();
     const recorded = await count("SELECT count(*)::int AS n FROM pm.agent_activities WHERE agent_id = $1 AND metadata->>'source_usage_id' = 'u-over-1'", [s.bolt]);
     const told = (await s.q<Loose>("SELECT user_id FROM pm.team_member_notifications WHERE entity_id = $1 AND title LIKE '%spent its budget%'", [s.bolt])).map((r: Loose) => r.user_id);

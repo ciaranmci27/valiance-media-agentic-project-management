@@ -22,6 +22,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createFullSchemaDatabase } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { FakeStorage } from './inbound-email-fixtures';
+import { settle } from './lib/after-work';
 
 let passed = 0;
 const failures: string[] = [];
@@ -34,7 +35,6 @@ function check(label: string, ok: boolean, detail?: unknown) {
 type Loose = any;
 type Answer = { status: number; body: Loose };
 type Handler = (request: NextRequest, context: never) => Promise<Response>;
-const settle = () => new Promise((resolve) => setTimeout(resolve, 40));
 
 async function main() {
   const db = await createFullSchemaDatabase();

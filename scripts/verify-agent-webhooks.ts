@@ -33,6 +33,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { NextRequest } from 'next/server';
 import { actAs, createFullSchemaDatabase, schemaAt, schemaBeforeMigration } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
+import { settle } from './lib/after-work';
 import { API_VERSION } from '../src/lib/api/version';
 
 const MIGRATION = '20261124000200_agent_webhooks.sql';
@@ -544,7 +545,7 @@ async function apiKickCheck(db: PGlite, s: Awaited<ReturnType<typeof seed>>, rec
     headers: { 'x-api-key': apiKey, 'content-type': 'application/json' },
     body: JSON.stringify({ user_id: s.builder, text: 'Picked it up' }),
   }), { params: Promise.resolve({ id: mine }) } as never);
-  for (let i = 0; i < 40 && !received.slice(before).some((r) => r.type === 'comment.created'); i++) await new Promise((r) => setTimeout(r, 50));
+  await settle();
   const sent = received.slice(before).find((r) => r.type === 'comment.created');
   check('API write: the comment.created it queued is sent at once, naming the agent as actor', response.status === 201
     && sent?.body.data.comment.text === 'Picked it up' && sent.body.data.actor_id === s.builder, { status: response.status, sent: sent?.body.data });

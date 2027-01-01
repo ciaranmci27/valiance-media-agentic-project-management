@@ -28,8 +28,13 @@ async function hosts() {
   check('and remembered', await inboxMailHost('team@acme-co.com', google) === 'google-workspace' && lookups === 1);
   check('MX nobody knows is other', await inboxMailHost('hi@fastmail-co.com', async () => [{ exchange: 'in1-smtp.messagingengine.com' }]) === 'other');
   check('a failed lookup is not known', await inboxMailHost('hi@broken-co.com', async () => { throw Object.assign(new Error('x'), { code: 'ESERVFAIL' }); }) === null);
-  const started = Date.now();
-  check('a slow lookup gives up', await inboxMailHost('hi@slow-co.com', () => new Promise(() => {})) === null && Date.now() - started < 3000);
+  // The time it gives a lookup is read from the timer it sets, which then ends at once.
+  const timer = globalThis.setTimeout;
+  const given: number[] = [];
+  globalThis.setTimeout = ((end: () => void, ms: number) => { given.push(ms); return timer(end, 0); }) as typeof setTimeout;
+  const slow = await inboxMailHost('hi@slow-co.com', () => new Promise(() => {}));
+  globalThis.setTimeout = timer;
+  check('a slow lookup gives up within 3 seconds', slow === null && given.length === 1 && given[0] < 3000, given);
   let reserved = 0;
   check('test and demo domains are never looked up', await inboxMailHost('hello@agency.example', async () => { reserved++; return []; }) === null && reserved === 0);
 }

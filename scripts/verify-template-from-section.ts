@@ -10,6 +10,7 @@
  *   npm run -s test:template-from-section
  */
 import { checker, LOGINS, reasonOf, templateWorld, type Loose } from './lib/template-world';
+import { cpuMs } from './lib/steady';
 import { planRun, runDatesOf, templateIssues, type TemplateTask } from '../src/lib/task-templates';
 import { templateFromSection, type SectionTask } from '../src/lib/template-from-section';
 import { addDays, workCalendar, type WorkingDays } from '../src/lib/work-calendar';
@@ -35,11 +36,11 @@ const byTitle = (items: readonly TemplateTask[]) => Object.fromEntries(items.map
 function dense() {
   // Every task waits on every one before it: a walk along every path never comes back.
   const tasks = Array.from({ length: 50 }, (_, i) => task(`d${i}`, { sort_order: i, due_date: addDays('2031-03-03', i), blocked_by_ids: Array.from({ length: i }, (_unused, j) => `d${j}`) }));
-  const began = Date.now();
+  const began = cpuMs();
   const { template, notes } = make(tasks);
   const issues = templateIssues(template);
   const run = runDatesOf({ inputs: [], day_off: template.day_off, items: template.items as TemplateTask[] }, {}, { weekdays: [1, 2, 3, 4, 5], holidays: [], day_off: 'next' });
-  const took = Date.now() - began;
+  const took = cpuMs() - began;
   check('fifty tasks that each wait on all before them are read at once, with every wait kept', took < 1000 && !issues.length && !!run
     && template.items.reduce((sum, item) => sum + (item.depends_on?.length ?? 0), 0) === (50 * 49) / 2, { took, issues: issues[0], notes });
 }

@@ -19,6 +19,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { emptyDatabase } from './lib/pglite';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { startFakePostgrest } from './fake-postgrest';
+import { settle } from './lib/after-work';
 import { toolDefinition, type PmTool } from '../src/lib/mcp/core';
 import { GUIDE_TOOL, PM_TOOLS } from '../src/lib/mcp/tools';
 
@@ -691,7 +692,7 @@ async function main() {
       check('real route: notify_owner reaches the owner', notified.structuredContent?.ok === true && notified.structuredContent?.data?.notified === 1, notified.structuredContent);
       const inbox = await db.query<{ user_id: string }>('SELECT user_id FROM notifications');
       check('real route: only the owner was notified', inbox.rows.length === 1 && inbox.rows[0].user_id === OWNER, inbox.rows);
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await settle();
       const audit = await db.query<{ via: string; team_member_id: string }>("SELECT via, team_member_id FROM api_audit_log WHERE endpoint='/api/v1/notifications'");
       check('real route: the audit row says via mcp, under the agent', audit.rows.length === 1 && audit.rows[0].via === 'mcp' && audit.rows[0].team_member_id === AGENT, audit.rows);
       const used = await db.query<{ last_used_at: string | null }>('SELECT last_used_at FROM api_keys WHERE key_hash=$1', [hash(keys.agent)]);
@@ -702,7 +703,7 @@ async function main() {
         headers: { 'x-api-key': keys.agent, 'content-type': 'application/json', 'x-api-via': 'mcp' },
         body: JSON.stringify({ title: 'REST', message: 'Plain REST call' }),
       }), { params: Promise.resolve({}) });
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await settle();
       const restAudit = await db.query<{ via: string }>("SELECT via FROM api_audit_log WHERE request_body->>'title'='REST'");
       check('real route: a REST call is logged via rest, even when it claims mcp in a header', restCall.status === 201 && restAudit.rows[0]?.via === 'rest', restAudit.rows);
 

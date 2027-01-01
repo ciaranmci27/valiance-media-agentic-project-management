@@ -36,6 +36,7 @@ import { join } from 'node:path';
 import { applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
+import { settle } from './lib/after-work';
 import { openWebhookSecret } from '../src/lib/webhooks/secret';
 
 const MIGRATION = '20261124000400_agent_setup_api.sql';
@@ -236,7 +237,6 @@ async function main() {
     const addHook = (apiKey: string, body: unknown, headers?: Record<string, string>) => call(hooksRoute.POST, 'POST', '/api/v1/webhook-endpoints', {}, apiKey, body, headers);
     const reason = (answer: Answer) => answer.body?.error?.details?.reason;
     const keyCount = async () => (await s.q<{ n: number }>('SELECT count(*)::int AS n FROM pm.api_keys'))[0].n;
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
 
     // --- Who may add an agent ---------------------------------------------------------------
     const readOnly = await createAgent(s.keys.ownerReadOnly, { name: 'Nope', email: 'nope@agents.example.com' });

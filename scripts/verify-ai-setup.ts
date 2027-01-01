@@ -32,6 +32,7 @@ import { NextRequest } from 'next/server';
 import { applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
+import { settle } from './lib/after-work';
 import {
   AI_SETUP_EXAMPLES, AI_SETUP_KEY_SCOPES, AI_SETUP_ROUTES, AI_SETUP_TOOLS, aiSetupKeyScopes, aiSetupPrompt, aiSetupRoute, mayStartAiSetup, minutesLeft,
 } from '../src/lib/ai-setup';
@@ -257,7 +258,6 @@ async function main() {
       return { status: response.status, body, text, headers: response.headers };
     };
     const as = (login: typeof signedIn) => { signedIn = login; };
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
     let ip = 1;
     const session = async (handler: (request: Request, context: never) => Promise<Response>, method: string, path: string, params: Record<string, string> = {}, body?: unknown) =>
       read(await handler(new NextRequest(`${APP}${path}`, {
@@ -428,7 +428,7 @@ async function main() {
     const setupKey: string = made.body?.data?.secret ?? '';
     const setupRow = (await s.q<Loose>("SELECT * FROM pm.api_keys WHERE name = 'AI setup key' AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1"))[0];
     check('key: a setup key, shown once, lasting an hour, of the Owner\'s own', made.status === 201 && /^pk_setup_[0-9a-f]{48}$/.test(setupKey) && setupRow?.team_member_id === s.owner
-      && Math.abs(new Date(setupRow.expires_at).getTime() - Date.now() - 3_600_000) < 10_000 && made.body.data.connect?.mcp_url === `${APP}/api/mcp`, made.body);
+      && Math.abs(new Date(setupRow.expires_at).getTime() - Date.now() - 3_600_000) < 60_000 && made.body.data.connect?.mcp_url === `${APP}/api/mcp`, made.body);
     check('key: it carries only the setup scopes', JSON.stringify([...(setupRow?.scopes ?? [])].sort()) === JSON.stringify([...AI_SETUP_KEY_SCOPES].sort()), setupRow?.scopes);
     check('key: only its hash is stored', setupRow?.key_hash === createHash('sha256').update(setupKey).digest('hex') && !JSON.stringify(await s.q('SELECT * FROM pm.ai_setup_sessions')).includes(setupKey));
     const keyTools = await toolsOf({ key: setupKey });

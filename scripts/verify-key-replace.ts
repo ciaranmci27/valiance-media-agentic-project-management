@@ -24,6 +24,7 @@ import { heartbeatStaleAfterSeconds } from '../src/lib/agent-status';
 import { createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
+import { settle } from './lib/after-work';
 
 let passed = 0;
 const failures: string[] = [];
@@ -80,7 +81,6 @@ async function main() {
     [secret.slice(0, 15), hash(secret), memberId, owner, extra.scopes ?? SCOPES, extra.expires ?? null, extra.by ?? null]))[0].id as string;
   await q("INSERT INTO pm.role_permissions (role, permission_key, access_channel) VALUES ('agent', 'tasks.read', 'api') ON CONFLICT DO NOTHING");
   const bells = async (id: string) => q('SELECT user_id, title, message, category FROM pm.team_member_notifications WHERE entity_id = $1 ORDER BY created_at', [id]);
-  const settle = () => new Promise((resolve) => { setTimeout(resolve, 60); });
 
   const server = await startFakePostgrest(db);
   Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: server.url, SUPABASE_SERVICE_ROLE_KEY: 'fake-service-key', NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fake-anon-key' });

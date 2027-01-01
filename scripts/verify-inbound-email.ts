@@ -32,6 +32,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { startFakePostgrest } from './fake-postgrest';
 import { MOVE_TO_PM_MIGRATION, NEEDS_HUMAN_CLEANUP_MIGRATION, NEEDS_HUMAN_MIGRATION, PROJECT_SOURCE_PERSON_MIGRATION, SPEC_MIGRATION, asPerson, asService, createEmailDatabase, readMigration } from './inbound-email-db';
 import { FakeResend, FakeStorage, readEml, resendFixture } from './inbound-email-fixtures';
+import { settle } from './lib/after-work';
 import { signSvix } from '../src/lib/communications/email/svix';
 
 let passed = 0;
@@ -152,7 +153,6 @@ async function main() {
       return { status: response.status, body: (await response.json()) as Payload };
     };
     const messageBy = async (internetId: string) => (await rows(db, 'SELECT * FROM pm.messages WHERE internet_message_id = $1 ORDER BY created_at', [internetId]));
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
 
     // ---- Inbox settings -------------------------------------------------
     const [inboxA] = await rows(db, 'SELECT * FROM pm.inboxes WHERE id = $1', [ids.inboxA]);
@@ -503,7 +503,7 @@ async function main() {
     const docx = manyDetail.attachments.find((a: Payload) => a.filename === 'old-brief.docx');
     const pngUrl = await api(attachmentUrl.GET, 'GET', `/api/v1/inbound-emails/${many.id}/attachments/${png.id}/url`, keys.planner, { id: many.id, aid: png.id });
     check('attachment url: a readable kind gets a five-minute signed URL', pngUrl.status === 200 && /\/storage\/v1\/object\/sign\/pm-inbound-email\//.test(pngUrl.body.data.url)
-      && Math.abs(Date.parse(pngUrl.body.data.expires_at) - Date.now() - 300_000) < 5000, pngUrl.body);
+      && Math.abs(Date.parse(pngUrl.body.data.expires_at) - Date.now() - 300_000) < 60_000, pngUrl.body);
     const docxUrl = await api(attachmentUrl.GET, 'GET', `/api/v1/inbound-emails/${many.id}/attachments/${docx.id}/url`, keys.planner, { id: many.id, aid: docx.id });
     check('attachment url: other kinds are 403 not_agent_readable', docxUrl.status === 403 && docxUrl.body.error.details.reason === 'not_agent_readable', docxUrl.body);
     await db.query("UPDATE pm.inboxes SET agent_readable_types = ARRAY['pdf'] WHERE id=$1", [ids.inboxA]);

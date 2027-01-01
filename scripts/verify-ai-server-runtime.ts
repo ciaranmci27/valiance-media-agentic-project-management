@@ -41,6 +41,7 @@ import { NextRequest } from 'next/server';
 import { applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
+import { settle } from './lib/after-work';
 
 const MIGRATION = '20261205100000_ai_server_runtime.sql';
 const MIGRATION_SQL = readFileSync(join(__dirname, '..', 'supabase', 'migrations', MIGRATION), 'utf8').replace(/\r\n/g, '\n');
@@ -406,7 +407,7 @@ async function main() {
     check('company off too: nothing is listed', noCompany.status === 200 && noCompany.body.data.length === 0, noCompany.body);
     await q('UPDATE pm.api_keys SET host_all_assistants = true, host_all_runtime_agents = true WHERE id = $1', [aiId]);
 
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await settle();
     const audit = await q("SELECT 1 FROM pm.api_audit_log WHERE endpoint = $1", [`/api/v1/ai-server/agents/${runner}/key`]);
     check('collect: audited', audit.length >= 1, audit);
 
@@ -762,6 +763,7 @@ async function main() {
     const modelTool = outcomeResult(await updateTool.run(updateTool.input.parse({ agent_id: runner, runtime_model: 'gpt-5.5' }) as Record<string, unknown>,
       routeCaller({ key: ownerKey, origin: 'http://localhost' }), { memberId: owner }), updateTool.write).structuredContent as Loose;
     check('mcp: update_agent sets it too', modelTool?.data?.agent?.runtime_model === 'gpt-5.5', modelTool);
+    await settle();
     const audited = await q<Loose>("SELECT request_body FROM pm.api_audit_log WHERE endpoint = $1 AND request_body ? 'runtime_model'", [`/api/v1/agents/${runner}`]);
     check('own model: audited', audited.length >= 2, audited);
     // Before 20261212500000 the column is missing: the list still answers (every agent follows the AI server), and setting one waits for the update.
@@ -837,9 +839,12 @@ async function main() {
       { working: false, expected_interval_seconds: 60 }, { 'x-runtime-instance': instance });
     const beatIds = await Promise.all(['Wren', 'Alex', 'Sam', 'Toby'].map((n) => agentRow(n, { runtime: true })));
     const keys = await Promise.all(beatIds.map((id) => key(id, ['tasks.read'], '', aiId)));
+    // Every count below takes in the work after the answers, and none from before.
+    await settle();
     const serverBeatRequests = requests;
     await beatAs('server-c');
     const replies = await Promise.all(keys.map((k) => individual(k)));
+    await settle();
     const standaloneRequests = requests - serverBeatRequests;
     const rows = replies.map((r, i) => ({
       member_id: beatIds[i], receipt: r.body?.data?.batch_receipt, working: true, turn_started_at: '2026-12-01T01:00:00Z',
@@ -853,10 +858,12 @@ async function main() {
     roleReads = moduleReads = 0;
     const oneBeat = await batch(rows.slice(0, 1));
     check('updates: batched receipts also include the PM version', oneBeat.body.data.app_version === status.body.data.app_version && oneBeat.body.data.linked_updates === true);
+    await settle();
     const single = { roles: roleReads, modules: moduleReads };
     roleReads = moduleReads = 0;
     const beforeBatch = requests;
     const together = await batch(rows);
+    await settle();
     const batchRequests = requests - beforeBatch;
     check('health: the server confirms each agent without extra database load', together.status === 200 &&
       together.body?.data?.accepted_beats?.length === 4 && batchRequests < standaloneRequests, { batchRequests, standaloneRequests });

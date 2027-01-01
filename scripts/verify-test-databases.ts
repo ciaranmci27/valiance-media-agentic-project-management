@@ -114,11 +114,11 @@ async function schemaChild() {
   console.log('child ok');
 }
 
-/** This file again in a child process, stopped after 60 s; its exit code and the end of its output. */
+/** This file again in a child process, stopped after 10 minutes (it hangs then; a busy machine takes more than one); its exit code and the end of its output. */
 function runChild(flag: string, env: Record<string, string>): Promise<{ code: number | null; out: string }> {
   return new Promise((resolve) => {
     const run = spawn(process.execPath, [...process.execArgv, __filename, flag], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
-    const timer = setTimeout(() => run.kill('SIGKILL'), 60_000);
+    const timer = setTimeout(() => run.kill('SIGKILL'), 600_000);
     let out = '';
     run.stdout.on('data', (chunk: Buffer) => { out += chunk; });
     run.stderr.on('data', (chunk: Buffer) => { out += chunk; });

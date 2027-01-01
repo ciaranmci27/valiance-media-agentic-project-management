@@ -21,6 +21,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { NextRequest } from 'next/server';
 import { createFullSchemaDatabase } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
+import { settle } from './lib/after-work';
 
 let passed = 0;
 const failures: string[] = [];
@@ -126,7 +127,6 @@ async function main() {
     const readTask = (id: string, apiKey: string) => call(taskRoute.GET, 'GET', `/api/v1/tasks/${id}`, { id }, apiKey);
     const bell = async (id: string) => (await s.q<{ user_id: string; title: string; link: string; cleared_at: string | null }>(
       "SELECT user_id, title, link, cleared_at FROM pm.team_member_notifications WHERE entity_type = 'question' AND entity_id = $1", [id]));
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
     const ids = (answer: Answer) => ((answer.body.data ?? []) as { id: string }[]).map((row) => row.id);
 
     // --- Ask -----------------------------------------------------------------------------

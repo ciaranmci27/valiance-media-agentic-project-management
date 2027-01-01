@@ -19,6 +19,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { NextRequest } from 'next/server';
 import { createFullSchemaDatabase } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
+import { settle } from './lib/after-work';
 
 let passed = 0;
 const failures: string[] = [];
@@ -356,7 +357,7 @@ async function smallHardening(db: PGlite, people: Awaited<ReturnType<typeof seed
   const credential = (await q<{ id: string }>(db, 'INSERT INTO pm.project_credentials (project_id, label, encrypted_data, iv) VALUES ($1, $2, $3, $4) RETURNING id', [project, 'Hosting', sealed.encrypted_data, sealed.iv]))[0].id;
   const reveal = await import('../src/app/api/credentials/[id]/reveal/route');
   const revealed = await reveal.GET(new NextRequest(`http://localhost/api/credentials/${credential}/reveal`), { params: Promise.resolve({ id: credential }) });
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await settle();
   const audit = await q<{ team_member_id: string; via: string; request_body: unknown }>(db, `SELECT team_member_id, via, request_body FROM pm.api_audit_log WHERE entity_type = 'credential_reveal' AND entity_id = $1`, [credential]);
   check('reveal: revealing a credential in the app writes an audit row naming who, never the secret', revealed.status === 200 && audit.length === 1 && audit[0].team_member_id === people.owner
     && audit[0].via === 'app' && !JSON.stringify(audit[0]).includes('hunter2'), { status: revealed.status, audit });
@@ -388,7 +389,6 @@ async function accountChanges(db: PGlite, people: Awaited<ReturnType<typeof seed
     return { status: response.status, body: await response.json().catch(() => null) as Loose };
   };
   const reason = (answer: { body: Loose }) => answer.body?.error?.details?.reason ?? answer.body?.details?.reason;
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 200));
 
   // Password change: a borrowed session (signed in hours ago) cannot change it.
   signedIn = LOGINS.owner;

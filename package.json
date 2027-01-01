@@ -1,6 +1,6 @@
 {
   "name": "valiance-media-pm",
-  "version": "2.0.155",
+  "version": "2.0.156",
   "private": true,
   "scripts": {
     "dev": "next dev -p 3009",
@@ -266,12 +266,12 @@
     "dompurify": "^3.4.12",
     "lucide-react": "^0.574.0",
     "marked": "^17.0.4",
-    "next": "16.1.6",
+    "next": "16.5.2",
     "nodemailer": "^8.0.1",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-pdf": "^10.4.1",
-    "sharp": "0.34.5",
+    "sharp": "0.35.6",
     "tweetnacl": "^1.0.3",
     "xlsx": "^0.18.5",
     "zod": "^4.3.6"

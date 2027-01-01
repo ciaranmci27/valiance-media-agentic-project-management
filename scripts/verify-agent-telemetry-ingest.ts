@@ -21,6 +21,7 @@ import { NextRequest } from 'next/server';
 import type { PGlite } from '@electric-sql/pglite';
 import { emptyDatabase } from './lib/pglite';
 import { startFakePostgrest } from './fake-postgrest';
+import { settle } from './lib/after-work';
 
 let passed = 0;
 const failures: string[] = [];
@@ -210,7 +211,6 @@ async function main() {
     check('the merge adds no runtime', oldRow.duration_ms === 60000 && oldRow.started_at === t0, oldRow);
     check('a merged turn.outcome stores no row of its own', (await count('turn.outcome')) === 0);
     // Audit writes run after the response, so let them land before counting.
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
     const merges = async () => (await rows('SELECT count(*)::int AS n FROM api_audit_log WHERE entity_id = $1 AND before_snapshot IS NOT NULL', [old.data.id]))[0].n as number;
     await settle();
     check('the merge is audited with its before and after', (await merges()) === 1);

@@ -26,6 +26,7 @@ import { NextRequest } from 'next/server';
 import type { PGlite } from '@electric-sql/pglite';
 import { actAs, createFullSchemaDatabase, schemaBeforeMigration } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
+import { settle } from './lib/after-work';
 
 let passed = 0;
 const failures: string[] = [];
@@ -421,7 +422,7 @@ async function main() {
       return response.status;
     };
     const auditFor = async (messageId: string) => {
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await settle();
       await db.exec('RESET ROLE');
       return (await db.query<Row>("SELECT request_body, before_snapshot, after_snapshot FROM pm.api_audit_log WHERE endpoint = $1", [`/api/v1/inbound-emails/${messageId}/triage`])).rows;
     };

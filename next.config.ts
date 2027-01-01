@@ -29,6 +29,10 @@ function migrationNames(): string {
 const coreNextConfig: NextConfig = {
   // The dev badge covers the chat shortcuts button on phone-sized test screens.
   ...(process.env.NODE_ENV === "development" && process.env.PM_E2E === "1" ? { devIndicators: false as const } : {}),
+  // `next dev` would otherwise write its own sections into AGENTS.md, a core
+  // file, and a build run by an agent could stop to suggest a Next.js upgrade.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   // Build-time: read by installRole() in src/lib/updates/connection.ts and by
   // src/lib/updates/database.ts.
   env: { PM_MIGRATIONS: migrationNames(), ...(sourceLayout ? { PM_SOURCE_LAYOUT: "1" } : {}) },

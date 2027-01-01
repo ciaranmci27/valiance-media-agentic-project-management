@@ -13,6 +13,7 @@ import {
   type TemplateTask,
 } from '../src/lib/task-templates';
 import { dayOffFor, followersOf, lagDate, planDates, startFromWorkDays, type DatedStep, type DateLimit, type DateRule, type DayOff, type TemplateInput } from '../src/lib/template-dates';
+import { cpuMs } from './lib/steady';
 
 let passed = 0;
 const failures: string[] = [];
@@ -367,9 +368,9 @@ const big = Array.from({ length: 50 }, (_, i) => ({
   subtasks: Array.from({ length: 3 }, (_unused, j) => ({ key: `t${i}.${j}`, title: `Part ${j}`, date_rule: { from: `t${i}`, days: -j } })),
 }));
 const parsed = templateDocumentSchema.parse({ name: 'Big', items: big });
-const t0 = performance.now();
+const t0 = cpuMs();
 const bigPlan = planRun(parsed.items, { keyDates: { start: '2031-01-06' }, values: {}, runnerId: null, calendar: { weekdays: [1, 2, 3, 4, 5], holidays: Array.from({ length: 366 }, (_, i) => text(num('2031-01-01') + i * 3)) }, dayOff: 'next' });
-const ms = performance.now() - t0;
+const ms = cpuMs() - t0;
 check('200 tasks and 366 holidays are planned at once', bigPlan.length === 50 && bigPlan.every((task) => task.due_date) && ms < 500 && templateIssues(parsed).length === 0, { ms });
 
 assert.ok(compared > wanted, 'the comparison ran');

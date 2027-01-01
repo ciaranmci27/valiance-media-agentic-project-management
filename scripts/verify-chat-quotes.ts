@@ -29,6 +29,7 @@ import { NextRequest } from 'next/server';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createFullSchemaDatabase } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
+import { settle } from './lib/after-work';
 
 let passed = 0;
 const failures: string[] = [];
@@ -177,7 +178,7 @@ async function main() {
         method, headers: { 'x-api-key': apiKey, 'content-type': 'application/json' },
         ...(method === 'GET' ? {} : { body: JSON.stringify(options.body ?? {}) }),
       }), { params: Promise.resolve({ id: options.id ?? '' }) } as never);
-      await sleep(60);
+      await settle();
       return { status: response.status, body: await response.json() };
     };
     const send = (apiKey: string, body: unknown) => call(sendRoute.POST, 'POST', '/api/v1/chat/app/messages', apiKey, { body });

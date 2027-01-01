@@ -24,6 +24,7 @@ import { projectBillingTotals } from '../src/lib/project-billing';
 import type { InvoicePayment, Project, ProjectInvoice, TimeEntry } from '../src/lib/types';
 import { startFakePostgrest } from './fake-postgrest';
 import { createFullSchemaDatabase } from './full-schema-db';
+import { cpuMs } from './lib/steady';
 
 let passed = 0;
 const failures: string[] = [];
@@ -129,10 +130,10 @@ function rules() {
 
   // A thousand invoices stay cheap to total and search.
   const many = Array.from({ length: 1000 }, (_, i) => invoice({ project_id: i % 2 ? 'a' : 'b', status: 'sent' }));
-  const began = performance.now();
+  const began = cpuMs();
   billingTotalsAcross([fixed, hourly], many, hours, 'USD');
   searchInvoices(many, { query: 'inv', names });
-  check('totals: 1,000 invoices in under 250 ms', performance.now() - began < 250);
+  check('totals: 1,000 invoices in under 250 ms of work', cpuMs() - began < 250);
 
   // ── The tab ──
   const tabs = (...app_permissions: PermissionKey[]) =>

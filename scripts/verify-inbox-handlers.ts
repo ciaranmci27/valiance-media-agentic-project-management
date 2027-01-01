@@ -61,6 +61,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
+import { settle } from './lib/after-work';
 import { matchRule } from '../src/lib/communications/sorting';
 import { presentRule, ruleAppliesTo, scopesOverlap, type SenderRuleRow } from '../src/lib/communications/sender-rules';
 
@@ -318,7 +319,6 @@ async function main() {
       return { status: response.status, body: parsed, text };
     };
     const reason = (answer: { body: Loose }) => answer.body?.error?.details?.reason;
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
     const planBody = (title: string) => ({
       summary: 'Dana wants a size chart and a nudge next week.',
       items: [

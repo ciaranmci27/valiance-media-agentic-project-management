@@ -41,6 +41,7 @@ import { NextRequest } from 'next/server';
 import { actAs, applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
+import { settle } from './lib/after-work';
 import {
   assistantState, assistantStateSince, preferencesToContext, readSwitches, DEFAULT_PREFERENCES, DEFAULT_SWITCHES, KEY_GRACE_MS,
 } from '../src/lib/assistant';
@@ -484,7 +485,6 @@ async function main() {
     };
     const reason = (answer: Answer) => answer.body?.error?.details?.reason;
     const count = async (sql: string, params: unknown[] = []) => (await s.q<{ n: number }>(sql, params))[0].n;
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 400));
     const jeffWorks = async (label: string) => {
       const answer = await v1(v1Projects.GET, 'GET', '/api/v1/projects', {}, s.keys.jeff.secret);
       check(`live fleet: Jeff's key works (${label})`, answer.status === 200, answer.status);

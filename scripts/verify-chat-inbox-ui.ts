@@ -132,7 +132,7 @@ async function demo() {
   const read = chatThreadRead(agentId);
   await loadRead(read);
   const newest = () => peekRead(read)!.messages.at(-1)!;
-  const settled = async () => { const until = Date.now() + 5000; while (peekRead(read)!.working_until && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50)); };
+  const settled = async () => { const until = Date.now() + 60_000; while (peekRead(read)!.working_until && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50)); };
   const threadId = DEMO_THREADS.david;
   const inbox = inboxClient(true);
   const plan = async () => livePlan(await inbox.threadDetail(threadId)).waiting.flatMap(({ item, steps }) => [item, ...steps]).map((item) => item.id);

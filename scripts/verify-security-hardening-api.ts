@@ -27,6 +27,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { NextRequest } from 'next/server';
 import { createFullSchemaDatabase } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
+import { settle } from './lib/after-work';
 import { JSON_BODY_LIMIT, readBodyText } from '../src/lib/api/body-limit';
 import { ApiError } from '../src/lib/api/errors';
 import { avatarUrlSchema, isKnownTimeZone, profileFieldProblem } from '../src/lib/schemas/profile';
@@ -257,7 +258,6 @@ async function main() {
       } as never), { params: Promise.resolve(params) } as never));
     const reason = (answer: Answer) => answer.body?.error?.details?.reason;
     const count = async (sql: string, params: unknown[] = []) => (await s.q<{ n: number }>(sql, params))[0].n;
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 250));
     const notices = (title: string) => s.q<{ user_id: string; link: string | null }>('SELECT user_id, link FROM pm.team_member_notifications WHERE title = $1', [title]);
 
     // ── 6. Notifications ──────────────────────────────────────────────

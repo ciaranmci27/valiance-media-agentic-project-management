@@ -27,6 +27,8 @@ import { NextRequest } from 'next/server';
 import { actAs, applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
+import { settle } from './lib/after-work';
+import { until } from './lib/steady';
 import { computeNeedsYou } from '../src/lib/autonomy';
 import type { Project, Task } from '../src/lib/types';
 
@@ -45,7 +47,6 @@ function check(label: string, ok: boolean, detail?: unknown) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- answers are untyped JSON read field by field
 type Loose = any;
 type Answer = { status: number; body: Loose };
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const AGENT_SCOPES = ['tasks.read', 'tasks.manage_assigned', 'agent_activity.write', 'projects.read', 'notifications.manage_own', 'questions.ask', 'time.manage_own'];
 
@@ -261,7 +262,7 @@ async function main() {
       && blocked.body.data.blocked_reason === 'Need the live Stripe key' && !!blocked.body.data.blocked_at, blocked.body);
     const blockedEvent = (await s.q<Loose>("SELECT data FROM pm.event_feed WHERE event_type = 'run.updated' AND subject_id = $1 ORDER BY seq DESC LIMIT 1", [bRun]))[0];
     check('blocked: run.updated says blocked', blockedEvent?.data?.run?.blocked === true, blockedEvent);
-    await sleep(200);
+    await settle();
     const notice = await s.q<Loose>('SELECT title FROM pm.team_member_notifications WHERE user_id = $1 AND title = $2', [s.owner.id, 'Builder is blocked']);
     check('blocked: its managers are told (the Owners, when it has no owners)', notice.length === 1, notice);
     const blockedFor = async (user: string) => {
@@ -415,13 +416,14 @@ async function main() {
     check('host: the feed serves the bound agents\' events, ids and status only, never another agent\'s', page.status === 200 && ids.includes(forBuilder) && !ids.includes(forScout)
       && page.body.data.every((e: Loose) => e.agent_id === s.builder.id && e.data.message?.text === undefined), page.body);
     const hostWaitCursor = page.body.meta.next_cursor as string;
-    const t0 = Date.now();
-    const waiting = call(eventsRoute.GET, 'GET', `/api/v1/events?since=${encodeURIComponent(hostWaitCursor)}&wait=8`, {}, s.keys.host);
-    await sleep(600);
+    const { openWaitCount, probeStats } = await import('../src/lib/api/long-poll');
+    const wakes = probeStats.wakes;
+    const waiting = call(eventsRoute.GET, 'GET', `/api/v1/events?since=${encodeURIComponent(hostWaitCursor)}&wait=25`, {}, s.keys.host);
+    await until(() => openWaitCount() === 1, 'the host wait to open');
     const wakeMessage = await s.message(s.builder.id, { conversation: 'C9', external: 'h3', text: 'wake' });
     const woken = await waiting;
-    check('host: a host wait wakes when its agent gets something', woken.status === 200 && woken.body.data.some((e: Loose) => e.subject.id === wakeMessage) && Date.now() - t0 < 7000,
-      { status: woken.status, ms: Date.now() - t0, data: woken.body.data });
+    check('host: a host wait wakes when its agent gets something', woken.status === 200 && woken.body.data.some((e: Loose) => e.subject.id === wakeMessage)
+      && woken.body.meta.wait.ended === 'event' && probeStats.wakes > wakes, { status: woken.status, meta: woken.body.meta, data: woken.body.data });
     const readContent = await call(messageRoute.GET, 'GET', `/api/v1/chat/messages/${forBuilder}`, { id: forBuilder }, s.keys.host);
     const replyAsHost = await call(replyRoute.POST, 'POST', `/api/v1/chat/messages/${forBuilder}/reply`, { id: forBuilder }, s.keys.host, { text: 'hi' });
     const handledAsHost = await call(handledRoute.POST, 'POST', `/api/v1/chat/messages/${forBuilder}/handled`, { id: forBuilder }, s.keys.host, {});
