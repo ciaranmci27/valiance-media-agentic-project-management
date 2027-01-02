@@ -1,7 +1,7 @@
 // Real approval and route handlers, local PostgREST, synthetic data and a recording mail transport.
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import nodemailer from 'nodemailer';
+import nodemailer, { type SendMailOptions } from 'nodemailer';
 import { NextRequest } from 'next/server';
 import { startFakePostgrest } from './fake-postgrest';
 import { createFullSchemaDatabase } from './full-schema-db';
@@ -24,10 +24,10 @@ async function main() {
   }
   const db = await createFullSchemaDatabase();
   const server = await startFakePostgrest(db, { keepAliveTimeout: 0 });
-  const sent: nodemailer.SendMailOptions[] = [];
+  const sent: SendMailOptions[] = [];
   const original = nodemailer.createTransport;
   nodemailer.createTransport = (() => ({
-    async sendMail(options: nodemailer.SendMailOptions) { sent.push(options); return { messageId: 'synthetic' }; },
+    async sendMail(options: SendMailOptions) { sent.push(options); return { messageId: 'synthetic' }; },
   })) as unknown as typeof original;
   Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: server.url, SUPABASE_SERVICE_ROLE_KEY: 'fake-service-key',
     NEXT_PUBLIC_APP_URL: 'http://localhost', APP_ENCRYPTION_KEY: 'e'.repeat(64) });

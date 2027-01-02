@@ -14,7 +14,7 @@
 import { randomUUID } from 'node:crypto';
 import * as nodeModule from 'node:module';
 import { Readable } from 'node:stream';
-import nodemailer from 'nodemailer';
+import nodemailer, { type SendMailOptions } from 'nodemailer';
 import {
   billingTotalsAcross, dueDateFor, duplicateLines, filterCounts, inStatus, searchInvoices, sendAction, sentStatus, statusAfterPayments, statusMove,
 } from '../src/components/invoices/invoice-rules';
@@ -22,6 +22,7 @@ import type { AccessContext, PermissionKey } from '../src/lib/access-control';
 import { financeViews } from '../src/lib/finance/finance-views';
 import { projectBillingTotals } from '../src/lib/project-billing';
 import type { InvoicePayment, Project, ProjectInvoice, TimeEntry } from '../src/lib/types';
+import { recipientAddress } from '../src/lib/email/recipient-address';
 import { startFakePostgrest } from './fake-postgrest';
 import { createFullSchemaDatabase } from './full-schema-db';
 import { cpuMs } from './lib/steady';
@@ -170,7 +171,7 @@ registerHooks({
 async function sending() {
   const db = await createFullSchemaDatabase();
   const server = await startFakePostgrest(db, { keepAliveTimeout: 0 });
-  const mail: nodemailer.SendMailOptions[] = [];
+  const mail: SendMailOptions[] = [];
   const original = nodemailer.createTransport;
   let refuse = false;
   let statusWhenSent = '';
@@ -178,7 +179,7 @@ async function sending() {
   const q = async <T = Record<string, unknown>>(sql: string, args: unknown[] = []) => (await db.query<T>(sql, args)).rows;
   const statusOf = async (id: string) => (await q<{ status: string }>('SELECT status FROM pm.project_invoices WHERE id = $1', [id]))[0].status;
   nodemailer.createTransport = (() => ({
-    async sendMail(options: nodemailer.SendMailOptions) {
+    async sendMail(options: SendMailOptions) {
       statusWhenSent = await statusOf(current);
       if (refuse) throw new Error('Mailbox unavailable');
       mail.push(options);
@@ -208,7 +209,7 @@ async function sending() {
       current = id;
       return id;
     };
-    const send = (id: string, options: { to?: string[] } = {}) => {
+    const send = (id: string, options: { to?: string[]; cc?: string[] } = {}) => {
       current = id;
       return sendCommunication(site, 'invoice', { context: { invoiceId: id }, triggeredBy: owner, recipients: options });
     };
@@ -256,6 +257,16 @@ async function sending() {
     const settled = await add('paid');
     await send(settled);
     check('send: a paid invoice stays paid', [await statusOf(settled), /Amount paid: \$1,100\.00/.test(String(mail[3]?.text))], ['paid', true]);
+
+    // ── Addresses typed with marks around them ──
+    await send(settled, { to: ['"ann@example.test"', '<ben@example.test>'], cc: ['cy@example.test;', 'dee"s@example.test', 'eve@'] });
+    check('send: stray marks come off an address, and one that still is none never reaches the mail library', [mail[4]?.to, mail[4]?.cc], ['ann@example.test, ben@example.test', 'cy@example.test']);
+
+    const plain = 'ann@example.test';
+    check('send: every usual way to write one address is that address', [plain, ` ${plain} `, `"${plain}"`, `'${plain}'`, `“${plain}”`, `<${plain}>`, `(${plain})`, `[${plain}]`, `${plain}.`, `>${plain}<`, `${plain};`, `mailto:${plain}`, `<mailto:${plain}>`]
+      .filter((typed) => recipientAddress(typed) !== plain), []);
+    check('send: an address keeps what belongs to it', ["o'neil@example.test", 'ann+bills@example.test', 'Ann@Mail.example.test', 'józef@przykład.test'].filter((typed) => recipientAddress(typed) !== typed), []);
+    check('send: what is no address is none', ['', 'ann', 'ann@', 'ann@example', 'ann@example..test', 'ann@example.test, ben@example.test', `${'a'.repeat(50_000)}@example.test`].filter((typed) => recipientAddress(typed)), []);
 
     // ── Part paid ──
     await q("SELECT pm.record_invoice_payment($1, '{\"amount\": 400, \"paid_date\": \"2099-06-05\", \"recorded_via\": \"app\"}')", [draft]);

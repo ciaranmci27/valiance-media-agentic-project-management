@@ -9,6 +9,12 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.157 (2027-01-01)
+
+### Changed
+
+- **Security update for email.** The mail library nodemailer goes from 8 to 11.4.1, which closes its published security holes. Email looks the same, but a malformed address is now refused instead of guessed at. Quotes, brackets or `mailto:` typed around a client's address come off by themselves.
+
 ## 2.0.156 (2027-01-01)
 
 ### Changed

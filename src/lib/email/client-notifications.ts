@@ -19,6 +19,7 @@ import { getRegion } from '@/lib/region/server';
 import { excludedNote } from '@/lib/format';
 import { getActorClient, getServiceClient } from '@/lib/api/supabase-service';
 import { currentActorVia } from '@/lib/api/request-context';
+import { recipientAddress } from './recipient-address';
 import { sendTransactional } from './send-mail';
 import {
   buildPortalWelcomeEmail,
@@ -138,15 +139,13 @@ export interface RenderContext {
 
 // ─── Recipient helpers ───────────────────────────────────────────────────────
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 function normalizeEmailList(emails: string[] | undefined): string[] {
   if (!emails) return [];
   const seen = new Set<string>();
   const out: string[] = [];
   for (const raw of emails) {
-    const e = (raw || '').trim();
-    if (!e || !EMAIL_RE.test(e)) continue;
+    const e = recipientAddress(raw);
+    if (!e) continue;
     const key = e.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);

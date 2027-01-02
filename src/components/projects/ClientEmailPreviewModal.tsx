@@ -12,11 +12,10 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { demoInvoiceEmail } from '@/components/invoices/demo-invoice-email';
 import { useBrand } from '@/lib/brand/context';
 import { useDemo } from '@/lib/demo-context';
+import { recipientAddress } from '@/lib/email/recipient-address';
 import { useRegion } from '@/lib/region/context';
 import { useApp } from '@/lib/store';
 import type { ClientCommType, ClientCommunication } from '@/lib/types';
-
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // ─── Slot configuration ──────────────────────────────────────────────────────
 
@@ -762,8 +761,8 @@ function RecipientRow({ label, value, onChange, contactOptions, excludeEmails, d
   }, [contactOptions, value, normInput, excludeSet]);
 
   const addEmail = useCallback((email: string) => {
-    const clean = email.trim();
-    if (!clean || !EMAIL_RE.test(clean)) return false;
+    const clean = recipientAddress(email);
+    if (!clean) return false;
     const key = clean.toLowerCase();
     if (excludeSet.has(key)) {
       setInput('');

@@ -1,6 +1,6 @@
 {
   "name": "valiance-media-pm",
-  "version": "2.0.156",
+  "version": "2.0.157",
   "private": true,
   "scripts": {
     "dev": "next dev -p 3009",
@@ -267,7 +267,7 @@
     "lucide-react": "^0.574.0",
     "marked": "^17.0.4",
     "next": "16.5.2",
-    "nodemailer": "^8.0.1",
+    "nodemailer": "^11.4.1",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-pdf": "^10.4.1",
@@ -282,7 +282,6 @@
     "@tailwindcss/postcss": "^4",
     "@types/libsodium-wrappers": "^0.7.14",
     "@types/node": "^20",
-    "@types/nodemailer": "^7.0.11",
     "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
