@@ -284,8 +284,9 @@ async function main() {
 
   // -- Who the jobs draft for ----------------------------------------------
   {
+    // To 45 days from today: the next 1st of a month is always in it.
     const forecast = async (id: string, preview: Record<string, unknown> | null = null) =>
-      (await q<{ f: { date: string; status: string; sources: string }[] }>("SELECT billing_forecast_internal($1, '2026-11-01', '2027-01-15', $2::jsonb) f", [id, preview && JSON.stringify(preview)]))[0].f;
+      (await q<{ f: { date: string; status: string; sources: string }[] }>("SELECT billing_forecast_internal($1, '2026-11-01', workspace_today() + 45, $2::jsonb) f", [id, preview && JSON.stringify(preview)]))[0].f;
     const upcoming = async (id: string, preview: Record<string, unknown> | null = null) => (await forecast(id, preview)).filter((item) => item.status === 'upcoming').length;
     const make = async (name: string) => {
       const id = await hourly(name);

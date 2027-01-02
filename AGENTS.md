@@ -138,6 +138,7 @@ After a release with a `### Database` section in `CHANGELOG.md`, apply its migra
 - **Scripts and tests read git paths relative to the app folder** (`git show REF:./supabase/schema.sql`), never `app/...`: the public repo and every install have the app at their root, so a monorepo path fails their Core checks.
 - **Tests never read git history by a commit SHA**: the public repo's history differs from this one, so a SHA that exists here is missing there. Use `schemaBeforeMigration` or a release tag.
 - **Never change a shipped starter file** (the monorepo's `release/app-custom-stubs/`, which installs receive as their `src/custom/` and other client-owned folders): installs own those files. A new plug-in point must work when an install leaves it empty.
+- **One version per ship.** Chats land on `dev`, and only the newest version on `main` becomes a release. When `dev` already has a version `main` lacks, add to its `CHANGELOG.md` section instead of bumping again.
 - **To publish a release**: bump `version` in `package.json` and add its section to `CHANGELOG.md` (`## X.Y.Z (YYYY-MM-DD)` with `### Added`, `### Changed`, `### Database`, `### Breaking`; leave out empty ones). `### Breaking` says exactly what an install must do. After the public repo’s Core checks pass on `main`, its publish job tags that exact commit and publishes the section as its notes. The job skips every other repository. No section, no release.
 
 ## This install's own facts
